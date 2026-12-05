@@ -126,7 +126,8 @@ private fun PersonRow(person: PersonSummary, isCurrent: Boolean, onIntent: (Home
                     horizontalArrangement = Arrangement.spacedBy(4.dp, Alignment.Start),
                     verticalAlignment = Alignment.CenterVertically
                 ) {
-                    // Why: 阶段胶囊不参与 Row 的 weight 分配，长标签只能挤占自己的宽度，不能把阶段挤没。
+                    // Why: 阶段胶囊不参与 weight，行宽再紧也保持完整；标签按剩余空间分宽（fill=false：够宽时贴内容，
+                    // 不够时才收窄省略），于是长标签只会截断自己，不会把阶段或右侧的「当前」挤掉。
                     PersonChip(text = person.phase.wireValue, contentColor = palette.dark)
                     person.tags.take(2).forEach { tag ->
                         PersonChip(
