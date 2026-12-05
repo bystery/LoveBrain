@@ -2,13 +2,16 @@ package com.lovebrain.app.data
 
 import com.lovebrain.app.AppConfig
 import com.lovebrain.app.domain.port.AiGateway
-import com.lovebrain.app.model.LoveBrainResponse
+import com.lovebrain.app.model.ApiStats
+import com.lovebrain.app.model.ConnectionTestResult
+import com.lovebrain.app.model.CostScope
 import com.lovebrain.app.model.ProviderFailure
 import com.lovebrain.app.model.ProviderRequestConfig
 import com.lovebrain.app.model.ProviderTicket
 import com.lovebrain.app.model.RawGenerationResult
 import com.lovebrain.app.model.ReplyFailureKind
 import com.lovebrain.app.model.StreamEvent
+import com.lovebrain.app.model.UsageCostEvent
 import com.lovebrain.app.util.L
 import com.lovebrain.app.util.OpenAiChatEndpointResolver
 import kotlinx.coroutines.CancellationException
@@ -112,7 +115,9 @@ class DeepSeekRepository(securePrefs: SecurePrefs) : AiGateway {
     // ═══════════ 统计与计费门面（委托 [ApiUsageTracker]） ═══════════
 
     /** 计费事件流（双条件命中后 tryEmit；VM 订阅聚合） */
-    val costEvents: Flow<UsageCostEvent> = usageTracker.costEvents
+    override val costEvents: Flow<UsageCostEvent> = usageTracker.costEvents
+
+    override fun apiStats(): ApiStats = usageTracker.stats
 
     /** 从持久化存储恢复统计数据 */
     fun restoreStats() = usageTracker.restoreStats()
@@ -301,70 +306,24 @@ class DeepSeekRepository(securePrefs: SecurePrefs) : AiGateway {
         awaitClose { call.cancel() }
     }.flowOn(Dispatchers.IO)
 
-    /** 将累积文本解析为 LoveBrainResponse（单次调用：response + analysis）
-     * : 至少一个真实非空风格才可作为回复成功；全空 response 被拒绝。
-     * b3-9: 解析降级——当 response 全空但 directions 有非空项时，使用 directions 作为回复。
-     * §11.2: 收尾对八项（四风格+四方向）做轻量完整性检查——
-     *   不足八项时保留已有候选并记录，不拒绝；重复正文也记录。 */
-    override fun parseReplyResponse(content: String): LoveBrainResponse {
-        val jsonStr = com.lovebrain.app.util.Jsons.extractJsonBlock(content)
-            ?: throw IllegalStateException("模型未返回有效 JSON，请重试")
-
-        val resp = runCatching { json.decodeFromString<LoveBrainResponse>(jsonStr) }
-            .getOrElse { throw IllegalStateException("解析回复失败，请重试") }
-
-        // : 不再用 resp.schemes.isEmpty() 验证——toSchemes 永远返回 4 条卡位（空 reply = 没生成，
-        // 合法 null 只存在于四方向那一组）。
-        // 改为检查至少一个非空 reply 才算成功。
-        // b3-9: schemes 访问器已内置 directions 降级逻辑
-        val hasNonEmpty = resp.schemes.any { it.reply.isNotBlank() }
-        if (!hasNonEmpty) {
-            throw IllegalStateException("返回格式不完整：所有回复方案均为空，请重试")
-        }
-
-        // §11.2: 八项完整性轻量检查——保留已有候选，不拒绝，但按**三个成因**分别记录。
-        // missing 只数真正没生成的那几项；合法 null 的方向走 notSuitable，不混进 missing。
-        when (val completeness = resp.replyCompleteness) {
-            is com.lovebrain.app.model.ReplyCompleteness.Complete -> { /* 无缺项、无重复 */ }
-            is com.lovebrain.app.model.ReplyCompleteness.Incomplete -> {
-                L.w(
-                    "PARSE incomplete: missing=${completeness.missingLabels.size}/${completeness.totalItems}" +
-                        " [${completeness.missingLabels.joinToString(", ")}]" +
-                        " duplicated=[${completeness.duplicatedLabels.joinToString(", ")}]" +
-                        " notSuitable=[${completeness.notSuitableLabels.joinToString(", ")}]"
-                )
-            }
-            com.lovebrain.app.model.ReplyCompleteness.Empty -> { /* 上面已拒绝 */ }
-        }
-
-        return resp
-    }
-
     // ═══════════ 非流式生成（辅助任务用） ═══════════
 
-    /**
-     * 纯文本生成（不解析为 LoveBrainResponse），用于经验提取等辅助任务。
-     * 使用 suspendCancellableCoroutine + enqueue，支持协程取消。
-     *
-     * 内部自行 resolve 配置快照，请求身份冻结后不再读实时 activeTicket/Model。
-     * CancellationException 重新抛出，不计入 failCount。
-     */
     override suspend fun generateRaw(systemPrompt: String, userPrompt: String): String {
-    val config = try { configResolver.resolveActive() } catch (e: IllegalArgumentException) { return "" }
-    ?: return ""
-    return generateRaw(config, systemPrompt, userPrompt)
-}
+        val config = try { configResolver.resolveActive() } catch (_: IllegalArgumentException) { return "" }
+            ?: return ""
+        return generateRaw(config, systemPrompt, userPrompt)
+    }
 
-/**
- * 带元数据的非流式生成便捷重载（内部自行 resolve 配置快照）。
- * 供 KnowledgeTriggerCoordinator 等不持有 config 快照的调用方使用。
- */
-    override suspend fun generateRawWithMetadata(systemPrompt: String, userPrompt: String): RawGenerationResult {
-    val config = try { configResolver.resolveActive() } catch (e: IllegalArgumentException) {
-        return RawGenerationResult(content = "", finishReason = null, error = e)
-    } ?: return RawGenerationResult(content = "", finishReason = null)
-    return generateRawWithMetadata(config, systemPrompt, userPrompt)
-}
+    override suspend fun generateRawWithMetadata(
+        systemPrompt: String,
+        userPrompt: String,
+        config: ProviderRequestConfig?
+    ): RawGenerationResult {
+        val resolved = config ?: try { configResolver.resolveActive() } catch (e: IllegalArgumentException) {
+            return RawGenerationResult(content = "", finishReason = null, error = e)
+        } ?: return RawGenerationResult(content = "", finishReason = null)
+        return generateRawWithMetadata(resolved, systemPrompt, userPrompt)
+    }
 
     /**
      * 接受外部冻结 config 的 generateRaw overload。
@@ -439,7 +398,7 @@ class DeepSeekRepository(securePrefs: SecurePrefs) : AiGateway {
      * 调用方（SetupViewModel）将其存入 ProviderTicket.baseUrl。
      * 正式生成阶段不再进行 URL 猜测，ProviderRequestConfig snapshot 逻辑完全不变。
      */
-    suspend fun testConnectionWithProbe(
+    override suspend fun testConnectionWithProbe(
         apiKey: String,
         model: String,
         baseUrl: String
@@ -624,15 +583,3 @@ class DeepSeekRepository(securePrefs: SecurePrefs) : AiGateway {
             OpenAiChatWire.classifyApiError(raw, code)
     }
 }
-
-/**
- * 连接测试结果。
- *
- * 保存时自动探测 endpoint，成功后 [resolvedUrl] 携带完整 /chat/completions 地址。
- * 失败时 [message] 提供具体原因供 UI 展示。
- */
-data class ConnectionTestResult(
-    val success: Boolean,
-    val resolvedUrl: String? = null,
-    val message: String? = null
-)

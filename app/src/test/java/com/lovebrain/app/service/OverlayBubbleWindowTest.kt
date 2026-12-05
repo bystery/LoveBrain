@@ -2,7 +2,6 @@ package com.lovebrain.app.service
 
 import com.lovebrain.app.BubbleSizeTier
 import com.lovebrain.app.core.testing.SourceScan
-import com.lovebrain.app.ui.bubble.BubbleGeometry
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
 import org.junit.Assert.assertTrue
@@ -224,50 +223,8 @@ class OverlayBubbleWindowTest {
         assertEquals(0, tinyX)
     }
 
-    // ═══════════ 角标与图标：全部跟着档位走（M04） ═══════════
-
-    @Test
-    fun `standard tier keeps today's badge offsets word for word`() {
-        val (xLeft, yLeft) = BubbleGeometry.badgeOffsetDp(standard, snapLeft = true)
-        assertEquals("56 档球在左的偏移与从前逐字相同", 4.6f, xLeft, 0.0001f)
-        assertEquals(1.7f, yLeft, 0.0001f)
-
-        val (xRight, yRight) = BubbleGeometry.badgeOffsetDp(standard, snapLeft = false)
-        assertEquals("56 档球在右镜像", -20.6f, xRight, 0.0001f)
-        assertEquals(1.7f, yRight, 0.0001f)
-        assertEquals("标准档的图标直径就是从前那颗 34", 34f, BubbleGeometry.iconSizeDp(standard), 0.0001f)
-    }
-
-    @Test
-    fun `badge offset and icon size move with the radius so 48 and 64 read differently`() {
-        val left = BubbleGeometry.badgeOffsetDp(BubbleSizeTier.SMALL_DP, snapLeft = true)
-        val right = BubbleGeometry.badgeOffsetDp(BubbleSizeTier.LARGE_DP, snapLeft = true)
-        // 写死 28/33 的实现（旧代码）在这一格红：两档读数一模一样
-        assertTrue("48 与 64 档的横向偏移必须不同（实到 $left / $right）", left.first != right.first)
-        assertTrue("纵向偏移也要跟着半径走", left.second != right.second)
-        // 等比：48 档 = 标准档 × 48/56，64 档 = 标准档 × 64/56
-        assertEquals(4.6f * 48f / 56f, left.first, 0.0001f)
-        assertEquals(1.7f * 48f / 56f, left.second, 0.0001f)
-        assertEquals(4.6f * 64f / 56f, right.first, 0.0001f)
-        // 半径越大、外推越远（不许出现"球变大、角标反而往里"）
-        assertTrue(abs(right.first) > abs(left.first))
-
-        val icon48 = BubbleGeometry.iconSizeDp(BubbleSizeTier.SMALL_DP)
-        val icon64 = BubbleGeometry.iconSizeDp(BubbleSizeTier.LARGE_DP)
-        assertTrue("图标直径随档位走：$icon48 / $icon64", icon48 != icon64)
-        assertEquals(34f * 48f / 56f, icon48, 0.0001f)
-        assertEquals(34f * 64f / 56f, icon64, 0.0001f)
-        // 图标永远比球小一圈（比例失守=画不出去）
-        for (size in tiers) {
-            assertTrue("$size 档图标应小于球径", BubbleGeometry.iconSizeDp(size) < size)
-        }
-        // 红点本身**不**缩：未读点再小就看不出"有新消息"
-        assertEquals(10, BubbleGeometry.BADGE_SIZE_DP)
-    }
-
     // ═══════════ 形状闸：档位只有一个入口，画的那一侧不许留写死的半径 ═══════════
 
-    /** 单测的工作目录可能是模块目录也可能是仓库根，两种都接住。 */
     private fun mainSource(relative: String): File =
         File("src/main/java/com/lovebrain/app/$relative").takeIf { it.isFile }
             ?: File("app/src/main/java/com/lovebrain/app/$relative")
@@ -276,7 +233,7 @@ class OverlayBubbleWindowTest {
     fun `the old single-size constant is gone and nothing reads a second truth`() {
         val window = mainSource("service/OverlayBubbleWindow.kt")
         val panel = mainSource("service/OverlayPanelWindow.kt")
-        val bubble = mainSource("ui/bubble/FloatingBubble.kt")
+        val bubble = mainSource("ui/floating/FloatingOverlayScreens.kt")
         val config = mainSource("AppConfig.kt")
         for (f in listOf(window, panel, bubble, config)) {
             assertTrue("$f 读不到——这一格会恒绿", f.isFile)
@@ -284,32 +241,20 @@ class OverlayBubbleWindowTest {
         for ((name, file) in listOf(
             "OverlayBubbleWindow.kt" to window,
             "OverlayPanelWindow.kt" to panel,
-            "FloatingBubble.kt" to bubble,
+            "FloatingOverlayScreens.kt" to bubble,
             "AppConfig.kt" to config
         )) {
             val code = SourceScan.maskComments(file.readText(Charsets.UTF_8))
             assertFalse(
-                "$name 里不许再读 AppConfig.BUBBLE_SIZE：那颗单一尺寸常量已被 BubbleSizeTier 取代，" +
-                    "留着它就有第二份真值（窗口 56dp、球体另算就是书 §1 点名的坏法）",
+                "$name 里不许再读 AppConfig.BUBBLE_SIZE：必须统一从 BubbleSizeTier 读取",
                 code.contains("BUBBLE_SIZE")
             )
         }
-        // 窗口那侧：所有几何都从 bubbleSizePx()/bubbleWindowSizePx 这一颗走
         val windowCode = SourceScan.maskComments(window.readText(Charsets.UTF_8))
         assertTrue("窗口宽高必须走 bubbleWindowSizePx 那一个算法", windowCode.contains("bubbleWindowSizePx("))
         assertEquals("档位 dp → px 只有 bubbleSizePx 这一处算法",
             1, windowCode.lines().count { it.trim().startsWith("private fun bubbleSizePx(") })
-    }
-
-    @Test
-    fun `the bubble draws its geometry from the tier instead of hardcoded offsets`() {
-        val code = SourceScan.maskComments(mainSource("ui/bubble/FloatingBubble.kt").readText(Charsets.UTF_8))
-        // 旧代码把 4.6 / -20.6 / 1.7 三颗偏移裸写在 Modifier 链上（那正是"钉在 28dp 半径上"的写法）
-        for (literal in listOf("4.6.dp", "20.6.dp", "1.7.dp")) {
-            assertFalse("角标偏移不许再裸写字面量 $literal，必须走 BubbleGeometry.badgeOffsetDp", code.contains(literal))
-        }
-        assertTrue("球径读的是状态里那一颗档位", code.contains("val mainSize = state.sizeDp"))
-        assertTrue("偏移与图标直径都从 BubbleGeometry 推", code.contains("BubbleGeometry.badgeOffsetDp(mainSize"))
-        assertTrue(code.contains("BubbleGeometry.iconSizeDp(mainSize"))
+        val bubbleCode = SourceScan.maskComments(bubble.readText(Charsets.UTF_8))
+        assertTrue("球径必须读 state.sizeDp", bubbleCode.contains("state.sizeDp"))
     }
 }

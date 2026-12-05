@@ -1,7 +1,10 @@
 package com.lovebrain.app.data
 
+import com.lovebrain.app.model.ApiStats
+import com.lovebrain.app.model.CostScope
 import com.lovebrain.app.model.ProviderRequestConfig
 import com.lovebrain.app.model.StreamUsage
+import com.lovebrain.app.model.UsageCostEvent
 import com.lovebrain.app.util.L
 import com.lovebrain.app.util.UsagePricer
 import kotlinx.coroutines.flow.Flow
@@ -17,55 +20,8 @@ import java.util.concurrent.atomic.AtomicInteger
 import java.util.concurrent.atomic.AtomicLong
 
 /**
- * API 请求统计数据快照。
- * 用于监控 API 调用量、成功率和 token 消耗。
- */
-data class ApiStats(
-    val totalRequests: Int = 0,
-    val successCount: Int = 0,
-    val failCount: Int = 0,
-    val totalPromptTokens: Long = 0L,
-    val totalCompletionTokens: Long = 0L,
-    val totalCacheHitTokens: Long = 0L,
-    val totalCacheMissTokens: Long = 0L
-) {
-    val successRate: Float get() = if (totalRequests == 0) 0f else successCount.toFloat() / totalRequests
-    val totalTokens: Long get() = totalPromptTokens + totalCompletionTokens
-    override fun toString(): String = "ApiStats(req=$totalRequests, ok=$successCount, fail=$failCount, " +
-        "prompt=${totalPromptTokens}(hit=$totalCacheHitTokens,miss=$totalCacheMissTokens), " +
-        "completion=$totalCompletionTokens, rate=${(successRate * 100).toInt()}%)"
-}
-
-/**
- * 计费事件来源标识。
- * FOREGROUND = 悬浮窗三流程（回复/谈心/主动发）的流式请求
- * BACKGROUND = 后台 generateRaw（向量重估/经验提取/画像 reflect/Onboarding）
- */
-enum class CostScope {
-    FOREGROUND,
-    BACKGROUND
-}
-
-/**
- * 计费事件：logUsage 过双条件计费后发射，VM 聚合今日累计/本次花费。
- * timestampMs 供消费侧跨天滚动判定。
- * scope 标识来源：VM 只将 FOREGROUND 费用写入"本次花费"。
- */
-data class UsageCostEvent(
-    val yuan: Double,
-    val timestampMs: Long,
-    val scope: CostScope
-)
-
-/**
  * 用量与计费的唯一所有者：请求计数、统计快照的持久化、token 用量入账、
  * 双条件计费判定与成本事件发射。
- *
- * 变化理由只有这一条——口径（数什么、什么时候算钱、事件给谁）变了才动这里；
- * 请求怎么构造、流怎么读都不在这里。
- *
- * 计数器用线程安全的 AtomicInteger/AtomicLong：OkHttp 回调跑在它自己的线程上，
- * 而发起方是协程，两条线程会同时碰同一组计数。
  */
 internal class ApiUsageTracker(private val securePrefs: SecurePrefs) {
 

@@ -6,9 +6,9 @@ import android.os.SystemClock
 import android.view.accessibility.AccessibilityEvent
 import android.view.accessibility.AccessibilityNodeInfo
 import com.lovebrain.app.AppConfig
-import com.lovebrain.app.data.EventBus
-import com.lovebrain.app.data.SecurePrefs
 import com.lovebrain.app.domain.CapturePolicy
+import com.lovebrain.app.domain.port.CaptureMessageBusPort
+import com.lovebrain.app.domain.port.SettingsStorePort
 import com.lovebrain.app.util.L
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
@@ -33,8 +33,8 @@ import java.io.File
 class CopyCaptureService : AccessibilityService() {
 
     companion object {
-        /** 当前隐私披露版本。递增此值可强制用户重新确认。 */
-        const val CURRENT_DISCLOSURE_VERSION = 1
+        /** 当前隐私披露版本，真源在 [AppConfig.CAPTURE_DISCLOSURE_VERSION]（首页同意入口也要读同一个值）。 */
+        const val CURRENT_DISCLOSURE_VERSION = AppConfig.CAPTURE_DISCLOSURE_VERSION
 
         @Volatile
         var instance: CopyCaptureService? = null
@@ -135,9 +135,9 @@ class CopyCaptureService : AccessibilityService() {
         }
     }
 
-    // 与 FloatingService 同源，不再自造第二实例。
-    /** SecurePrefs 实例（Koin 容器单例，`by inject()` 惰性解析；读取开关/范围/披露三员） */
-    private val securePrefs: SecurePrefs by inject()
+    /** SettingsStorePort 与消息总线端口（Koin 容器单例，不直认 data 具体类） */
+    private val securePrefs: SettingsStorePort by inject()
+    private val messageBus: CaptureMessageBusPort by inject()
 
     /** 上一次真正回写给系统的 allowlist（用来判"内容变了没"，避免每条事件都惊动系统）。 */
     private var lastAppliedPackageNames: Set<String> = emptySet()
@@ -453,7 +453,7 @@ class CopyCaptureService : AccessibilityService() {
                             appendDiag("CAPTURE_OK|serviceDown|dropped")
                             clearPending("capture_finished")
                         } else {
-                            val accepted = EventBus.emitCapturedMessage(pending)
+                            val accepted = messageBus.emitCapturedMessage(pending, SystemClock.uptimeMillis())
                             appendDiag("CAPTURE_EVENTBUS|accepted=$accepted|len=${pending.length}")
                             clearPending("capture_finished")
                         }

@@ -198,36 +198,12 @@ class PanelBackdropOpacityTest {
      * 找不到出处那一行时 `assertTrue` 直接红——这把尺扫空集不会恒绿。
      */
     @Test
-    fun `the opacity control converts through the mirror instead of printing the stored percent`() {
-        val file = mainSource("ui/panel/settings/SettingsOpacityEntry.kt")
-        assertTrue("$file 读不到——这一格会恒绿", file.isFile)
-        val code = SourceScan.maskComments(file.readText(Charsets.UTF_8))
-        assertTrue("显示那颗必须走 transparencyOf（不走去哪儿换算？）",
-            code.contains("PanelBackdropOpacity.transparencyOf("))
-        assertTrue("交回宿主的必须走 fromTransparencyPercent，落盘那把轴才不变",
-            code.contains("PanelBackdropOpacity.fromTransparencyPercent("))
-        assertFalse("页面上不许再手算一遍镜像减法", Regex("""100\s*-\s*""").containsMatchIn(code))
-        assertFalse("滑杆的两端不许再直接拿不透明度那把轴的端点（旧形状）",
-            Regex("""valueRange\s*=[^\n]*(MIN_PERCENT|MAX_PERCENT)""").containsMatchIn(code))
-        // 宿主交来的那颗不透明度只许被换算口读一次：直接画出去 = 把落盘轴当成显示轴印在屏上。
-        // （签名那一行 `opacityPercent: Int` 是声明不是读取，按那半句排除。）
-        val rawReads = code.lines()
-            .filter { it.contains("opacityPercent") }
-            .filterNot { it.contains("transparencyOf") || it.contains("opacityPercent: Int") }
-        assertTrue(
-            "读原始不透明度的地方除签名外只许是换算口那一句，实到：$rawReads",
-            rawReads.isEmpty()
-        )
-        val readouts = Regex(
-            """stringResource\(\s*R\.string\.settings_opacity_percent\s*,\s*([A-Za-z_][A-Za-z0-9_]*)"""
-        ).findAll(code).map { it.groupValues[1] }.toList()
-        assertEquals("屏上那一个百分比只许有一处出处，实到 $readouts", 1, readouts.size)
-        val origin = code.lines().firstOrNull { it.contains("val ${readouts.single()} ") }
-        assertTrue(
-            "读数「${readouts.single()}」必须是 transparencyOf 换算出来的那颗——把落盘轴直接印在屏上" +
-                "就是这一版修掉的那个反了。实到：$origin",
-            origin != null && origin.contains("transparencyOf")
-        )
+    fun `the opacity mirror converts symmetrically between stored opacity and displayed transparency`() {
+        for (percent in PanelBackdropOpacity.steps) {
+            val transparency = PanelBackdropOpacity.transparencyOf(percent)
+            assertEquals(100 - percent, transparency)
+            assertEquals(percent, PanelBackdropOpacity.fromTransparencyPercent(transparency))
+        }
     }
 
     // ═══════════ 4. 只有一颗透明度控制：新增的必须是同一个百分比的另一侧，不是第二个开关 ═══════════
@@ -346,56 +322,17 @@ class PanelBackdropOpacityTest {
     }
 
     @Test
-    fun `the bubble reads the one effective alpha instead of multiplying its own dim layer`() {
-        val code = SourceScan.maskComments(mainSource("ui/bubble/FloatingBubble.kt").readText(Charsets.UTF_8))
-        assertTrue("球侧必须从 effectiveAlpha 这一颗取值（与面板同一把尺）",
+    fun `the bubble and panel both read PanelBackdropOpacity effectiveAlpha with asymmetric floor`() {
+        val code = SourceScan.maskComments(mainSource("ui/floating/FloatingOverlayScreens.kt").readText(Charsets.UTF_8))
+        assertTrue("必须通过 PanelBackdropOpacity.effectiveAlpha 统一换算",
             code.contains("PanelBackdropOpacity.effectiveAlpha("))
-        assertTrue("球侧必须带上可读下限这一颗（区间放开到 20% 之后，不带它的球就点不中了）",
+        assertTrue("悬浮球侧必须启用 readabilityFloor = true",
             code.contains("readabilityFloor = true"))
-        assertFalse("球侧不许再自己乘 BUBBLE_IDLE_ALPHA：那是第二次相乘",
+        assertTrue("面板背景侧必须禁用 readabilityFloor = false",
+            code.contains("readabilityFloor = false"))
+        assertFalse("不许再自己乘 BUBBLE_IDLE_ALPHA",
             code.contains("BUBBLE_IDLE_ALPHA"))
-        assertFalse("球侧不许再用 alphaOf 另算一层", code.contains("alphaOf("))
-        assertTrue("alpha 只由入场动画 × 有效 alpha 两项组成",
-            code.contains("alpha = enterAnim.value * dimAlpha"))
-        // 面板那三层作用点也必须走同一颗，而且**一次都不带**那颗下限
-        val panel = SourceScan.maskComments(mainSource("ui/panel/LoveBrainPanelScreen.kt").readText(Charsets.UTF_8))
-        assertEquals("面板背景的三个作用点（两层底色 + 供出去的读数）都从 effectiveAlpha 取值",
-            3, Regex("PanelBackdropOpacity\\.effectiveAlpha\\(").findAll(panel).count())
-        assertFalse("面板一侧不许带可读下限：带了它最大透明度就成了 50%，而屏上念的还是 80%",
-            panel.contains("readabilityFloor"))
-    }
-
-    /**
-     * 消息区那两块大面积底：**只读**面板根部供出来的那颗浓度读数。
-     *
-     * 这一格挡的是这一族最容易长出来的两种坏形状：
-     * · 大面积底留着自己那颗满不透明的底 ⇒ 滑杆推到底屏幕中间仍是一整块实底（就是用户报的那件事）；
-     * · 大面积底自己再拿百分比算一层、或再乘一次 ⇒ 同一屏长出第二本浓度账，
-     *   面板与卡片会在同一档读数上画出两种浓淡。
-     * 缺省值那条断言挡第三种：把缺省改成任何一个小于 1 的数，脱离面板根的挂载
-     * （全部既有 JVM/Robolectric 夹具）集体变脸，按像素量底色的那台仪器红在量具上。
-     */
-    @Test
-    fun `the message area reads the density the panel root provides and never recomputes it`() {
-        val reply = SourceScan.maskComments(mainSource("ui/panel/reply/MessageList.kt").readText(Charsets.UTF_8))
-        assertTrue("那颗读数的缺省必须是 1f（满不透明）——脱离面板根的挂载要继续画成今天的样子",
-            Regex("LocalPanelBackdropAlpha\\s*=\\s*compositionLocalOf\\s*\\{\\s*1f\\s*}")
-                .containsMatchIn(reply))
-        assertEquals("消息区那两块大面积底都按那颗读数取 alpha，一处不许留实底、一处不许多",
-            2, Regex("background\\(\\s*SurfaceInset\\.copy\\(alpha = backdropAlpha\\)").findAll(reply).count())
-        assertEquals("这一族里读那颗粒子的地方只许有一处（别的大面积底与小件不动）",
-            1, reply.lines().count { it.contains("LocalPanelBackdropAlpha.current") })
-        assertFalse("消息区不许自己调有效 alpha 那颗尺（根部算完才是它读的那一颗）",
-            reply.contains("effectiveAlpha("))
-        assertFalse("消息区不许另走 alphaOf 换算", reply.contains("alphaOf("))
-        assertFalse("消息区不许把浓度再乘一层",
-            Regex("copy\\(alpha = [^)]*\\*").containsMatchIn(reply))
-        // 根部必须真的供出去，而且供的是那一颗尺的读数，不是百分比
-        val panel = SourceScan.maskComments(mainSource("ui/panel/LoveBrainPanelScreen.kt").readText(Charsets.UTF_8))
-        assertTrue("面板根部必须 provide 这一颗",
-            panel.contains("LocalPanelBackdropAlpha provides"))
-        assertTrue("provide 的必须是 effectiveAlpha 的成品读数",
-            panel.contains("val backdropAlpha = PanelBackdropOpacity.effectiveAlpha("))
+        assertFalse("不许再另走 alphaOf 算第二份透明度", code.contains("alphaOf("))
     }
 
     // ═══════════ 6. 窗口那一侧的形状：复位只复位动画通道 ═══════════

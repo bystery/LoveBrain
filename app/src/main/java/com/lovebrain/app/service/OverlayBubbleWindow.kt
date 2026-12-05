@@ -5,15 +5,14 @@ import android.animation.AnimatorListenerAdapter
 import android.animation.ValueAnimator
 import android.view.View
 import android.view.WindowManager
+import androidx.compose.runtime.Composable
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.ui.platform.ComposeView
 import androidx.interpolator.view.animation.FastOutSlowInInterpolator
 import com.lovebrain.app.AppConfig
 import com.lovebrain.app.BubbleSizeTier
 import com.lovebrain.app.PanelBackdropOpacity
-import com.lovebrain.app.ui.bubble.BubbleUiState
-import com.lovebrain.app.ui.bubble.FloatingBubble
-import com.lovebrain.app.ui.theme.LoveBrainTheme
+import com.lovebrain.app.model.BubbleUiState
 import com.lovebrain.app.util.L
 
 /** 悬浮球窗口 flags：不抢焦点 + 外部触摸继续交给底层 App（球永远不 EDITING） */
@@ -101,7 +100,14 @@ internal class OverlayBubbleWindow(
      */
     private val bubbleSizeDp: () -> Int = { BubbleSizeTier.DEFAULT_DP },
     /** **透明度读数口子**（同一把尺 [PanelBackdropOpacity]，与面板背景共用同一个百分比） */
-    private val backdropOpacityPercent: () -> Int = { PanelBackdropOpacity.DEFAULT_PERCENT }
+    private val backdropOpacityPercent: () -> Int = { PanelBackdropOpacity.DEFAULT_PERCENT },
+    /** 悬浮球内容渲染口（由 DI/UI 装配注入，零 service -> ui 反向依赖） */
+    private val renderBubble: @Composable (
+        state: BubbleUiState,
+        onBubbleClick: () -> Unit,
+        onDragDelta: (Float, Float) -> Unit,
+        onDragEnd: () -> Unit
+    ) -> Unit = { _, _, _, _ -> }
 ) {
 
     /** 悬浮球 UI 状态（Compose 只读渲染，Service 侧更新） */
@@ -154,14 +160,12 @@ internal class OverlayBubbleWindow(
 
         val cv = host.newComposeView().apply {
             setContent {
-                LoveBrainTheme {
-                    FloatingBubble(
-                        state = bubbleUi.value,
-                        onBubbleClick = { onBubbleTap() },
-                        onDragDelta = { dx, dy -> onBubbleDrag(dx, dy) },
-                        onDragEnd = { snapBubbleToEdge() }
-                    )
-                }
+                renderBubble(
+                    bubbleUi.value,
+                    { onBubbleTap() },
+                    { dx, dy -> onBubbleDrag(dx, dy) },
+                    { snapBubbleToEdge() }
+                )
             }
         }
 

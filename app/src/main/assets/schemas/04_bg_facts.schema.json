@@ -1,0 +1,252 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "type": "object",
+  "properties": {
+    "identity": {
+      "type": [
+        "object",
+        "null"
+      ],
+      "properties": {
+        "name": {
+          "type": [
+            "string",
+            "null"
+          ]
+        },
+        "age": {
+          "type": [
+            "integer",
+            "null"
+          ],
+          "minimum": 1,
+          "maximum": 120
+        },
+        "city": {
+          "type": [
+            "string",
+            "null"
+          ]
+        },
+        "job": {
+          "type": [
+            "string",
+            "null"
+          ]
+        },
+        "mbti": {
+          "type": [
+            "string",
+            "null"
+          ],
+          "enum": [
+            "INTJ",
+            "INTP",
+            "INFJ",
+            "INFP",
+            "ISTJ",
+            "ISTP",
+            "ISFJ",
+            "ISFP",
+            "ENTJ",
+            "ENTP",
+            "ENFJ",
+            "ENFP",
+            "ESTJ",
+            "ESTP",
+            "ESFJ",
+            "ESFP",
+            null
+          ]
+        },
+        "zodiac": {
+          "type": [
+            "string",
+            "null"
+          ],
+          "enum": [
+            "白羊座",
+            "金牛座",
+            "双子座",
+            "巨蟹座",
+            "狮子座",
+            "处女座",
+            "天秤座",
+            "天蝎座",
+            "射手座",
+            "摩羯座",
+            "水瓶座",
+            "双鱼座",
+            null
+          ]
+        }
+      },
+      "required": [
+        "name",
+        "age",
+        "city",
+        "job",
+        "mbti",
+        "zodiac"
+      ],
+      "additionalProperties": false
+    },
+    "life": {
+      "type": "array",
+      "items": {
+        "type": "object",
+        "properties": {
+          "op": {
+            "type": "string",
+            "enum": [
+              "add",
+              "update",
+              "remove"
+            ]
+          },
+          "target_id": {
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "category": {
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "content": {
+            "type": [
+              "string",
+              "null"
+            ]
+          }
+        },
+        "required": [
+          "op",
+          "target_id",
+          "category",
+          "content"
+        ],
+        "additionalProperties": false
+      }
+    },
+    "memories": {
+      "type": "array",
+      "items": {
+        "type": "object",
+        "properties": {
+          "op": {
+            "type": "string",
+            "enum": [
+              "add",
+              "update",
+              "remove"
+            ]
+          },
+          "target_id": {
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "date": {
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "title": {
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "content": {
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "status": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "enum": [
+              "planned",
+              "occurred",
+              "cancelled",
+              null
+            ]
+          }
+        },
+        "required": [
+          "op",
+          "target_id",
+          "date",
+          "title",
+          "content",
+          "status"
+        ],
+        "additionalProperties": false
+      }
+    },
+    "recent": {
+      "type": [
+        "object",
+        "null"
+      ],
+      "properties": {
+        "op": {
+          "type": "string",
+          "enum": [
+            "update",
+            "clear"
+          ]
+        },
+        "title": {
+          "type": [
+            "string",
+            "null"
+          ]
+        },
+        "description": {
+          "type": [
+            "string",
+            "null"
+          ]
+        },
+        "highlights": {
+          "type": "array",
+          "items": {
+            "type": "string",
+            "minLength": 1
+          }
+        },
+        "valid_until": {
+          "type": [
+            "string",
+            "null"
+          ]
+        }
+      },
+      "required": [
+        "op",
+        "title",
+        "description",
+        "highlights",
+        "valid_until"
+      ],
+      "additionalProperties": false
+    }
+  },
+  "required": [
+    "identity",
+    "life",
+    "memories",
+    "recent"
+  ],
+  "additionalProperties": false
+}

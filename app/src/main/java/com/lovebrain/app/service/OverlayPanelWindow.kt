@@ -11,7 +11,6 @@ import androidx.compose.ui.platform.ComposeView
 import com.lovebrain.app.AppConfig
 import com.lovebrain.app.BubbleSizeTier
 import com.lovebrain.app.R
-import com.lovebrain.app.ui.theme.LoveBrainTheme
 
 /**
  * 面板贴边定位：水平方向永远贴屏幕边缘——球在左半屏→贴左边缘，球在右半屏→贴右边缘。
@@ -99,7 +98,10 @@ internal class OverlayPanelWindow(
      * **档位读数口子**：面板贴边定位跟着球的中心走，中心由半径算，所以这里必须拿到同一颗档位。
      * 默认参数就是标准档 ⇒ 接线之前与从前逐字同形。
      */
-    private val bubbleSizeDp: () -> Int = { BubbleSizeTier.DEFAULT_DP }
+    private val bubbleSizeDp: () -> Int = { BubbleSizeTier.DEFAULT_DP },
+    /** 是否在点击面板外部时自动收起（Phase 7.8 设置项，默认 false 仅释放输入不关面板） */
+    private val autoCollapseOutside: () -> Boolean = { false },
+    private val onAutoCollapseOutside: () -> Unit = {}
 ) : PanelFocusWindow {
 
     private var composeView: ComposeView? = null
@@ -111,9 +113,22 @@ internal class OverlayPanelWindow(
     /** 焦点与输入框所有权的唯一持有者；本类只当它的那扇真窗口 */
     private val focus = PanelInputFocusOwner(this)
 
+    /** Overlay 文字工具栏"正在显示"探针（4c33f9c5 H2 修复：菜单/手柄显示期间 ACTION_OUTSIDE 不得释放输入） */
+    @Volatile
+    private var textToolbarShowingProbe: (() -> Boolean)? = null
+
+    fun registerTextToolbarShowingProbe(probe: (() -> Boolean)?) {
+        textToolbarShowingProbe = probe
+    }
+
+    private fun isTextToolbarShowing(): Boolean = textToolbarShowingProbe?.invoke() ?: false
+
     /** 面板是否处于展示中（窗口状态机由 Service 驱动，这里只记事实） */
     var isShowing = false
         private set
+
+    /** 屏幕上是否还看得见这扇窗（淡出动画期间 isShowing 已 false 但窗口仍在屏上） */
+    val isOnScreen: Boolean get() = isShowing || isPanelHiding
 
     // ═══════════ PanelFocusWindow：焦点状态机对窗口的全部需求 ═══════════
 
@@ -122,8 +137,12 @@ internal class OverlayPanelWindow(
     override fun applyFlags(flags: Int): Boolean {
         val cv = composeView ?: return false
         val params = cv.layoutParams as? WindowManager.LayoutParams ?: return false
+        val previousFlags = params.flags
         params.flags = flags
-        return host.updateLayout(cv, params)
+        val applied = host.updateLayout(cv, params)
+        // 4c33f9c5 修复：updateLayout 失败时必须连活着的 LayoutParams.flags 一起回滚，防止永久抢焦点
+        if (!applied) params.flags = previousFlags
+        return applied
     }
 
     override fun hideIme() {
@@ -156,13 +175,15 @@ internal class OverlayPanelWindow(
         val cv = host.newComposeView().apply {
             visibility = View.GONE
 
-            // ACTION_OUTSIDE 外点监听：用户点击 Panel 窗口外 →
-            // 不关 Panel（用户需边看回复边操作宿主 App），只退出编辑态：
-            // 清 Compose 焦点 → 隐藏 IME → Window 恢复 NOT_FOCUSABLE
             setOnTouchListener { _, event ->
                 if (event.action == MotionEvent.ACTION_OUTSIDE) {
-                    if (focus.mode == PanelFocusMode.EDITING) {
-                        releaseInput("outside_touch")
+                    if (!isTextToolbarShowing()) {
+                        if (focus.mode == PanelFocusMode.EDITING) {
+                            releaseInput("outside_touch")
+                        }
+                        if (autoCollapseOutside() && isShowing) {
+                            onAutoCollapseOutside()
+                        }
                     }
                     true
                 } else {
@@ -171,9 +192,7 @@ internal class OverlayPanelWindow(
             }
 
             setContent {
-                LoveBrainTheme {
-                    content()
-                }
+                content()
             }
         }
 
@@ -280,8 +299,10 @@ internal class OverlayPanelWindow(
      * 同样只复位动画那一格；底色透明度不归这一格管。
      */
     fun hideInstantly() {
-        if (!isShowing) return
+        // 4c33f9c5 H5 修复：淡出途中认 isPanelHiding；隐藏前必须先释放输入，防孤儿工具栏菜单残留
+        if (!isShowing && !isPanelHiding) return
         isShowing = false
+        focus.releaseInput("hide_instant")
         composeView?.let { cv ->
             panelExitAnim?.cancel()
             cv.visibility = View.GONE

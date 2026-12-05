@@ -1,0 +1,307 @@
+package com.lovebrain.app.viewmodel
+
+import androidx.lifecycle.ViewModel
+import androidx.lifecycle.viewModelScope
+import com.lovebrain.app.domain.port.AssistantServicePort
+import com.lovebrain.app.domain.port.CaptureRepository
+import com.lovebrain.app.domain.port.CaptureRuntimePort
+import com.lovebrain.app.domain.port.InspirationRepository
+import com.lovebrain.app.domain.port.KnowledgeRepository
+import com.lovebrain.app.domain.port.PersonContextRepository
+import com.lovebrain.app.domain.port.ProviderRepository
+import com.lovebrain.app.domain.port.ThemeRepository
+import com.lovebrain.app.domain.port.UsageRepository
+import com.lovebrain.app.domain.usecase.ResolveContext
+import com.lovebrain.app.domain.usecase.SelectThemeUseCase
+import com.lovebrain.app.feature.home.CaptureUiState
+import com.lovebrain.app.feature.home.HomeEffect
+import com.lovebrain.app.feature.home.HomeIntent
+import com.lovebrain.app.feature.home.HomeUiState
+import com.lovebrain.app.feature.home.ProviderEditorState
+import com.lovebrain.app.model.AssistantBlocker
+import com.lovebrain.app.model.AssistantState
+import com.lovebrain.app.model.AssistantWindowState
+import com.lovebrain.app.model.CommitResult
+import com.lovebrain.app.model.ConnectionVerification
+import com.lovebrain.app.model.HomePage
+import com.lovebrain.app.model.ModelConfig
+import com.lovebrain.app.model.ModelId
+import com.lovebrain.app.model.ProviderConfig
+import com.lovebrain.app.model.ProviderId
+import com.lovebrain.app.model.UsageFilter
+import kotlinx.coroutines.CancellationException
+import kotlinx.coroutines.Job
+import kotlinx.coroutines.flow.MutableSharedFlow
+import kotlinx.coroutines.flow.MutableStateFlow
+import kotlinx.coroutines.flow.SharedFlow
+import kotlinx.coroutines.flow.StateFlow
+import kotlinx.coroutines.flow.asSharedFlow
+import kotlinx.coroutines.flow.asStateFlow
+import kotlinx.coroutines.flow.combine
+import kotlinx.coroutines.flow.update
+import kotlinx.coroutines.launch
+import java.util.UUID
+
+/**
+ * 首页及 7 个二级详情页 ViewModel（零 Context/Service/Data 具体类依赖）。
+ */
+class HomeViewModel(
+    private val knowledge: KnowledgeRepository,
+    private val personContext: PersonContextRepository,
+    private val providers: ProviderRepository,
+    private val capture: CaptureRepository,
+    private val inspiration: InspirationRepository,
+    private val usage: UsageRepository,
+    private val themeRepository: ThemeRepository,
+    private val selectTheme: SelectThemeUseCase,
+    private val assistantService: AssistantServicePort,
+    private val captureRuntime: CaptureRuntimePort
+) : ViewModel() {
+
+    private val _uiState = MutableStateFlow(HomeUiState(themeId = themeRepository.selectedTheme.value))
+    val uiState: StateFlow<HomeUiState> = _uiState.asStateFlow()
+
+    private val _effects = MutableSharedFlow<HomeEffect>(extraBufferCapacity = 16)
+    val effects: SharedFlow<HomeEffect> = _effects.asSharedFlow()
+
+    private var usageEntriesJob: Job? = null
+    private var verifyRequestId: String? = null
+
+    init {
+        observeCoreStreams()
+        observeUsageEntries(UsageFilter.ALL)
+    }
+
+    private fun observeCoreStreams() {
+        viewModelScope.launch {
+            combine(knowledge.observeSnapshot(), personContext.selectedPerson) { snap, recentId ->
+                val resolved = ResolveContext.person(snap, recentId)
+                snap to resolved?.id
+            }.collect { (snap, resolvedId) ->
+                _uiState.update { it.copy(knowledge = snap, personId = resolvedId) }
+            }
+        }
+        viewModelScope.launch {
+            providers.configurations.collect { snap ->
+                _uiState.update { it.copy(providers = snap) }
+            }
+        }
+        viewModelScope.launch {
+            combine(capture.settings, assistantService.permissions) { settings, perms ->
+                CaptureUiState(
+                    settings = settings,
+                    permissions = perms,
+                    diagnostics = captureRuntime.diagnostics()
+                )
+            }.collect { captureUi ->
+                _uiState.update { it.copy(capture = captureUi) }
+            }
+        }
+        viewModelScope.launch {
+            assistantService.windowState.collect { winState ->
+                val mapped = when (winState) {
+                    AssistantWindowState.STOPPED -> AssistantState.Idle
+                    AssistantWindowState.VISIBLE_BUBBLE,
+                    AssistantWindowState.VISIBLE_PANEL,
+                    AssistantWindowState.TEMP_HIDDEN -> AssistantState.Running
+                }
+                _uiState.update { it.copy(assistant = mapped) }
+            }
+        }
+        viewModelScope.launch {
+            inspiration.state.collect { insp ->
+                _uiState.update { it.copy(inspiration = insp) }
+            }
+        }
+        viewModelScope.launch {
+            usage.usage.collect { summary ->
+                _uiState.update { it.copy(usage = summary) }
+            }
+        }
+        viewModelScope.launch {
+            usage.weeklySummary().collect { weekly ->
+                _uiState.update { it.copy(weekly = weekly) }
+            }
+        }
+        viewModelScope.launch {
+            themeRepository.selectedTheme.collect { theme ->
+                _uiState.update { it.copy(themeId = theme) }
+            }
+        }
+    }
+
+    private fun observeUsageEntries(filter: UsageFilter) {
+        usageEntriesJob?.cancel()
+        usageEntriesJob = viewModelScope.launch {
+            usage.entries(filter).collect { list ->
+                _uiState.update { it.copy(usageFilter = filter, usageEntries = list) }
+            }
+        }
+    }
+
+    fun dispatch(intent: HomeIntent) {
+        when (intent) {
+            is HomeIntent.Open -> _uiState.update { it.copy(page = intent.page) }
+            HomeIntent.Back -> _uiState.update {
+                it.copy(page = HomePage.OVERVIEW, providerEditor = ProviderEditorState.Closed)
+            }
+            HomeIntent.ToggleAssistant -> toggleAssistant()
+            HomeIntent.RefreshPermissions -> assistantService.refreshPermissions()
+            HomeIntent.RequestAccessibilityPermission ->
+                _effects.tryEmit(HomeEffect.RequestAccessibilityPermission)
+            HomeIntent.DismissPermissionSheet -> _uiState.update { it.copy(showOverlayPermissionSheet = false) }
+            is HomeIntent.EditProvider -> openProviderEditor(intent.id)
+            is HomeIntent.UpdateProviderDraft -> _uiState.update { state ->
+                val editor = state.providerEditor as? ProviderEditorState.Editing ?: return@update state
+                state.copy(
+                    providerEditor = editor.copy(
+                        draft = intent.draft,
+                        apiKeyDraft = intent.apiKeyDraft ?: editor.apiKeyDraft,
+                        error = null
+                    )
+                )
+            }
+            HomeIntent.SaveProvider -> saveProviderDraft()
+            HomeIntent.CancelProviderEdit -> _uiState.update { it.copy(providerEditor = ProviderEditorState.Closed) }
+            is HomeIntent.ActivateProvider -> viewModelScope.launch {
+                val res = providers.activate(intent.id)
+                if (res is CommitResult.Failure) _effects.tryEmit(HomeEffect.ShowMessage(res.message))
+            }
+            is HomeIntent.DeleteProvider -> viewModelScope.launch {
+                val res = providers.remove(intent.id)
+                if (res is CommitResult.Failure) {
+                    _effects.tryEmit(HomeEffect.ShowMessage(res.message))
+                    return@launch
+                }
+                // 删的正是手上这张表单时必须关掉它，否则留着一张幽灵表单，再点保存会把已删供应商原样建回来
+                val editingId = (_uiState.value.providerEditor as? ProviderEditorState.Editing)?.draft?.id
+                if (editingId == intent.id) {
+                    _uiState.update { it.copy(providerEditor = ProviderEditorState.Closed) }
+                }
+            }
+            is HomeIntent.VerifyModel -> verifyModel(intent.providerId, intent.modelId)
+            HomeIntent.ToggleCapture -> toggleCapture()
+            is HomeIntent.AcceptCaptureConsent -> viewModelScope.launch {
+                val cur = _uiState.value.capture.settings
+                capture.save(cur.copy(consentVersion = intent.version))
+            }
+            is HomeIntent.SetCaptureScope -> viewModelScope.launch {
+                val cur = _uiState.value.capture.settings
+                val next = if (intent.allowed) cur.allowedPackageNames + intent.packageName
+                else cur.allowedPackageNames - intent.packageName
+                capture.save(cur.copy(allowedPackageNames = next))
+            }
+            is HomeIntent.UpdateCaptureSearch -> _uiState.update { it.copy(captureSearch = intent.query) }
+            is HomeIntent.SelectPerson -> viewModelScope.launch {
+                personContext.remember(intent.id)
+                _effects.tryEmit(HomeEffect.NavigateToKnowledge(intent.id))
+            }
+            is HomeIntent.SelectTheme -> viewModelScope.launch {
+                val res = selectTheme(intent.themeId)
+                if (res is CommitResult.Failure) _effects.tryEmit(HomeEffect.ShowMessage(res.message))
+            }
+            HomeIntent.NextInspiration -> viewModelScope.launch { inspiration.next() }
+            is HomeIntent.ToggleInspirationFavorite -> viewModelScope.launch {
+                val id = intent.id ?: _uiState.value.inspiration.currentId ?: return@launch
+                inspiration.toggleFavorite(id)
+            }
+            is HomeIntent.SelectProviderTab -> _uiState.update { it.copy(providerTab = intent.tab) }
+            is HomeIntent.SelectCaptureTab -> _uiState.update { it.copy(captureTab = intent.tab) }
+            is HomeIntent.SelectInspirationTab -> _uiState.update { it.copy(inspirationTab = intent.tab) }
+            is HomeIntent.SelectWeekTab -> _uiState.update { it.copy(weekTab = intent.tab) }
+            is HomeIntent.FilterUsage -> observeUsageEntries(intent.filter)
+        }
+    }
+
+    private fun toggleAssistant() {
+        assistantService.refreshPermissions()
+        val current = assistantService.windowState.value
+        if (current != AssistantWindowState.STOPPED) {
+            assistantService.stop()
+            return
+        }
+        val perms = assistantService.permissions.value
+        if (!perms.overlayGranted) {
+            _uiState.update {
+                it.copy(
+                    assistant = AssistantState.Blocked(AssistantBlocker.OVERLAY_PERMISSION),
+                    showOverlayPermissionSheet = true
+                )
+            }
+            _effects.tryEmit(HomeEffect.RequestOverlayPermission)
+            return
+        }
+        _uiState.update { it.copy(assistant = AssistantState.Checking) }
+        val started = assistantService.start()
+        if (!started) {
+            _uiState.update { it.copy(assistant = AssistantState.Blocked(AssistantBlocker.SERVICE_FAILURE)) }
+            _effects.tryEmit(HomeEffect.ShowMessage("启动悬浮窗失败，请检查悬浮窗权限"))
+        }
+    }
+
+    private fun toggleCapture() {
+        viewModelScope.launch {
+            val cur = _uiState.value.capture.settings
+            val nextEnabled = !cur.requestedEnabled
+            if (!nextEnabled) {
+                captureRuntime.discardPendingCapture()
+            }
+            capture.save(cur.copy(requestedEnabled = nextEnabled))
+        }
+    }
+
+    private fun openProviderEditor(id: ProviderId?) {
+        val existing = id?.let { target -> _uiState.value.providers.providers.firstOrNull { it.id == target } }
+        val draft = existing ?: ProviderConfig(
+            id = ProviderId(UUID.randomUUID().toString()),
+            name = "",
+            endpoint = "https://api.deepseek.com/v1",
+            credentialRef = null,
+            models = listOf(ModelConfig(ModelId("deepseek-chat"), "deepseek-chat", thinking = false)),
+            activeModelId = ModelId("deepseek-chat"),
+            timeoutSeconds = 120
+        )
+        _uiState.update {
+            it.copy(providerEditor = ProviderEditorState.Editing(originalId = existing?.id, draft = draft))
+        }
+    }
+
+    private fun saveProviderDraft() {
+        val editing = _uiState.value.providerEditor as? ProviderEditorState.Editing ?: return
+        viewModelScope.launch {
+            when (val res = providers.save(editing.draft, editing.apiKeyDraft.takeIf { it.isNotBlank() })) {
+                CommitResult.Success -> _uiState.update { it.copy(providerEditor = ProviderEditorState.Closed) }
+                is CommitResult.Failure -> _uiState.update {
+                    it.copy(providerEditor = editing.copy(error = res.message))
+                }
+            }
+        }
+    }
+
+    private fun verifyModel(providerId: ProviderId, modelId: ModelId) {
+        val reqId = UUID.randomUUID().toString()
+        verifyRequestId = reqId
+        _uiState.update {
+            it.copy(verifyingModelId = modelId, verificationStatus = ConnectionVerification.CHECKING)
+        }
+        viewModelScope.launch {
+            try {
+                val result = providers.verifyModel(providerId, modelId)
+                if (verifyRequestId != reqId) return@launch
+                _uiState.update {
+                    it.copy(
+                        verifyingModelId = null,
+                        verificationStatus = if (result.success) ConnectionVerification.VERIFIED else ConnectionVerification.FAILED
+                    )
+                }
+                _effects.tryEmit(
+                    HomeEffect.ShowMessage(
+                        if (result.success) "连接验证成功" else (result.message ?: "连接失败")
+                    )
+                )
+            } catch (e: CancellationException) {
+                throw e
+            }
+        }
+    }
+}

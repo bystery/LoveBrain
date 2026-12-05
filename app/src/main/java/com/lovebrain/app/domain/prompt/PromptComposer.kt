@@ -1,0 +1,433 @@
+package com.lovebrain.app.domain.prompt
+
+import com.lovebrain.app.domain.port.PromptAssetMissingException
+import com.lovebrain.app.domain.port.PromptSourcePort
+import com.lovebrain.app.model.BgFactsPromptOutput
+import com.lovebrain.app.model.BgProfilePromptOutput
+import com.lovebrain.app.model.CandidateId
+import com.lovebrain.app.model.GenerationId
+import com.lovebrain.app.model.GuideCache
+import com.lovebrain.app.model.GuidePromptOutput
+import com.lovebrain.app.model.GuideTopic
+import com.lovebrain.app.model.MemoryStatus
+import com.lovebrain.app.model.PersonDetail
+import com.lovebrain.app.model.PersonId
+import com.lovebrain.app.model.PromptTask
+import com.lovebrain.app.model.ReplyCandidate
+import com.lovebrain.app.model.ReplyPromptOutput
+import com.lovebrain.app.model.SharePromptOutput
+import com.lovebrain.app.model.ShareResult
+import kotlinx.serialization.json.Json
+import kotlinx.serialization.json.JsonObject
+import kotlinx.serialization.json.JsonPrimitive
+import kotlinx.serialization.json.buildJsonObject
+import kotlinx.serialization.json.put
+
+data class ComposedPromptPayload(
+    val task: PromptTask,
+    val system: String,
+    val user: String,
+    val schemaJson: String
+)
+
+/**
+ * 新版 5 任务 Prompt 拼装与严格 JSON 解析器（1:1 对齐 LoveBrain_Prompts_Final/scripts/composer.py）。
+ *
+ * 前缀缓存铁律：
+ * 1. System Prompt 逐字节固定，不插入任何动态变量；缺失时 fail-closed 抛 [PromptAssetMissingException]。
+ * 2. User Message 低频静态上下文在前，本轮动态输入在后；绝不在开头拼 `<current_time>`。
+ * 3. 空内容整块剪枝，不输出空 XML 标签；用户输入中的闭合围栏标签转义防注入。
+ */
+class PromptComposer(
+    private val promptSource: PromptSourcePort
+) {
+    private val strictJson = Json {
+        ignoreUnknownKeys = false
+        isLenient = false
+        coerceInputValues = false
+    }
+
+    private val lenientJson = Json {
+        ignoreUnknownKeys = true
+        isLenient = true
+        coerceInputValues = true
+    }
+
+    fun loadSystemPrompt(task: PromptTask): String {
+        val raw = promptSource.read(task.promptPath).trim()
+        if (raw.isEmpty()) throw PromptAssetMissingException(task.promptPath)
+        return raw
+    }
+
+    fun loadSchemaJson(task: PromptTask): String {
+        val raw = promptSource.read(task.schemaPath).trim()
+        if (raw.isEmpty()) throw PromptAssetMissingException(task.schemaPath)
+        return raw
+    }
+
+    fun buildReplyPayload(
+        chatMessages: List<String>,
+        selfProfile: String = "",
+        partnerProfile: String = "",
+        recentContext: String = "",
+        historyLines: List<String> = emptyList(),
+        remark: String = "",
+        intention: String = ""
+    ): ComposedPromptPayload {
+        val sanitizedChat = chatMessages.map { sanitizeLine(it) }.filter { it.isNotEmpty() }.toMutableList()
+        require(sanitizedChat.isNotEmpty()) { "chatMessages 为空时应由业务层拦截，不调用模型" }
+
+        val cleanRemark = sanitizeLine(remark)
+        if (cleanRemark.isNotEmpty()) {
+            sanitizedChat.add("REMARK: $cleanRemark")
+        }
+        val cleanIntention = sanitizeLine(intention)
+        if (cleanIntention.isNotEmpty()) {
+            sanitizedChat.add("INTENTION: $cleanIntention")
+        }
+
+        val userMsg = joinBlocks(
+            xmlBlock("self_profile", sanitizeBlock(selfProfile)),
+            xmlBlock("profile", sanitizeBlock(partnerProfile)),
+            xmlBlock(
+                "context",
+                recentContext.trim().takeIf { it.isNotEmpty() }?.let { "对方近况：${sanitizeBlock(it)}" }.orEmpty()
+            ),
+            xmlBlock("history", historyLines.map { sanitizeLine(it) }),
+            xmlBlock("chat", sanitizedChat)
+        )
+        return ComposedPromptPayload(
+            task = PromptTask.REPLY,
+            system = loadSystemPrompt(PromptTask.REPLY),
+            user = userMsg,
+            schemaJson = loadSchemaJson(PromptTask.REPLY)
+        )
+    }
+
+    fun buildSharePayload(
+        material: String = "",
+        shareTypes: List<String> = emptyList(),
+        shareStyles: List<String> = emptyList(),
+        shareGoals: List<String> = emptyList(),
+        selfProfile: String = "",
+        partnerProfile: String = "",
+        recentContext: String = "",
+        historyLines: List<String> = emptyList()
+    ): ComposedPromptPayload {
+        val cleanMaterial = sanitizeLine(material)
+        val types = shareTypes.map { sanitizeLine(it) }.filter { it.isNotEmpty() }
+        val styles = shareStyles.map { sanitizeLine(it) }.filter { it.isNotEmpty() }
+        val goals = shareGoals.map { sanitizeLine(it) }.filter { it.isNotEmpty() }
+        require(cleanMaterial.isNotEmpty() || types.isNotEmpty() || styles.isNotEmpty() || goals.isNotEmpty()) {
+            "分享素材与三行标签不能同时为空"
+        }
+
+        val shareLines = mutableListOf<String>()
+        if (cleanMaterial.isNotEmpty()) shareLines.add("分享素材：$cleanMaterial")
+        if (types.isNotEmpty()) shareLines.add("分享类型：${types.joinToString("、")}")
+        if (styles.isNotEmpty()) shareLines.add("表达风格：${styles.joinToString("、")}")
+        if (goals.isNotEmpty()) shareLines.add("表达目的：${goals.joinToString("、")}")
+
+        val userMsg = joinBlocks(
+            xmlBlock("self_profile", sanitizeBlock(selfProfile)),
+            xmlBlock("profile", sanitizeBlock(partnerProfile)),
+            xmlBlock(
+                "context",
+                recentContext.trim().takeIf { it.isNotEmpty() }?.let { "对方近况：${sanitizeBlock(it)}" }.orEmpty()
+            ),
+            xmlBlock("history", historyLines.map { sanitizeLine(it) }),
+            xmlBlock("share_input", shareLines)
+        )
+        return ComposedPromptPayload(
+            task = PromptTask.SHARE,
+            system = loadSystemPrompt(PromptTask.SHARE),
+            user = userMsg,
+            schemaJson = loadSchemaJson(PromptTask.SHARE)
+        )
+    }
+
+    fun buildGuidePayload(
+        selfProfile: String = "",
+        partnerProfile: String = "",
+        recentContext: String = "",
+        historyLines: List<String> = emptyList()
+    ): ComposedPromptPayload {
+        val userMsg = joinBlocks(
+            xmlBlock("self_profile", sanitizeBlock(selfProfile)),
+            xmlBlock("profile", sanitizeBlock(partnerProfile)),
+            xmlBlock(
+                "context",
+                recentContext.trim().takeIf { it.isNotEmpty() }?.let { "对方近况：${sanitizeBlock(it)}" }.orEmpty()
+            ),
+            xmlBlock("history", historyLines.map { sanitizeLine(it) })
+        )
+        return ComposedPromptPayload(
+            task = PromptTask.GUIDE,
+            system = loadSystemPrompt(PromptTask.GUIDE),
+            user = userMsg,
+            schemaJson = loadSchemaJson(PromptTask.GUIDE)
+        )
+    }
+
+    fun buildBgFactsPayload(
+        newEvents: List<String>,
+        existingIdentity: JsonObject? = null,
+        existingLife: List<String> = emptyList(),
+        existingMemories: List<String> = emptyList(),
+        existingRecent: String = ""
+    ): ComposedPromptPayload {
+        val cleanEvents = newEvents.map { sanitizeLine(it) }.filter { it.isNotEmpty() }
+        require(cleanEvents.isNotEmpty()) { "newEvents 为空，不应调用 04_bg_facts" }
+        val identityText = existingIdentity?.takeIf { it.isNotEmpty() }?.toString().orEmpty()
+
+        val userMsg = joinBlocks(
+            xmlBlock("existing_identity", identityText),
+            xmlBlock("existing_life", existingLife.map { sanitizeLine(it) }),
+            xmlBlock("existing_memories", existingMemories.map { sanitizeLine(it) }),
+            xmlBlock("existing_recent", sanitizeBlock(existingRecent)),
+            xmlBlock("new_events", cleanEvents)
+        )
+        return ComposedPromptPayload(
+            task = PromptTask.BG_FACTS,
+            system = loadSystemPrompt(PromptTask.BG_FACTS),
+            user = userMsg,
+            schemaJson = loadSchemaJson(PromptTask.BG_FACTS)
+        )
+    }
+
+    fun buildBgProfilePayload(
+        windowEvents: List<String>,
+        partnerFacts: String = "",
+        oldProfile: String = "",
+        oldRelation: String = ""
+    ): ComposedPromptPayload {
+        val cleanEvents = windowEvents.map { sanitizeLine(it) }.filter { it.isNotEmpty() }
+        require(cleanEvents.isNotEmpty()) { "windowEvents 为空，不应调用 05_bg_profile" }
+
+        val userMsg = joinBlocks(
+            xmlBlock("partner_facts", sanitizeBlock(partnerFacts)),
+            xmlBlock("old_profile", sanitizeBlock(oldProfile)),
+            xmlBlock("old_relation", sanitizeBlock(oldRelation)),
+            xmlBlock("window_events", cleanEvents)
+        )
+        return ComposedPromptPayload(
+            task = PromptTask.BG_PROFILE,
+            system = loadSystemPrompt(PromptTask.BG_PROFILE),
+            user = userMsg,
+            schemaJson = loadSchemaJson(PromptTask.BG_PROFILE)
+        )
+    }
+
+    // ═══════════ 5 任务响应解析与拍平 ═══════════
+
+    /** 解析 01_reply 并按固定 15 项顺序展平为前端可直接每批 3 条翻页的候选列表 */
+    fun parseAndFlattenReplyCandidates(
+        rawJson: String,
+        generationId: GenerationId,
+        personId: PersonId,
+        createdAtMillis: Long
+    ): List<ReplyCandidate> {
+        val cleaned = stripMarkdownCodeFence(rawJson)
+        val parsed = strictJson.decodeFromString<ReplyPromptOutput>(cleaned)
+        val orderedPairs = listOf(
+            "recommended" to parsed.recommended,
+            "tones.bad_boy" to parsed.tones.badBoy,
+            "tones.playful" to parsed.tones.playful,
+            "tones.warm" to parsed.tones.warm,
+            "tones.calm" to parsed.tones.calm,
+            "social_moves.courtesy" to parsed.socialMoves.courtesy,
+            "social_moves.share_self" to parsed.socialMoves.shareSelf,
+            "escalation.flirt" to parsed.escalation.flirt,
+            "escalation.invite" to parsed.escalation.invite,
+            "escalation.boundary" to parsed.escalation.boundary,
+            "escalation.pull_back" to parsed.escalation.pullBack,
+            "directions.follow" to parsed.directions.follow,
+            "directions.expand" to parsed.directions.expand,
+            "directions.express" to parsed.directions.express,
+            "directions.pivot" to parsed.directions.pivot
+        )
+        return orderedPairs.mapIndexed { idx, (key, text) ->
+            val trimmed = text.trim()
+            require(trimmed.isNotEmpty()) { "01_reply 分支 $key 不能为空" }
+            ReplyCandidate(
+                id = CandidateId("${generationId.value}:$idx"),
+                generationId = generationId,
+                personId = personId,
+                key = key,
+                tone = REPLY_TONE_LABELS[key] ?: key,
+                text = trimmed,
+                createdAtMillis = createdAtMillis
+            )
+        }
+    }
+
+    fun parseShareResults(rawJson: String): List<ShareResult> {
+        val cleaned = stripMarkdownCodeFence(rawJson)
+        val parsed = strictJson.decodeFromString<SharePromptOutput>(cleaned)
+        require(parsed.results.size >= MIN_SHARE_RESULTS) {
+            "02_share 返回条数不足：期望 >=$MIN_SHARE_RESULTS，实际 ${parsed.results.size}"
+        }
+        return parsed.results.map { item ->
+            require(item.text.isNotBlank()) { "02_share 存在空白开场白" }
+            require(item.path.size == 3 && item.path.all { it.isNotBlank() }) {
+                "02_share 延伸路径必须恰好包含 3 个非空节点"
+            }
+            ShareResult(text = item.text.trim(), path = item.path.map { it.trim() })
+        }
+    }
+
+    fun parseGuideCache(rawJson: String, personId: PersonId?, updatedAtMillis: Long): GuideCache {
+        val cleaned = stripMarkdownCodeFence(rawJson)
+        val parsed = strictJson.decodeFromString<GuidePromptOutput>(cleaned)
+        require(parsed.defaultAdvice.title.isNotBlank() && parsed.defaultAdvice.text.isNotBlank()) {
+            "03_guide defaultAdvice 不能为空"
+        }
+        val topics = parsed.topics.take(6).mapIndexed { index, raw ->
+            val normalizedLabel = raw.label.trim().let { if (it.startsWith("#")) it else "#$it" }
+            require(raw.steps.size == 3 && raw.steps.all { it.isNotBlank() }) {
+                "03_guide topic[$index] 必须包含 3 步非空指引"
+            }
+            GuideTopic(
+                id = "topic_${index}_${normalizedLabel.hashCode().toUInt().toString(16)}",
+                label = normalizedLabel,
+                steps = raw.steps.map { it.trim() }
+            )
+        }
+        val shareTypes = parsed.shareTypes.map { it.trim() }.filter { it.isNotEmpty() }.take(8)
+        return GuideCache(
+            personId = personId,
+            defaultAdvice = parsed.defaultAdvice.copy(
+                title = parsed.defaultAdvice.title.trim(),
+                text = parsed.defaultAdvice.text.trim()
+            ),
+            topics = topics,
+            shareTypes = shareTypes,
+            updatedAtMillis = updatedAtMillis
+        )
+    }
+
+    fun parseBgFacts(rawJson: String): BgFactsPromptOutput =
+        lenientJson.decodeFromString(stripMarkdownCodeFence(rawJson))
+
+    fun parseBgProfile(rawJson: String): BgProfilePromptOutput =
+        lenientJson.decodeFromString(stripMarkdownCodeFence(rawJson))
+
+    // ═══════════ 人物详情摘要辅助 ═══════════
+
+    fun formatPartnerProfile(detail: PersonDetail): String {
+        val lines = mutableListOf<String>()
+        val header = listOfNotNull(
+            detail.summary.name.takeIf { it.isNotBlank() },
+            detail.summary.phase.wireValue,
+            detail.ageText.takeIf { it.isNotBlank() }?.let { "${it}岁" },
+            detail.city.takeIf { it.isNotBlank() },
+            detail.job.takeIf { it.isNotBlank() },
+            detail.summary.mbti?.takeIf { it.isNotBlank() },
+            detail.summary.zodiac?.takeIf { it.isNotBlank() }
+        )
+        if (header.isNotEmpty()) lines.add(header.joinToString(" · "))
+        if (detail.summary.tags.isNotEmpty()) {
+            lines.add("标签：${detail.summary.tags.joinToString("、")}")
+        }
+        if (detail.life.isNotEmpty()) {
+            lines.add("生活切片：" + detail.life.take(8).joinToString("；") { "${it.category}:${it.content}" })
+        }
+        val memories = detail.memories
+            // 已取消的约定不再是有效的计划或事实，喂给模型会诱导它沿用失效信息
+            .filter { it.status != MemoryStatus.CANCELLED }
+            // 存储序为旧→新；Prompt 最需要的是较新的约定与事件，故取最新 N 条并保持时间顺序
+            .takeLast(PARTNER_PROFILE_MEMORY_LIMIT)
+        if (memories.isNotEmpty()) {
+            lines.add("共同记忆（日期 | 状态 | 标题 | 内容）：")
+            memories.forEach { memory ->
+                lines.add(
+                    "- ${singleLine(memory.fullDate)} | ${PARTNER_PROFILE_MEMORY_STATUS[memory.status]} | " +
+                        "${singleLine(memory.title)} | ${singleLine(memory.content)}"
+                )
+            }
+        }
+        detail.observation?.let { obs ->
+            lines.add("人格观察：${obs.title}（${obs.advice}）")
+        }
+        return lines.joinToString("\n")
+    }
+
+    fun formatExistingIdentity(detail: PersonDetail): JsonObject = buildJsonObject {
+        if (detail.summary.name.isNotBlank()) put("name", detail.summary.name)
+        detail.ageText.toIntOrNull()?.let { put("age", JsonPrimitive(it)) }
+        if (detail.city.isNotBlank()) put("city", detail.city)
+        if (detail.job.isNotBlank()) put("job", detail.job)
+        detail.summary.mbti?.takeIf { it.isNotBlank() }?.let { put("mbti", it) }
+        detail.summary.zodiac?.takeIf { it.isNotBlank() }?.let { put("zodiac", it) }
+    }
+
+    private fun xmlBlock(tag: String, content: String): String {
+        val body = content.trim()
+        if (body.isEmpty()) return ""
+        return "<$tag>\n$body\n</$tag>"
+    }
+
+    private fun xmlBlock(tag: String, lines: List<String>): String {
+        val body = lines.map { it.trim() }.filter { it.isNotEmpty() }.joinToString("\n")
+        if (body.isEmpty()) return ""
+        return "<$tag>\n$body\n</$tag>"
+    }
+
+    private fun joinBlocks(vararg blocks: String): String =
+        blocks.filter { it.isNotEmpty() }.joinToString("\n\n")
+
+    /** 清洗单行用户输入：折叠换行并转义可能闭合 XML 围栏的标签，守住提示词注入边界 */
+    private fun sanitizeLine(raw: String): String =
+        singleLine(raw).replace("</", "<\\/").trim()
+
+    /** sanitizeBlock 不折叠换行，而 profile 内一条记忆必须独占一行，否则会被拆成多行 */
+    private fun singleLine(raw: String): String =
+        raw.replace('\r', ' ').replace('\n', ' ')
+
+    private fun sanitizeBlock(raw: String): String =
+        raw.replace("</", "<\\/").trim()
+
+    private fun stripMarkdownCodeFence(raw: String): String {
+        val trimmed = raw.trim()
+        if (!trimmed.startsWith("```")) return trimmed
+        val firstNewline = trimmed.indexOf('\n')
+        if (firstNewline < 0) return trimmed
+        val body = trimmed.substring(firstNewline + 1)
+        val lastFence = body.lastIndexOf("```")
+        return (if (lastFence >= 0) body.substring(0, lastFence) else body).trim()
+    }
+
+    companion object {
+        const val BG_FACTS_INTERVAL_ROUNDS = 10
+        const val BG_PROFILE_INTERVAL_ROUNDS = 20
+        const val MIN_SHARE_RESULTS = 8
+        const val REPLY_CANDIDATE_COUNT = 15
+        const val REPLY_BATCH_SIZE = 3
+        const val PARTNER_PROFILE_MEMORY_LIMIT = 12
+
+        /** System Prompt 不解释 profile 结构，故记忆状态必须用自描述的中文词；未标注状态视为已发生的事实（与 04 口径一致） */
+        val PARTNER_PROFILE_MEMORY_STATUS: Map<MemoryStatus?, String> = mapOf(
+            MemoryStatus.PLANNED to "计划中",
+            MemoryStatus.OCCURRED to "已发生",
+            null to "已发生"
+        )
+
+        val REPLY_TONE_LABELS: Map<String, String> = linkedMapOf(
+            "recommended" to "推荐",
+            "tones.bad_boy" to "推拉",
+            "tones.playful" to "逗趣",
+            "tones.warm" to "走心",
+            "tones.calm" to "高冷",
+            "social_moves.courtesy" to "礼貌",
+            "social_moves.share_self" to "分享",
+            "escalation.flirt" to "暧昧",
+            "escalation.invite" to "邀约",
+            "escalation.boundary" to "边界",
+            "escalation.pull_back" to "抽离",
+            "directions.follow" to "顺接",
+            "directions.expand" to "延展",
+            "directions.express" to "表达",
+            "directions.pivot" to "转场"
+        )
+    }
+}

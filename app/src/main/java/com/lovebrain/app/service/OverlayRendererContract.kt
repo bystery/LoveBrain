@@ -1,0 +1,43 @@
+package com.lovebrain.app.service
+
+import android.content.Context
+import android.content.Intent
+import androidx.compose.runtime.Composable
+import com.lovebrain.app.model.BubbleUiState
+
+/**
+ * 悬浮窗面板向宿主窗口上报焦点、几何与平台动作的回调集合。
+ */
+data class OverlayPanelCallbacks(
+    val onInputFocusChange: (inputId: String, focused: Boolean) -> Unit,
+    val onInputIntent: (inputId: String) -> Unit,
+    val onClearComposeFocus: (() -> Unit) -> Unit,
+    val onResize: (newWpx: Int, newHpx: Int) -> Unit,
+    val onResizeEnd: () -> Unit,
+    val onMove: (dxPx: Float, dyPx: Float) -> Unit,
+    val onCopy: (text: String) -> Unit,
+    val onOpenAppPage: () -> Unit,
+    val onCollapse: () -> Unit
+)
+
+/**
+ * 悬浮窗内容渲染与事件桥接契约（由 ui/di 装配层提供实现，彻底打破 service <-> ui/viewmodel 循环依赖）。
+ */
+interface OverlayContentRenderer {
+    @Composable
+    fun BubbleContent(
+        state: BubbleUiState,
+        onBubbleClick: () -> Unit,
+        onDragDelta: (dx: Float, dy: Float) -> Unit,
+        onDragEnd: () -> Unit
+    )
+
+    @Composable
+    fun PanelContent(callbacks: OverlayPanelCallbacks)
+
+    fun onCapturedMessage(text: String)
+    fun onPanelOpened()
+    fun onPanelModeRequested(mode: Int)
+    fun onServiceDestroyed()
+    fun mainActivityIntent(context: Context): Intent
+}

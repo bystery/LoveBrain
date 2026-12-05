@@ -1,0 +1,120 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "type": "object",
+  "properties": {
+    "recommended": {
+      "type": "string",
+      "minLength": 1
+    },
+    "tones": {
+      "type": "object",
+      "properties": {
+        "bad_boy": {
+          "type": "string",
+          "minLength": 1
+        },
+        "playful": {
+          "type": "string",
+          "minLength": 1
+        },
+        "warm": {
+          "type": "string",
+          "minLength": 1
+        },
+        "calm": {
+          "type": "string",
+          "minLength": 1
+        }
+      },
+      "required": [
+        "bad_boy",
+        "playful",
+        "warm",
+        "calm"
+      ],
+      "additionalProperties": false
+    },
+    "social_moves": {
+      "type": "object",
+      "properties": {
+        "courtesy": {
+          "type": "string",
+          "minLength": 1
+        },
+        "share_self": {
+          "type": "string",
+          "minLength": 1
+        }
+      },
+      "required": [
+        "courtesy",
+        "share_self"
+      ],
+      "additionalProperties": false
+    },
+    "escalation": {
+      "type": "object",
+      "properties": {
+        "flirt": {
+          "type": "string",
+          "minLength": 1
+        },
+        "invite": {
+          "type": "string",
+          "minLength": 1
+        },
+        "boundary": {
+          "type": "string",
+          "minLength": 1
+        },
+        "pull_back": {
+          "type": "string",
+          "minLength": 1
+        }
+      },
+      "required": [
+        "flirt",
+        "invite",
+        "boundary",
+        "pull_back"
+      ],
+      "additionalProperties": false
+    },
+    "directions": {
+      "type": "object",
+      "properties": {
+        "follow": {
+          "type": "string",
+          "minLength": 1
+        },
+        "expand": {
+          "type": "string",
+          "minLength": 1
+        },
+        "express": {
+          "type": "string",
+          "minLength": 1
+        },
+        "pivot": {
+          "type": "string",
+          "minLength": 1
+        }
+      },
+      "required": [
+        "follow",
+        "expand",
+        "express",
+        "pivot"
+      ],
+      "additionalProperties": false
+    }
+  },
+  "required": [
+    "recommended",
+    "tones",
+    "social_moves",
+    "escalation",
+    "directions"
+  ],
+  "additionalProperties": false
+}

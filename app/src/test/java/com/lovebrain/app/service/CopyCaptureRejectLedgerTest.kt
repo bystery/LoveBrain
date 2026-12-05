@@ -94,7 +94,7 @@ class CopyCaptureRejectLedgerTest {
     @Test
     fun `rejected and dropped paths hold no delivery to the knowledge chain`() {
         val src = serviceSourceMasked()
-        val emit = "EventBus.emitCapturedMessage("
+        val emit = "messageBus.emitCapturedMessage("
         assertEquals("入库内容唯一的出口必须恰好一个调用点", 1, Regex(Regex.escape(emit)).findAll(src).count())
 
         val downHead = "if (FloatingService.instance == null) {"
