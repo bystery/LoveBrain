@@ -8,6 +8,7 @@ import androidx.compose.runtime.setValue
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.semantics.SemanticsActions
+import androidx.compose.ui.test.assertHeightIsEqualTo
 import androidx.compose.ui.test.assertIsDisplayed
 import androidx.compose.ui.test.assertIsSelected
 import androidx.compose.ui.test.junit4.createComposeRule
@@ -28,6 +29,7 @@ import com.lovebrain.app.feature.floating.FloatingIntent
 import com.lovebrain.app.feature.floating.FloatingUiState
 import com.lovebrain.app.feature.floating.PanelScreen
 import com.lovebrain.app.feature.floating.RoundState
+import com.lovebrain.app.feature.floating.SharePhase
 import com.lovebrain.app.model.BubbleUiState
 import com.lovebrain.app.model.CandidateFeedback
 import com.lovebrain.app.model.CandidateId
@@ -41,6 +43,7 @@ import com.lovebrain.app.model.PersonSummary
 import com.lovebrain.app.model.ReplyCandidate
 import com.lovebrain.app.model.RoundContext
 import com.lovebrain.app.model.RoundId
+import com.lovebrain.app.model.ShareResult
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertTrue
 import org.junit.Rule
@@ -114,6 +117,63 @@ class FloatingPanelTest {
     }
 
     @Test
+    fun `swiping toward a message role reveals delete without removing on the swipe`() {
+        val message = CapturedMessage("m1", MessageRole.OTHER, "今天下班比较晚")
+        mount(FloatingUiState(activePerson = person, screen = PanelScreen.MESSAGES,
+            round = RoundState.Editing(context, listOf(message)), providerReady = true))
+
+        val delete = rule.onNodeWithContentDescription("删除消息")
+        delete.assertDoesNotExist()
+        val displacement = with(rule.density) { 45.dp.toPx() }
+        rule.onNodeWithTag(FloatingTags.MESSAGE + message.id).performTouchInput {
+            swipe(center, center - Offset(displacement, 0f), durationMillis = 220)
+        }
+        rule.runOnIdle { assertTrue(intents.isEmpty()) }
+        delete.assertIsDisplayed().performClick()
+        rule.runOnIdle {
+            assertEquals(listOf(FloatingIntent.RemoveMessage(message.id)), intents)
+            assertEquals(0, inputRequests)
+        }
+    }
+
+    @Test
+    fun `advice share tags and results occupy the same pane beside the relation ring`() {
+        var state by mutableStateOf(FloatingUiState(activePerson = person, providerReady = true))
+        mount { state }
+
+        val pane = rule.onNodeWithTag(FloatingTags.ADVICE)
+        val relation = rule.onNodeWithContentDescription("当前阶段 待了解")
+        val entry = rule.onNodeWithText("有事分享")
+        val initialBounds = pane.assertHeightIsEqualTo(110.dp).fetchSemanticsNode().boundsInRoot
+        relation.assertIsDisplayed()
+        entry.performClick()
+
+        rule.runOnIdle { state = state.copy(sharePhase = SharePhase.TAGS) }
+        assertEquals(initialBounds, pane.fetchSemanticsNode().boundsInRoot)
+        relation.assertIsDisplayed()
+        rule.onNodeWithText("生活趣事").performClick()
+        rule.onNodeWithContentDescription("生成分享建议").performClick()
+
+        rule.runOnIdle {
+            state = state.copy(sharePhase = SharePhase.RESULTS,
+                shareResults = listOf(ShareResult("今天发现了一家有趣的店", listOf("轻松开场", "自然接话"))))
+        }
+        assertEquals(initialBounds, pane.fetchSemanticsNode().boundsInRoot)
+        relation.assertIsDisplayed()
+        entry.assertIsDisplayed().performClick()
+        rule.onNodeWithContentDescription("复制第 1 条分享建议").assertIsDisplayed()
+        rule.runOnIdle {
+            assertEquals(listOf(
+                FloatingIntent.OpenShareTags,
+                FloatingIntent.ToggleShareType("生活趣事"),
+                FloatingIntent.GenerateShare,
+                FloatingIntent.OpenShareTags
+            ), intents)
+            assertEquals(0, inputRequests)
+        }
+    }
+
+    @Test
     fun `reply menu sends feedback and horizontal mode pages locally through three candidates`() {
         val replyOptions = PromptComposer.REPLY_TONE_LABELS.entries.take(4).mapIndexed { index, (key, tone) ->
             ReplyCandidate(CandidateId("candidate-$index"), GenerationId("g1"), person.id, key, tone, "回复 ${index + 1}")
@@ -141,6 +201,30 @@ class FloatingPanelTest {
                 FloatingIntent.UpdateReplyCardLayout(ReplyCardLayout.VERTICAL),
                 FloatingIntent.NextLocalBatch
             ), intents)
+        }
+    }
+
+    @Test
+    fun `vertical layout displays the three candidates above the bottom action row`() {
+        val texts = listOf(
+            "终于忙完啦。回家吃点热的，好好休息一下吧。",
+            "忙了一天了，回家的路上要是看到喜欢的东西，可以给自己买一点。",
+            "听起来今天真的很累。你想聊聊，还是更想先安静待一会儿？"
+        )
+        val candidates = PromptComposer.REPLY_TONE_LABELS.entries.take(texts.size).mapIndexed { index, (key, tone) ->
+            ReplyCandidate(CandidateId("candidate-$index"), GenerationId("g1"), person.id, key, tone, texts[index])
+        }
+        mount(FloatingUiState(screen = PanelScreen.RESULTS, providerReady = true,
+            round = RoundState.Results(context, emptyList(), candidates),
+            settings = FloatingSettings(replyCardLayout = ReplyCardLayout.VERTICAL)))
+
+        candidates.forEach { candidate ->
+            rule.onNodeWithTag(FloatingTags.TONE + candidate.id.value, useUnmergedTree = true).assertIsDisplayed()
+        }
+        rule.onNodeWithText("下一轮").assertIsDisplayed()
+        rule.onNodeWithText(texts[1]).performClick()
+        rule.runOnIdle {
+            assertEquals(listOf(FloatingIntent.ToggleSelectCandidate(candidates[1].id)), intents)
         }
     }
 
@@ -176,11 +260,13 @@ class FloatingPanelTest {
         }
     }
 
-    private fun mount(state: FloatingUiState) {
+    private fun mount(state: FloatingUiState) = mount { state }
+
+    private fun mount(state: () -> FloatingUiState) {
         rule.setContent {
             Box(Modifier.size(300.dp, 420.dp)) {
                 FloatingPanel(
-                    state, PanelInputEvents({ inputRequests++ }, { _, _ -> }),
+                    state(), PanelInputEvents({ inputRequests++ }, { _, _ -> }),
                     onIntent = { intents += it }, onCopy = {}, onOpenAppPage = { navigations++ }, onCollapse = { collapses++ }
                 )
             }

@@ -4,6 +4,8 @@ import androidx.compose.animation.core.Animatable
 import androidx.compose.animation.core.Spring
 import androidx.compose.animation.core.spring
 import androidx.compose.foundation.background
+import androidx.compose.foundation.border
+import androidx.compose.foundation.horizontalScroll
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
@@ -13,6 +15,7 @@ import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.width
+import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material3.Text
@@ -28,6 +31,12 @@ import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
+import androidx.compose.ui.draw.drawWithContent
+import androidx.compose.ui.draw.shadow
+import androidx.compose.ui.graphics.BlendMode
+import androidx.compose.ui.graphics.Brush
+import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.CompositingStrategy
 import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.platform.LocalFocusManager
 import androidx.compose.ui.platform.testTag
@@ -35,13 +44,15 @@ import androidx.compose.ui.semantics.LiveRegionMode
 import androidx.compose.ui.semantics.contentDescription
 import androidx.compose.ui.semantics.liveRegion
 import androidx.compose.ui.semantics.semantics
-import androidx.compose.ui.text.style.TextOverflow
+import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
 import com.lovebrain.app.PanelBackdropOpacity
-import com.lovebrain.app.core.designsystem.LoveBrainText
+import com.lovebrain.app.core.designsystem.LbIcons
+import com.lovebrain.app.core.designsystem.LoveBrainElevation
+import com.lovebrain.app.core.designsystem.LoveBrainGlass
 import com.lovebrain.app.core.designsystem.LoveBrainTheme
+import com.lovebrain.app.core.designsystem.LoveBrainType
 import com.lovebrain.app.core.designsystem.MotionTokens
-import com.lovebrain.app.core.designsystem.Spacing
 import com.lovebrain.app.feature.floating.FloatingEffect
 import com.lovebrain.app.feature.floating.FloatingIntent
 import com.lovebrain.app.feature.floating.FloatingUiState
@@ -138,17 +149,24 @@ internal fun FloatingPanel(
                         scaleY = scaleX
                         alpha = 1f - 0.2f * progress
                     }
+                    .shadow(LoveBrainElevation.FloatingPanel, shape, clip = false)
                     .clip(shape)
-                    .background(palette.paper.copy(alpha = opacity))
-                    .padding(start = Spacing.md, end = Spacing.md, bottom = Spacing.md, top = GrabHeight),
-                verticalArrangement = Arrangement.spacedBy(Spacing.sm)
+                    .background(LoveBrainGlass.floatingSurface(palette, opacity))
+                    .border(1.dp, palette.line.copy(alpha = 0.75f), shape)
+                    .padding(bottom = 10.dp)
             ) {
+                Box(Modifier.fillMaxWidth().height(GrabHeight), contentAlignment = Alignment.Center) {
+                    Box(
+                        Modifier.width(30.dp).height(3.dp)
+                            .background(if (dragging) palette.accent else palette.ringTrack, CircleShape)
+                    )
+                }
                 PanelHeader(state, onIntent, onCollapse)
                 state.lastError?.let {
                     PanelNotice(it, isError = true, onDismiss = { onIntent(FloatingIntent.DismissError) })
                 }
                 notice?.let { PanelNotice(it) }
-                Box(Modifier.weight(1f).fillMaxWidth()) {
+                Box(Modifier.weight(1f).fillMaxWidth().padding(start = 10.dp, end = 10.dp, top = 3.dp)) {
                     when (state.screen) {
                         PanelScreen.INITIAL -> FloatingInitialScreen(state, inputEvents, onIntent, onCopy, onOpenAppPage)
                         PanelScreen.MESSAGES -> FloatingMessagesScreen(state, inputEvents, onIntent, onOpenAppPage)
@@ -173,19 +191,13 @@ internal fun FloatingPanel(
                             dragging = false
                             if (shouldCollapse) onCollapse()
                         }
-                    ),
-                contentAlignment = Alignment.Center
-            ) {
-                Box(
-                    Modifier.width(34.dp).height(4.dp)
-                        .background(if (dragging) palette.accent else palette.line, CircleShape)
-                )
-            }
+                    )
+            )
         }
     }
 }
 
-private val GrabHeight = 24.dp
+private val GrabHeight = 12.dp
 
 @Composable
 private fun PanelHeader(
@@ -196,52 +208,86 @@ private fun PanelHeader(
     val palette = LoveBrainTheme.colors
     val settings = state.screen == PanelScreen.SETTINGS
     Row(
-        Modifier.fillMaxWidth(),
+        Modifier.fillMaxWidth().height(36.dp).padding(horizontal = 8.dp),
         verticalAlignment = Alignment.CenterVertically,
-        horizontalArrangement = Arrangement.spacedBy(Spacing.xs)
+        horizontalArrangement = Arrangement.spacedBy(6.dp)
     ) {
-        Column(Modifier.weight(1f)) {
-            Text(
-                if (settings) "悬浮窗设置" else state.activePerson?.name ?: "LoveBrain 军师",
-                style = LoveBrainText.Subtitle,
-                color = palette.textPrimary,
-                maxLines = 1,
-                overflow = TextOverflow.Ellipsis
-            )
-            if (!settings) {
-                Text(
-                    when (state.screen) {
-                        PanelScreen.MESSAGES -> "本轮对话"
-                        PanelScreen.RESULTS -> "候选回复"
-                        else -> state.activePerson?.phase?.wireValue ?: "未关联人物"
-                    },
-                    style = LoveBrainText.Caption,
-                    color = palette.textSecondary
-                )
+        PanelIconButton(
+            if (settings) LbIcons.FloatingBack else LbIcons.Gear,
+            if (settings) "返回" else "设置",
+            onClick = {
+                onIntent(if (settings) FloatingIntent.CloseSettings else FloatingIntent.SwitchScreen(PanelScreen.SETTINGS))
             }
+        )
+        Box(Modifier.weight(1f).height(26.dp), contentAlignment = Alignment.Center) {
+            if (settings) Text("悬浮窗设置", style = PanelButton, color = palette.accentDeep)
+            else PanelMetrics(state)
         }
-        PanelAction(if (settings) "返回" else "设置", onClick = {
-            onIntent(if (settings) FloatingIntent.CloseSettings else FloatingIntent.SwitchScreen(PanelScreen.SETTINGS))
-        })
-        PanelAction("收起", onClick = onCollapse)
+        PanelIconButton(LbIcons.ChevronDown, "向下收起", onCollapse, glyph = 20.dp)
     }
+}
+
+@Composable
+private fun PanelMetrics(state: FloatingUiState) {
+    val scroll = rememberScrollState()
+    Row(
+        Modifier.fillMaxWidth()
+            .graphicsLayer { compositingStrategy = CompositingStrategy.Offscreen }
+            .drawWithContent {
+                drawContent()
+                if (scroll.canScrollForward) {
+                    drawRect(
+                        Brush.horizontalGradient(0f to Color.Black, 0.91f to Color.Black, 1f to Color.Transparent),
+                        blendMode = BlendMode.DstIn
+                    )
+                }
+            }
+            .horizontalScroll(scroll).padding(end = 14.dp),
+        horizontalArrangement = Arrangement.spacedBy(5.dp),
+        verticalAlignment = Alignment.CenterVertically
+    ) {
+        MetricChip("费用及用量暂不可用")
+        val rounds = state.archivedRoundCount
+        when {
+            rounds != null -> MetricChip("已归档 ${rounds} 轮")
+            state.activePerson != null -> MetricChip("归档轮数读取中")
+            else -> MetricChip("未关联人物")
+        }
+        if (rounds != null) {
+            MetricChip("已归档 ${state.archivedCandidateCount} 条候选")
+        }
+    }
+}
+
+@Composable
+private fun MetricChip(label: String) {
+    val palette = LoveBrainTheme.colors
+    Text(
+        label,
+        Modifier.background(palette.soft, CircleShape).padding(horizontal = 7.dp, vertical = 3.dp),
+        style = PanelMicro.copy(fontFeatureSettings = LoveBrainType.TABULAR_NUMS, fontWeight = FontWeight.Medium),
+        color = palette.accentDeep,
+        maxLines = 1,
+        softWrap = false
+    )
 }
 
 @Composable
 private fun PanelNotice(text: String, isError: Boolean = false, onDismiss: (() -> Unit)? = null) {
     val palette = LoveBrainTheme.colors
     Row(
-        Modifier.fillMaxWidth().background(palette.soft, RoundedCornerShape(MotionTokens.RadiusSm))
-            .padding(horizontal = Spacing.sm)
+        Modifier.fillMaxWidth().padding(horizontal = 10.dp)
+            .background(palette.soft, RoundedCornerShape(MotionTokens.RadiusSm))
+            .padding(horizontal = 7.dp)
             .semantics { liveRegion = LiveRegionMode.Polite },
         verticalAlignment = Alignment.CenterVertically
     ) {
         Text(
             text,
-            Modifier.weight(1f).padding(vertical = Spacing.xs),
-            style = LoveBrainText.Caption,
+            Modifier.weight(1f).padding(vertical = 4.dp),
+            style = PanelLabel,
             color = if (isError) palette.error else palette.textPrimary
         )
-        if (onDismiss != null) PanelAction("关闭提示", onClick = onDismiss)
+        if (onDismiss != null) PanelIconButton(LbIcons.Close, "关闭提示", onDismiss, size = 25.dp)
     }
 }

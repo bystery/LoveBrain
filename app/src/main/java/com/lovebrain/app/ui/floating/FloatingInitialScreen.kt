@@ -2,6 +2,7 @@ package com.lovebrain.app.ui.floating
 
 import androidx.compose.foundation.Canvas
 import androidx.compose.foundation.background
+import androidx.compose.foundation.border
 import androidx.compose.foundation.horizontalScroll
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
@@ -9,32 +10,48 @@ import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
+import androidx.compose.foundation.layout.height
+import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
+import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.itemsIndexed
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.CircleShape
+import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.verticalScroll
+import androidx.compose.material3.HorizontalDivider
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.key
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.draw.drawBehind
 import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.geometry.Size
+import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.StrokeCap
 import androidx.compose.ui.graphics.drawscope.Stroke
+import androidx.compose.ui.graphics.lerp
+import androidx.compose.ui.platform.testTag
+import androidx.compose.ui.semantics.LiveRegionMode
 import androidx.compose.ui.semantics.contentDescription
+import androidx.compose.ui.semantics.liveRegion
 import androidx.compose.ui.semantics.semantics
+import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.unit.dp
-import com.lovebrain.app.core.designsystem.LoveBrainText
+import androidx.compose.ui.unit.sp
 import com.lovebrain.app.core.designsystem.LoveBrainTheme
-import com.lovebrain.app.core.designsystem.Spacing
+import com.lovebrain.app.core.designsystem.LoveBrainType
+import com.lovebrain.app.core.designsystem.MotionTokens
 import com.lovebrain.app.feature.floating.FloatingIntent
 import com.lovebrain.app.feature.floating.FloatingUiState
 import com.lovebrain.app.feature.floating.SharePhase
+import com.lovebrain.app.model.GuideAdvice
 import com.lovebrain.app.model.GuideTopic
 import com.lovebrain.app.model.RelationPhase
+import com.lovebrain.app.model.ShareResult
 
 @Composable
 internal fun FloatingInitialScreen(
@@ -44,60 +61,64 @@ internal fun FloatingInitialScreen(
     onCopy: (String) -> Unit,
     onOpenAppPage: () -> Unit
 ) {
-    when (state.sharePhase) {
-        SharePhase.IDLE -> InitialAdvice(state, inputEvents, onIntent)
-        SharePhase.TAGS -> ShareTags(state, inputEvents, onIntent, onOpenAppPage)
-        SharePhase.RESULTS -> ShareResults(state, onIntent, onCopy)
-    }
-}
-
-@Composable
-private fun InitialAdvice(
-    state: FloatingUiState,
-    inputEvents: PanelInputEvents,
-    onIntent: (FloatingIntent) -> Unit
-) {
-    val palette = LoveBrainTheme.colors
     val topics = state.guideCache?.topics.orEmpty().ifEmpty { LocalTopics }
     val selected = topics.firstOrNull { it.id == state.selectedTopicId }
-
+    val sharing = state.sharePhase != SharePhase.IDLE
     Column(
-        Modifier.fillMaxSize().verticalScroll(rememberScrollState()),
-        verticalArrangement = Arrangement.spacedBy(Spacing.sm)
+        Modifier.fillMaxWidth().verticalScroll(rememberScrollState()),
+        verticalArrangement = Arrangement.spacedBy(7.dp)
     ) {
-        MessageComposer(state, inputEvents, onIntent)
+        if (sharing) {
+            PanelComposer(
+                "share_material", state.shareMaterial, "输入想分享的事情…", inputEvents,
+                onChange = { onIntent(FloatingIntent.UpdateShareMaterial(it)) },
+                actionLabel = "生成分享建议",
+                onAction = { onIntent(FloatingIntent.GenerateShare) },
+                enabled = !state.generating,
+                actionEnabled = state.providerReady && !state.generating
+            )
+        } else {
+            MessageComposer(state, inputEvents, onIntent)
+        }
         Row(
             Modifier.fillMaxWidth(),
             verticalAlignment = Alignment.CenterVertically,
-            horizontalArrangement = Arrangement.spacedBy(Spacing.sm)
+            horizontalArrangement = Arrangement.spacedBy(9.dp)
         ) {
-            RelationRing(state.activePerson?.phase ?: RelationPhase.UNKNOWN, state.activePerson?.scores?.average)
-            PanelCard(Modifier.weight(1f)) {
-                if (selected == null) {
-                    Text(state.activeAdvice.title, style = LoveBrainText.Subtitle, color = palette.textPrimary)
-                    Text(state.activeAdvice.text, style = LoveBrainText.Caption, color = palette.textSecondary)
-                } else {
-                    selected.steps.forEachIndexed { index, step ->
-                        Row(horizontalArrangement = Arrangement.spacedBy(Spacing.xs)) {
-                            Text((index + 1).toString(), style = LoveBrainText.Caption, color = palette.accent)
-                            Text(step, style = LoveBrainText.Caption, color = palette.textPrimary)
-                        }
-                    }
-                }
+            Box(Modifier.width(76.dp), contentAlignment = Alignment.Center) {
+                RelationRing(state.activePerson?.phase ?: RelationPhase.UNKNOWN, state.activePerson?.scores?.average)
             }
+            AdvicePane(state, selected, onIntent, onCopy, Modifier.weight(1f))
         }
         Row(
             Modifier.fillMaxWidth().horizontalScroll(rememberScrollState()),
-            horizontalArrangement = Arrangement.spacedBy(Spacing.xs)
+            horizontalArrangement = Arrangement.spacedBy(5.dp)
         ) {
-            PanelAction("有事分享", onClick = { onIntent(FloatingIntent.OpenShareTags) }, primary = true)
+            PanelAction(
+                "有事分享",
+                onClick = {
+                    onIntent(if (state.sharePhase == SharePhase.TAGS) FloatingIntent.ExitShare else FloatingIntent.OpenShareTags)
+                },
+                height = 28.dp, shape = CircleShape, outlined = true, selected = sharing, enabled = !state.generating
+            )
             topics.forEach { topic ->
                 PanelAction(
-                    topic.label,
-                    onClick = { onIntent(FloatingIntent.SelectTopic(topic.id)) },
-                    selected = selected?.id == topic.id
+                    if (topic.label.startsWith("#")) topic.label else "#${topic.label}",
+                    onClick = {
+                        if (sharing) onIntent(FloatingIntent.ExitShare)
+                        if (!sharing || selected?.id != topic.id) onIntent(FloatingIntent.SelectTopic(topic.id))
+                    },
+                    height = 28.dp, shape = CircleShape,
+                    selected = !sharing && selected?.id == topic.id, enabled = !state.generating
                 )
             }
+        }
+        when {
+            sharing && state.generating -> PanelAction(
+                "停止生成", onClick = { onIntent(FloatingIntent.StopGeneration) },
+                modifier = Modifier.fillMaxWidth(), primary = true
+            )
+            sharing && !state.providerReady -> ProviderMissing(onOpenAppPage)
         }
     }
 }
@@ -123,60 +144,96 @@ private fun RelationRing(phase: RelationPhase, average: Double?) {
     val description = if (average == null) "当前阶段 ${phase.wireValue}" else
         "当前阶段 ${phase.wireValue}，关系评分 ${average.toInt()} 分"
     Box(
-        Modifier.size(74.dp).background(palette.card, CircleShape)
-            .semantics { contentDescription = description },
+        Modifier.size(74.dp).semantics { contentDescription = description },
         contentAlignment = Alignment.Center
     ) {
         Canvas(Modifier.fillMaxSize()) {
-            val arcs = listOf(
-                (phase.stepIndex.toFloat() / RelationPhase.entries.last().stepIndex) to 5.dp.toPx(),
-                ((average ?: 0.0).toFloat().coerceIn(0f, 100f) / 100f) to 11.dp.toPx()
+            val diameter = size.minDimension
+            drawCircle(
+                Brush.radialGradient(
+                    listOf(palette.card, palette.soft),
+                    center = Offset(diameter * 0.35f, diameter * 0.28f),
+                    radius = diameter * 0.78f
+                ),
+                radius = diameter * 0.46f
             )
-            arcs.forEach { (progress, inset) ->
-                val ringSize = Size(size.width - 2 * inset, size.height - 2 * inset)
-                val origin = Offset(inset, inset)
-                drawArc(palette.line, -90f, 360f, false, origin, ringSize, style = Stroke(1.5.dp.toPx()))
-                if (progress > 0) {
-                    drawArc(palette.accent, -90f, progress * 360f, false, origin, ringSize,
-                        style = Stroke(2.5.dp.toPx(), cap = StrokeCap.Round))
-                }
+            drawCircle(palette.line, diameter * 0.46f, style = Stroke(1.dp.toPx()))
+            val outer = diameter * 0.41f
+            val inner = diameter * 0.34f
+            drawCircle(palette.ringTrack, outer, style = Stroke(1.7.dp.toPx()))
+            drawCircle(palette.line, inner, style = Stroke(0.7.dp.toPx()))
+            val phaseProgress = phase.stepIndex.toFloat() / RelationPhase.entries.last().stepIndex
+            if (phaseProgress > 0f) {
+                drawArc(
+                    Brush.linearGradient(listOf(palette.accentSoft, palette.accent, palette.accentDeep)),
+                    -90f, phaseProgress * 360f, false,
+                    center - Offset(outer, outer), Size(outer * 2, outer * 2),
+                    style = Stroke(2.6.dp.toPx(), cap = StrokeCap.Round)
+                )
+            }
+            if (average != null && average > 0) {
+                drawArc(
+                    palette.accentDeep, -90f, average.coerceAtMost(100.0).toFloat() * 3.6f, false,
+                    center - Offset(inner, inner), Size(inner * 2, inner * 2),
+                    style = Stroke(1.5.dp.toPx(), cap = StrokeCap.Round)
+                )
             }
         }
-        Text(phase.wireValue, style = LoveBrainText.Caption, color = palette.textPrimary, textAlign = TextAlign.Center)
+        Text(
+            phase.wireValue, color = palette.dark, textAlign = TextAlign.Center,
+            style = LoveBrainType.Body13.copy(fontSize = 15.sp, fontWeight = FontWeight(650))
+        )
     }
 }
 
 @Composable
-private fun ShareTags(
+private fun AdvicePane(
     state: FloatingUiState,
-    inputEvents: PanelInputEvents,
+    topic: GuideTopic?,
     onIntent: (FloatingIntent) -> Unit,
-    onOpenAppPage: () -> Unit
+    onCopy: (String) -> Unit,
+    modifier: Modifier
 ) {
-    Column(
-        Modifier.fillMaxSize().verticalScroll(rememberScrollState()),
-        verticalArrangement = Arrangement.spacedBy(Spacing.sm)
+    val palette = LoveBrainTheme.colors
+    val shape = RoundedCornerShape(MotionTokens.RadiusMd)
+    Box(
+        modifier.height(110.dp).testTag(FloatingTags.ADVICE)
+            .background(palette.card, shape)
+            .border(1.dp, palette.line, shape)
+            .padding(horizontal = 6.dp, vertical = 5.dp)
+            .semantics { liveRegion = LiveRegionMode.Polite },
+        contentAlignment = Alignment.Center
     ) {
-        PanelComposer(
-            "share_material", state.shareMaterial, "输入想分享的事情…", inputEvents,
-            onChange = { onIntent(FloatingIntent.UpdateShareMaterial(it)) },
-            actionLabel = "生成分享建议",
-            onAction = { onIntent(FloatingIntent.GenerateShare) },
-            enabled = !state.generating,
-            actionEnabled = state.providerReady && !state.generating
-        )
-        val groups = listOf(
-            ShareGroup("类型", (state.guideCache?.shareTypes.orEmpty() + ShareTypes).distinct(),
-                state.selectedShareTypes) { FloatingIntent.ToggleShareType(it) },
-            ShareGroup("风格", ShareStyles, state.selectedShareStyles) { FloatingIntent.ToggleShareStyle(it) },
-            ShareGroup("目的", ShareGoals, state.selectedShareGoals) { FloatingIntent.ToggleShareGoal(it) }
-        )
-        groups.forEach { group -> ShareTagRow(group, !state.generating, onIntent) }
-        if (!state.providerReady) ProviderMissing(onOpenAppPage)
-        if (state.generating) {
-            PanelAction("停止生成", onClick = { onIntent(FloatingIntent.StopGeneration) }, primary = true)
+        when (state.sharePhase) {
+            SharePhase.IDLE -> key(topic?.id) { Advice(state.activeAdvice, topic) }
+            SharePhase.TAGS -> ShareTags(state, onIntent)
+            SharePhase.RESULTS -> ShareResults(state.shareResults, onCopy)
+        }
+    }
+}
+
+@Composable
+private fun Advice(advice: GuideAdvice, topic: GuideTopic?) {
+    val palette = LoveBrainTheme.colors
+    Column(
+        Modifier.fillMaxWidth().verticalScroll(rememberScrollState()).padding(horizontal = 4.dp),
+        verticalArrangement = Arrangement.spacedBy(3.dp)
+    ) {
+        if (topic == null) {
+            Text(advice.title, style = LoveBrainType.Body13.copy(fontWeight = FontWeight(650)), color = palette.dark)
+            Text(advice.text, style = PanelLabel.copy(fontSize = 12.sp, lineHeight = 17.sp), color = palette.muted)
         } else {
-            PanelAction("返回建议", onClick = { onIntent(FloatingIntent.ExitShare) })
+            topic.steps.forEachIndexed { index, step ->
+                Row(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
+                    Box(
+                        Modifier.size(15.dp).background(palette.soft, RoundedCornerShape(5.dp)),
+                        contentAlignment = Alignment.Center
+                    ) {
+                        Text((index + 1).toString(), style = PanelMicro, color = palette.accentDeep)
+                    }
+                    Text(step, style = PanelLabel.copy(fontSize = 12.sp, lineHeight = 17.sp), color = palette.muted)
+                }
+            }
         }
     }
 }
@@ -189,44 +246,68 @@ private data class ShareGroup(
 )
 
 @Composable
-private fun ShareTagRow(group: ShareGroup, enabled: Boolean, onIntent: (FloatingIntent) -> Unit) {
-    Row(
-        Modifier.fillMaxWidth(),
-        verticalAlignment = Alignment.CenterVertically,
-        horizontalArrangement = Arrangement.spacedBy(Spacing.sm)
-    ) {
-        Text(group.label, style = LoveBrainText.Caption, color = LoveBrainTheme.colors.textSecondary)
-        Row(
-            Modifier.weight(1f).horizontalScroll(rememberScrollState()),
-            horizontalArrangement = Arrangement.spacedBy(Spacing.xs)
-        ) {
-            group.options.forEach { option ->
-                PanelAction(option, onClick = { onIntent(group.toggle(option)) }, enabled = enabled, selected = option in group.selected)
+private fun ShareTags(state: FloatingUiState, onIntent: (FloatingIntent) -> Unit) {
+    val palette = LoveBrainTheme.colors
+    val groups = listOf(
+        ShareGroup("类型", (state.guideCache?.shareTypes.orEmpty() + ShareTypes).distinct(),
+            state.selectedShareTypes) { FloatingIntent.ToggleShareType(it) },
+        ShareGroup("风格", ShareStyles, state.selectedShareStyles) { FloatingIntent.ToggleShareStyle(it) },
+        ShareGroup("目的", ShareGoals, state.selectedShareGoals) { FloatingIntent.ToggleShareGoal(it) }
+    )
+    Column(Modifier.fillMaxWidth(), verticalArrangement = Arrangement.spacedBy(3.dp)) {
+        groups.forEachIndexed { index, group ->
+            val start = lerp(palette.paper, palette.soft, index / 2f)
+            val end = lerp(start, palette.accentSoft, 0.22f)
+            Row(
+                Modifier.fillMaxWidth().height(28.dp)
+                    .background(Brush.horizontalGradient(listOf(start, end)), RoundedCornerShape(7.dp))
+                    .padding(start = 5.dp, end = 3.dp),
+                verticalAlignment = Alignment.CenterVertically
+            ) {
+                Text(
+                    group.label, Modifier.width(30.dp), style = PanelMicro.copy(fontWeight = FontWeight.SemiBold),
+                    color = palette.accentDeep, maxLines = 1
+                )
+                Row(
+                    Modifier.weight(1f).horizontalScroll(rememberScrollState()),
+                    horizontalArrangement = Arrangement.spacedBy(4.dp)
+                ) {
+                    group.options.forEach { option ->
+                        PanelAction(
+                            option, onClick = { onIntent(group.toggle(option)) },
+                            selected = option in group.selected, enabled = !state.generating,
+                            height = 24.dp, shape = RoundedCornerShape(7.dp), horizontalPadding = 6.dp
+                        )
+                    }
+                }
             }
         }
     }
 }
 
 @Composable
-private fun ShareResults(
-    state: FloatingUiState,
-    onIntent: (FloatingIntent) -> Unit,
-    onCopy: (String) -> Unit
-) {
+private fun ShareResults(results: List<ShareResult>, onCopy: (String) -> Unit) {
     val palette = LoveBrainTheme.colors
-    Column(Modifier.fillMaxSize(), verticalArrangement = Arrangement.spacedBy(Spacing.sm)) {
-        LazyColumn(Modifier.weight(1f).fillMaxWidth(), verticalArrangement = Arrangement.spacedBy(Spacing.sm)) {
-            itemsIndexed(state.shareResults) { index, result ->
-                PanelCard(Modifier.fillMaxWidth()) {
-                    Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(Spacing.sm)) {
-                        Text(result.text, Modifier.weight(1f), style = LoveBrainText.Body, color = palette.textPrimary)
-                        PanelCopy(result.text, onCopy, "复制第 ${index + 1} 条分享建议")
-                    }
-                    Text(result.path.joinToString(" → "), style = LoveBrainText.Caption, color = palette.textSecondary)
+    LazyColumn(Modifier.fillMaxSize()) {
+        itemsIndexed(results) { index, result ->
+            Column(Modifier.fillMaxWidth().padding(horizontal = 2.dp, vertical = 5.dp)) {
+                Row(horizontalArrangement = Arrangement.spacedBy(5.dp)) {
+                    Text(
+                        result.text, Modifier.weight(1f),
+                        style = PanelLabel.copy(fontSize = 12.sp, lineHeight = 18.sp), color = palette.dark
+                    )
+                    PanelCopy(result.text, onCopy, "复制第 ${index + 1} 条分享建议", size = 25.dp)
                 }
+                Text(
+                    result.path.joinToString(" → "),
+                    Modifier.padding(top = 5.dp).drawBehind {
+                        drawLine(palette.ringTrack, Offset(1.dp.toPx(), 0f), Offset(1.dp.toPx(), size.height), 2.dp.toPx())
+                    }.padding(start = 7.dp),
+                    style = PanelMicro, color = palette.muted
+                )
             }
+            if (index < results.lastIndex) HorizontalDivider(color = palette.line)
         }
-        PanelAction("返回分享标签", onClick = { onIntent(FloatingIntent.OpenShareTags) })
     }
 }
 
