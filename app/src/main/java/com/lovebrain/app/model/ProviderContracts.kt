@@ -29,7 +29,8 @@ import com.lovebrain.app.AppConfig
 data class RawGenerationResult(
     val content: String,
     val finishReason: String?,
-    val error: Exception? = null
+    val error: Exception? = null,
+    val usage: StreamUsage? = null
 ) {
     /** 是否因达到 token 上限而截断 */
     val isTruncatedByTokenLimit: Boolean get() = "length" == finishReason
@@ -64,7 +65,8 @@ data class ProviderRequestConfig(
     val baseUrl: String,
     val model: String,
     val thinkingMode: Int,
-    val generateTimeoutMs: Long = AppConfig.GENERATE_TIMEOUT_MS
+    val generateTimeoutMs: Long = AppConfig.GENERATE_TIMEOUT_MS,
+    val providerName: String? = null
 ) {
     /**
      * 这一档对应的流式（SSE）读超时，单位秒——`CancellableHttpTransport.streamClient` 吃它。

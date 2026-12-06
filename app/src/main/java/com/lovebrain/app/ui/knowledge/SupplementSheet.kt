@@ -31,6 +31,9 @@ import com.lovebrain.app.model.PersonId
 import com.lovebrain.app.model.SupplementItem
 import com.lovebrain.app.model.SupplementKind
 import java.time.LocalDate
+import com.lovebrain.app.domain.port.PrivateMediaKey
+import com.lovebrain.app.ui.media.LocalPrivateMediaStore
+import java.io.IOException
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.launch
@@ -72,6 +75,7 @@ fun SupplementSheet(
     callbacks: SupplementCallbacks
 ) {
     val context = LocalContext.current
+    val media = LocalPrivateMediaStore.current
     val palette = LoveBrainTheme.colors
     val scope = rememberCoroutineScope()
 
@@ -95,9 +99,10 @@ fun SupplementSheet(
     var recordingFile by remember { mutableStateOf<String?>(null) }
 
     /** 稳定的录音会话：文件名在每次开录前由 [beginRecording] 指定，所以这里不绑定具体文件。 */
-    val session = remember(context.applicationContext) {
+    val session = remember(context.applicationContext, media) {
         RecordingSession(
             context = context.applicationContext,
+            media = media,
             onFinished = { outcome ->
                 val finished = recordingFile
                 recordingFile = null
@@ -120,18 +125,9 @@ fun SupplementSheet(
     /** 录音中与否只问会话：界面上所有「录音中」的禁用与文案都从这里读。 */
     val recording = session.isRecording
 
-    /** 换掉草稿里当前的音频。上一份若是本次抽屉新写出的（不是库里已保存的那份），立刻删除。 */
-    fun replaceDraftAudio(next: String?) {
-        val previous = audioPath
-        if (previous != null && previous != existing?.audioPath && previous != next) {
-            deleteOwnedPrivateFile(context, previous)
-        }
-        audioPath = next
-    }
-
     /** 开录：先生成唯一文件名并登记进台账，再让会话写这个文件。 */
     fun beginRecording() {
-        val name = SupplementAudioFiles.newRecordedName()
+        val name = PrivateMediaKey.audio("m4a")
         callbacks.onAudioWritten(name)
         recordingFile = name
         session.target(name)
@@ -177,20 +173,20 @@ fun SupplementSheet(
         val epochAtPick = audioEpoch
         scope.launch {
             try {
-                val (name, mime) = importPickedAudio(context, uri)
+                val (name, mime) = media.saveAudio(uri.toString())
                 if (epochAtPick != audioEpoch) {
-                    deleteOwnedPrivateFile(context, name)
+                    media.discardUnreferenced(listOf(name))
                     return@launch
                 }
                 callbacks.onAudioWritten(name)
-                replaceDraftAudio(name)
+                audioPath = name
                 audioMime = mime
                 error = null
                 status = "录音已就绪，可以试听后保存。"
             } catch (e: CancellationException) {
                 throw e
-            } catch (e: AudioFailure) {
-                if (epochAtPick == audioEpoch) error = e.message
+            } catch (e: IOException) {
+                if (epochAtPick == audioEpoch) error = e.message ?: "录音读取失败，请重试。"
             }
         }
     }
@@ -328,7 +324,7 @@ fun SupplementSheet(
                 Spacer(Modifier.weight(1f))
                 PressScaleBox(onClick = {
                     // 只清草稿引用；库里已保存的那份不在这里删
-                    replaceDraftAudio(null)
+                    audioPath = null
                     audioMime = null
                     status = "录音已移除。"
                 }) {

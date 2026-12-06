@@ -32,6 +32,7 @@ import com.lovebrain.app.model.GenerationOutcome
 import com.lovebrain.app.model.GenerationRequest
 import com.lovebrain.app.model.MessageRole
 import com.lovebrain.app.model.PersistentIntention
+import com.lovebrain.app.model.PersonId
 import com.lovebrain.app.model.ProviderSnapshot
 import com.lovebrain.app.model.RoundContext
 import com.lovebrain.app.model.RoundId
@@ -94,6 +95,7 @@ class FloatingWindowViewModel(
 
     private var latestProviderSnapshot: ProviderSnapshot = ProviderSnapshot()
     private var personScopedJob: Job? = null
+    private var screenBeforeSettings = PanelScreen.INITIAL
 
     init {
         scope.launch {
@@ -137,20 +139,22 @@ class FloatingWindowViewModel(
         }
     }
 
-    private fun observePersonArtifacts(personId: com.lovebrain.app.model.PersonId?) {
+    private fun observePersonArtifacts(personId: PersonId?) {
         personScopedJob?.cancel()
-        if (personId == null) {
-            _uiState.update { it.copy(guideCache = null, archivedCandidateCount = 0) }
-            return
-        }
+        _uiState.update { it.copy(guideCache = null, archivedCandidateCount = 0, archivedRoundCount = null) }
+        if (personId == null) return
         personScopedJob = scope.launch {
             combine(
                 guideCacheRepository.observeForPerson(personId),
-                candidateRepository.observeForPerson(personId)
-            ) { guide, archived ->
-                guide to archived.size
-            }.collect { (guide, count) ->
-                _uiState.update { it.copy(guideCache = guide, archivedCandidateCount = count) }
+                candidateRepository.observeForPerson(personId),
+                knowledge.observeDetail(personId)
+            ) { guide, archived, detail ->
+                Triple(guide, archived.size, detail?.archivedRoundCount)
+            }.collect { (guide, count, rounds) ->
+                _uiState.update {
+                    if (it.activePerson?.id != personId) return@update it
+                    it.copy(guideCache = guide, archivedCandidateCount = count, archivedRoundCount = rounds)
+                }
             }
         }
     }
@@ -170,16 +174,22 @@ class FloatingWindowViewModel(
 
     fun dispatch(intent: FloatingIntent) {
         when (intent) {
-            is FloatingIntent.SwitchScreen -> _uiState.update {
-                it.copy(screen = intent.screen, lastError = null)
+            is FloatingIntent.SwitchScreen -> {
+                val current = _uiState.value.screen
+                if (intent.screen == PanelScreen.SETTINGS && current != PanelScreen.SETTINGS) {
+                    screenBeforeSettings = current
+                }
+                _uiState.update { it.copy(screen = intent.screen, lastError = null) }
+            }
+            FloatingIntent.CloseSettings -> _uiState.update {
+                if (it.screen != PanelScreen.SETTINGS) return@update it
+                it.copy(screen = screenBeforeSettings, lastError = null)
             }
             is FloatingIntent.UpdateInputDraft -> _uiState.update { it.copy(inputDraft = intent.text) }
             is FloatingIntent.AddManualMessage -> {
                 val text = _uiState.value.inputDraft.trim()
-                if (text.isNotEmpty()) {
-                    appendMessage(text, intent.role)
-                    _uiState.update { it.copy(inputDraft = "") }
-                }
+                if (text.isEmpty()) _effects.tryEmit(FloatingEffect.ShowMessage("请输入一条消息。"))
+                else appendMessage(text, intent.role, clearInput = true)
             }
             is FloatingIntent.CaptureMessage -> {
                 val text = intent.text.trim()
@@ -293,7 +303,7 @@ class FloatingWindowViewModel(
         }
     }
 
-    private fun appendMessage(text: String, role: MessageRole) {
+    private fun appendMessage(text: String, role: MessageRole, clearInput: Boolean = false) {
         val person = _uiState.value.activePerson
         if (person == null) {
             _effects.tryEmit(FloatingEffect.ShowMessage("请先在知识库中创建或选择人物"))
@@ -323,7 +333,12 @@ class FloatingWindowViewModel(
                     advisorNote = state.advisorNoteDraft.trim()
                 )
             }
-            state.copy(round = nextRound, screen = PanelScreen.MESSAGES, lastError = null)
+            state.copy(
+                round = nextRound,
+                screen = PanelScreen.MESSAGES,
+                inputDraft = if (clearInput) "" else state.inputDraft,
+                lastError = null
+            )
         }
     }
 

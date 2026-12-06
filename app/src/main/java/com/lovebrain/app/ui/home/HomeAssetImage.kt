@@ -1,8 +1,9 @@
 package com.lovebrain.app.ui.home
 
-import android.content.Context
 import android.graphics.BitmapFactory
 import androidx.compose.foundation.Image
+import androidx.compose.foundation.layout.Box
+import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.State
 import androidx.compose.runtime.produceState
@@ -12,9 +13,12 @@ import androidx.compose.ui.graphics.asImageBitmap
 import androidx.compose.ui.layout.ContentScale
 import androidx.compose.ui.platform.LocalContext
 import com.lovebrain.app.domain.prompt.AssetRegistry
+import com.lovebrain.app.model.PersonSummary
 import com.lovebrain.app.model.ThemeId
+import com.lovebrain.app.ui.media.rememberPrivateAvatar
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.withContext
+import java.util.Locale
 
 sealed interface AssetImageState {
     data object Loading : AssetImageState
@@ -58,4 +62,30 @@ enum class ThemeArtSlot { ROOM, CHESS, COFFEE, FLOWERS, MOTIF }
 fun themeArtPath(theme: ThemeId, slot: ThemeArtSlot): String {
     val slotsPerTheme = AssetRegistry.THEME_IMAGE_PATHS.size / ThemeId.entries.size
     return AssetRegistry.THEME_IMAGE_PATHS[ThemeId.entries.indexOf(theme) * slotsPerTheme + slot.ordinal]
+}
+
+internal fun mbtiArtPath(type: String?): String? {
+    val normalized = type?.trim()?.uppercase(Locale.ROOT) ?: return null
+    val index = AssetRegistry.MBTI_TYPES.indexOf(normalized)
+    return AssetRegistry.MBTI_IMAGE_PATHS.getOrNull(index)
+}
+
+@Composable
+internal fun HomePersonAvatar(person: PersonSummary, modifier: Modifier) {
+    val image = rememberPrivateAvatar(person.photoPath, maxEdge = 216)
+    Box(modifier) {
+        if (image == null) {
+            AssetImage(
+                assetPath = AssetRegistry.roleAvatarPath(person.avatarIndex),
+                modifier = Modifier.fillMaxSize()
+            )
+        } else {
+            Image(
+                bitmap = image,
+                contentDescription = null,
+                modifier = Modifier.fillMaxSize(),
+                contentScale = ContentScale.Crop
+            )
+        }
+    }
 }

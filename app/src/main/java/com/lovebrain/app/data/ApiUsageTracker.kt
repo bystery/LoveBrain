@@ -11,6 +11,7 @@ import kotlinx.coroutines.flow.Flow
 import kotlinx.coroutines.flow.MutableSharedFlow
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.asSharedFlow
+import kotlinx.serialization.json.JsonNull
 import kotlinx.serialization.json.JsonObject
 import kotlinx.serialization.json.int
 import kotlinx.serialization.json.jsonObject
@@ -136,37 +137,37 @@ internal class ApiUsageTracker(private val securePrefs: SecurePrefs) {
         config: ProviderRequestConfig,
         scope: CostScope
     ): StreamUsage? {
-        return runCatching {
-            val usage = root["usage"]?.jsonObject ?: return@runCatching null
-            val hit = usage["prompt_cache_hit_tokens"]?.jsonPrimitive?.int ?: 0
-            val miss = usage["prompt_cache_miss_tokens"]?.jsonPrimitive?.int ?: 0
-            val prompt = usage["prompt_tokens"]?.jsonPrimitive?.int ?: 0
-            val completion = usage["completion_tokens"]?.jsonPrimitive?.int ?: 0
-            // 更新统计计数器
-            _totalPromptTokens.addAndGet(prompt.toLong())
-            _totalCompletionTokens.addAndGet(completion.toLong())
-            _totalCacheHitTokens.addAndGet(hit.toLong())
-            _totalCacheMissTokens.addAndGet(miss.toLong())
-            refreshStats()
-            L.w("API usage: prompt=$prompt(hit=$hit,miss=$miss) completion=$completion")
-            // 计费双条件使用 config.baseUrl / config.model，不再读 getActiveTicket()/getActiveModel()
-            val hasCacheFields = usage.containsKey("prompt_cache_hit_tokens") || usage.containsKey("prompt_cache_miss_tokens")
-            var costYuan: Double? = null
-            if (UsagePricer.shouldBill(config.baseUrl, hasCacheFields)) {
-                val tier = UsagePricer.priceTier(config.model)
-                val peak = UsagePricer.isPeakHourBeijing(Instant.now())
-                val cost = UsagePricer.costYuan(hit.toLong(), miss.toLong(), completion.toLong(), tier, peak)
-                if (cost > 0.0) {
-                    costYuan = cost
-                    _costEvents.tryEmit(UsageCostEvent(cost, System.currentTimeMillis(), scope))
-                    L.w("Cost billed: ${"%.4f".format(cost)} yuan (tier=$tier, peak=$peak, scope=$scope)")
-                }
+        val rawUsage = root["usage"] ?: return null
+        if (rawUsage == JsonNull) return null
+        val usage = rawUsage.jsonObject
+        val hit = usage["prompt_cache_hit_tokens"]?.jsonPrimitive?.int ?: 0
+        val miss = usage["prompt_cache_miss_tokens"]?.jsonPrimitive?.int ?: 0
+        val prompt = usage["prompt_tokens"]?.jsonPrimitive?.int ?: 0
+        val completion = usage["completion_tokens"]?.jsonPrimitive?.int ?: 0
+        // 更新统计计数器
+        _totalPromptTokens.addAndGet(prompt.toLong())
+        _totalCompletionTokens.addAndGet(completion.toLong())
+        _totalCacheHitTokens.addAndGet(hit.toLong())
+        _totalCacheMissTokens.addAndGet(miss.toLong())
+        refreshStats()
+        L.w("API usage: prompt=$prompt(hit=$hit,miss=$miss) completion=$completion")
+        // 计费双条件使用 config.baseUrl / config.model，不再读 getActiveTicket()/getActiveModel()
+        val hasCacheFields = usage.containsKey("prompt_cache_hit_tokens") || usage.containsKey("prompt_cache_miss_tokens")
+        var costYuan: Double? = null
+        if (UsagePricer.shouldBill(config.baseUrl, hasCacheFields)) {
+            val tier = UsagePricer.priceTier(config.model)
+            val peak = UsagePricer.isPeakHourBeijing(Instant.now())
+            val cost = UsagePricer.costYuan(hit.toLong(), miss.toLong(), completion.toLong(), tier, peak)
+            if (cost > 0.0) {
+                costYuan = cost
+                _costEvents.tryEmit(UsageCostEvent(cost, System.currentTimeMillis(), scope))
+                L.w("Cost billed: ${"%.4f".format(cost)} yuan (tier=$tier, peak=$peak, scope=$scope)")
             }
-            StreamUsage(
-                promptTokens = prompt.takeIf { it > 0 },
-                completionTokens = completion.takeIf { it > 0 },
-                costYuan = costYuan
-            )
-        }.getOrNull()
+        }
+        return StreamUsage(
+            promptTokens = prompt.takeIf { it > 0 },
+            completionTokens = completion.takeIf { it > 0 },
+            costYuan = costYuan
+        )
     }
 }

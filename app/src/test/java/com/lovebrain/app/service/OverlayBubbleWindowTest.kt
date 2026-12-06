@@ -233,20 +233,16 @@ class OverlayBubbleWindowTest {
     fun `the old single-size constant is gone and nothing reads a second truth`() {
         val window = mainSource("service/OverlayBubbleWindow.kt")
         val panel = mainSource("service/OverlayPanelWindow.kt")
-        val bubble = mainSource("ui/floating/FloatingOverlayScreens.kt")
+        val bubble = mainSource("ui/floating/FloatingBubble.kt")
         val config = mainSource("AppConfig.kt")
         for (f in listOf(window, panel, bubble, config)) {
             assertTrue("$f 读不到——这一格会恒绿", f.isFile)
         }
-        for ((name, file) in listOf(
-            "OverlayBubbleWindow.kt" to window,
-            "OverlayPanelWindow.kt" to panel,
-            "FloatingOverlayScreens.kt" to bubble,
-            "AppConfig.kt" to config
-        )) {
+        val floatingUiFiles = checkNotNull(bubble.parentFile.listFiles { file -> file.isFile && file.extension == "kt" })
+        for (file in listOf(window, panel, config) + floatingUiFiles) {
             val code = SourceScan.maskComments(file.readText(Charsets.UTF_8))
             assertFalse(
-                "$name 里不许再读 AppConfig.BUBBLE_SIZE：必须统一从 BubbleSizeTier 读取",
+                "${file.name} 里不许再读 AppConfig.BUBBLE_SIZE：必须统一从 BubbleSizeTier 读取",
                 code.contains("BUBBLE_SIZE")
             )
         }
@@ -255,6 +251,6 @@ class OverlayBubbleWindowTest {
         assertEquals("档位 dp → px 只有 bubbleSizePx 这一处算法",
             1, windowCode.lines().count { it.trim().startsWith("private fun bubbleSizePx(") })
         val bubbleCode = SourceScan.maskComments(bubble.readText(Charsets.UTF_8))
-        assertTrue("球径必须读 state.sizeDp", bubbleCode.contains("state.sizeDp"))
+        assertTrue("球径必须读 state.sizeDp", Regex("""\.size\(\s*state\.sizeDp\.dp\s*\)""").containsMatchIn(bubbleCode))
     }
 }

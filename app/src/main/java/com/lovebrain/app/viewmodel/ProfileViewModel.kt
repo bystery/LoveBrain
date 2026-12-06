@@ -3,33 +3,32 @@ package com.lovebrain.app.viewmodel
 import androidx.lifecycle.ViewModel
 import androidx.lifecycle.viewModelScope
 import com.lovebrain.app.domain.port.ProfileRepository
+import com.lovebrain.app.feature.profile.ProfileCatalog
 import com.lovebrain.app.feature.profile.ProfileEffect
 import com.lovebrain.app.feature.profile.ProfileIntent
 import com.lovebrain.app.feature.profile.ProfileSheetMode
 import com.lovebrain.app.feature.profile.ProfileUiState
 import com.lovebrain.app.model.CommitResult
+import com.lovebrain.app.model.ProfileCategory
 import com.lovebrain.app.model.ProfileDraft
+import com.lovebrain.app.model.UserProfile
 import kotlinx.coroutines.flow.MutableSharedFlow
 import kotlinx.coroutines.flow.MutableStateFlow
-import kotlinx.coroutines.flow.SharedFlow
-import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asSharedFlow
 import kotlinx.coroutines.flow.asStateFlow
 import kotlinx.coroutines.flow.update
 import kotlinx.coroutines.launch
+import kotlinx.coroutines.sync.Mutex
+import kotlinx.coroutines.sync.withLock
 
-/**
- * 「我的」个人资料 ViewModel（纯本地存储，0 AI 调用，作为 Prompt `<self_profile>` 输入源）。
- */
-class ProfileViewModel(
-    private val repository: ProfileRepository
-) : ViewModel() {
-
+class ProfileViewModel(private val repository: ProfileRepository) : ViewModel() {
     private val _uiState = MutableStateFlow(ProfileUiState())
-    val uiState: StateFlow<ProfileUiState> = _uiState.asStateFlow()
+    val uiState = _uiState.asStateFlow()
 
     private val _effects = MutableSharedFlow<ProfileEffect>(extraBufferCapacity = 8)
-    val effects: SharedFlow<ProfileEffect> = _effects.asSharedFlow()
+    val effects = _effects.asSharedFlow()
+
+    private val writes = Mutex()
 
     init {
         viewModelScope.launch {
@@ -40,112 +39,171 @@ class ProfileViewModel(
     }
 
     fun dispatch(intent: ProfileIntent) {
+        if (_uiState.value.saving) return
         when (intent) {
-            ProfileIntent.OpenBaseEditor -> {
-                val p = _uiState.value.profile
-                val draft = ProfileDraft(
-                    name = p.name,
-                    ageText = p.ageText,
-                    city = p.city,
-                    job = p.job,
-                    mbti = p.mbti,
-                    zodiac = p.zodiac,
-                    intro = p.intro,
-                    photoPath = p.photoPath,
-                    avatarIndex = p.avatarIndex
-                )
-                _uiState.update { it.copy(sheet = ProfileSheetMode.BaseEditor(draft), error = null) }
-            }
-            ProfileIntent.OpenMbtiPicker -> _uiState.update { it.copy(sheet = ProfileSheetMode.MbtiPicker) }
-            ProfileIntent.OpenZodiacPicker -> _uiState.update { it.copy(sheet = ProfileSheetMode.ZodiacPicker) }
-            is ProfileIntent.OpenCategoryEditor -> _uiState.update {
-                it.copy(sheet = ProfileSheetMode.CategoryEditor(intent.category))
-            }
-            ProfileIntent.CloseSheet -> _uiState.update { it.copy(sheet = ProfileSheetMode.Closed, error = null) }
-            is ProfileIntent.UpdateBaseDraft -> _uiState.update { state ->
-                val ed = state.sheet as? ProfileSheetMode.BaseEditor ?: return@update state
-                state.copy(sheet = ed.copy(draft = intent.draft, touched = true), error = null)
-            }
+            ProfileIntent.OpenBaseEditor -> openBaseEditor()
+            ProfileIntent.OpenMbtiPicker -> openSheet(ProfileSheetMode.MbtiPicker)
+            ProfileIntent.OpenZodiacPicker -> openSheet(ProfileSheetMode.ZodiacPicker)
+            is ProfileIntent.OpenCategoryEditor -> openCategory(intent.category)
+            ProfileIntent.CloseSheet -> openSheet(ProfileSheetMode.Closed)
+            is ProfileIntent.UpdateBaseDraft -> updateEditor { it.copy(draft = intent.draft) }
             ProfileIntent.SaveBaseDraft -> saveBaseDraft()
-            is ProfileIntent.SelectMbti -> saveUpdatedProfile { it.copy(mbti = intent.mbti) }
-            is ProfileIntent.SelectZodiac -> saveUpdatedProfile { it.copy(zodiac = intent.zodiac) }
-            is ProfileIntent.ToggleChoice -> toggleChoice(intent.category.wireKey, intent.groupKey, intent.option)
-            is ProfileIntent.AddCustomOption -> addCustomOption(intent.category.wireKey, intent.groupKey, intent.option)
+            ProfileIntent.SaveCategoryDraft -> saveCategoryDraft()
+            is ProfileIntent.SelectMbti -> saveSheet { it.copy(mbti = intent.mbti) }
+            is ProfileIntent.SelectZodiac -> saveSheet { it.copy(zodiac = intent.zodiac) }
+            is ProfileIntent.ToggleChoice -> updateChoice(intent.category, intent.groupKey, intent.option, custom = false)
+            is ProfileIntent.AddCustomOption -> updateChoice(intent.category, intent.groupKey, intent.option, custom = true)
             is ProfileIntent.SetCoverExpanded -> _uiState.update { it.copy(coverExpanded = intent.expanded) }
+        }
+    }
+
+    private fun openSheet(sheet: ProfileSheetMode) {
+        _uiState.update { it.copy(sheet = sheet, error = null) }
+    }
+
+    private fun openBaseEditor() {
+        val profile = _uiState.value.profile
+        val draft = ProfileDraft(
+            profile.name, profile.ageText, profile.city, profile.job, profile.mbti, profile.zodiac,
+            profile.intro, profile.photoPath, profile.avatarIndex
+        )
+        val customTags = profile.customFor(tagCategory)
+        openSheet(ProfileSheetMode.BaseEditor(draft, tags = profile.choices[tagCategory].orEmpty(), customTags = customTags))
+    }
+
+    private fun openCategory(category: ProfileCategory) {
+        val profile = _uiState.value.profile
+        val key = category.wireKey
+        openSheet(ProfileSheetMode.CategoryEditor(category, profile.choices[key].orEmpty(), profile.customFor(key)))
+    }
+
+    private fun saveCategoryDraft() {
+        val editor = _uiState.value.sheet as? ProfileSheetMode.CategoryEditor ?: return
+        saveSheet { it.withCategory(editor.category.wireKey, editor.choices, editor.customOptions) }
+    }
+
+    private fun updateEditor(transform: (ProfileSheetMode.BaseEditor) -> ProfileSheetMode.BaseEditor) {
+        _uiState.update { state ->
+            val editor = state.sheet as? ProfileSheetMode.BaseEditor ?: return@update state
+            state.copy(sheet = transform(editor).copy(touched = true), error = null)
         }
     }
 
     private fun saveBaseDraft() {
         val editor = _uiState.value.sheet as? ProfileSheetMode.BaseEditor ?: return
-        val d = editor.draft
-        val cleanAge = d.ageText.trim()
-        if (cleanAge.isNotEmpty() && cleanAge.toIntOrNull()?.let { it in 1..120 } != true) {
+        val draft = editor.draft
+        val age = draft.ageText.trim()
+        if (age.isNotEmpty() && age.toIntOrNull()?.let { it in 1..120 } != true) {
             _uiState.update { it.copy(error = "请输入 1–120 之间的年龄，或留空。") }
             return
         }
-        val next = _uiState.value.profile.copy(
-            name = d.name.trim(),
-            ageText = cleanAge,
-            city = d.city.trim(),
-            job = d.job.trim(),
-            mbti = d.mbti,
-            zodiac = d.zodiac,
-            intro = d.intro.trim(),
-            photoPath = d.photoPath,
-            avatarIndex = d.avatarIndex
-        )
+        saveSheet { profile ->
+            profile.withCategory(tagCategory, editor.tags, editor.customTags).copy(
+                name = draft.name.trim(),
+                ageText = age,
+                city = draft.city.trim(),
+                job = draft.job.trim(),
+                mbti = draft.mbti,
+                zodiac = draft.zodiac,
+                intro = draft.intro.trim(),
+                photoPath = draft.photoPath,
+                avatarIndex = draft.avatarIndex
+            )
+        }
+    }
+
+    private fun saveSheet(transform: (UserProfile) -> UserProfile) {
         _uiState.update { it.copy(saving = true, error = null) }
         viewModelScope.launch {
-            when (val res = repository.saveProfile(next)) {
-                CommitResult.Success -> _uiState.update {
-                    it.copy(saving = false, sheet = ProfileSheetMode.Closed)
-                }
-                is CommitResult.Failure -> _uiState.update {
-                    it.copy(saving = false, error = res.message)
+            writes.withLock {
+                val next = transform(repository.getProfile())
+                when (val result = repository.saveProfile(next)) {
+                    CommitResult.Success -> _uiState.update {
+                        it.copy(profile = next, saving = false, sheet = ProfileSheetMode.Closed)
+                    }
+                    is CommitResult.Failure -> {
+                        _uiState.update { it.copy(saving = false, error = result.message) }
+                        _effects.emit(ProfileEffect.ShowMessage(result.message))
+                    }
                 }
             }
         }
     }
 
-    private fun saveUpdatedProfile(transform: (com.lovebrain.app.model.UserProfile) -> com.lovebrain.app.model.UserProfile) {
-        val next = transform(_uiState.value.profile)
-        viewModelScope.launch {
-            when (val res = repository.saveProfile(next)) {
-                CommitResult.Success -> _uiState.update { it.copy(sheet = ProfileSheetMode.Closed) }
-                is CommitResult.Failure -> _effects.tryEmit(ProfileEffect.ShowMessage(res.message))
+    private fun updateChoice(category: ProfileCategory, groupKey: String, raw: String, custom: Boolean) {
+        val group = ProfileCatalog.groups(category).firstOrNull { it.id == groupKey }
+        if (group == null) {
+            showError("找不到此选项分组。")
+            return
+        }
+        val value = raw.trim()
+        if (value.isBlank()) {
+            showError("请输入自定义选项。")
+            return
+        }
+        val editor = _uiState.value.sheet
+        val (choices, customs) = when (editor) {
+            is ProfileSheetMode.BaseEditor -> {
+                if (category != ProfileCategory.TAGS) return
+                editor.tags to editor.customTags
             }
+            is ProfileSheetMode.CategoryEditor -> {
+                if (category != editor.category) return
+                editor.choices to editor.customOptions
+            }
+            else -> return
+        }
+        val options = customs[groupKey].orEmpty()
+        val next = changeChoices(choices[groupKey].orEmpty(), group.options + options, value, custom, group.single)
+            ?: return
+        val revisedChoices = if (next.isEmpty()) choices - groupKey else choices + (groupKey to next)
+        val revisedCustoms = if (custom) customs + (groupKey to (options + value)) else customs
+        when (editor) {
+            is ProfileSheetMode.BaseEditor -> updateEditor { it.copy(tags = revisedChoices, customTags = revisedCustoms) }
+            is ProfileSheetMode.CategoryEditor -> _uiState.update {
+                it.copy(sheet = editor.copy(choices = revisedChoices, customOptions = revisedCustoms), error = null)
+            }
+            else -> error("当前抽屉不支持选择标签")
         }
     }
 
-    private fun toggleChoice(categoryKey: String, groupKey: String, option: String) {
-        val cur = _uiState.value.profile
-        val catMap = cur.choices[categoryKey].orEmpty().toMutableMap()
-        val list = catMap[groupKey].orEmpty().toMutableList()
-        if (option in list) list.remove(option) else list.add(option)
-        catMap[groupKey] = list
-        val nextChoices = cur.choices.toMutableMap().apply { put(categoryKey, catMap) }
-        viewModelScope.launch {
-            val res = repository.saveProfile(cur.copy(choices = nextChoices))
-            if (res is CommitResult.Failure) _effects.tryEmit(ProfileEffect.ShowMessage(res.message))
+    private fun changeChoices(
+        selected: List<String>,
+        options: List<String>,
+        value: String,
+        custom: Boolean,
+        single: Boolean
+    ): List<String>? = when {
+        custom && options.any { it.equals(value, ignoreCase = true) } -> {
+            showError("这个选项已存在。")
+            null
         }
+        !custom && value !in options && value !in selected -> {
+            showError("找不到此选项。")
+            null
+        }
+        !custom && value in selected -> selected - value
+        single -> listOf(value)
+        else -> selected + value
     }
 
-    private fun addCustomOption(categoryKey: String, groupKey: String, rawOption: String) {
-        val clean = rawOption.trim()
-        if (clean.isEmpty()) return
-        val cur = _uiState.value.profile
-        val customKey = "$categoryKey:$groupKey"
-        val nextCustomList = (cur.customOptions[customKey].orEmpty() + clean).distinct()
-        val nextCustom = cur.customOptions.toMutableMap().apply { put(customKey, nextCustomList) }
+    private fun showError(message: String) {
+        _effects.tryEmit(ProfileEffect.ShowMessage(message))
+    }
 
-        val catMap = cur.choices[categoryKey].orEmpty().toMutableMap()
-        val selected = (catMap[groupKey].orEmpty() + clean).distinct()
-        catMap[groupKey] = selected
-        val nextChoices = cur.choices.toMutableMap().apply { put(categoryKey, catMap) }
+    private fun UserProfile.customFor(key: String) =
+        customOptions.filterKeys { it.startsWith("$key:") }.mapKeys { it.key.substringAfter(':') }
 
-        viewModelScope.launch {
-            val res = repository.saveProfile(cur.copy(customOptions = nextCustom, choices = nextChoices))
-            if (res is CommitResult.Failure) _effects.tryEmit(ProfileEffect.ShowMessage(res.message))
-        }
+    private fun UserProfile.withCategory(
+        key: String,
+        selected: Map<String, List<String>>,
+        customs: Map<String, List<String>>
+    ) = copy(
+        choices = if (selected.isEmpty()) choices - key else choices + (key to selected),
+        customOptions = customOptions.filterKeys { !it.startsWith("$key:") } + customs.mapKeys { "$key:${it.key}" }
+    )
+
+    private companion object {
+        val tagCategory = ProfileCategory.TAGS.wireKey
     }
 }

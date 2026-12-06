@@ -1,6 +1,7 @@
 package com.lovebrain.app.data.db
 
 import androidx.room.Entity
+import androidx.room.ColumnInfo
 import androidx.room.ForeignKey
 import androidx.room.Index
 import androidx.room.PrimaryKey
@@ -79,7 +80,8 @@ data class SupplementEntity(
     val text: String,
     val audioPath: String?,
     val audioMime: String?,
-    val createdAtMillis: Long
+    val createdAtMillis: Long,
+    @ColumnInfo(defaultValue = "''") val factsPendingToken: String? = ""
 )
 
 @Entity(

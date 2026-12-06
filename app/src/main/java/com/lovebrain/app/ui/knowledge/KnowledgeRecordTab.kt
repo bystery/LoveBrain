@@ -1,5 +1,6 @@
 package com.lovebrain.app.ui.knowledge
 
+import androidx.compose.foundation.ExperimentalFoundationApi
 import androidx.compose.foundation.background
 import androidx.compose.foundation.horizontalScroll
 import androidx.compose.foundation.layout.Arrangement
@@ -14,19 +15,28 @@ import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.layout.widthIn
 import androidx.compose.foundation.rememberScrollState
+import androidx.compose.foundation.relocation.BringIntoViewRequester
+import androidx.compose.foundation.relocation.bringIntoViewRequester
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
+import androidx.compose.runtime.key
 import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.remember
 import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
+import androidx.compose.ui.geometry.Rect
+import androidx.compose.ui.layout.onGloballyPositioned
+import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextAlign
+import androidx.compose.ui.unit.IntSize
 import androidx.compose.ui.unit.dp
 import com.lovebrain.app.core.designsystem.LbFieldInput
 import com.lovebrain.app.core.designsystem.LoveBrainTheme
@@ -60,6 +70,7 @@ fun RecordTab(
     query: String,
     selectedDay: String?,
     archivedCandidates: List<ReplyCandidate>,
+    focusedSupplementId: String?,
     audio: @Composable (String, String?) -> Unit,
     callbacks: RecordCallbacks
 ) {
@@ -84,11 +95,9 @@ fun RecordTab(
                 Text("${detail.supplements.size} 条", style = KnowledgeText.Caption, color = palette.textSecondary)
             }
             sortedSupplements(detail.supplements).forEach { item ->
-                SupplementRow(
-                    item = item,
-                    onEdit = { callbacks.onEditSupplement(item) },
-                    audio = audio
-                )
+                key(item.id) {
+                    RecordSupplement(item, item.id == focusedSupplementId, { callbacks.onEditSupplement(item) }, audio)
+                }
             }
         }
     }
@@ -156,6 +165,37 @@ fun RecordTab(
     Spacer(Modifier.height(Spacing.xl))
 }
 
+@OptIn(ExperimentalFoundationApi::class)
+@Composable
+private fun RecordSupplement(
+    item: SupplementItem,
+    focused: Boolean,
+    onEdit: () -> Unit,
+    audio: @Composable (String, String?) -> Unit
+) {
+    if (!focused) {
+        SupplementRow(item, onEdit = onEdit, audio = audio)
+        return
+    }
+
+    val requester = remember { BringIntoViewRequester() }
+    var size by remember { mutableStateOf(IntSize.Zero) }
+    val density = LocalDensity.current
+    LaunchedEffect(requester, size, density) {
+        if (size == IntSize.Zero) return@LaunchedEffect
+        // 长记录定位到正文开头，并给悬浮按钮留下空间。
+        val leadingHeight = with(density) { minOf(size.height.toFloat(), 160.dp.toPx()) + 76.dp.toPx() }
+        requester.bringIntoView(Rect(0f, 0f, size.width.toFloat(), leadingHeight))
+    }
+    SupplementRow(
+        item = item,
+        modifier = Modifier.bringIntoViewRequester(requester).onGloballyPositioned { size = it.size },
+        onEdit = onEdit,
+        focused = true,
+        audio = audio
+    )
+}
+
 /** 左 `OTHER` / 右 `SELF` 的对话气泡。 */
 @Composable
 private fun ChatBubble(message: ChatRecord, tone: PersonPalette) {
@@ -189,7 +229,7 @@ private fun ChatBubble(message: ChatRecord, tone: PersonPalette) {
                     .padding(horizontal = Spacing.md, vertical = Spacing.sm)
             )
             Text(
-                formatChatTime(message.epochMillis),
+                if (message.dayKey == "日期未记录") "时间未记录" else formatChatTime(message.epochMillis),
                 style = KnowledgeText.Tiny,
                 color = palette.textHint
             )

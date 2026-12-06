@@ -44,6 +44,7 @@ data class KnowledgeUiState(
     val chatSearchQuery: String = "",
     val selectedChatDay: String? = null,
     val save: SaveStatus = SaveStatus.Idle,
+    val savingSupplements: Set<String> = emptySet(),
     /** 人物编辑器之外的本地抽屉（管理 / 图鉴 / 补充 / 导入导出 / 内容编辑）是否有打开的。 */
     val localModalOpen: Boolean = false
 ) {
@@ -80,5 +81,4 @@ sealed interface KnowledgeIntent {
 
 sealed interface KnowledgeEffect {
     data class ShowMessage(val message: String) : KnowledgeEffect
-    data class ExportReady(val envelope: KnowledgeExportEnvelope) : KnowledgeEffect
 }

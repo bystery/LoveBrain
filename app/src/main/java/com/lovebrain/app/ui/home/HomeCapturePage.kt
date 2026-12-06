@@ -1,13 +1,10 @@
 package com.lovebrain.app.ui.home
 
-import android.content.Context
-import android.content.Intent
 import android.util.Log
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Arrangement
-import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.ColumnScope
 import androidx.compose.foundation.layout.Row
@@ -18,16 +15,12 @@ import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
-import androidx.compose.foundation.selection.toggleable
 import androidx.compose.foundation.shape.RoundedCornerShape
-import androidx.compose.material3.Checkbox
-import androidx.compose.material3.CircularProgressIndicator
 import androidx.compose.material3.Switch
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
-import androidx.compose.runtime.key
 import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
@@ -38,16 +31,12 @@ import androidx.compose.ui.draw.clip
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.res.stringResource
-import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.text.TextStyle
 import androidx.compose.ui.text.font.FontWeight
-import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
-import androidx.compose.ui.unit.sp
 import com.lovebrain.app.AppConfig
 import com.lovebrain.app.R
-import com.lovebrain.app.core.designsystem.LbFieldInput
 import com.lovebrain.app.core.designsystem.LoveBrainTheme
 import com.lovebrain.app.core.designsystem.Spacing
 import com.lovebrain.app.feature.home.CaptureUiState
@@ -61,7 +50,7 @@ import kotlinx.coroutines.withContext
 
 private const val TAG = "HomeCapturePage"
 private val CardTitleStyle = HomeText.Small.copy(fontWeight = FontWeight.SemiBold)
-private val AppNameStyle = HomeText.Small.copy(fontSize = 13.sp, lineHeight = 18.sp)
+
 private val DisclosureParagraphs = listOf(
     R.string.capture_disclosure_reads_events,
     R.string.capture_disclosure_purpose,
@@ -69,15 +58,6 @@ private val DisclosureParagraphs = listOf(
     R.string.capture_disclosure_writes_kb,
     R.string.capture_disclosure_no_autoclick
 )
-
-/** 包枚举的三格真实状态：读不出 ≠ 整机没有应用，合成一格就会对用户谎报「没有可授权的 App」。 */
-private sealed interface AppScan {
-    data object Loading : AppScan
-    data object Failed : AppScan
-    data class Loaded(val list: List<CaptureAppRow>) : AppScan
-}
-
-private data class CaptureAppRow(val packageName: String, val label: String)
 
 /** 首页「消息捕获」二级页：只渲染 [state]、把用户动作翻译成 [HomeIntent]，不持有任何业务状态。 */
 @Composable
@@ -178,7 +158,7 @@ private fun CardRow(modifier: Modifier = Modifier, onTap: (() -> Unit)? = null, 
 
 /** 卡片与应用行共用的「标题 + 副文案」列，占满剩余宽度。 */
 @Composable
-private fun RowScope.TitleSubtitle(
+internal fun RowScope.TitleSubtitle(
     title: String,
     subtitle: String,
     titleStyle: TextStyle,
@@ -201,85 +181,6 @@ private fun SoftPanel(modifier: Modifier = Modifier, content: @Composable Column
         modifier = modifier.fillMaxWidth().clip(RoundedCornerShape(12.dp)).background(LoveBrainTheme.colors.soft).padding(Spacing.md),
         content = content
     )
-}
-
-@Composable
-private fun ScopeTab(state: HomeUiState, scan: AppScan?, onRetry: () -> Unit, onIntent: (HomeIntent) -> Unit) {
-    val palette = LoveBrainTheme.colors
-    Column(verticalArrangement = Arrangement.spacedBy(Spacing.sm)) {
-        LbFieldInput(
-            value = state.captureSearch,
-            onValueChange = { onIntent(HomeIntent.UpdateCaptureSearch(it)) },
-            placeholder = stringResource(R.string.capture_apps_search)
-        )
-        // null 是 LaunchedEffect 尚未跑到的那一帧，与 Loading 同格，免得首帧空白。
-        when (val result = scan) {
-            null, AppScan.Loading -> Box(Modifier.fillMaxWidth().padding(vertical = Spacing.xl), contentAlignment = Alignment.Center) {
-                CircularProgressIndicator(modifier = Modifier.size(18.dp), color = palette.accent, strokeWidth = 2.dp)
-            }
-            AppScan.Failed -> Column(Modifier.fillMaxWidth().padding(vertical = Spacing.lg), horizontalAlignment = Alignment.CenterHorizontally) {
-                Text(stringResource(R.string.home7_scope_scan_failed), style = HomeText.Small, color = palette.textSecondary)
-                Spacer(Modifier.height(Spacing.sm))
-                SecondaryButton(text = stringResource(R.string.home7_scope_scan_retry), onClick = onRetry)
-            }
-            is AppScan.Loaded -> ScopeAppList(apps = result.list, query = state.captureSearch, allowed = state.capture.settings.allowedPackageNames, onIntent = onIntent)
-        }
-    }
-}
-
-@Composable
-private fun ScopeAppList(apps: List<CaptureAppRow>, query: String, allowed: Set<String>, onIntent: (HomeIntent) -> Unit) {
-    val visible = apps.filter { it.label.contains(query, ignoreCase = true) }
-    if (visible.isEmpty()) {
-        // 整机没有可启动应用与搜索没命中是两件事，文案必须分开说。
-        Text(
-            text = stringResource(if (apps.isEmpty()) R.string.home7_scope_no_apps else R.string.capture_apps_no_results),
-            style = HomeText.Small,
-            color = LoveBrainTheme.colors.textSecondary,
-            textAlign = TextAlign.Center,
-            modifier = Modifier.fillMaxWidth().padding(vertical = Spacing.lg)
-        )
-        return
-    }
-    Column {
-        visible.forEach { row ->
-            // 按包名保序：搜索词变化时行不串位，勾选动画与按压态不会落到别的应用上。
-            key(row.packageName) {
-                val isAllowed = allowed.contains(row.packageName)
-                ScopeAppRow(row = row, allowed = isAllowed, onToggle = { onIntent(HomeIntent.SetCaptureScope(row.packageName, !isAllowed)) })
-            }
-        }
-    }
-}
-
-@Composable
-private fun ScopeAppRow(row: CaptureAppRow, allowed: Boolean, onToggle: () -> Unit) {
-    val palette = LoveBrainTheme.colors
-    Row(
-        modifier = Modifier
-            .fillMaxWidth()
-            .padding(bottom = 7.dp)
-            .clip(RoundedCornerShape(12.dp))
-            .background(palette.card)
-            // 整行承载勾选语义与点击，Checkbox 自身不接点击。
-            .toggleable(value = allowed, role = Role.Checkbox, onValueChange = { onToggle() })
-            .padding(10.dp),
-        verticalAlignment = Alignment.CenterVertically
-    ) {
-        Box(Modifier.size(34.dp).clip(RoundedCornerShape(8.dp)).background(palette.soft), contentAlignment = Alignment.Center) {
-            // 取首个码点而非首个 UTF-16 单元：emoji 开头的应用名用 take(1) 会画出半个代理对。
-            Text(String(Character.toChars(row.label.codePointAt(0))), style = HomeText.UtilityTitle, color = palette.dark)
-        }
-        TitleSubtitle(
-            title = row.label,
-            subtitle = stringResource(if (allowed) R.string.home7_scope_allowed else R.string.home7_scope_blocked),
-            titleStyle = AppNameStyle,
-            subtitleStyle = HomeText.Small,
-            modifier = Modifier.padding(horizontal = 10.dp),
-            maxLines = 1
-        )
-        Checkbox(checked = allowed, onCheckedChange = null)
-    }
 }
 
 @Composable
@@ -389,18 +290,3 @@ private fun DiagnosticsPanel(diagnostics: CaptureRuntimeDiagnostics) {
 
 @Composable
 private fun Gap() = Spacer(Modifier.height(Spacing.md))
-
-private fun scanLauncherApps(context: Context): AppScan.Loaded {
-    val packageManager = context.packageManager
-    val launcherIntent = Intent(Intent.ACTION_MAIN).addCategory(Intent.CATEGORY_LAUNCHER)
-    val apps = packageManager.queryIntentActivities(launcherIntent, 0)
-        .mapNotNull { info ->
-            val packageName = info.activityInfo?.packageName?.takeIf { it.isNotBlank() } ?: return@mapNotNull null
-            // loadLabel 契约允许返回 null：不接住会把字面量 "null" 画成应用名，空标签退回包名。
-            val label = info.loadLabel(packageManager)?.toString()?.trim().orEmpty().ifEmpty { packageName }
-            CaptureAppRow(packageName = packageName, label = label)
-        }
-        .distinctBy { it.packageName }
-        .sortedWith(compareBy<CaptureAppRow, String>(String.CASE_INSENSITIVE_ORDER) { it.label })
-    return AppScan.Loaded(apps)
-}

@@ -323,16 +323,16 @@ class PanelBackdropOpacityTest {
 
     @Test
     fun `the bubble and panel both read PanelBackdropOpacity effectiveAlpha with asymmetric floor`() {
-        val code = SourceScan.maskComments(mainSource("ui/floating/FloatingOverlayScreens.kt").readText(Charsets.UTF_8))
-        assertTrue("必须通过 PanelBackdropOpacity.effectiveAlpha 统一换算",
-            code.contains("PanelBackdropOpacity.effectiveAlpha("))
-        assertTrue("悬浮球侧必须启用 readabilityFloor = true",
-            code.contains("readabilityFloor = true"))
-        assertTrue("面板背景侧必须禁用 readabilityFloor = false",
-            code.contains("readabilityFloor = false"))
-        assertFalse("不许再自己乘 BUBBLE_IDLE_ALPHA",
-            code.contains("BUBBLE_IDLE_ALPHA"))
-        assertFalse("不许再另走 alphaOf 算第二份透明度", code.contains("alphaOf("))
+        val surfaces = mapOf("FloatingBubble.kt" to true, "FloatingPanel.kt" to false)
+        for ((file, readabilityFloor) in surfaces) {
+            val code = SourceScan.maskComments(mainSource("ui/floating/$file").readText(Charsets.UTF_8))
+            val calls = Regex("""PanelBackdropOpacity\.effectiveAlpha\(([^()]*)\)""").findAll(code).toList()
+            assertEquals("$file 必须恰好通过 PanelBackdropOpacity.effectiveAlpha 换算一次", 1, calls.size)
+            assertTrue("$file 必须传入 readabilityFloor = $readabilityFloor",
+                Regex("""\breadabilityFloor\s*=\s*$readabilityFloor\b""").containsMatchIn(calls.single().groupValues[1]))
+            assertFalse("$file 不许再自己乘 BUBBLE_IDLE_ALPHA", code.contains("BUBBLE_IDLE_ALPHA"))
+            assertFalse("$file 不许再另走 alphaOf 算第二份透明度", code.contains("alphaOf("))
+        }
     }
 
     // ═══════════ 6. 窗口那一侧的形状：复位只复位动画通道 ═══════════

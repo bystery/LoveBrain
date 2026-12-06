@@ -1,6 +1,8 @@
 package com.lovebrain.app.ui.knowledge
 
 import com.lovebrain.app.domain.port.KnowledgeRepository
+import com.lovebrain.app.domain.port.FactsInput
+import com.lovebrain.app.domain.port.ProfileInput
 import com.lovebrain.app.domain.port.ReplyCandidateRepository
 import com.lovebrain.app.model.BgFactsPromptOutput
 import com.lovebrain.app.model.BgProfilePromptOutput
@@ -139,12 +141,12 @@ class FakeKnowledgeRepository(
         selectedCandidateIds: List<CandidateId>
     ): CommitResult = CommitResult.Success
     override suspend fun getRecentHistoryLines(personId: PersonId, maxRounds: Int): List<String> = emptyList()
-    override suspend fun getUnprocessedEventsForFacts(personId: PersonId): Pair<String?, List<String>> = null to emptyList()
-    override suspend fun getWindowEventsForProfile(personId: PersonId, maxRounds: Int): Pair<String?, List<String>> = null to emptyList()
+    override suspend fun getUnprocessedEventsForFacts(personId: PersonId): FactsInput = FactsInput(0, null, emptyList(), emptyList())
+    override suspend fun getWindowEventsForProfile(personId: PersonId, maxRounds: Int): ProfileInput = ProfileInput(0, null, emptyList())
     override suspend fun applyBgFactsResult(
         personId: PersonId,
         output: BgFactsPromptOutput,
-        newFactsCursorRoundId: String,
+        input: FactsInput,
         usage: UsageEntry
     ): CommitResult = CommitResult.Success
     override suspend fun applyBgProfileResult(

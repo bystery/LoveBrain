@@ -1,4 +1,4 @@
-package com.lovebrain.app.ui.knowledge
+package com.lovebrain.app.domain.backup
 
 import com.lovebrain.app.model.KnowledgeExportEnvelope
 import kotlinx.serialization.json.Json
@@ -44,7 +44,8 @@ object PortableBackupParser {
         if (envelope.format != PORTABLE_FORMAT || envelope.version != PORTABLE_VERSION) {
             return ImportParseResult.Rejected(ImportRejection.UnsupportedFormat)
         }
-        val importable = envelope.records.any { it.name.isNotBlank() }
+        val importable = envelope.records.isNotEmpty() && envelope.records.all { it.name.isNotBlank() } &&
+            envelope.records.none { it.photoPath != null || it.supplements.isNotEmpty() }
         if (!importable) {
             return ImportParseResult.Rejected(ImportRejection.UnsupportedFormat)
         }

@@ -4,11 +4,9 @@ import androidx.compose.foundation.Canvas
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
 import androidx.compose.foundation.layout.Arrangement
-import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
-import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.padding
@@ -35,7 +33,6 @@ import androidx.compose.ui.unit.sp
 import com.lovebrain.app.R
 import com.lovebrain.app.core.designsystem.LoveBrainTheme
 import com.lovebrain.app.core.designsystem.Spacing
-import com.lovebrain.app.domain.prompt.AssetRegistry
 import com.lovebrain.app.domain.usecase.ResolveContext
 import com.lovebrain.app.feature.home.HomeIntent
 import com.lovebrain.app.feature.home.HomeUiState
@@ -96,18 +93,12 @@ private fun PersonRow(person: PersonSummary, isCurrent: Boolean, onIntent: (Home
                 .padding(11.dp),
             verticalAlignment = Alignment.CenterVertically
         ) {
-            // Why: 头像槽写死 53×58 并显式裁圆角。AssetImage 解码完成前不产出任何布局节点，
-            // 若把尺寸挂在它身上，解码前后行高会跳一下，所以尺寸由这个外层 Box 恒定持有。
-            Box(
+            HomePersonAvatar(
+                person = person,
                 modifier = Modifier
                     .size(53.dp, 58.dp)
                     .clip(RoundedCornerShape(12.dp))
-            ) {
-                AssetImage(
-                    assetPath = AssetRegistry.roleAvatarPath(person.avatarIndex),
-                    modifier = Modifier.fillMaxSize()
-                )
-            }
+            )
             Spacer(Modifier.width(10.dp))
             Column(modifier = Modifier.weight(1f)) {
                 Text(

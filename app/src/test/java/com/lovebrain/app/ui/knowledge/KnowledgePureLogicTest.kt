@@ -1,5 +1,14 @@
 package com.lovebrain.app.ui.knowledge
 
+import com.lovebrain.app.domain.backup.ImportParseResult
+import com.lovebrain.app.domain.backup.ImportRejection
+import com.lovebrain.app.domain.backup.PORTABLE_FORMAT
+import com.lovebrain.app.domain.backup.PORTABLE_VERSION
+import com.lovebrain.app.domain.backup.PortableBackupParser
+import com.lovebrain.app.domain.backup.StreamTooLargeException
+import com.lovebrain.app.domain.backup.readBounded
+import com.lovebrain.app.domain.port.PrivateMediaFormat
+import com.lovebrain.app.domain.port.PrivateMediaKey
 import com.lovebrain.app.feature.knowledge.CatalogKind
 import com.lovebrain.app.model.ChatGroup
 import com.lovebrain.app.model.ChatRecord
@@ -72,11 +81,12 @@ class KnowledgePureLogicTest {
     }
 
     @Test
-    fun `records with blank names are dropped but valid ones survive`() {
+    fun `a blank name rejects a backup before a mixed batch can be imported`() {
         val json = """{"format":"$PORTABLE_FORMAT","version":1,"records":[{"id":"a","name":"  "},{"id":"b","name":"有效"}]}"""
-        val result = PortableBackupParser.parse(json) as ImportParseResult.Ready
-        assertEquals(2, result.envelope.records.size)
-        assertTrue(result.envelope.records.any { it.name == "有效" })
+        assertEquals(
+            ImportParseResult.Rejected(ImportRejection.UnsupportedFormat),
+            PortableBackupParser.parse(json)
+        )
     }
 
     @Test
@@ -101,227 +111,61 @@ class KnowledgePureLogicTest {
 
     @Test
     fun `export file name follows the prototype pattern`() {
-        assertEquals("persona-album-all-2026-12-06.json", exportFileName(personOnly = false, today = "2026-12-06"))
-        assertEquals("persona-album-person-2026-12-06.json", exportFileName(personOnly = true, today = "2026-12-06"))
+        assertEquals("persona-album-all-2026-12-06.zip", exportFileName(personOnly = false, today = "2026-12-06"))
+        assertEquals("persona-album-person-2026-12-06.zip", exportFileName(personOnly = true, today = "2026-12-06"))
     }
 
     // ———————————————— 音频命名 ————————————————
 
     @Test
     fun `audio file names are flat, owned and unique per write`() {
-        val recorded = SupplementAudioFiles.newRecordedName()
-        val uploaded = SupplementAudioFiles.newUploadedName("mp3")
+        val recorded = PrivateMediaKey.audio("m4a")
+        val uploaded = PrivateMediaKey.audio("mp3")
         listOf(recorded, uploaded).forEach { name ->
-            assertFalse("openFileOutput 不接受路径分隔符：$name", name.contains('/'))
-            assertTrue("必须带本层前缀：$name", name.startsWith(SupplementAudioFiles.PREFIX))
+            assertTrue(PrivateMediaKey.isAudio(name))
+            assertTrue("必须带本层前缀：$name", name.startsWith(PrivateMediaKey.AUDIO_PREFIX))
         }
         assertEquals("m4a", recorded.substringAfterLast('.'))
         assertEquals("mp3", uploaded.substringAfterLast('.'))
         // 编辑已有互动时重录会再写一次：唯一名才不会覆盖库里正被引用的那份
-        assertTrue("每次写入必须是唯一名", SupplementAudioFiles.newRecordedName() != recorded)
+        assertTrue("每次写入必须是唯一名", PrivateMediaKey.audio("m4a") != recorded)
     }
 
     @Test
     fun `avatar file names are flat and unique per pick`() {
-        val a = newAvatarFileName("image/jpeg")
-        val b = newAvatarFileName("image/jpeg")
-        assertTrue(a.startsWith(AVATAR_FILE_PREFIX) && !a.contains('/'))
+        val a = PrivateMediaKey.avatar("jpg")
+        val b = PrivateMediaKey.avatar("jpg")
+        assertTrue(a.startsWith(PrivateMediaKey.AVATAR_PREFIX) && !a.contains('/'))
         assertTrue(a.endsWith(".jpg"))
         assertTrue("每次选图必须是唯一不可变名", a != b)
-        assertEquals("png", newAvatarFileName("image/png").substringAfterLast('.'))
-        assertEquals("webp", newAvatarFileName("image/webp").substringAfterLast('.'))
+        assertEquals("png", PrivateMediaKey.avatar("png").substringAfterLast('.'))
+        assertEquals("webp", PrivateMediaKey.avatar("webp").substringAfterLast('.'))
     }
 
     @Test
     fun `audio mime whitelist maps to extensions and rejects the rest`() {
-        assertEquals("mp3", audioExtensionFor("audio/mpeg"))
-        assertEquals("m4a", audioExtensionFor("audio/x-m4a"))
-        assertEquals("m4a", audioExtensionFor("audio/mp4; codecs=mp4a.40.2"))
-        assertNull(audioExtensionFor("text/plain"))
-        assertNull(audioExtensionFor(null))
+        assertEquals("mp3", PrivateMediaFormat.audioExtension("audio/mpeg"))
+        assertEquals("m4a", PrivateMediaFormat.audioExtension("audio/x-m4a"))
+        assertEquals("m4a", PrivateMediaFormat.audioExtension("audio/mp4; codecs=mp4a.40.2"))
+        assertNull(PrivateMediaFormat.audioExtension("text/plain"))
+        assertNull(PrivateMediaFormat.audioExtension(null))
     }
 
     @Test
     fun `photo mime whitelist accepts png jpeg webp only`() {
-        assertEquals("image/png", acceptedPhotoMime("image/png"))
-        assertEquals("image/jpeg", acceptedPhotoMime("image/JPEG"))
-        assertEquals("image/webp", acceptedPhotoMime("image/webp; charset=binary"))
-        assertNull(acceptedPhotoMime("image/gif"))
-        assertNull(acceptedPhotoMime("image/svg+xml"))
-        assertNull(acceptedPhotoMime(null))
-    }
-
-    // ———————————————— 文件台账 ————————————————
-    // 台账不推断保存成败，只做集合差：写过的 − 等确认的 − 仍被引用的 = 孤儿
-
-    @Test
-    fun `a discarded photo is an orphan because nothing references it`() {
-        val ledger = SessionFileLedger().record("lb_avatar_a.jpg")
-        val result = ledger.settle(referenced = emptySet(), audioReferenced = true)
-        assertEquals(setOf("lb_avatar_a.jpg"), result.orphans)
-        assertTrue("清掉孤儿后台账归零", result.ledger == SessionFileLedger())
+        assertEquals("image/png", PrivateMediaFormat.avatarMime("image/png"))
+        assertEquals("image/jpeg", PrivateMediaFormat.avatarMime("image/JPEG"))
+        assertEquals("image/webp", PrivateMediaFormat.avatarMime("image/webp; charset=binary"))
+        assertNull(PrivateMediaFormat.avatarMime("image/gif"))
+        assertNull(PrivateMediaFormat.avatarMime("image/svg+xml"))
+        assertNull(PrivateMediaFormat.avatarMime(null))
     }
 
     @Test
-    fun `the saved photo survives and the replaced draft is cleaned`() {
-        val ledger = SessionFileLedger()
-            .record("lb_avatar_a.jpg")
-            .record("lb_avatar_b.jpg")
-        // b 落进快照成为持久引用，a 被换掉：只删 a
-        val result = ledger.settle(referenced = setOf("lb_avatar_b.jpg"), audioReferenced = true)
-        assertEquals(setOf("lb_avatar_a.jpg"), result.orphans)
-        // b 被数据层确认收下，整体退出台账：它此后归数据层管，不再参与界面层的任何对账
-        assertEquals(SessionFileLedger(), result.ledger)
-    }
-
-    @Test
-    fun `a confirmed file is out of reach of every later settlement`() {
-        // 这正是误删的根：已落库的文件若留在台账里，用户退回列表后引用从视野消失，下次对账就会删掉它
-        val confirmed = SessionFileLedger()
-            .record("lb_avatar_b.jpg")
-            .settle(referenced = setOf("lb_avatar_b.jpg"), audioReferenced = true)
-            .ledger
-        // 回到列表、快照暂时为空：文件必须已经不在台账里，无论引用是否可见都不会再被当成孤儿
-        val later = confirmed.settle(referenced = emptySet(), audioReferenced = false)
-        assertTrue(later.orphans.isEmpty())
-        assertEquals(SessionFileLedger(), later.ledger)
-    }
-
-    @Test
-    fun `the original photo never enters a delete list because the snapshot references it`() {
-        // 只改昵称不换图：原照仍在快照里且不在本次写过的集合里，怎么算都不会被删
-        val ledger = SessionFileLedger().record("lb_avatar_new.jpg")
-        val result = ledger.settle(referenced = setOf("lb_avatar_orig.jpg"), audioReferenced = true)
-        assertEquals(setOf("lb_avatar_new.jpg"), result.orphans)
-        assertFalse(result.orphans.contains("lb_avatar_orig.jpg"))
-    }
-
-    @Test
-    fun `reverting to a default avatar retires the staged photo`() {
-        val ledger = SessionFileLedger().record("lb_avatar_new.jpg")
-        val result = ledger.settle(referenced = emptySet(), audioReferenced = true)
-        assertEquals(setOf("lb_avatar_new.jpg"), result.orphans)
-    }
-
-    @Test
-    fun `a file awaiting confirmation is never deleted before the snapshot shows it`() {
-        // 保存刚派发、写库还没落地：快照里没有它，但它在等确认，不能当孤儿
-        val ledger = SessionFileLedger().record("lb_avatar_new.jpg").await(listOf("lb_avatar_new.jpg"))
-        val result = ledger.settle(referenced = emptySet(), audioReferenced = true)
-        assertTrue("写库落地前不得删除", result.orphans.isEmpty())
-        assertEquals(setOf("lb_avatar_new.jpg"), result.ledger.awaiting)
-    }
-
-    @Test
-    fun `a landed reference leaves the ledger entirely and is kept`() {
-        val waiting = SessionFileLedger().record("lb_audio_a.m4a").await(listOf("lb_audio_a.m4a"))
-        val result = waiting.settle(referenced = setOf("lb_audio_a.m4a"), audioReferenced = true)
-        assertTrue(result.orphans.isEmpty())
-        // 音频引用只在详情在屏时可见：确认收下后必须退出台账，否则切人物时它必被误删
-        assertEquals(SessionFileLedger(), result.ledger)
-    }
-
-    @Test
-    fun `a landed audio survives leaving the detail that referenced it`() {
-        // 保存语音后回到列表 / 切到别的人物：引用看不见了，但文件早已退出台账，不该再出现在任何对账里
-        val landed = SessionFileLedger()
-            .record("lb_audio_a.m4a")
-            .await(listOf("lb_audio_a.m4a"))
-            .settle(referenced = setOf("lb_audio_a.m4a"), audioReferenced = true)
-            .ledger
-        assertTrue(landed.written.isEmpty() && landed.awaiting.isEmpty())
-        val offScreen = landed.settle(referenced = emptySet(), audioReferenced = true)
-        assertTrue(offScreen.orphans.isEmpty())
-    }
-
-    @Test
-    fun `audio written this session is never settled while its references are invisible`() {
-        // 列表态下任何音频都不参与结算——哪怕它既不在等确认也没被引用
-        val ledger = SessionFileLedger().record("lb_audio_draft.m4a")
-        val result = ledger.settle(referenced = emptySet(), audioReferenced = false)
-        assertTrue(result.orphans.isEmpty())
-        assertEquals(ledger, result.ledger)
-    }
-
-    @Test
-    fun `a finished save hands its files back to the reference check`() {
-        // 保存失败：豁免必须终结，否则无人引用的草稿文件永远删不掉
-        val failed = SessionFileLedger()
-            .record("lb_avatar_new.jpg")
-            .await(listOf("lb_avatar_new.jpg"))
-            .finishSave()
-        assertTrue(failed.awaiting.isEmpty())
-        val result = failed.settle(referenced = emptySet(), audioReferenced = true)
-        assertEquals(setOf("lb_avatar_new.jpg"), result.orphans)
-    }
-
-    @Test
-    fun `a finished save keeps files the snapshot does reference`() {
-        // 保存其实成功了、只是状态没及时同步：引用在场，文件照样保留
-        val finished = SessionFileLedger()
-            .record("lb_avatar_new.jpg")
-            .await(listOf("lb_avatar_new.jpg"))
-            .finishSave()
-        val result = finished.settle(referenced = setOf("lb_avatar_new.jpg"), audioReferenced = true)
-        assertTrue(result.orphans.isEmpty())
-        assertEquals(SessionFileLedger(), result.ledger)
-    }
-
-    @Test
-    fun `an awaiting photo is not deleted even while audio references are invisible`() {
-        // 头像保存后立刻退到列表：照片引用要等回流，此刻既不能当孤儿，也不能被音频规则误伤
-        val ledger = SessionFileLedger().record("lb_avatar_new.jpg").await(listOf("lb_avatar_new.jpg"))
-        val result = ledger.settle(referenced = emptySet(), audioReferenced = false)
-        assertTrue(result.orphans.isEmpty())
-        assertEquals(ledger, result.ledger)
-    }
-
-    @Test
-    fun `awaiting audio is left alone while its reference is not visible`() {
-        // 补充互动的音频引用只在人物详情在屏时可见：看不见引用不等于没有引用
-        val waiting = SessionFileLedger().record("lb_audio_a.m4a").await(listOf("lb_audio_a.m4a"))
-        val result = waiting.settle(referenced = emptySet(), audioReferenced = false)
-        assertTrue(result.orphans.isEmpty())
-        assertEquals(waiting, result.ledger)
-    }
-
-    @Test
-    fun `a new save request replaces the previous waiting set`() {
-        // 同一时刻只有一个保存在飞：上一轮等确认的文件此时已有结论，交回引用关系判断
-        val ledger = SessionFileLedger()
-            .record("lb_audio_old.m4a").await(listOf("lb_audio_old.m4a"))
-            .await(listOf("lb_audio_new.m4a"))
-        val result = ledger.settle(referenced = setOf("lb_audio_new.m4a"), audioReferenced = true)
-        assertEquals(setOf("lb_audio_old.m4a"), result.orphans)
-        assertTrue(result.ledger.awaiting.isEmpty())
-    }
-
-    @Test
-    fun `re-recording an existing supplement never touches its saved audio`() {
-        // 已保存的音频不在「本次写过」的集合里：重录再取消，库里的那份不受影响
-        val ledger = SessionFileLedger().record("lb_audio_fresh.m4a")
-        val result = ledger.settle(referenced = setOf("lb_audio_saved.m4a"), audioReferenced = true)
-        assertEquals(setOf("lb_audio_fresh.m4a"), result.orphans)
-    }
-
-    @Test
-    fun `only files written in this session can become orphans`() {
-        val ledger = SessionFileLedger().record("lb_avatar_a.jpg")
-        val result = ledger.settle(referenced = setOf("lb_avatar_other.jpg"), audioReferenced = true)
-        assertEquals(setOf("lb_avatar_a.jpg"), result.orphans)
-    }
-
-    @Test
-    fun `a ledger with nothing written reports nothing`() {
-        val result = SessionFileLedger().settle(referenced = setOf("lb_avatar_a.jpg"), audioReferenced = true)
-        assertTrue(result.orphans.isEmpty())
-        assertEquals(SessionFileLedger(), result.ledger)
-    }
-
-    @Test
-    fun `null media references are dropped from the referenced set`() {
-        val referenced = referencedMediaFiles(photoPaths = listOf("lb_avatar_a.jpg", null), audioPaths = listOf(null, "lb_audio_b.m4a"))
-        assertEquals(setOf("lb_avatar_a.jpg", "lb_audio_b.m4a"), referenced)
+    fun `settling an observed batch keeps files staged during cleanup`() {
+        val before = SessionFileLedger().record("lb_avatar_a.jpg").record("lb_audio_a.m4a")
+        val later = before.record("lb_avatar_b.jpg")
+        assertEquals(setOf("lb_avatar_b.jpg"), later.settled(before.written).written)
     }
 
     // ———————————————— 聊天过滤 ————————————————

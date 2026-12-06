@@ -1,6 +1,5 @@
 package com.lovebrain.app.ui.knowledge
 
-import android.content.Context
 import android.media.MediaPlayer
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
@@ -14,10 +13,11 @@ import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
-import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.testTag
 import com.lovebrain.app.core.designsystem.LoveBrainTheme
 import com.lovebrain.app.core.designsystem.Spacing
+import com.lovebrain.app.domain.port.PrivateMediaStorePort
+import com.lovebrain.app.ui.media.LocalPrivateMediaStore
 import java.io.IOException
 
 /**
@@ -26,45 +26,45 @@ import java.io.IOException
  * [playingPath] 是可观察状态：播放/停止/播完三种变化都要触发播放条重绘。
  * `stop()` 是幂等的，`DisposableEffect.onDispose` 与 `OnCompletionListener` 都会调它。
  */
-class AudioPlayback(private val context: Context) {
+class AudioPlayback(private val media: PrivateMediaStorePort) {
     var playingPath: String? by mutableStateOf(null)
         private set
 
     private var player: MediaPlayer? = null
 
-    /** 开始播放 [fileName]；若正是自己在播则停止。文件读不出来时保持未播放。 */
-    fun toggle(fileName: String) {
-        if (playingPath == fileName) {
+    var error: String? by mutableStateOf(null)
+        private set
+
+    fun toggle(key: String) {
+        error = null
+        if (playingPath == key) {
             stop()
             return
         }
         stop()
         val next = MediaPlayer()
-        val opened = try {
-            context.openFileInput(fileName)
-        } catch (e: IOException) {
-            // 文件可能已被清理：读不出来时保持「未播放」，不让整张抽屉崩掉。
-            // 只捕获 IOException：文件不存在是它的子类，而 ui 层禁止触碰 java.io.File 前缀
-            next.release()
-            return
-        }
         try {
-            next.setDataSource(opened.fd)
+            val opened = media.openAudio(key) ?: throw IOException("录音文件缺失或无效")
+            opened.use { next.setDataSource(it.descriptor) }
             next.setOnCompletionListener { stop() }
+            next.setOnErrorListener { _, _, _ ->
+                stop()
+                error = "录音无法播放。"
+                true
+            }
             next.prepare()
             next.start()
         } catch (e: IOException) {
             next.release()
-            opened.close()
+            error = "录音无法播放。"
             return
         } catch (e: IllegalStateException) {
             next.release()
-            opened.close()
+            error = "录音无法播放。"
             return
         }
-        opened.close()
         player = next
-        playingPath = fileName
+        playingPath = key
     }
 
     fun stop() {
@@ -84,8 +84,8 @@ class AudioPlayback(private val context: Context) {
 /** 音频播放条：播放/停止。 */
 @Composable
 fun AudioBar(audioPath: String, modifier: Modifier = Modifier) {
-    val context = LocalContext.current.applicationContext
-    val playback = remember(audioPath) { AudioPlayback(context) }
+    val media = LocalPrivateMediaStore.current
+    val playback = remember(audioPath, media) { AudioPlayback(media) }
     // 离开组合必停：播放条随抽屉关闭而消失时，声音不能继续播
     DisposableEffect(playback) {
         onDispose { playback.stop() }
@@ -105,7 +105,7 @@ fun AudioBar(audioPath: String, modifier: Modifier = Modifier) {
                     color = palette.accent
                 )
                 Spacer(Modifier.width(Spacing.sm))
-                Text("语音", style = KnowledgeText.Caption, color = palette.textSecondary)
+                Text(playback.error ?: "语音", style = KnowledgeText.Caption, color = palette.textSecondary)
             }
         }
     )

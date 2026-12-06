@@ -1,13 +1,17 @@
 package com.lovebrain.app.ui.knowledge
 
 import android.content.Context
+import androidx.compose.runtime.CompositionLocalProvider
 import androidx.activity.ComponentActivity
+import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.semantics.SemanticsProperties
 import androidx.compose.ui.test.SemanticsMatcher
 import androidx.compose.ui.test.hasAnyAncestor
 import androidx.compose.ui.test.hasTestTag
 import androidx.compose.ui.test.hasText
 import androidx.compose.ui.test.assertIsDisplayed
+import androidx.compose.ui.test.assert
+import androidx.compose.ui.test.click
 import androidx.compose.ui.test.junit4.StateRestorationTester
 import androidx.compose.ui.test.junit4.createAndroidComposeRule
 import androidx.compose.ui.test.onNodeWithContentDescription
@@ -17,24 +21,32 @@ import androidx.compose.ui.test.performClick
 import androidx.compose.ui.test.performScrollTo
 import androidx.compose.ui.test.performTextInput
 import androidx.compose.ui.test.performTextReplacement
+import androidx.compose.ui.test.performTouchInput
 import androidx.test.core.app.ApplicationProvider
 import com.lovebrain.app.core.designsystem.LoveBrainTheme
+import com.lovebrain.app.domain.port.KnowledgeArchivePort
+import com.lovebrain.app.domain.port.PrivateMediaStorePort
+import com.lovebrain.app.ui.media.LocalPrivateMediaStore
 import com.lovebrain.app.core.testing.UiProbeApplication
 import com.lovebrain.app.domain.port.PersonContextRepository
 import com.lovebrain.app.domain.usecase.BackgroundKnowledgeCoordinator
 import com.lovebrain.app.domain.usecase.SavePersonUseCase
 import com.lovebrain.app.feature.knowledge.EditorState
 import com.lovebrain.app.feature.knowledge.KnowledgeScreenState
+import com.lovebrain.app.feature.knowledge.KnowledgeTab
 import com.lovebrain.app.feature.knowledge.SaveStatus
 import com.lovebrain.app.model.ChatGroup
 import com.lovebrain.app.model.ChatRecord
 import com.lovebrain.app.model.CommitResult
+import com.lovebrain.app.model.MemoryItem
 import com.lovebrain.app.model.MessageRole
 import com.lovebrain.app.model.PersonDetail
 import com.lovebrain.app.model.PersonId
 import com.lovebrain.app.model.PersonSummary
 import com.lovebrain.app.model.RadarScores
 import com.lovebrain.app.model.RoundId
+import com.lovebrain.app.model.SupplementItem
+import com.lovebrain.app.model.SupplementKind
 import com.lovebrain.app.viewmodel.KnowledgeViewModel
 import io.mockk.coEvery
 import io.mockk.every
@@ -78,6 +90,7 @@ class KnowledgeRouteFlowTest {
 
     private lateinit var mainDispatcher: TestDispatcher
     private lateinit var repository: FakeKnowledgeRepository
+    private val media = mockk<PrivateMediaStorePort>(relaxed = true)
     private lateinit var viewModel: KnowledgeViewModel
 
     @Before
@@ -96,7 +109,11 @@ class KnowledgeRouteFlowTest {
     /** [detail] 为 null 且 [withPeople] 为假时是空库：编辑器闭环用例需要在空库上跑。 */
     private fun mount(detail: PersonDetail? = null, withPeople: Boolean = true) {
         buildViewModels(detail, withPeople)
-        rule.setContent { LoveBrainTheme { KnowledgeRoute(viewModel = viewModel) } }
+        rule.setContent {
+            CompositionLocalProvider(LocalPrivateMediaStore provides media) {
+                LoveBrainTheme { KnowledgeRoute(viewModel = viewModel) }
+            }
+        }
         drain()
     }
 
@@ -111,7 +128,8 @@ class KnowledgeRouteFlowTest {
                 coEvery { remember(any()) } returns CommitResult.Success
             },
             candidates = FakeReplyCandidateRepository(),
-            backgroundCoordinator = mockk<BackgroundKnowledgeCoordinator>(relaxed = true)
+            backgroundCoordinator = mockk<BackgroundKnowledgeCoordinator>(relaxed = true),
+            archive = mockk<KnowledgeArchivePort>()
         )
     }
 
@@ -185,6 +203,30 @@ class KnowledgeRouteFlowTest {
     }
 
     // ———————————————— 纪事：搜索与按天筛选 ————————————————
+
+    @Test
+    fun `person tab opens and scrolls to the exact supplement in the record tab`() {
+        val personId = PersonId("p1")
+        val supplements = (1..5).map { index ->
+            SupplementItem("sup_$index", personId, "2026-11-${26 - index}", SupplementKind.NOTE, "互动 $index")
+        }
+        val memories = (1..20).map { index -> MemoryItem("m_$index", "2026-11-01", "共同记忆 $index", "") }
+        val chatDay = "2026-11-26"
+        val manyChats = listOf(ChatGroup(chatDay, (1..35).map { chat(chatDay, "message_$it", "记录 $it") }))
+        mount(PersonDetail(summary = person(personId.value), memories = memories, supplements = supplements, chats = manyChats))
+        openDetail()
+
+        val target = rule.onNodeWithTag("kb_supplement_row_sup_3")
+        target.performScrollTo().performTouchInput { click(Offset(width * 0.15f, centerY)) }
+        drain()
+
+        val screen = viewModel.uiState.value.screen as KnowledgeScreenState.Detail
+        assertEquals(KnowledgeTab.RECORD, screen.tab)
+        target.assertIsDisplayed().assert(SemanticsMatcher.expectValue(SemanticsProperties.StateDescription, "已定位"))
+        rule.onNodeWithTag("kb_supplement_row_sup_1").assert(
+            SemanticsMatcher.keyNotDefined(SemanticsProperties.StateDescription)
+        )
+    }
 
     @Test
     fun `record tab shows every chat before any filter`() {
@@ -399,7 +441,11 @@ class KnowledgeRouteFlowTest {
     fun `a drawer restored without its detail is closed instead of locking the bar forever`() {
         buildViewModels(detail = null, withPeople = true)
         val restoration = StateRestorationTester(rule)
-        restoration.setContent { LoveBrainTheme { KnowledgeRoute(viewModel = viewModel) } }
+        restoration.setContent {
+            CompositionLocalProvider(LocalPrivateMediaStore provides media) {
+                LoveBrainTheme { KnowledgeRoute(viewModel = viewModel) }
+            }
+        }
         drain()
 
         // 真实用户路径：进详情，打开补充互动抽屉

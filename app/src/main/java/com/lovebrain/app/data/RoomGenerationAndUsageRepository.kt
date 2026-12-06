@@ -9,6 +9,8 @@ import com.lovebrain.app.data.db.UserProfileEntity
 import com.lovebrain.app.domain.port.Clock
 import com.lovebrain.app.domain.port.GenerationCommitRepository
 import com.lovebrain.app.domain.port.GuideCacheRepository
+import com.lovebrain.app.domain.port.PrivateMediaKey
+import com.lovebrain.app.domain.port.PrivateMediaStorePort
 import com.lovebrain.app.domain.port.ProfileRepository
 import com.lovebrain.app.domain.port.ReplyCandidateRepository
 import com.lovebrain.app.domain.port.UsageRepository
@@ -54,7 +56,8 @@ import java.time.format.DateTimeFormatter
  */
 class RoomGenerationAndUsageRepository(
     private val db: LoveBrainDatabase,
-    private val clock: Clock
+    private val clock: Clock,
+    private val media: PrivateMediaStorePort? = null
 ) : GenerationCommitRepository, ReplyCandidateRepository, GuideCacheRepository, UsageRepository, ProfileRepository {
 
     private val json = Json { ignoreUnknownKeys = true; encodeDefaults = true }
@@ -247,8 +250,10 @@ class RoomGenerationAndUsageRepository(
         db.userProfileDao().getSelf()?.toModel() ?: UserProfile()
 
     override suspend fun saveProfile(profile: UserProfile): CommitResult = safeCommit {
-        db.userProfileDao().upsert(
-            UserProfileEntity(
+        require(profile.photoPath?.let(PrivateMediaKey::isAvatar) != false) { "头像标识无效" }
+        val previous = db.withTransaction {
+            val oldKey = db.userProfileDao().getSelf()?.photoPath
+            db.userProfileDao().upsert(UserProfileEntity(
                 id = UserProfileEntity.SELF_ID,
                 name = profile.name.trim(),
                 ageText = profile.ageText.trim(),
@@ -262,8 +267,12 @@ class RoomGenerationAndUsageRepository(
                 customOptionsJson = json.encodeToString(profile.customOptions),
                 choicesJson = json.encodeToString(profile.choices),
                 updatedAtMillis = clock.epochMs()
-            )
-        )
+            ))
+            oldKey
+        }
+        if (previous != null && previous != profile.photoPath) {
+            media?.discardUnreferenced(listOf(previous))
+        }
     }
 
     private fun GuideCacheEntity.toModel(): GuideCache? = runCatching {

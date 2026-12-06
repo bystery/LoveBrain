@@ -3,24 +3,14 @@ package com.lovebrain.app.ui.knowledge
 import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.result.PickVisualMediaRequest
 import androidx.activity.result.contract.ActivityResultContracts
-import androidx.compose.foundation.horizontalScroll
-import androidx.compose.foundation.interaction.MutableInteractionSource
-import androidx.compose.foundation.clickable
-import androidx.compose.foundation.border
-import androidx.compose.foundation.background
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
-import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
-import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
-import androidx.compose.foundation.rememberScrollState
-import androidx.compose.foundation.shape.CircleShape
-import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.DisposableEffect
@@ -29,43 +19,32 @@ import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.rememberCoroutineScope
+import androidx.compose.runtime.rememberUpdatedState
 import androidx.compose.runtime.setValue
-import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
-import androidx.compose.ui.draw.clip
-import androidx.compose.ui.graphics.Color
-import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.testTag
-import androidx.compose.ui.semantics.contentDescription
-import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.text.font.FontWeight
-import androidx.compose.ui.text.style.TextOverflow
-import androidx.compose.ui.unit.dp
 import com.lovebrain.app.core.designsystem.LbFieldInput
-import com.lovebrain.app.core.designsystem.LoveBrainDesignTokens
 import com.lovebrain.app.core.designsystem.LoveBrainTheme
-import com.lovebrain.app.core.designsystem.PersonPalette
 import com.lovebrain.app.core.designsystem.Spacing
-import com.lovebrain.app.domain.prompt.AssetRegistry
 import com.lovebrain.app.feature.knowledge.EditorState
 import com.lovebrain.app.feature.knowledge.KnowledgeIntent
 import com.lovebrain.app.feature.knowledge.SaveStatus
 import com.lovebrain.app.model.PersonDraft
 import com.lovebrain.app.model.PersonId
 import com.lovebrain.app.model.PersonSummary
+import com.lovebrain.app.ui.media.LocalPrivateMediaStore
+import java.io.IOException
 import kotlinx.coroutines.CancellationException
+import kotlinx.coroutines.NonCancellable
 import kotlinx.coroutines.launch
+import kotlinx.coroutines.withContext
 
 /** 编辑抽屉对外的事件；全部由路由层转成 `KnowledgeIntent` 或暂存台账操作。 */
 class EditorCallbacks(
     val dispatch: (KnowledgeIntent) -> Unit,
     /** 一张照片已落成私有文件：路由层登记台账，去留由保存后的引用关系决定。 */
-    val onPhotoStaged: (String) -> Unit,
-    /**
-     * 保存请求即将派发。路由层在这一刻把草稿里的照片标成「等快照确认」——
-     * 保存成功后编辑器立刻关闭并触发结算，而真实数据库的快照回流是异步的，不先标记就会被当孤儿删掉。
-     */
-    val onSaveRequested: (PersonDraft) -> Unit
+    val onPhotoStaged: (String) -> Unit
 )
 
 /**
@@ -74,7 +53,7 @@ class EditorCallbacks(
  * 解锁闭环：保存成功或放弃后 ViewModel 把 `editor` 置回 `Closed`，`hasOpenModal` 随之为 false，
  * 底栏自动解锁——抽屉自己不碰导航状态。
  *
- * 照片是真实流程：系统选择器返回 → [importPickedPhoto] 落成唯一私有文件 → 校验请求代次 → 登记台账 → 回写草稿。
+ * 照片是真实流程：系统选择器返回 → 共享媒体端口 落成唯一私有文件 → 校验请求代次 → 登记台账 → 回写草稿。
  * 晚到的回调（用户已换图 / 抽屉已关）会被丢弃并删除刚写的文件，绝不覆盖之后的选择。
  *
  * @param saving 当前是否保存中：期间禁用提交与关闭
@@ -92,7 +71,8 @@ fun PersonEditorSheet(
         is EditorState.Editing -> editor.draft
         EditorState.Closed -> return
     }
-    val context = LocalContext.current
+    val media = LocalPrivateMediaStore.current
+    val latestDraft by rememberUpdatedState(draft)
     val scope = rememberCoroutineScope()
     val savingNow = saving || save is SaveStatus.Saving
     var photoPending by remember { mutableStateOf(false) }
@@ -110,22 +90,29 @@ fun PersonEditorSheet(
         scope.launch {
             var written: String? = null
             try {
-                written = importPickedPhoto(context, uri)
+                written = media.saveAvatar(uri.toString())
                 if (epochAtPick != photoEpoch) {
                     // 用户已换图或抽屉已关：这张图没人要了，立刻删
-                    deleteOwnedPrivateFile(context, written)
+                    media.discardUnreferenced(listOf(written))
                     written = null
                     return@launch
                 }
                 callbacks.onPhotoStaged(written)
                 // 回写草稿是选图的唯一目的：不写的话预览与保存的数据都不会变。
-                // 系统选择器在前台期间编辑器不可操作，所以这里的 draft 就是最新草稿
-                callbacks.dispatch(KnowledgeIntent.UpdateDraft(draft.copy(photoPath = written)))
+                callbacks.dispatch(KnowledgeIntent.UpdateDraft(latestDraft.copy(photoPath = written)))
             } catch (e: CancellationException) {
-                if (written != null) deleteOwnedPrivateFile(context, written)
+                written?.let { key ->
+                    withContext(NonCancellable) {
+                        try {
+                            media.discardUnreferenced(listOf(key))
+                        } catch (cleanup: IOException) {
+                            e.addSuppressed(cleanup)
+                        }
+                    }
+                }
                 throw e
-            } catch (e: PhotoFailure) {
-                if (epochAtPick == photoEpoch) photoError = e.message
+            } catch (e: IOException) {
+                if (epochAtPick == photoEpoch) photoError = e.message ?: "图片读取失败，请重试。"
             } finally {
                 if (epochAtPick == photoEpoch) photoPending = false
             }
@@ -149,10 +136,7 @@ fun PersonEditorSheet(
         footer = {
             PrimaryButton(
                 text = if (editor is EditorState.Editing) "保存修改" else "创建人物",
-                onClick = {
-                    callbacks.onSaveRequested(draft)
-                    callbacks.dispatch(KnowledgeIntent.SaveDraft)
-                },
+                onClick = { callbacks.dispatch(KnowledgeIntent.SaveDraft) },
                 enabled = draft.name.isNotBlank() && !savingNow && !photoPending,
                 modifier = Modifier.fillMaxWidth().testTag(KnowledgeTags.EDITOR_SAVE)
             )
@@ -167,7 +151,7 @@ fun PersonEditorSheet(
         PersonCard(summary = draft.toPreviewSummary(), size = PersonCardSize.GRID, preview = true, modifier = Modifier.fillMaxWidth())
         Spacer(Modifier.height(Spacing.md))
 
-        FieldLabel(text = "人物昵称", hint = "必填")
+        PersonEditorFieldLabel(text = "人物昵称", hint = "必填")
         LbFieldInput(
             value = draft.name,
             onValueChange = { update(draft.copy(name = it.take(20))) },
@@ -176,7 +160,7 @@ fun PersonEditorSheet(
             enabled = !savingNow
         )
 
-        FieldLabel(text = "人物头像", hint = "左右滑动 · 12 张")
+        PersonEditorFieldLabel(text = "人物头像", hint = "左右滑动 · 12 张")
         AvatarRail(
             selected = draft.avatarIndex,
             photoSet = !draft.photoPath.isNullOrBlank(),
@@ -195,10 +179,10 @@ fun PersonEditorSheet(
             }
         )
 
-        FieldLabel(text = "主题色")
+        PersonEditorFieldLabel(text = "主题色")
         PaletteSwatches(selected = draft.paletteIndex, enabled = !savingNow, onSelect = { update(draft.copy(paletteIndex = it)) })
 
-        FieldLabel(text = "补充基本资料（选填）")
+        PersonEditorFieldLabel(text = "补充基本资料（选填）")
         LbFieldInput(
             value = draft.ageText,
             onValueChange = { raw -> update(draft.copy(ageText = raw.filter { it.isDigit() }.take(3))) },
@@ -280,7 +264,7 @@ private fun PersonDraft.toPreviewSummary(): PersonSummary = PersonSummary(
 )
 
 @Composable
-private fun FieldLabel(text: String, hint: String? = null) {
+internal fun PersonEditorFieldLabel(text: String, hint: String? = null) {
     val palette = LoveBrainTheme.colors
     Row(
         modifier = Modifier
@@ -290,145 +274,5 @@ private fun FieldLabel(text: String, hint: String? = null) {
     ) {
         Text(text, style = KnowledgeText.Small.copy(fontWeight = FontWeight.Medium), color = palette.dark)
         hint?.let { Text(it, style = KnowledgeText.Caption, color = palette.textSecondary) }
-    }
-}
-
-@Composable
-private fun AvatarRail(
-    selected: Int,
-    photoSet: Boolean,
-    enabled: Boolean,
-    onSelect: (Int) -> Unit,
-    onUpload: () -> Unit
-) {
-    val palette = LoveBrainTheme.colors
-    Row(
-        modifier = Modifier
-            .fillMaxWidth()
-            .horizontalScroll(rememberScrollState()),
-        horizontalArrangement = Arrangement.spacedBy(Spacing.sm),
-        verticalAlignment = Alignment.CenterVertically
-    ) {
-        AssetRegistry.ROLE_AVATAR_PATHS.indices.forEach { index ->
-            val isSelected = index == selected && !photoSet
-            PressScaleBox(
-                onClick = { onSelect(index) },
-                enabled = enabled,
-                modifier = Modifier
-                    .size(52.dp)
-                    .clip(CircleShape)
-                    .background(palette.soft)
-                    .semantics { contentDescription = "默认头像 ${index + 1}" }
-                    .border(if (isSelected) 2.dp else 1.dp, if (isSelected) palette.accent else palette.line, CircleShape)
-            ) {
-                RoleAvatar(avatarIndex = index, modifier = Modifier.size(48.dp).clip(CircleShape))
-            }
-        }
-        PressScaleBox(
-            onClick = onUpload,
-            enabled = enabled,
-            modifier = Modifier
-                .size(52.dp)
-                .clip(CircleShape)
-                .background(palette.soft)
-                .border(1.dp, if (photoSet) palette.accent else palette.line, CircleShape)
-                .semantics { contentDescription = "上传照片" }
-        ) {
-            Text(
-                if (photoSet) "已选" else "＋照片",
-                style = KnowledgeText.Tiny,
-                color = if (photoSet) palette.accent else palette.textSecondary
-            )
-        }
-    }
-}
-
-/** 6 套人物配色点选。 */
-@Composable
-private fun PaletteSwatches(selected: Int, enabled: Boolean, onSelect: (Int) -> Unit) {
-    Row(
-        modifier = Modifier.fillMaxWidth(),
-        horizontalArrangement = Arrangement.spacedBy(Spacing.sm)
-    ) {
-        LoveBrainDesignTokens.personPalettes.forEach { item: PersonPalette ->
-            val isSelected = item.index == selected
-            PressScaleBox(
-                onClick = { onSelect(item.index) },
-                enabled = enabled,
-                modifier = Modifier
-                    .weight(1f)
-                    .height(34.dp)
-                    .clip(RoundedCornerShape(10.dp))
-                    .background(item.bg2)
-                    .border(if (isSelected) 2.dp else 1.dp, if (isSelected) item.tone else LoveBrainTheme.colors.line, RoundedCornerShape(10.dp))
-                    .semantics { contentDescription = item.name }
-            ) {
-                Text(item.name, style = KnowledgeText.Tiny, color = item.ink, maxLines = 1, overflow = TextOverflow.Ellipsis)
-            }
-        }
-    }
-}
-
-/**
- * MBTI / 星座的真实选择：一排可横滑的芯片，含「未填写」清空项。
- * 原型用原生 `<select>`；这里用芯片行而不是 Material 下拉菜单，16 型 MBTI 一屏可见、无需二次展开。
- */
-@Composable
-private fun CatalogPicker(
-    title: String,
-    entries: List<CatalogEntry>,
-    selected: String?,
-    enabled: Boolean,
-    onSelect: (String?) -> Unit
-) {
-    FieldLabel(text = title)
-    Row(
-        modifier = Modifier
-            .fillMaxWidth()
-            .horizontalScroll(rememberScrollState()),
-        horizontalArrangement = Arrangement.spacedBy(Spacing.sm)
-    ) {
-        Chip(text = "未填写", selected = selected == null, onClick = { onSelect(null) }, enabled = enabled)
-        entries.forEach { entry ->
-            Chip(
-                text = if (title == "MBTI") entry.value else entry.title,
-                selected = entry.value == selected,
-                onClick = { onSelect(entry.value) },
-                enabled = enabled,
-                modifier = Modifier.semantics { contentDescription = "${title} ${entry.title}" }
-            )
-        }
-    }
-}
-
-/** 脏检查确认浮层（原型 `confirmUI`）：盖住整个内容区，吞掉点击不下传；不用 AlertDialog。 */
-@Composable
-fun DiscardConfirmLayer(onKeepEditing: () -> Unit, onConfirmDiscard: () -> Unit) {
-    val palette = LoveBrainTheme.colors
-    Box(
-        modifier = Modifier
-            .fillMaxSize()
-            .background(Color.Black.copy(alpha = 0.5f))
-            .clickable(interactionSource = remember { MutableInteractionSource() }, indication = null, onClick = {})
-            .testTag(KnowledgeTags.DISCARD_CONFIRM),
-        contentAlignment = Alignment.Center
-    ) {
-        Column(
-            modifier = Modifier
-                .padding(Spacing.xl)
-                .fillMaxWidth()
-                .clip(RoundedCornerShape(18.dp))
-                .background(palette.paper)
-                .padding(Spacing.lg)
-        ) {
-            Text("放弃本次修改？", style = KnowledgeText.PageTitle, color = palette.dark)
-            Spacer(Modifier.height(Spacing.xs))
-            Text("尚未保存的内容将丢失。", style = KnowledgeText.Body, color = palette.textSecondary)
-            Spacer(Modifier.height(Spacing.lg))
-            Row(horizontalArrangement = Arrangement.spacedBy(Spacing.sm)) {
-                SecondaryButton(text = "继续编辑", onClick = onKeepEditing, modifier = Modifier.weight(1f))
-                DangerButton(text = "放弃修改", onClick = onConfirmDiscard, modifier = Modifier.weight(1f))
-            }
-        }
     }
 }

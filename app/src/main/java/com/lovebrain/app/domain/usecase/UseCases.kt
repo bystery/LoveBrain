@@ -2,10 +2,12 @@ package com.lovebrain.app.domain.usecase
 
 import com.lovebrain.app.domain.port.AiGateway
 import com.lovebrain.app.domain.port.Clock
+import com.lovebrain.app.domain.port.FactsInput
 import com.lovebrain.app.domain.port.GenerationCommitRepository
 import com.lovebrain.app.domain.port.GuideCacheRepository
 import com.lovebrain.app.domain.port.KnowledgeRepository
 import com.lovebrain.app.domain.port.ProfileRepository
+import com.lovebrain.app.domain.port.ProfileInput
 import com.lovebrain.app.domain.port.PromptAssetMissingException
 import com.lovebrain.app.domain.port.ThemeRepository
 import com.lovebrain.app.domain.port.UsageRepository
@@ -26,6 +28,7 @@ import com.lovebrain.app.model.ShareGenerationOutcome
 import com.lovebrain.app.model.ShareGenerationRequest
 import com.lovebrain.app.model.ShareGenerationResult
 import com.lovebrain.app.model.StreamEvent
+import com.lovebrain.app.model.StreamUsage
 import com.lovebrain.app.model.ThemeId
 import com.lovebrain.app.model.UsageEntry
 import com.lovebrain.app.model.UsageKind
@@ -37,6 +40,11 @@ import kotlinx.coroutines.sync.withLock
 import java.util.UUID
 import java.util.concurrent.ConcurrentHashMap
 import kotlin.math.roundToLong
+
+private fun Double.toUsageMicros(): Long = (this * 1_000_000.0).roundToLong()
+
+private val StreamUsage?.amountMicros: Long? get() = this?.costYuan?.toUsageMicros()
+private val StreamUsage?.currency: String? get() = this?.costYuan?.let { "CNY" }
 
 class SelectThemeUseCase(private val repository: ThemeRepository) {
     suspend operator fun invoke(theme: ThemeId): CommitResult = repository.select(theme)
@@ -150,11 +158,12 @@ class GenerateReplyUseCase(
             id = request.id.value,
             personId = request.round.personId,
             providerId = request.selectedModel.providerId,
+            providerName = config.providerName,
             modelName = request.selectedModel.modelName,
             kind = UsageKind.REPLY,
             source = UsageSource.MODEL_RESPONSE,
             epochMillis = now,
-            amountMicros = costYuan?.let { (it * 1_000_000.0).roundToLong() },
+            amountMicros = costYuan?.toUsageMicros(),
             currency = if (costYuan != null) "CNY" else null,
             firstTokenMillis = firstTokenMs
         )
@@ -228,12 +237,13 @@ class GenerateShareUseCase(
             id = request.id.value,
             personId = request.personId,
             providerId = request.selectedModel.providerId,
+            providerName = config.providerName,
             modelName = request.selectedModel.modelName,
             kind = UsageKind.SHARE,
             source = UsageSource.MODEL_RESPONSE,
             epochMillis = now,
-            amountMicros = null,
-            currency = null,
+            amountMicros = raw.usage.amountMicros,
+            currency = raw.usage.currency,
             firstTokenMillis = (now - startedMs).coerceAtLeast(0L)
         )
         val result = ShareGenerationResult(
@@ -305,12 +315,13 @@ class RefreshGuideUseCase(
                 personId = personId,
                 personDisplayLabel = detail.summary.name,
                 providerId = ProviderId(config.ticketId),
+                providerName = config.providerName,
                 modelName = config.model,
                 kind = UsageKind.MEMORY,
                 source = UsageSource.MODEL_RESPONSE,
                 epochMillis = now,
-                amountMicros = null,
-                currency = null,
+                amountMicros = raw.usage.amountMicros,
+                currency = raw.usage.currency,
                 firstTokenMillis = null
             )
         )
@@ -335,36 +346,27 @@ class BackgroundKnowledgeCoordinator(
 
     suspend fun onRoundArchivedOrSupplementAdded(personId: PersonId, forceFacts: Boolean = false) {
         lockFor(personId).withLock {
-            val detail = knowledge.getDetail(personId) ?: return
-            val shouldRunFacts = forceFacts ||
-                (detail.archivedRoundCount > 0 && detail.archivedRoundCount % PromptComposer.BG_FACTS_INTERVAL_ROUNDS == 0)
-            val shouldRunProfile =
-                detail.archivedRoundCount > 0 && detail.archivedRoundCount % PromptComposer.BG_PROFILE_INTERVAL_ROUNDS == 0
+            val facts = knowledge.getUnprocessedEventsForFacts(personId)
+            val shouldRunFacts = facts.events.isNotEmpty() &&
+                (forceFacts || facts.pendingRoundCount >= PromptComposer.BG_FACTS_INTERVAL_ROUNDS)
+            val factsUpdated = shouldRunFacts && runBgFactsLocked(personId, facts) is CommitResult.Success
 
-            var factsUpdated = false
-            if (shouldRunFacts) {
-                factsUpdated = runBgFactsLocked(personId) is CommitResult.Success
-            }
-            var profileUpdated = false
-            if (shouldRunProfile) {
-                profileUpdated = runBgProfileLocked(personId) is CommitResult.Success
-            }
+            val profile = knowledge.getWindowEventsForProfile(personId, PromptComposer.BG_PROFILE_INTERVAL_ROUNDS)
+            val shouldRunProfile = profile.pendingRoundCount >= PromptComposer.BG_PROFILE_INTERVAL_ROUNDS
+            val profileUpdated = shouldRunProfile && runBgProfileLocked(personId, profile) is CommitResult.Success
             if (factsUpdated || profileUpdated) {
                 refreshGuide(personId)
             }
         }
     }
 
-    private suspend fun runBgFactsLocked(personId: PersonId): CommitResult {
+    private suspend fun runBgFactsLocked(personId: PersonId, input: FactsInput): CommitResult {
         val config = gateway.snapshotProviderConfig()
             ?: return CommitResult.Failure(ReplyFailureKind.ProviderMissing.userMessage)
         val detail = knowledge.getDetail(personId) ?: return CommitResult.Failure("人物不存在")
-        val (latestRoundId, newEvents) = knowledge.getUnprocessedEventsForFacts(personId)
-        if (newEvents.isEmpty() || latestRoundId == null) return CommitResult.Success
-
         val payload = try {
             promptComposer.buildBgFactsPayload(
-                newEvents = newEvents,
+                newEvents = input.events,
                 existingIdentity = promptComposer.formatExistingIdentity(detail),
                 existingLife = detail.life.map { "[${it.id}] ${it.category} | ${it.content}" },
                 existingMemories = detail.memories.map {
@@ -396,26 +398,23 @@ class BackgroundKnowledgeCoordinator(
             personId = personId,
             personDisplayLabel = detail.summary.name,
             providerId = ProviderId(config.ticketId),
+            providerName = config.providerName,
             modelName = config.model,
             kind = UsageKind.MEMORY,
             source = UsageSource.MODEL_RESPONSE,
             epochMillis = clock.epochMs(),
-            amountMicros = null,
-            currency = null,
+            amountMicros = raw.usage.amountMicros,
+            currency = raw.usage.currency,
             firstTokenMillis = null
         )
-        return knowledge.applyBgFactsResult(personId, output, latestRoundId, usage)
+        return knowledge.applyBgFactsResult(personId, output, input, usage)
     }
 
-    private suspend fun runBgProfileLocked(personId: PersonId): CommitResult {
+    private suspend fun runBgProfileLocked(personId: PersonId, input: ProfileInput): CommitResult {
         val config = gateway.snapshotProviderConfig()
             ?: return CommitResult.Failure(ReplyFailureKind.ProviderMissing.userMessage)
         val detail = knowledge.getDetail(personId) ?: return CommitResult.Failure("人物不存在")
-        val (latestRoundId, windowEvents) = knowledge.getWindowEventsForProfile(
-            personId,
-            maxRounds = PromptComposer.BG_PROFILE_INTERVAL_ROUNDS
-        )
-        if (windowEvents.isEmpty() || latestRoundId == null) return CommitResult.Success
+        val latestRoundId = checkNotNull(input.latestRoundId) { "有待处理的画像轮次，但没有归档游标" }
 
         // 与前台 <profile> 同源：过滤已取消、取最新 N 条并带状态词，否则已取消的约定会被当成既成事实去评估信任维
         val memories = PromptComposer.activeMemories(detail.memories, PromptComposer.BG_PROFILE_MEMORY_LIMIT)
@@ -443,7 +442,7 @@ class BackgroundKnowledgeCoordinator(
 
         val payload = try {
             promptComposer.buildBgProfilePayload(
-                windowEvents = windowEvents,
+                windowEvents = input.events,
                 partnerFacts = factsText,
                 oldProfile = oldProfile,
                 oldRelation = oldRelation
@@ -472,12 +471,13 @@ class BackgroundKnowledgeCoordinator(
             personId = personId,
             personDisplayLabel = detail.summary.name,
             providerId = ProviderId(config.ticketId),
+            providerName = config.providerName,
             modelName = config.model,
             kind = UsageKind.MEMORY,
             source = UsageSource.MODEL_RESPONSE,
             epochMillis = clock.epochMs(),
-            amountMicros = null,
-            currency = null,
+            amountMicros = raw.usage.amountMicros,
+            currency = raw.usage.currency,
             firstTokenMillis = null
         )
         return knowledge.applyBgProfileResult(personId, output, latestRoundId, usage)

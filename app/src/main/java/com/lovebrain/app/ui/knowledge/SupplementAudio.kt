@@ -4,61 +4,19 @@ import android.Manifest
 import android.content.Context
 import android.content.pm.PackageManager
 import android.media.MediaRecorder
-import android.net.Uri
 import android.os.Build
 import androidx.core.content.ContextCompat
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.setValue
+import com.lovebrain.app.domain.port.PrivateMediaFormat.AUDIO_LIMIT
+import com.lovebrain.app.domain.port.PrivateMediaKey
+import com.lovebrain.app.domain.port.PrivateMediaStorePort
 import java.io.Closeable
 import java.io.IOException
-import java.util.UUID
-import kotlinx.coroutines.CancellationException
-import kotlinx.coroutines.Dispatchers
-import kotlinx.coroutines.withContext
-
-/**
- * 补充互动语音的文件命名规则：每次写入一个唯一名。
- *
- * Why 必须是**单段扁平名**：[Context.openFileOutput]、[Context.openFileInput] 与 [Context.deleteFile]
- * 只接受不含路径分隔符的名字，带 `/` 会直接抛 `IllegalArgumentException`。
- *
- * Why 不按「人物 + 互动」定名：编辑已有互动时重录或换音频，会直接覆盖库里正被引用的那份——
- * 用户录完点取消，引用还在，内容却已经被换掉。唯一名让草稿文件与已持久文件互不相干，
- * 保存成功后成为引用的只是最终那一份，其余的按引用关系清掉。
- *
- * Why 用 `lb_audio_` 前缀：前缀即归属。任务 E 的私有媒体存储落地后按前缀就能识别并接管这批文件，
- * 不必知道它们属于哪个人物；本层的清理也只凭前缀判断「是不是自己写的」。
- */
-object SupplementAudioFiles {
-    /** 本层写入的语音文件统一前缀（任务 E 的孤儿清理以此为识别依据）。 */
-    const val PREFIX: String = "lb_audio_"
-
-    /** 录音（AAC in MP4）的文件名。 */
-    fun newRecordedName(): String = "$PREFIX${UUID.randomUUID()}.m4a"
-
-    /** 上传的音频：扩展名跟随来源 MIME；回放端只认 fd 不认扩展名。 */
-    fun newUploadedName(extension: String): String = "$PREFIX${UUID.randomUUID()}.$extension"
-}
-
-/** 允许上传的音频 MIME 与对应扩展名；表驱动，新增格式只加一行。 */
-val ACCEPTED_AUDIO_MIME: Map<String, String> = mapOf(
-    "audio/mpeg" to "mp3",
-    "audio/mp4" to "m4a",
-    "audio/x-m4a" to "m4a",
-    "audio/aac" to "aac",
-    "audio/wav" to "wav",
-    "audio/x-wav" to "wav",
-    "audio/webm" to "webm",
-    "audio/ogg" to "ogg",
-    "audio/3gpp" to "3gpp"
-)
 
 /** 录音（AAC in MP4）落盘后的 MIME。 */
 const val RECORDED_AUDIO_MIME: String = "audio/mp4"
-
-/** 单条语音上限：60 秒 64kbps AAC 约 480 KB，留足余量同时挡住误选的超大文件。 */
-const val AUDIO_MAX_BYTES: Long = 2_900_000L
 
 /** 录音时长上限（毫秒）。 */
 const val RECORD_MAX_MILLIS: Int = 60_000
@@ -66,14 +24,8 @@ const val RECORD_MAX_MILLIS: Int = 60_000
 /** 语音相关的失败原因；作为异常抛出，调用方转成面向用户的内联提示。 */
 sealed class AudioFailure(override val message: String) : Exception(message) {
     data object PermissionDenied : AudioFailure("未获得麦克风权限，可以继续用文字记录，或选择已有录音。")
-    data object TooLarge : AudioFailure("录音需小于 2.9 MB，请缩短录音或选择较小的文件。")
-    data object UnsupportedType : AudioFailure("不支持此录音格式，请选择 MP3、M4A、WAV 或 WebM。")
     data object RecordingFailed : AudioFailure("录音失败，请重试，或选择已有录音。")
 }
-
-/** 把上传音频的 MIME 归一到扩展名；不在白名单返回 null。 */
-fun audioExtensionFor(mime: String?): String? =
-    mime?.substringBefore(';')?.trim()?.lowercase()?.let { ACCEPTED_AUDIO_MIME[it] }
 
 /** 录音会话结束的原因。 */
 sealed interface RecordingOutcome {
@@ -96,6 +48,7 @@ sealed interface RecordingOutcome {
  */
 class RecordingSession(
     private val context: Context,
+    private val media: PrivateMediaStorePort,
     private val onFinished: (RecordingOutcome) -> Unit
 ) {
     private var recorder: MediaRecorder? = null
@@ -114,12 +67,11 @@ class RecordingSession(
     /**
      * 指定下一段录音写入的文件。
      *
-     * @throws IllegalArgumentException 名字带路径分隔符：[Context.openFileOutput] 只接受单段扁平名，
-     * 在这里先拦，比等系统在录音中途抛出来得干净
+     * @throws IllegalArgumentException 录音键无效
      */
     fun target(name: String) {
         check(recorder == null) { "录音进行中不能更换目标文件" }
-        require(!name.contains('/')) { "录音文件名必须是单段扁平名：$name" }
+        require(PrivateMediaKey.isAudio(name)) { "录音键无效" }
         fileName = name
     }
 
@@ -132,7 +84,7 @@ class RecordingSession(
     fun start() {
         check(recorder == null) { "录音已在进行中" }
         val target = checkNotNull(fileName) { "开录前必须先指定目标文件" }
-        val opened = context.openFileOutput(target, Context.MODE_PRIVATE)
+        val opened = media.createRecording(target)
         val next = newRecorder()
         try {
             next.setAudioSource(MediaRecorder.AudioSource.MIC)
@@ -141,8 +93,8 @@ class RecordingSession(
             next.setAudioEncodingBitRate(64_000)
             next.setAudioSamplingRate(44_100)
             next.setMaxDuration(RECORD_MAX_MILLIS)
-            next.setMaxFileSize(AUDIO_MAX_BYTES)
-            next.setOutputFile(opened.fd)
+            next.setMaxFileSize(AUDIO_LIMIT)
+            next.setOutputFile(opened.descriptor)
             next.setOnInfoListener { _, what, _ ->
                 if (what == MediaRecorder.MEDIA_RECORDER_INFO_MAX_DURATION_REACHED ||
                     what == MediaRecorder.MEDIA_RECORDER_INFO_MAX_FILESIZE_REACHED
@@ -157,7 +109,7 @@ class RecordingSession(
             // 还没进入录音态：本会话不产出文件，两样资源立即归零后把原异常抛给调用方
             next.release()
             opened.close()
-            context.deleteFile(target)
+            media.discardRecording(target)
             throw e
         }
         recorder = next
@@ -202,13 +154,13 @@ class RecordingSession(
             opened?.close()
         }
         if (!notify) {
-            context.deleteFile(name)
+            media.discardRecording(name)
             return
         }
         if (reason == null) {
             onFinished(RecordingOutcome.Saved)
         } else {
-            context.deleteFile(name)
+            media.discardRecording(name)
             onFinished(RecordingOutcome.Failed(reason))
         }
     }
@@ -243,34 +195,4 @@ fun startRecording(
     } catch (e: IOException) {
         onFailed(AudioFailure.RecordingFailed)
     }
-}
-
-/**
- * 把系统选择器返回的一段音频拷成本应用的私有文件，返回 (文件名, MIME)。
- *
- * 裁定要求按流式拷贝并校验：MIME 白名单挡格式，[readBounded] 挡超大文件。
- * 任何一步失败都删掉刚建的文件，不留半成品。
- */
-suspend fun importPickedAudio(context: Context, uri: Uri): Pair<String, String> = withContext(Dispatchers.IO) {
-    val resolver = context.contentResolver
-    val mime: String = resolver.getType(uri)?.substringBefore(';')?.trim()?.lowercase()
-        ?: throw AudioFailure.UnsupportedType
-    val extension = audioExtensionFor(mime) ?: throw AudioFailure.UnsupportedType
-    val bytes = try {
-        resolver.openInputStream(uri)?.use { readBounded(it, AUDIO_MAX_BYTES) }
-    } catch (e: StreamTooLargeException) {
-        throw AudioFailure.TooLarge
-    } ?: throw AudioFailure.RecordingFailed
-
-    val name = SupplementAudioFiles.newUploadedName(extension)
-    try {
-        context.openFileOutput(name, Context.MODE_PRIVATE).use { it.write(bytes) }
-    } catch (e: CancellationException) {
-        context.deleteFile(name)
-        throw e
-    } catch (e: IOException) {
-        context.deleteFile(name)
-        throw AudioFailure.RecordingFailed
-    }
-    name to mime
 }

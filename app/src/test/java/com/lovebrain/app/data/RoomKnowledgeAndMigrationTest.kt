@@ -7,6 +7,7 @@ import com.lovebrain.app.core.testing.UiProbeApplication
 import com.lovebrain.app.data.db.LoveBrainDatabase
 import com.lovebrain.app.domain.port.AiGateway
 import com.lovebrain.app.domain.port.Clock
+import com.lovebrain.app.domain.port.FactsInput
 import com.lovebrain.app.domain.port.PromptAssetMissingException
 import com.lovebrain.app.domain.port.PromptSourcePort
 import com.lovebrain.app.domain.port.SettingsStorePort
@@ -49,6 +50,10 @@ import io.mockk.every
 import io.mockk.mockk
 import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.runBlocking
+import kotlinx.serialization.json.Json
+import kotlinx.serialization.json.jsonArray
+import kotlinx.serialization.json.jsonObject
+import kotlinx.serialization.json.jsonPrimitive
 import org.junit.After
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
@@ -190,7 +195,7 @@ class RoomKnowledgeAndMigrationTest {
                 identity = BgIdentityPatch(city = "上海", job = "设计师"),
                 life = listOf(BgLifeOp(op = "add", category = "兴趣", content = "喜欢悬疑片"))
             ),
-            newFactsCursorRoundId = "r_10",
+            input = FactsInput(10, "r_10", emptyList(), emptyList()),
             usage = dummyUsage
         )
         val afterFacts = knowledgeRepo.getDetail(pid)!!
@@ -235,6 +240,7 @@ class RoomKnowledgeAndMigrationTest {
         File(kbDir, "understand").mkdirs()
         File(kbDir, "understand/me.md").writeText("我是一个产品经理，喜欢阅读")
         File(kbDir, "understand/her.md").writeText("城市：杭州\n职业：插画师")
+        File(kbDir, "understand/warmth.md").writeText("## 当前状态\n- 阶段标签：危机期")
         File(kbDir, "moment").mkdirs()
         File(kbDir, "moment/recent.md").writeText("HER: 今天好累\nME: 辛苦了早点休息")
 
@@ -251,6 +257,147 @@ class RoomKnowledgeAndMigrationTest {
 
         val selfProfile = genUsageRepo.getProfile()
         assertTrue(selfProfile.intro.contains("产品经理"))
+    }
+
+    @Test
+    fun legacyUpgradeRetainsStructuredDataAndRetriesOnlyBrokenDirectories() = runBlocking {
+        val root = tmp.newFolder("structured_legacy")
+        val good = legacyPerson(root, "good")
+        val missing = legacyPerson(root, "missing")
+        val corrupt = legacyPerson(root, "corrupt")
+        assertTrue(File(missing, "understand/warmth.md").delete())
+        File(corrupt, "understand/her.md").writeBytes(byteArrayOf(0xc3.toByte(), 0x28))
+        val settings = mockk<SettingsStorePort>(relaxed = true)
+        var completed = false
+        every { settings.v15MigrationCompleted } answers { completed }
+        every { settings.v15MigrationCompleted = any() } answers { completed = firstArg() }
+
+        val migrator = LegacyV142Migrator(root, db, settings, fixedClock)
+        assertEquals(1, migrator.migrateIfNeeded())
+        assertFalse(completed)
+        assertEquals(0, migrator.migrateIfNeeded())
+        val migrated = knowledgeRepo.getDetail(PersonId("legacy_good")) ?: error("有效人物未迁移")
+        assertEquals("阿澈", migrated.summary.name)
+        assertEquals("26", migrated.ageText)
+        assertEquals("杭州", migrated.city)
+        assertEquals("编辑", migrated.job)
+        assertEquals(listOf("家庭背景", "兴趣库", "雷区"), migrated.life.map { it.category })
+        assertEquals(RelationPhase.ADJUSTING, migrated.summary.phase)
+        assertNull(migrated.summary.scores)
+        assertTrue(migrated.insight?.description?.contains("承诺度：67/100") == true)
+        assertEquals("2026-10-01", migrated.memories.single().fullDate)
+        assertEquals(listOf("示例开头", "示例回复"), migrated.chats.single().messages.map { it.text })
+        assertEquals(1, migrated.archivedRoundCount)
+
+        val self = genUsageRepo.getProfile()
+        assertEquals("阿岚", self.name)
+        assertEquals("27", self.ageText)
+        assertEquals("苏州", self.city)
+        assertEquals("教师", self.job)
+        assertTrue(self.choices["interests"]?.get("life")?.contains("阅读") == true)
+
+        File(good, "understand/warmth.md").copyTo(File(missing, "understand/warmth.md"))
+        File(good, "understand/her.md").copyTo(File(corrupt, "understand/her.md"), overwrite = true)
+        assertEquals(2, migrator.migrateIfNeeded())
+        assertTrue(completed)
+        assertEquals(0, migrator.migrateIfNeeded())
+        assertEquals(3, db.personDao().getAll().size)
+    }
+
+    @Test
+    fun roomV1UpgradePreservesPersonAudioAndStartsSupplementExtraction() = runBlocking {
+        val context = ApplicationProvider.getApplicationContext<Context>()
+        val name = "lovebrain_room_v1_fixture.db"
+        val schemaFile = sequenceOf(File("schemas"), File("app/schemas"))
+            .map { File(it, "com.lovebrain.app.data.db.LoveBrainDatabase/1.json") }
+            .first { it.isFile }
+        val schema = Json.parseToJsonElement(schemaFile.readText()).jsonObject.getValue("database").jsonObject
+        context.openOrCreateDatabase(name, Context.MODE_PRIVATE, null).use { old ->
+            schema.getValue("entities").jsonArray.forEach { raw ->
+                val entity = raw.jsonObject
+                val table = entity.getValue("tableName").jsonPrimitive.content
+                old.execSQL(entity.getValue("createSql").jsonPrimitive.content.replace("\${TABLE_NAME}", table))
+                entity.getValue("indices").jsonArray.forEach { index ->
+                    old.execSQL(index.jsonObject.getValue("createSql").jsonPrimitive.content.replace("\${TABLE_NAME}", table))
+                }
+            }
+            schema.getValue("setupQueries").jsonArray.forEach { old.execSQL(it.jsonPrimitive.content) }
+            old.execSQL(
+                """INSERT INTO persons (id,name,bio,tagsJson,phase,paletteIndex,avatarIndex,pinned,ageText,city,job,
+                   trait,lifeJson,memoriesJson,trendJson,manuallyEditedFieldsJson,archivedRoundCount,updatedAtMillis)
+                   VALUES ('v1_person','测试人物','','[]','待了解',0,0,0,'','','','','[]','[]','[]','[]',0,1)"""
+            )
+            old.execSQL(
+                """INSERT INTO supplements (id,personId,date,kind,text,audioPath,audioMime,createdAtMillis)
+                   VALUES ('sup_v1','v1_person','2026-10-10','note','测试随记','lb_audio_fixture.m4a','audio/mp4',1)"""
+            )
+            old.version = 1
+        }
+        val migrated = Room.databaseBuilder(context, LoveBrainDatabase::class.java, name)
+            .addMigrations(LoveBrainDatabase.MIGRATION_1_2).build()
+        try {
+            val repo = RoomKnowledgeRepository(migrated, fixedClock)
+            val id = PersonId("v1_person")
+            assertEquals("lb_audio_fixture.m4a", repo.getDetail(id)?.supplements?.single()?.audioPath)
+            val queued = repo.getUnprocessedEventsForFacts(id)
+            assertEquals("sup_v1", queued.supplements.single().id)
+            assertTrue(queued.events.single().endsWith("测试随记"))
+            assertNull(queued.latestRoundId)
+        } finally {
+            migrated.close()
+            context.deleteDatabase(name)
+        }
+    }
+
+    private fun legacyPerson(root: File, id: String): File {
+        val person = File(root, id).also { check(it.mkdir()) }
+        val understand = File(person, "understand").also { check(it.mkdir()) }
+        File(person, "kb.json").writeText("""{"name":"$id","displayName":"备选称呼","stage":"修复期"}""")
+        File(understand, "her.md").writeText(
+            """
+            ## 基本信息
+            - 称呼/年龄/职业/城市：阿澈 / 26岁 / 编辑 / 杭州
+            - 家庭背景：与祖辈长大
+            - 兴趣库：插画
+            - 雷区：说教
+            ## 性格画像
+            - 核心特质：独立
+            - 她吃哪套：温柔陪伴
+            """.trimIndent()
+        )
+        File(understand, "me.md").writeText(
+            """
+            ## 基本信息
+            - 称呼/年龄/职业/城市：阿岚/27/教师/苏州
+            - 兴趣库：阅读、摄影
+            """.trimIndent()
+        )
+        File(understand, "warmth.md").writeText(
+            """
+            ## 当前状态
+            - 阶段标签：危机期
+            - 趋势：回退
+            - 下一步动作建议：尊重空间
+            ## 状态向量
+            - 亲密度：51/100
+            - 信任度：58/100
+            - 承诺度：67/100
+            - 激情：47/100
+            - 安全感：69/100
+            - 向量解读：需要增加耐心
+            ## 关键事件
+            1. 2026-10-01 一起参观展览 / 升温
+            """.trimIndent()
+        )
+        File(person, "moment").also { check(it.mkdir()) }
+        File(person, "moment/recent.md").writeText(
+            """
+            - [2026-10-10 10:30]
+            她：示例开头
+            我（最终回复：方案A-温柔）：示例回复
+            """.trimIndent()
+        )
+        return person
     }
 
     // ═══════════ 长程记忆闭环：04_bg_facts → Room → Prompt ═══════════
@@ -284,7 +431,7 @@ class RoomKnowledgeAndMigrationTest {
             output = BgFactsPromptOutput(
                 memories = listOf(BgMemoryOp(op = "add", date = "2026-12-12", title = "周六看展", content = "她说想去新美术馆", status = "planned"))
             ),
-            newFactsCursorRoundId = "r_1",
+            input = FactsInput(1, "r_1", emptyList(), emptyList()),
             usage = bgUsage("u_m1", pid)
         )
         val planned = memoryLinesOf(realComposer().formatPartnerProfile(knowledgeRepo.getDetail(pid)!!))
@@ -299,7 +446,7 @@ class RoomKnowledgeAndMigrationTest {
                     BgMemoryOp(op = "add", date = "2026-12-13", title = "周日温泉", content = "临时有事没去成", status = "cancelled")
                 )
             ),
-            newFactsCursorRoundId = "r_2",
+            input = FactsInput(1, "r_2", emptyList(), emptyList()),
             usage = bgUsage("u_m2", pid)
         )
         val stored = knowledgeRepo.getDetail(pid)!!.memories

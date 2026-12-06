@@ -21,6 +21,9 @@ interface PersonDao {
     @Query("SELECT * FROM persons ORDER BY pinned DESC, updatedAtMillis DESC")
     suspend fun getAll(): List<PersonEntity>
 
+    @Query("SELECT DISTINCT photoPath FROM persons WHERE photoPath IN (:keys)")
+    suspend fun referencedPhotoKeys(keys: List<String>): List<String>
+
     @Upsert
     suspend fun upsert(entity: PersonEntity)
 
@@ -42,6 +45,12 @@ interface ChatDao {
     @Query("SELECT * FROM chat_messages WHERE personId = :personId ORDER BY epochMillis ASC")
     suspend fun getForPerson(personId: String): List<ChatMessageEntity>
 
+    @Query("SELECT * FROM chat_messages WHERE personId = :personId ORDER BY rowid ASC")
+    suspend fun getInArchiveOrder(personId: String): List<ChatMessageEntity>
+
+    @Query("SELECT EXISTS(SELECT 1 FROM chat_messages WHERE personId = :personId AND roundId = :roundId)")
+    suspend fun containsRound(personId: String, roundId: String): Boolean
+
     @Insert(onConflict = OnConflictStrategy.REPLACE)
     suspend fun insertAll(items: List<ChatMessageEntity>)
 }
@@ -53,6 +62,18 @@ interface SupplementDao {
 
     @Query("SELECT * FROM supplements WHERE personId = :personId ORDER BY date ASC, createdAtMillis ASC")
     suspend fun getForPerson(personId: String): List<SupplementEntity>
+
+    @Query("SELECT * FROM supplements WHERE id = :id LIMIT 1")
+    suspend fun getById(id: String): SupplementEntity?
+
+    @Query("SELECT * FROM supplements WHERE personId = :personId AND factsPendingToken IS NOT NULL AND TRIM(text) != '' ORDER BY date, createdAtMillis, id")
+    suspend fun getPendingFacts(personId: String): List<SupplementEntity>
+
+    @Query("SELECT DISTINCT audioPath FROM supplements WHERE audioPath IN (:keys)")
+    suspend fun referencedAudioKeys(keys: List<String>): List<String>
+
+    @Query("UPDATE supplements SET factsPendingToken = NULL WHERE personId = :personId AND id = :id AND factsPendingToken = :token")
+    suspend fun markFactsProcessed(personId: String, id: String, token: String)
 
     @Upsert
     suspend fun upsert(entity: SupplementEntity)

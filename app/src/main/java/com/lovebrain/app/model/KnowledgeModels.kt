@@ -263,5 +263,17 @@ data class ExportedPersonRecord(
     val memories: List<List<String>> = emptyList(),
     val recent: RecentStatus? = null,
     val insight: RelationshipInsight? = null,
-    val trend: List<TrendPoint> = emptyList()
+    val trend: List<TrendPoint> = emptyList(),
+    val photoPath: String? = null,
+    val supplements: List<ExportedSupplement> = emptyList()
+)
+
+@Serializable
+data class ExportedSupplement(
+    val date: String,
+    val kind: SupplementKind,
+    val text: String,
+    val audioPath: String? = null,
+    val audioMime: String? = null,
+    val createdAtMillis: Long = 0L
 )

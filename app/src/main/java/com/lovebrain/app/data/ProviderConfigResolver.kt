@@ -94,7 +94,8 @@ internal class ProviderConfigResolver(private val securePrefs: SecurePrefs) {
             thinkingMode = thinkingMode,
             // 工单上那一档过一遍白名单再冻结成毫秒：老数据（null）与任何非档位值都落回默认档，
             // 这条回落只住在这里（[GenerationTimeoutTier.fromSecondsOrDefault]），不在消费侧各写一遍。
-            generateTimeoutMs = GenerationTimeoutTier.fromSecondsOrDefault(ticket.generateTimeoutSec).millis
+            generateTimeoutMs = GenerationTimeoutTier.fromSecondsOrDefault(ticket.generateTimeoutSec).millis,
+            providerName = ticket.name.takeIf { it.isNotBlank() }
         )
     }
 }

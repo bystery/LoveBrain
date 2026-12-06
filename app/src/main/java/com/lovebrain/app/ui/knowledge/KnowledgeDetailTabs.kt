@@ -22,11 +22,9 @@ import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
-import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
-import com.lovebrain.app.core.designsystem.LoveBrainDesignTokens
 import com.lovebrain.app.core.designsystem.LoveBrainTheme
 import com.lovebrain.app.core.designsystem.PersonPalette
 import com.lovebrain.app.core.designsystem.Spacing
@@ -46,84 +44,8 @@ class DetailEditCallbacks(
     val onEditRecent: () -> Unit,
     val onEditInsight: () -> Unit,
     val onEditSupplement: (SupplementItem) -> Unit,
-    val onAddSupplement: () -> Unit
+    val onOpenSupplement: (SupplementItem) -> Unit
 )
-
-/** 卡片头（原型 `head`）：左标题 + 右侧「编辑」链接。 */
-@Composable
-private fun CardHeader(title: String, note: String? = null, onEdit: (() -> Unit)? = null) {
-    val palette = LoveBrainTheme.colors
-    Row(
-        modifier = Modifier
-            .fillMaxWidth()
-            .padding(bottom = Spacing.sm),
-        horizontalArrangement = Arrangement.SpaceBetween,
-        verticalAlignment = Alignment.CenterVertically
-    ) {
-        Text(title, style = KnowledgeText.SectionTitle, color = palette.dark)
-        if (onEdit != null) {
-            PressScaleBox(onClick = onEdit, modifier = Modifier.testTag("${KnowledgeTags.CARD_EDIT}$title")) {
-                Text("编辑", style = KnowledgeText.Small, color = palette.accent)
-            }
-        } else if (note != null) {
-            Text(note, style = KnowledgeText.Caption, color = palette.textSecondary)
-        }
-    }
-}
-
-@Composable
-private fun DetailCard(content: @Composable () -> Unit) {
-    val palette = LoveBrainTheme.colors
-    Column(
-        modifier = Modifier
-            .fillMaxWidth()
-            .padding(bottom = Spacing.md)
-            .clip(RoundedCornerShape(18.dp))
-            .background(palette.card)
-            .padding(Spacing.lg)
-    ) {
-        content()
-    }
-}
-
-/** 空态块（原型 `emptyBlock`）：一句引导 + 可选的动作入口。 */
-@Composable
-private fun EmptyBlock(text: String, actionLabel: String? = null, onAction: (() -> Unit)? = null) {
-    val palette = LoveBrainTheme.colors
-    Column(modifier = Modifier
-        .fillMaxWidth()
-        .padding(vertical = Spacing.lg)
-        .testTag(KnowledgeTags.CARD_EMPTY)) {
-        Text(text, style = KnowledgeText.Body, color = palette.textSecondary)
-        if (actionLabel != null && onAction != null) {
-            Spacer(Modifier.height(Spacing.sm))
-            PressScaleBox(onClick = onAction) {
-                Text(actionLabel, style = KnowledgeText.Small.copy(fontWeight = FontWeight.Medium), color = palette.accent)
-            }
-        }
-    }
-}
-
-/** 原型 `briefText`：超过 44 字先显摘要，点「展开」看全文。 */
-@Composable
-private fun ExpandableText(text: String, limit: Int = 44) {
-    val palette = LoveBrainTheme.colors
-    val trimmed = text.trim()
-    if (trimmed.isEmpty()) return
-    var expanded by rememberSaveable(trimmed) { mutableStateOf(false) }
-    Column {
-        Text(
-            text = if (expanded || trimmed.length <= limit) trimmed else trimmed.take(limit) + "…",
-            style = KnowledgeText.Body,
-            color = palette.textSecondary
-        )
-        if (trimmed.length > limit) {
-            PressScaleBox(onClick = { expanded = !expanded }) {
-                Text(if (expanded) "收起" else "展开", style = KnowledgeText.Caption, color = palette.accent)
-            }
-        }
-    }
-}
 
 /** Tab 1「人物」：人格观察 / 生活切片 / 共同记忆 / 最近 3 条补充互动。 */
 @Composable
@@ -198,7 +120,13 @@ fun PersonTab(detail: PersonDetail, tone: PersonPalette, edits: DetailEditCallba
             Spacer(Modifier.height(Spacing.md))
             Text("补充互动", style = KnowledgeText.Small.copy(fontWeight = FontWeight.Medium), color = palette.dark)
             Spacer(Modifier.height(Spacing.xs))
-            preview.forEach { SupplementRow(it, onEdit = { edits.onEditSupplement(it) }) }
+            preview.forEach { item ->
+                SupplementRow(
+                    item,
+                    onEdit = { edits.onEditSupplement(item) },
+                    onOpen = { edits.onOpenSupplement(item) }
+                )
+            }
         }
     }
 }
@@ -346,45 +274,6 @@ fun RelateTab(detail: PersonDetail, tone: PersonPalette, edits: DetailEditCallba
             }
             Spacer(Modifier.height(Spacing.xs))
             ExpandableText(recent.description, limit = 40)
-        }
-    }
-}
-
-/** 一条补充互动：日期 + 5 类徽标 + 正文 + 音频条（回放由调用方提供）。 */
-@Composable
-fun SupplementRow(item: SupplementItem, onEdit: (() -> Unit)? = null, audio: (@Composable (String, String?) -> Unit)? = null) {
-    val palette = LoveBrainTheme.colors
-    Column(
-        modifier = Modifier
-            .fillMaxWidth()
-            .padding(bottom = Spacing.sm)
-            .clip(RoundedCornerShape(13.dp))
-            .background(palette.soft)
-            .padding(Spacing.md)
-    ) {
-        Row(verticalAlignment = Alignment.CenterVertically) {
-            Text(
-                item.kind.label,
-                style = KnowledgeText.Caption,
-                color = palette.accent,
-                modifier = Modifier
-                    .clip(RoundedCornerShape(20.dp))
-                    .background(palette.accent.copy(alpha = 0.12f))
-                    .padding(horizontal = Spacing.sm, vertical = 2.dp)
-            )
-            Spacer(Modifier.size(Spacing.sm))
-            Text(item.date, style = KnowledgeText.Caption, color = palette.textSecondary, modifier = Modifier.weight(1f))
-            if (onEdit != null) {
-                PressScaleBox(onClick = onEdit) { Text("编辑", style = KnowledgeText.Small, color = palette.accent) }
-            }
-        }
-        if (item.text.isNotBlank()) {
-            Spacer(Modifier.height(Spacing.xs))
-            Text(item.text, style = KnowledgeText.Body, color = palette.dark)
-        }
-        if (audio != null && !item.audioPath.isNullOrBlank()) {
-            Spacer(Modifier.height(Spacing.xs))
-            audio(item.audioPath, item.audioMime)
         }
     }
 }

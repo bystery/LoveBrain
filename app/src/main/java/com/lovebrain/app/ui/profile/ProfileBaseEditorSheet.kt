@@ -1,0 +1,247 @@
+package com.lovebrain.app.ui.profile
+
+import androidx.compose.foundation.background
+import androidx.compose.foundation.border
+import androidx.compose.foundation.horizontalScroll
+import androidx.compose.foundation.layout.Arrangement
+import androidx.compose.foundation.layout.Box
+import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.Row
+import androidx.compose.foundation.layout.fillMaxSize
+import androidx.compose.foundation.layout.fillMaxWidth
+import androidx.compose.foundation.layout.height
+import androidx.compose.foundation.layout.padding
+import androidx.compose.foundation.layout.size
+import androidx.compose.foundation.lazy.LazyRow
+import androidx.compose.foundation.lazy.items
+import androidx.compose.foundation.lazy.rememberLazyListState
+import androidx.compose.foundation.rememberScrollState
+import androidx.compose.foundation.selection.selectable
+import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.material3.FilterChip
+import androidx.compose.material3.Text
+import androidx.compose.material3.TextButton
+import androidx.compose.runtime.Composable
+import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.saveable.rememberSaveable
+import androidx.compose.runtime.setValue
+import androidx.compose.ui.Alignment
+import androidx.compose.ui.Modifier
+import androidx.compose.ui.draw.clip
+import androidx.compose.ui.graphics.Brush
+import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.platform.testTag
+import androidx.compose.ui.semantics.Role
+import androidx.compose.ui.semantics.contentDescription
+import androidx.compose.ui.semantics.semantics
+import androidx.compose.ui.unit.dp
+import com.lovebrain.app.core.designsystem.LbFieldInput
+import com.lovebrain.app.core.designsystem.LoveBrainTheme
+import com.lovebrain.app.core.designsystem.LoveBrainText
+import com.lovebrain.app.core.designsystem.MotionTokens
+import com.lovebrain.app.core.designsystem.Spacing
+import com.lovebrain.app.domain.prompt.AssetRegistry
+import com.lovebrain.app.feature.profile.ProfileCatalog
+import com.lovebrain.app.feature.profile.ProfileIntent
+import com.lovebrain.app.feature.profile.ProfileSheetMode
+import com.lovebrain.app.model.ProfileCategory
+import com.lovebrain.app.model.ProfileDraft
+import com.lovebrain.app.ui.knowledge.RoleAvatar
+
+@Composable
+internal fun ProfileBaseEditorSheet(
+    editor: ProfileSheetMode.BaseEditor,
+    saving: Boolean,
+    error: String?,
+    photos: ProfilePhotoPicker,
+    onChangeDraft: ((ProfileDraft) -> ProfileDraft) -> Unit,
+    onIntent: (ProfileIntent) -> Unit
+) {
+    var picker by rememberSaveable { mutableStateOf<ProfilePicker?>(null) }
+    val baseScroll = rememberScrollState()
+    val draft = editor.draft
+    val localPicker = picker
+    if (localPicker != null) {
+        ProfileAssetPickerSheet(
+            picker = localPicker,
+            selected = if (localPicker == ProfilePicker.MBTI) draft.mbti else draft.zodiac,
+            saving = false,
+            onDismiss = { picker = null },
+            onSelect = { value ->
+                onChangeDraft { if (localPicker == ProfilePicker.MBTI) it.copy(mbti = value) else it.copy(zodiac = value) }
+                picker = null
+            },
+            dismissLabel = "返回资料"
+        )
+        return
+    }
+
+    val dismiss = {
+        photos.invalidate()
+        onIntent(ProfileIntent.CloseSheet)
+    }
+    ProfileSheet(
+        title = "编辑资料",
+        tag = "profile_base_sheet",
+        enabled = !saving,
+        onDismiss = dismiss,
+        scrollState = baseScroll,
+        footer = {
+            ProfileSaveActions(saving, !saving && !photos.busy, error, dismiss) {
+                onIntent(ProfileIntent.SaveBaseDraft)
+            }
+        }
+    ) {
+        ProfileDraftPreview(draft)
+        ProfileEditorField("昵称", draft.name, !saving) { value -> onChangeDraft { it.copy(name = value.take(20)) } }
+        ProfileAvatarRail(draft, photos, !saving, onChangeDraft)
+        Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(Spacing.sm)) {
+            ProfileEditorField("年龄", draft.ageText, !saving, Modifier.weight(1f), tag = "profile_age") { value ->
+                onChangeDraft { it.copy(ageText = value.take(3)) }
+            }
+            ProfileEditorField("城市", draft.city, !saving, Modifier.weight(1f)) { value ->
+                onChangeDraft { it.copy(city = value.take(20)) }
+            }
+        }
+        ProfileEditorField("职业 / 身份", draft.job, !saving) { value -> onChangeDraft { it.copy(job = value.take(30)) } }
+        ProfileFieldTitle("人格与星座", "选填")
+        Row(horizontalArrangement = Arrangement.spacedBy(Spacing.sm)) {
+            ProfilePicker.entries.forEach { option ->
+                val value = if (option == ProfilePicker.MBTI) draft.mbti else draft.zodiac
+                FilterChip(
+                    selected = option.find(value) != null,
+                    onClick = { picker = option },
+                    label = { Text(option.find(value)?.value ?: "选择${option.label}") },
+                    enabled = !saving
+                )
+            }
+        }
+        ProfileFieldTitle("个人标签", "选填")
+        ProfileCatalog.groups(ProfileCategory.TAGS).forEach { group ->
+            ProfileChoiceGroupEditor(
+                group,
+                editor.tags[group.id].orEmpty(),
+                editor.customTags[group.id].orEmpty(),
+                !saving,
+                ProfileCategory.TAGS,
+                onIntent
+            )
+        }
+        ProfileIntroEditor(draft.intro, !saving) { value -> onChangeDraft { it.copy(intro = value) } }
+    }
+}
+
+@Composable
+private fun ProfileDraftPreview(draft: ProfileDraft) {
+    val palette = LoveBrainTheme.colors
+    Box(Modifier.fillMaxWidth().height(100.dp).clip(RoundedCornerShape(MotionTokens.RadiusLg)).background(palette.wall)) {
+        ProfilePortrait(draft.avatarIndex, draft.photoPath, Modifier.fillMaxSize())
+        Box(Modifier.matchParentSize().background(Brush.verticalGradient(listOf(Color.Transparent, palette.dark.copy(alpha = 0.55f)))))
+        Text(
+            draft.name.ifBlank { "我的名字" },
+            Modifier.align(Alignment.BottomStart).padding(Spacing.md),
+            style = LoveBrainText.Subtitle,
+            color = Color.White
+        )
+    }
+}
+
+@Composable
+private fun ProfileEditorField(
+    label: String,
+    value: String,
+    enabled: Boolean,
+    modifier: Modifier = Modifier,
+    tag: String = "profile_field_$label",
+    onChange: (String) -> Unit
+) {
+    Column(modifier) {
+        ProfileFieldTitle(label)
+        LbFieldInput(value, onChange, label, Modifier.fillMaxWidth().testTag(tag), enabled = enabled)
+    }
+}
+
+@Composable
+private fun ProfileAvatarRail(
+    draft: ProfileDraft,
+    photos: ProfilePhotoPicker,
+    enabled: Boolean,
+    onChangeDraft: ((ProfileDraft) -> ProfileDraft) -> Unit
+) {
+    val lastAvatar = AssetRegistry.ROLE_AVATAR_PATHS.lastIndex
+    val initialAvatar = if (draft.photoPath != null) lastAvatar else draft.avatarIndex.coerceIn(0, lastAvatar)
+    ProfileFieldTitle("人物头像", "左右滑动")
+    LazyRow(
+        state = rememberLazyListState(initialFirstVisibleItemIndex = initialAvatar),
+        horizontalArrangement = Arrangement.spacedBy(Spacing.sm)
+    ) {
+        items(AssetRegistry.ROLE_AVATAR_PATHS.indices.toList()) { index ->
+            ProfileAvatarChoice(
+                "默认头像 ${index + 1}",
+                selected = draft.photoPath == null && index == draft.avatarIndex,
+                enabled = enabled && !photos.busy,
+                onClick = { onChangeDraft { it.copy(avatarIndex = index, photoPath = null) } }
+            ) { RoleAvatar(index, Modifier.fillMaxSize()) }
+        }
+        item {
+            ProfileAvatarChoice("上传自定义照片", draft.photoPath != null, enabled && !photos.busy, photos.launch) {
+                if (draft.photoPath != null) {
+                    ProfilePortrait(draft.avatarIndex, draft.photoPath, Modifier.fillMaxSize())
+                } else {
+                    Text(if (photos.busy) "读取中" else "＋上传", style = LoveBrainText.Caption, color = LoveBrainTheme.colors.accent)
+                }
+            }
+        }
+    }
+    if (draft.photoPath != null) {
+        TextButton(onClick = { onChangeDraft { it.copy(photoPath = null) } }, enabled = enabled && !photos.busy) {
+            Text("清除自定义照片")
+        }
+    }
+    photos.error?.let { Text(it, color = LoveBrainTheme.colors.error, style = LoveBrainText.Caption) }
+}
+
+@Composable
+private fun ProfileAvatarChoice(
+    description: String,
+    selected: Boolean,
+    enabled: Boolean,
+    onClick: () -> Unit,
+    content: @Composable () -> Unit
+) {
+    val palette = LoveBrainTheme.colors
+    val shape = RoundedCornerShape(MotionTokens.RadiusMd)
+    Box(
+        Modifier.size(58.dp, 72.dp).clip(shape).background(palette.soft)
+            .border(if (selected) 2.dp else 1.dp, if (selected) palette.accent else palette.line, shape)
+            .selectable(selected, enabled = enabled, role = Role.RadioButton, onClick = onClick)
+            .semantics { contentDescription = description }
+            .padding(2.dp),
+        contentAlignment = Alignment.Center
+    ) { content() }
+}
+
+@Composable
+private fun ProfileIntroEditor(value: String, enabled: Boolean, onChange: (String) -> Unit) {
+    ProfileFieldTitle("一句话简介")
+    Row(Modifier.horizontalScroll(rememberScrollState()), horizontalArrangement = Arrangement.spacedBy(Spacing.xs)) {
+        ProfileCatalog.introPresets.forEachIndexed { index, preset ->
+            FilterChip(
+                selected = value == preset,
+                onClick = { onChange(if (value == preset) "" else preset) },
+                label = { Text(preset.replace('\n', ' ')) },
+                enabled = enabled,
+                modifier = Modifier.testTag("profile_intro_preset_$index")
+            )
+        }
+    }
+    LbFieldInput(
+        value,
+        { onChange(it.take(100)) },
+        "用自己的话介绍自己",
+        Modifier.fillMaxWidth().testTag("profile_intro"),
+        enabled = enabled,
+        maxLines = 3
+    )
+}

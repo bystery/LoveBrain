@@ -17,6 +17,8 @@ import com.lovebrain.app.data.SettingsPersonContextRepository
 import com.lovebrain.app.data.SettingsProviderRepository
 import com.lovebrain.app.data.SettingsThemeRepository
 import com.lovebrain.app.data.db.LoveBrainDatabase
+import com.lovebrain.app.data.media.PrivateMediaStore
+import com.lovebrain.app.data.media.PortableKnowledgeArchive
 import com.lovebrain.app.domain.ForegroundOperationCoordinator
 import com.lovebrain.app.domain.port.AiGateway
 import com.lovebrain.app.domain.port.AssistantServicePort
@@ -28,9 +30,11 @@ import com.lovebrain.app.domain.port.GenerationCommitRepository
 import com.lovebrain.app.domain.port.GuideCacheRepository
 import com.lovebrain.app.domain.port.InspirationRepository
 import com.lovebrain.app.domain.port.KnowledgeRepository
+import com.lovebrain.app.domain.port.KnowledgeArchivePort
 import com.lovebrain.app.domain.port.PanelRequestPort
 import com.lovebrain.app.domain.port.PersonContextRepository
 import com.lovebrain.app.domain.port.ProfileRepository
+import com.lovebrain.app.domain.port.PrivateMediaStorePort
 import com.lovebrain.app.domain.port.PromptSourcePort
 import com.lovebrain.app.domain.port.ProviderRepository
 import com.lovebrain.app.domain.port.ReplyCandidateRepository
@@ -96,10 +100,13 @@ val appModule = module {
 
     // ═══ Room 单库真相源与一次性老库迁移 ═══
     single { LoveBrainDatabase.create(androidContext()) }
-    single { RoomKnowledgeRepository(get(), get()) }
+    single { PrivateMediaStore(androidContext(), get()) }
+    single<PrivateMediaStorePort> { get<PrivateMediaStore>() }
+    single { RoomKnowledgeRepository(get(), get(), media = get()) }
     single<KnowledgeRepository> { get<RoomKnowledgeRepository>() }
+    single<KnowledgeArchivePort> { PortableKnowledgeArchive(androidContext().contentResolver, get(), get()) }
 
-    single { RoomGenerationAndUsageRepository(get(), get()) }
+    single { RoomGenerationAndUsageRepository(get(), get(), media = get()) }
     single<GenerationCommitRepository> { get<RoomGenerationAndUsageRepository>() }
     single<ReplyCandidateRepository> { get<RoomGenerationAndUsageRepository>() }
     single<GuideCacheRepository> { get<RoomGenerationAndUsageRepository>() }
@@ -139,7 +146,7 @@ val appModule = module {
     // ═══ 按业务域拆分的 5 个独立 ViewModel ═══
     viewModel { AppShellViewModel(get(), get(), get()) }
     viewModel { HomeViewModel(get(), get(), get(), get(), get(), get(), get(), get(), get(), get()) }
-    viewModel { KnowledgeViewModel(get(), get(), get(), get(), get()) }
+    viewModel { KnowledgeViewModel(get(), get(), get(), get(), get(), get()) }
     viewModel { ProfileViewModel(get()) }
 
     factory {
@@ -201,6 +208,9 @@ val appModule = module {
 
             override fun mainActivityIntent(context: Context): Intent =
                 Intent(context, MainActivity::class.java)
+
+            override fun providerSettingsIntent(context: Context): Intent =
+                mainActivityIntent(context).setAction(MainActivity.ACTION_OPEN_PROVIDERS)
         }
     }
 }

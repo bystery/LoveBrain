@@ -89,6 +89,7 @@ data class FloatingUiState(
     val providerReady: Boolean = false,
     val settings: FloatingSettings = FloatingSettings(),
     val archivedCandidateCount: Int = 0,
+    val archivedRoundCount: Int? = null,
     val lastError: String? = null
 ) {
     val activeAdvice: GuideAdvice
@@ -104,6 +105,7 @@ data class FloatingUiState(
 
 sealed interface FloatingIntent {
     data class SwitchScreen(val screen: PanelScreen) : FloatingIntent
+    data object CloseSettings : FloatingIntent
     data class UpdateInputDraft(val text: String) : FloatingIntent
     data class AddManualMessage(val role: MessageRole = MessageRole.OTHER) : FloatingIntent
     data class CaptureMessage(val text: String, val role: MessageRole = MessageRole.OTHER) : FloatingIntent

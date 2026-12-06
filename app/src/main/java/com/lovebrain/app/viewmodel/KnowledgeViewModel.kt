@@ -2,6 +2,7 @@ package com.lovebrain.app.viewmodel
 
 import androidx.lifecycle.ViewModel
 import androidx.lifecycle.viewModelScope
+import com.lovebrain.app.domain.port.KnowledgeArchivePort
 import com.lovebrain.app.domain.port.KnowledgeRepository
 import com.lovebrain.app.domain.port.PersonContextRepository
 import com.lovebrain.app.domain.port.ReplyCandidateRepository
@@ -15,9 +16,10 @@ import com.lovebrain.app.feature.knowledge.KnowledgeTab
 import com.lovebrain.app.feature.knowledge.KnowledgeUiState
 import com.lovebrain.app.feature.knowledge.SaveStatus
 import com.lovebrain.app.model.CommitResult
+import com.lovebrain.app.model.KnowledgeExportEnvelope
 import com.lovebrain.app.model.PersonDraft
 import com.lovebrain.app.model.PersonId
-import kotlinx.coroutines.CancellationException
+import com.lovebrain.app.model.SupplementItem
 import kotlinx.coroutines.Job
 import kotlinx.coroutines.flow.MutableSharedFlow
 import kotlinx.coroutines.flow.MutableStateFlow
@@ -37,7 +39,8 @@ class KnowledgeViewModel(
     private val savePerson: SavePersonUseCase,
     private val personContext: PersonContextRepository,
     private val candidates: ReplyCandidateRepository,
-    private val backgroundCoordinator: BackgroundKnowledgeCoordinator
+    private val backgroundCoordinator: BackgroundKnowledgeCoordinator,
+    private val archive: KnowledgeArchivePort
 ) : ViewModel() {
 
     private val _uiState = MutableStateFlow(KnowledgeUiState())
@@ -132,25 +135,7 @@ class KnowledgeViewModel(
             }
             is KnowledgeIntent.UpdateChatSearch -> _uiState.update { it.copy(chatSearchQuery = intent.query) }
             is KnowledgeIntent.SelectChatDay -> _uiState.update { it.copy(selectedChatDay = intent.dayKey) }
-            is KnowledgeIntent.SaveSupplement -> viewModelScope.launch {
-                when (val res = repository.saveSupplement(intent.item)) {
-                    CommitResult.Success -> {
-                        _effects.tryEmit(KnowledgeEffect.ShowMessage("补充互动已保存"))
-                        // 线下补充互动后按需触发 04_bg_facts
-                        launch {
-                            try {
-                                backgroundCoordinator.onRoundArchivedOrSupplementAdded(
-                                    intent.item.personId,
-                                    forceFacts = true
-                                )
-                            } catch (e: CancellationException) {
-                                throw e
-                            }
-                        }
-                    }
-                    is CommitResult.Failure -> _effects.tryEmit(KnowledgeEffect.ShowMessage(res.message))
-                }
-            }
+            is KnowledgeIntent.SaveSupplement -> saveSupplement(intent.item)
             is KnowledgeIntent.DeleteSupplement -> viewModelScope.launch {
                 val res = repository.deleteSupplement(intent.personId, intent.supplementId)
                 if (res is CommitResult.Failure) _effects.tryEmit(KnowledgeEffect.ShowMessage(res.message))
@@ -185,10 +170,30 @@ class KnowledgeViewModel(
         }
     }
 
-    fun requestExport(personIds: List<PersonId>? = null) {
+    suspend fun exportBackup(target: String, personId: PersonId?) =
+        archive.exportTo(target, personId?.let(::listOf))
+
+    suspend fun previewBackup(source: String) = archive.preview(source)
+
+    suspend fun importBackup(source: String, preview: KnowledgeExportEnvelope) =
+        archive.importFrom(source, preview)
+
+    private fun saveSupplement(item: SupplementItem) {
+        if (item.id in _uiState.value.savingSupplements) return
+        _uiState.update { it.copy(savingSupplements = it.savingSupplements + item.id) }
         viewModelScope.launch {
-            val envelope = repository.exportPortable(personIds)
-            _effects.tryEmit(KnowledgeEffect.ExportReady(envelope))
+            val result = try {
+                repository.saveSupplement(item)
+            } finally {
+                _uiState.update { it.copy(savingSupplements = it.savingSupplements - item.id) }
+            }
+            when (result) {
+                CommitResult.Success -> {
+                    _effects.tryEmit(KnowledgeEffect.ShowMessage("补充互动已保存"))
+                    backgroundCoordinator.onRoundArchivedOrSupplementAdded(item.personId, forceFacts = true)
+                }
+                is CommitResult.Failure -> _effects.tryEmit(KnowledgeEffect.ShowMessage(result.message))
+            }
         }
     }
 
@@ -229,6 +234,7 @@ class KnowledgeViewModel(
     }
 
     private fun saveDraft() {
+        if (_uiState.value.save == SaveStatus.Saving) return
         val draft = when (val ed = _uiState.value.editor) {
             is EditorState.New -> ed.draft
             is EditorState.Editing -> ed.draft

@@ -4,6 +4,8 @@ import android.content.Context
 import androidx.room.Database
 import androidx.room.Room
 import androidx.room.RoomDatabase
+import androidx.room.migration.Migration
+import androidx.sqlite.db.SupportSQLiteDatabase
 
 /**
  * LoveBrain v1.5 唯一结构化数据真相源（禁止 fallbackToDestructiveMigration）。
@@ -19,7 +21,7 @@ import androidx.room.RoomDatabase
         GuideCacheEntity::class,
         UserProfileEntity::class
     ],
-    version = 1,
+    version = 2,
     exportSchema = true
 )
 abstract class LoveBrainDatabase : RoomDatabase() {
@@ -34,9 +36,15 @@ abstract class LoveBrainDatabase : RoomDatabase() {
 
     companion object {
         const val DB_NAME = "lovebrain_v15.db"
+        internal val MIGRATION_1_2 = object : Migration(1, 2) {
+            override fun migrate(db: SupportSQLiteDatabase) {
+                db.execSQL("ALTER TABLE supplements ADD COLUMN factsPendingToken TEXT DEFAULT ''")
+            }
+        }
 
         fun create(context: Context): LoveBrainDatabase =
             Room.databaseBuilder(context.applicationContext, LoveBrainDatabase::class.java, DB_NAME)
+                .addMigrations(MIGRATION_1_2)
                 .build()
     }
 }

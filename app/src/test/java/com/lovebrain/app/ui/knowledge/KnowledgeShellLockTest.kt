@@ -1,6 +1,7 @@
 package com.lovebrain.app.ui.knowledge
 
 import android.content.Context
+import androidx.compose.runtime.CompositionLocalProvider
 import androidx.compose.runtime.collectAsState
 import androidx.compose.runtime.getValue
 import androidx.compose.ui.geometry.Offset
@@ -15,6 +16,9 @@ import androidx.compose.ui.test.performClick
 import androidx.compose.ui.test.performTouchInput
 import androidx.test.core.app.ApplicationProvider
 import com.lovebrain.app.core.designsystem.LoveBrainTheme
+import com.lovebrain.app.domain.port.KnowledgeArchivePort
+import com.lovebrain.app.domain.port.PrivateMediaStorePort
+import com.lovebrain.app.ui.media.LocalPrivateMediaStore
 import com.lovebrain.app.core.testing.UiProbeApplication
 import com.lovebrain.app.domain.port.AssistantServicePort
 import com.lovebrain.app.domain.port.CaptureRepository
@@ -135,7 +139,8 @@ class KnowledgeShellLockTest {
             savePerson = SavePersonUseCase(repository),
             personContext = personContext(),
             candidates = FakeReplyCandidateRepository(),
-            backgroundCoordinator = backgroundCoordinator()
+            backgroundCoordinator = backgroundCoordinator(),
+            archive = mockk<KnowledgeArchivePort>()
         )
         shellVm = AppShellViewModel(
             themeRepository = themeRepository(),
@@ -170,16 +175,19 @@ class KnowledgeShellLockTest {
             coEvery { getProfile() } returns UserProfile()
             coEvery { saveProfile(any()) } returns CommitResult.Success
         })
+        val media = mockk<PrivateMediaStorePort>(relaxed = true)
         rule.setContent {
             val shellState by shellVm.uiState.collectAsState()
-            LoveBrainTheme {
-                AppShellScreen(
-                    shellState = shellState,
-                    onShellIntent = shellVm::dispatch,
-                    homeVm = homeVm,
-                    knowledgeVm = knowledgeVm,
-                    profileVm = profileVm
-                )
+            CompositionLocalProvider(LocalPrivateMediaStore provides media) {
+                LoveBrainTheme {
+                    AppShellScreen(
+                        shellState = shellState,
+                        onShellIntent = shellVm::dispatch,
+                        homeVm = homeVm,
+                        knowledgeVm = knowledgeVm,
+                        profileVm = profileVm
+                    )
+                }
             }
         }
         drain()

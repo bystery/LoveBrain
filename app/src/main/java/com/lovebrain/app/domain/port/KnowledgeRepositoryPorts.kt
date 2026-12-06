@@ -27,6 +27,21 @@ import com.lovebrain.app.model.SupplementItem
 import com.lovebrain.app.model.UsageEntry
 import kotlinx.coroutines.flow.Flow
 
+data class SupplementFactsCursor(val id: String, val token: String)
+
+data class FactsInput(
+    val pendingRoundCount: Int,
+    val latestRoundId: String?,
+    val events: List<String>,
+    val supplements: List<SupplementFactsCursor>
+)
+
+data class ProfileInput(
+    val pendingRoundCount: Int,
+    val latestRoundId: String?,
+    val events: List<String>
+)
+
 /**
  * 知识库全量领域端口（Room 单一权威源）。
  *
@@ -58,13 +73,13 @@ interface KnowledgeRepository {
     ): CommitResult
 
     suspend fun getRecentHistoryLines(personId: PersonId, maxRounds: Int = 3): List<String>
-    suspend fun getUnprocessedEventsForFacts(personId: PersonId): Pair<String?, List<String>>
-    suspend fun getWindowEventsForProfile(personId: PersonId, maxRounds: Int = 20): Pair<String?, List<String>>
+    suspend fun getUnprocessedEventsForFacts(personId: PersonId): FactsInput
+    suspend fun getWindowEventsForProfile(personId: PersonId, maxRounds: Int = 20): ProfileInput
 
     suspend fun applyBgFactsResult(
         personId: PersonId,
         output: BgFactsPromptOutput,
-        newFactsCursorRoundId: String,
+        input: FactsInput,
         usage: UsageEntry
     ): CommitResult
 

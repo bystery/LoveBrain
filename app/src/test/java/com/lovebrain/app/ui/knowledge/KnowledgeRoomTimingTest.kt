@@ -23,6 +23,10 @@ import androidx.compose.ui.test.performClick
 import androidx.compose.ui.test.performTextReplacement
 import androidx.test.core.app.ApplicationProvider
 import com.lovebrain.app.core.designsystem.LoveBrainTheme
+import com.lovebrain.app.domain.port.KnowledgeArchivePort
+import com.lovebrain.app.domain.port.PrivateMediaKey
+import com.lovebrain.app.data.media.PrivateMediaStore
+import com.lovebrain.app.ui.media.LocalPrivateMediaStore
 import com.lovebrain.app.core.testing.UiProbeApplication
 import com.lovebrain.app.domain.port.PersonContextRepository
 import com.lovebrain.app.domain.port.ReplyCandidateRepository
@@ -54,6 +58,7 @@ import org.junit.runner.RunWith
 import org.robolectric.RobolectricTestRunner
 import org.robolectric.annotation.Config
 import java.io.ByteArrayOutputStream
+import java.io.File
 
 /**
  * 用**真实 Room** 验证知识库路由里的异步时序。
@@ -131,7 +136,7 @@ class KnowledgeRoomTimingTest {
 
     /** 应用私有目录里本层前缀的文件，按名字排序。 */
     private fun ownedFiles(): Set<String> =
-        app.filesDir.list().orEmpty().filter { it.startsWith(AVATAR_FILE_PREFIX) || it.startsWith(SupplementAudioFiles.PREFIX) }.toSet()
+        File(app.filesDir, "media/avatars").list().orEmpty().filter(PrivateMediaKey::isAvatar).toSet()
 
     private fun mount(content: @androidx.compose.runtime.Composable () -> Unit = {
         LoveBrainTheme { KnowledgeRoute(viewModel = viewModel) }
@@ -147,10 +152,15 @@ class KnowledgeRoomTimingTest {
                 override fun observeForPerson(id: PersonId): Flow<List<ReplyCandidate>> = MutableStateFlow(emptyList())
                 override suspend fun updateFeedback(id: com.lovebrain.app.model.CandidateId, feedback: com.lovebrain.app.model.CandidateFeedback) = CommitResult.Success
             },
-            backgroundCoordinator = mockk<BackgroundKnowledgeCoordinator>(relaxed = true)
+            backgroundCoordinator = mockk<BackgroundKnowledgeCoordinator>(relaxed = true),
+            archive = mockk<KnowledgeArchivePort>()
         )
+        val privateMedia = PrivateMediaStore(app, room.db)
         rule.setContent {
-            CompositionLocalProvider(LocalActivityResultRegistryOwner provides registryOwner) { content() }
+            CompositionLocalProvider(
+                LocalActivityResultRegistryOwner provides registryOwner,
+                LocalPrivateMediaStore provides privateMedia
+            ) { content() }
         }
         // 首帧的查询也要放行，列表才出得来
         drain()
@@ -294,7 +304,7 @@ class KnowledgeRoomTimingTest {
         // 系统选择器返回一张真实图片。导入跑在真实 IO 线程上，等它落盘
         pickPhoto()
         val staged = awaitOwnedFiles(1).single()
-        assertTrue("选图后必须已落成私有文件：$staged", staged.startsWith(AVATAR_FILE_PREFIX))
+        assertTrue("选图后必须已落成私有文件：$staged", PrivateMediaKey.isAvatar(staged))
         // 文件是 IO 线程写的；登记台账、把照片回写草稿是它切回主线程之后才做的，先让这两步落地
         drain(releaseQueries = false)
 

@@ -363,8 +363,7 @@ class DeepSeekRepository(securePrefs: SecurePrefs) : AiGateway {
             val respBody = CancellableHttpTransport.execute(client, request)
             val root = json.parseToJsonElement(respBody).jsonObject
             // 统计 token 用量 + 计费使用请求开始时冻结的 config + BACKGROUND scope
-            runCatching { usageTracker.logUsage(root, config, CostScope.BACKGROUND) }
-            usageTracker.recordSuccess()
+            val usage = usageTracker.logUsage(root, config, CostScope.BACKGROUND)
             val choice = root["choices"]?.jsonArray?.get(0)?.jsonObject
             val content = choice
                 ?.get("message")?.jsonObject
@@ -373,7 +372,8 @@ class DeepSeekRepository(securePrefs: SecurePrefs) : AiGateway {
                 if (it is kotlinx.serialization.json.JsonNull) null
                 else it.jsonPrimitive.content
             }
-            RawGenerationResult(content = content, finishReason = finishReason)
+            usageTracker.recordSuccess()
+            RawGenerationResult(content = content, finishReason = finishReason, usage = usage)
         } catch (e: CancellationException) {
             throw e
         } catch (e: Exception) {

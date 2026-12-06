@@ -40,4 +40,5 @@ interface OverlayContentRenderer {
     fun onPanelModeRequested(mode: Int)
     fun onServiceDestroyed()
     fun mainActivityIntent(context: Context): Intent
+    fun providerSettingsIntent(context: Context): Intent
 }

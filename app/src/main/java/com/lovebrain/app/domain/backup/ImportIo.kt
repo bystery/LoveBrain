@@ -1,9 +1,8 @@
-package com.lovebrain.app.ui.knowledge
+package com.lovebrain.app.domain.backup
 
 import java.io.ByteArrayOutputStream
 import java.io.IOException
 import java.io.InputStream
-import java.io.OutputStream
 
 /** 流式读取超出上限时抛出；[limitBytes] 供调用方组文案。 */
 class StreamTooLargeException(val limitBytes: Long) :
@@ -28,10 +27,4 @@ fun readBounded(input: InputStream, limitBytes: Long): ByteArray {
         out.write(buffer, 0, read)
     }
     return out.toByteArray()
-}
-
-/** 把 [bytes] 写进 [output] 并冲刷，不关闭流（SAF 的 ParcelFileDescriptor 由系统持有）。 */
-fun writeFully(output: OutputStream, bytes: ByteArray) {
-    output.write(bytes)
-    output.flush()
 }

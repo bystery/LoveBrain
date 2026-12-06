@@ -365,19 +365,22 @@ class FloatingService : Service(), LifecycleOwner, ViewModelStoreOwner, SavedSta
                     onResizeEnd = { panel.commitSize() },
                     onMove = { dx, dy -> panel.move(dx, dy) },
                     onCopy = { text -> if (text.isNotEmpty()) copyToClipboard(text) },
-                    onOpenAppPage = { openAppMainPage() },
+                    onOpenAppPage = ::openProviderSettings,
                     onCollapse = { dismissPanelToBubble("collapse_button") }
                 )
             )
         }
     }
 
-    private fun openAppMainPage() {
-        runCatching {
+    private fun openProviderSettings() {
+        try {
             startActivity(
-                renderer.mainActivityIntent(this)
-                    .addFlags(Intent.FLAG_ACTIVITY_NEW_TASK or Intent.FLAG_ACTIVITY_CLEAR_TOP)
+                renderer.providerSettingsIntent(this)
+                    .addFlags(Intent.FLAG_ACTIVITY_NEW_TASK or Intent.FLAG_ACTIVITY_CLEAR_TOP or Intent.FLAG_ACTIVITY_SINGLE_TOP)
             )
+            dismissPanelToBubble("provider_settings")
+        } catch (e: android.content.ActivityNotFoundException) {
+            Toast.makeText(this, "无法打开供应商设置。", Toast.LENGTH_SHORT).show()
         }
     }
 
