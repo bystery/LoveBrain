@@ -1,5 +1,6 @@
 package com.lovebrain.app.ui.profile
 
+import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.BoxWithConstraints
@@ -10,6 +11,7 @@ import androidx.compose.foundation.layout.asPaddingValues
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
+import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.statusBars
 import androidx.compose.foundation.rememberScrollState
@@ -24,12 +26,13 @@ import androidx.compose.runtime.remember
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.input.nestedscroll.nestedScroll
-import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.platform.LocalDensity
+import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.semantics.clearAndSetSemantics
 import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.dp
+import com.lovebrain.app.core.designsystem.LoveBrainTheme
 import com.lovebrain.app.core.designsystem.Spacing
 import com.lovebrain.app.feature.profile.ProfileEffect
 import com.lovebrain.app.feature.profile.ProfileIntent
@@ -108,16 +111,14 @@ internal fun ProfileScreen(state: ProfileUiState, onIntent: (ProfileIntent) -> U
         val coverHeight = rest + (full - rest) * cover.fraction
         val scrollDistance = with(LocalDensity.current) { scroll.value.toDp() }
 
-        ProfileWallpaper(
-            state.profile, seam = coverHeight - scrollDistance,
-            fullCoverHeight = full, reveal = cover.fraction, topInset = topInset
-        )
+        ProfileWallpaper(state.profile, seam = coverHeight - scrollDistance, topInset = topInset)
         Column(
             Modifier
                 .fillMaxSize()
                 .padding(top = topInset)
                 .nestedScroll(cover.connection)
                 .verticalScroll(scroll, enabled = !state.hasOpenModal)
+                .heightIn(min = (maxHeight - topInset).coerceAtLeast(0.dp))
         ) {
             Spacer(
                 Modifier.fillMaxWidth().height(coverHeight - topInset).testTag("profile_cover")
@@ -129,6 +130,10 @@ internal fun ProfileScreen(state: ProfileUiState, onIntent: (ProfileIntent) -> U
             )
             ProfileIdentity(state.profile, onIntent)
             ProfilePanelsSection(state.profile) { onIntent(ProfileIntent.OpenCategoryEditor(it)) }
+            Spacer(
+                Modifier.weight(1f).fillMaxWidth().background(LoveBrainTheme.colors.paper)
+                    .testTag("profile_paper_tail")
+            )
         }
 
         if (scrollDistance < 60.dp && !state.hasOpenModal) {

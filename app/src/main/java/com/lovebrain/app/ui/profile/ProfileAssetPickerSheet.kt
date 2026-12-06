@@ -8,7 +8,6 @@ import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.fillMaxWidth
-import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.selection.selectable
@@ -29,6 +28,8 @@ import com.lovebrain.app.core.designsystem.LoveBrainType
 import com.lovebrain.app.ui.knowledge.CatalogEntry
 import com.lovebrain.app.ui.knowledge.KnowledgeAssetImage
 import com.lovebrain.app.ui.knowledge.KnowledgeCatalog
+
+internal val ProfileArtworkShape = RoundedCornerShape(percent = 22)
 
 internal enum class ProfilePicker(val label: String) {
     MBTI("MBTI"), ZODIAC("星座");
@@ -118,8 +119,8 @@ private fun ProfileAssetOption(
         horizontalAlignment = Alignment.CenterHorizontally,
         verticalArrangement = Arrangement.spacedBy(2.dp)
     ) {
-        Box(Modifier.fillMaxWidth().height(64.dp)) {
-            KnowledgeAssetImage(entry.assetPath, Modifier.fillMaxSize(), ContentScale.Fit)
+        Box(Modifier.fillMaxWidth().height(64.dp), contentAlignment = Alignment.Center) {
+            KnowledgeAssetImage(entry.assetPath, Modifier.clip(ProfileArtworkShape), ContentScale.Fit)
         }
         Text(entry.value, style = LoveBrainType.NavLabelActive, color = palette.dark, maxLines = 1)
         Text(

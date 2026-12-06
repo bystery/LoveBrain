@@ -63,18 +63,15 @@ import kotlinx.coroutines.launch
 import kotlin.math.roundToInt
 
 @Composable
-internal fun ProfileWallpaper(profile: UserProfile, seam: Dp, fullCoverHeight: Dp, reveal: Float, topInset: Dp) {
+internal fun ProfileWallpaper(profile: UserProfile, seam: Dp, topInset: Dp) {
     val dusk = LoveBrainTheme.colors.dusk
     val portrait = rememberProfilePortrait(profile.avatarIndex, profile.photoPath)
     Box(Modifier.fillMaxSize().drawWithCache {
         val seamY = seam.toPx()
-        val artwork = portrait?.takeIf { size.width > 0f }?.let {
-            val naturalHeight = size.width * it.height / it.width
-            // 只有超过满展高度的照片需要缩小；普通立绘保持同一裁切基准。
-            val height = naturalHeight - (naturalHeight - fullCoverHeight.toPx()).coerceAtLeast(0f) * reveal
-            IntSize((size.width * height / naturalHeight).roundToInt(), height.roundToInt())
+        val crop = portrait?.takeIf { size.width > 0f }?.let {
+            profileWallpaperCrop(IntSize(it.width, it.height), size.width, seamY)
         }
-        val fadeEnd = minOf(seamY + 100.dp.toPx(), artwork?.height?.toFloat() ?: size.height)
+        val fadeEnd = minOf(seamY + 100.dp.toPx(), crop?.drawHeight ?: size.height)
         val fadeStart = minOf(seamY - 55.dp.toPx(), fadeEnd - 55.dp.toPx())
         val photoFade = Brush.verticalGradient(listOf(Color.Transparent, dusk), startY = fadeStart, endY = fadeEnd)
         val heroFade = Brush.verticalGradient(
@@ -96,10 +93,10 @@ internal fun ProfileWallpaper(profile: UserProfile, seam: Dp, fullCoverHeight: D
         }
         onDrawBehind {
             drawRect(dusk)
-            if (portrait != null && artwork != null && artwork.width > 0 && fadeEnd > 0f) {
+            if (portrait != null && crop != null && fadeEnd > 0f) {
                 drawImage(
-                    portrait, dstOffset = IntOffset(((size.width - artwork.width) / 2).roundToInt(), 0),
-                    dstSize = artwork
+                    portrait, srcOffset = crop.sourceOffset, srcSize = crop.sourceSize,
+                    dstSize = crop.destinationSize
                 )
                 drawRect(photoFade)
                 drawRect(heroFade)
@@ -107,6 +104,28 @@ internal fun ProfileWallpaper(profile: UserProfile, seam: Dp, fullCoverHeight: D
             }
         }
     })
+}
+
+internal data class ProfileWallpaperCrop(
+    val sourceOffset: IntOffset,
+    val sourceSize: IntSize,
+    val destinationSize: IntSize,
+    val drawHeight: Float
+)
+
+internal fun profileWallpaperCrop(image: IntSize, width: Float, seamY: Float): ProfileWallpaperCrop {
+    val naturalHeight = width * image.height / image.width
+    // 07-lb-profile-seam-B.css 在封面超出原图自然高度时仍要求顶居中、全出血的 cover。
+    val drawHeight = maxOf(naturalHeight, seamY.coerceAtLeast(0f))
+    val scale = maxOf(width / image.width, drawHeight / image.height)
+    val sourceWidth = (width / scale).roundToInt().coerceIn(1, image.width)
+    val sourceHeight = (drawHeight / scale).roundToInt().coerceIn(1, image.height)
+    return ProfileWallpaperCrop(
+        sourceOffset = IntOffset((image.width - sourceWidth) / 2, 0),
+        sourceSize = IntSize(sourceWidth, sourceHeight),
+        destinationSize = IntSize(width.roundToInt(), drawHeight.roundToInt()),
+        drawHeight = drawHeight
+    )
 }
 
 @Composable

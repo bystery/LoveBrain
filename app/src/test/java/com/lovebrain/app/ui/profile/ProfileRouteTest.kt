@@ -176,6 +176,19 @@ class ProfileRouteTest {
         rule.onNodeWithText("我的资料").assertIsDisplayed()
     }
 
+    @Test
+    @Config(qualifiers = "zh-rCN-w390dp-h1100dp-normal-long-notround-any-xhdpi")
+    fun `short profile fills the bottom of a tall viewport with paper`() {
+        mount()
+
+        val route = rule.onNodeWithTag("profile_route").fetchSemanticsNode().boundsInRoot
+        val tail = rule.onNodeWithTag("profile_paper_tail").assertIsDisplayed().fetchSemanticsNode().boundsInRoot
+
+        assertTrue(tail.height > 0f)
+        assertEquals(route.width, tail.width, 0f)
+        assertEquals(route.bottom, tail.bottom, 0f)
+    }
+
     private fun mount() {
         val media = mockk<PrivateMediaStorePort>()
         rule.setContent {

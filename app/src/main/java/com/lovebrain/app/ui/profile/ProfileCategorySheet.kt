@@ -173,6 +173,7 @@ internal fun ProfileOptionPill(
     val palette = LoveBrainTheme.colors
     val active = selected == true
     val fill = when {
+        dashed -> Color.Transparent
         !enabled -> palette.disabledBg
         active -> palette.action
         else -> palette.card

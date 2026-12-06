@@ -179,7 +179,7 @@ private fun ProfileDraftAsset(
                     contentDescription = null, modifier = Modifier.size(26.dp), tint = palette.action
                 )
             } else {
-                KnowledgeAssetImage(entry.assetPath, Modifier.fillMaxSize(), ContentScale.Fit)
+                KnowledgeAssetImage(entry.assetPath, Modifier.clip(ProfileArtworkShape), ContentScale.Fit)
             }
         }
         Text(entry?.value ?: "选择${picker.label}", Modifier.weight(1f), color = palette.dark, style = LoveBrainType.Button)

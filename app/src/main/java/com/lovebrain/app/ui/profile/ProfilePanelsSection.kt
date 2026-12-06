@@ -45,6 +45,9 @@ import com.lovebrain.app.model.ProfileCategory
 import com.lovebrain.app.model.UserProfile
 import com.lovebrain.app.ui.knowledge.KnowledgeAssetImage
 
+// 09-lb-plan-a.css 的 #d8b98be6 细金边。
+private val ProfileArtworkBorder = Color(0xE6D8B98B)
+
 @OptIn(ExperimentalLayoutApi::class)
 @Composable
 internal fun ProfileIdentity(profile: UserProfile, onIntent: (ProfileIntent) -> Unit) {
@@ -146,7 +149,12 @@ private fun ProfileIdentityArt(picker: ProfilePicker, value: String?, modifier: 
                     tint = Color.White.copy(alpha = 0.73f)
                 )
             } else {
-                KnowledgeAssetImage(entry.assetPath, Modifier.size(56.dp), ContentScale.Fit)
+                KnowledgeAssetImage(
+                    entry.assetPath,
+                    Modifier.size(56.dp).clip(ProfileArtworkShape)
+                        .border(1.dp, ProfileArtworkBorder, ProfileArtworkShape),
+                    ContentScale.FillBounds
+                )
             }
         }
         Text(
