@@ -7,6 +7,9 @@ import android.media.MediaRecorder
 import android.net.Uri
 import android.os.Build
 import androidx.core.content.ContextCompat
+import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.setValue
 import java.io.Closeable
 import java.io.IOException
 import java.util.UUID
@@ -100,7 +103,13 @@ class RecordingSession(
     private var stream: Closeable? = null
     private var fileName: String? = null
 
-    val isRecording: Boolean get() = recorder != null
+    /**
+     * 是否正在录音。这是录音态的**唯一真源**，且可被 Compose 观察：
+     * 界面上的「录音中」只能从这里读。若界面自己另存一个布尔值，配置变更重建后它会被恢复成 true，
+     * 而新会话里其实没有录音——所有输入被锁死、点「结束录音」又空返回，抽屉就永久卡死。
+     */
+    var isRecording: Boolean by mutableStateOf(false)
+        private set
 
     /**
      * 指定下一段录音写入的文件。
@@ -153,6 +162,7 @@ class RecordingSession(
         }
         recorder = next
         stream = opened
+        isRecording = true
     }
 
     /**
@@ -178,6 +188,7 @@ class RecordingSession(
         recorder = null
         stream = null
         fileName = null
+        isRecording = false
         var reason: AudioFailure? = failure
         try {
             current.stop()

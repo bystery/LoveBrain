@@ -35,7 +35,9 @@ import com.lovebrain.app.feature.knowledge.KnowledgeEffect
 import com.lovebrain.app.model.KnowledgeExportEnvelope
 import com.lovebrain.app.model.PersonId
 import kotlinx.coroutines.CancellationException
+import kotlinx.coroutines.CoroutineStart
 import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.cancel
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
 import kotlinx.serialization.encodeToString
@@ -75,23 +77,28 @@ fun TransferSheet(
     /** 待写入导出信封的目标 URI；null 表示没有进行中的导出。 */
     var pendingExportUri by rememberSaveable { mutableStateOf<String?>(null) }
     var exporting by rememberSaveable { mutableStateOf(false) }
-    /** 导入解析结果：Ready 进预览，Rejected 内联报错。 */
-    var importResult by rememberSaveable {
-        mutableStateOf<ImportParseResult?>(null)
-    }
+    /**
+     * 导入预览。不进 `rememberSaveable`：解析结果不是可保存类型，塞进 Bundle 会在旋转时直接崩溃，
+     * 而且 64 MB 的备份本就不该往 Android 的状态里放。预览是瞬态的，重建后重新选文件即可。
+     */
+    var importResult by remember { mutableStateOf<ImportParseResult?>(null) }
     var importError by rememberSaveable { mutableStateOf<String?>(null) }
     var importing by rememberSaveable { mutableStateOf(false) }
     /** 导入请求代次：旧回调晚到不得覆盖之后的选择。 */
     var importEpoch by remember { mutableIntStateOf(0) }
 
-    // 收到导出信封：写入暂存的目标 URI。SharedFlow 是广播，这里与路由层的轻提示互不干扰
+    // 导出：先选目标，拿到 URI 后才查库。
+    //
+    // Why 订阅必须先于请求，且必须在同一个协程里顺序执行：`effects` 是不重放的 SharedFlow。
+    // 原先在启动器回调里直接 `requestExport`，收集者要等下一次重组才启动——真实数据库的导出快于下一帧时，
+    // ExportReady 会发进空订阅被丢掉，SAF 文件永远 0 字节、`exporting` 永久为真。
+    // 这里先用 UNDISPATCHED 把收集协程同步跑到 `collect` 的挂起点（订阅就此生效），然后才发请求
     LaunchedEffect(viewModel, pendingExportUri) {
         val target = pendingExportUri ?: return@LaunchedEffect
-        viewModel.effects.collect { effect: KnowledgeEffect ->
-            if (effect is KnowledgeEffect.ExportReady) {
-                val uri = Uri.parse(target)
-                scope.launch {
-                    val written = withContext(Dispatchers.IO) { writeExport(context, uri, effect.envelope) }
+        val subscriber = launch(start = CoroutineStart.UNDISPATCHED) {
+            viewModel.effects.collect { effect: KnowledgeEffect ->
+                if (effect is KnowledgeEffect.ExportReady) {
+                    val written = withContext(Dispatchers.IO) { writeExport(context, Uri.parse(target), effect.envelope) }
                     pendingExportUri = null
                     exporting = false
                     Toast.makeText(
@@ -101,6 +108,13 @@ fun TransferSheet(
                     ).show()
                 }
             }
+        }
+        try {
+            viewModel.requestExport(onlyPersonId?.let { listOf(it) })
+            // 写完（URI 被清空）后本效果重启并直接返回，收集协程随效果取消；抽屉关闭、旋转时同理
+            subscriber.join()
+        } finally {
+            subscriber.cancel()
         }
     }
 
@@ -114,7 +128,6 @@ fun TransferSheet(
             return@rememberLauncherForActivityResult
         }
         pendingExportUri = uri.toString()
-        viewModel.requestExport(onlyPersonId?.let { listOf(it) })
     }
 
     val importLauncher = rememberLauncherForActivityResult(

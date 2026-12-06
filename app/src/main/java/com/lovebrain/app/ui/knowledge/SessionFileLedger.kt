@@ -5,20 +5,28 @@ import androidx.compose.runtime.saveable.Saver
 import androidx.compose.runtime.saveable.listSaver
 
 /**
- * 一次知识库路由会话里「本流程写进私有目录」的文件台账。
+ * 一次知识库路由会话里「已写进私有目录、但还没被数据层确认收下的」草稿文件台账。
  *
- * 照片与音频都在用户操作那一刻就已落盘，但只有「保存成功」才让它们成为持久引用。
- * 中间窗口里的文件没有主人。台账只记两件事：
+ * 照片与音频在用户操作那一刻就已落盘，保存之后才成为持久引用。本台账**只管这段中间窗口**：
  *
- * - [written]：本次会话写过哪些文件（可保存，进程重建后仍认得出来）；
- * - [awaiting]：哪些文件已随保存请求派发、正在等数据快照确认引用落地（只在本次组合存续期间有效）。
+ * - 草稿被放弃 → 文件无人引用 → 删除；
+ * - 草稿随保存派发 → 等数据快照里出现它的引用（[awaiting]），期间绝不删除；
+ * - 保存请求已结束而引用仍没出现 → 它就是没保存成，回到普通草稿，由引用关系决定去留；
+ * - 引用一旦被快照确认 → 文件彻底退出本台账。
  *
- * Why 不记「保存成功 / 失败」这类推断结论：那要靠一串副作用的先后顺序去猜，时序一错或进程一重建
- * 就会误删。结算只做一次集合差——「写过的」减去「仍被引用的」再减去「还在等确认的」，剩下的才是孤儿。
- * 引用关系以数据快照为准，不由界面层推断归属。
+ * Why 引用确认后必须整体退出而不是留在 [written] 里：界面层的引用集合是**局部的**——
+ * 快照只带人物照片，音频引用只在「该人物的详情在屏」时才看得见。
+ * 把已落库的文件留在台账里，用户一退回列表或切到别的人物，它的引用就从视野里消失，
+ * 下一次对账会把刚保存的语音当孤儿删掉。落库之后的清理（删人物、删互动时的失联媒体）归任务 E。
+ *
+ * Why [awaiting] 必须有终点：保存失败或用户放弃后，引用永远不会出现。若一直豁免，
+ * 无人引用的草稿文件就再也删不掉。终点由调用方用 [finishSave] 显式宣告——
+ * 「保存请求结束了」是可观测的事实，「保存成功没有」不是。
+ *
+ * 状态可保存（[Saver]）：进程重建后仍认得自己写过哪些草稿文件。
  */
 data class SessionFileLedger(
-    /** 本次会话写入的照片与音频，全部带本层前缀。 */
+    /** 本次会话写过、尚未被确认收下的文件，全部带本层前缀。 */
     val written: Set<String> = emptySet(),
     /** 已随保存请求派发、等快照确认引用的文件；确认前豁免删除。 */
     val awaiting: Set<String> = emptySet()
@@ -28,31 +36,37 @@ data class SessionFileLedger(
     /**
      * 保存请求已派发：这些文件的去留等快照确认，期间不算孤儿。
      *
-     * 同一时刻只有一个保存请求在飞，所以整体替换而不是累加：上一轮等待中的文件此时必有结论——
-     * 要么引用已落地（上次对账已移出），要么保存没成，交给本次对账按引用关系处理。
+     * 整体替换而不是累加：同一时刻只有一个保存在飞，被替换掉的上一轮等待项此时必有结论。
      */
-    fun await(names: Collection<String?>): SessionFileLedger =
-        copy(written = written + names.filterNotNull(), awaiting = names.filterNotNull().toSet())
+    fun await(names: Collection<String?>): SessionFileLedger {
+        val next = names.filterNotNull().toSet()
+        return copy(written = written + next, awaiting = next)
+    }
+
+    /**
+     * 保存请求已结束（成功、失败或用户放弃，调用方不必区分）：等待中的文件回到普通草稿。
+     * 此后它们能否留下，只取决于快照里有没有引用——成功则引用可见而保留，失败则无引用而被清理。
+     */
+    fun finishSave(): SessionFileLedger = copy(awaiting = emptySet())
 
     /**
      * 按引用关系对账，返回「本次结算该删除的孤儿」与「对账后的台账」。
      *
-     * [referenced] 是当前可见的全部持久引用：
-     * - 在 [awaiting] 里且已被引用：引用已落地，移出等待；
-     * - 在 [awaiting] 里且尚未被引用：保存可能还在写库，豁免；
-     * - 写过、不在等待、且无人引用：孤儿，删除并移出台账。
-     *
-     * @param audioReferenced 音频引用当前是否可见（人物详情在屏）。为 false 时等确认的音频一个都不动：
-     *                       「看不见引用」不等于「没有引用」。
+     * @param referenced 当前**确实可见**的持久引用。调用方只把看得见的引用放进来：
+     *                  头像引用来自快照，始终可见；音频引用只在详情在屏时可见。
+     * @param audioReferenced 音频引用当前是否可见。为 false 时**任何**音频都不参与结算：
+     *                       「看不见引用」不等于「没有引用」，拿局部的详情缺失去推断文件无主就是误删的根源。
+     * @return 被引用确认的文件整体退出台账；等确认的豁免；其余无人引用的草稿即孤儿
      */
     fun settle(referenced: Set<String>, audioReferenced: Boolean): Settlement {
-        val landed = awaiting intersect referenced
-        val stillWaiting = if (audioReferenced) awaiting - landed else awaiting
-        val orphans = written - stillWaiting - landed - referenced
+        // 列表态下任何音频都不参与结算：它们的引用只在人物详情在屏时才看得见
+        val candidates = if (audioReferenced) written else written.filterNotTo(mutableSetOf()) { it.isAudio() }
+        val orphans = candidates - awaiting - referenced
+        // 引用已落地：确认收下，整体退出——此后它的去留与界面层无关
+        val landed = written intersect referenced
         return Settlement(
             orphans = orphans,
-            // 落地的文件只移出等待、留在 written：它仍是本会话写过的，之后若引用消失还要靠这里认领清理
-            ledger = copy(written = written - orphans, awaiting = stillWaiting)
+            ledger = copy(written = written - orphans - landed, awaiting = awaiting - landed)
         )
     }
 
@@ -60,9 +74,9 @@ data class SessionFileLedger(
         private const val SEP = "\u0001"
 
         /**
-         * 台账要挺过进程重建：否则被杀后恢复的暂存文件没人认领。
-         * 只保存 [written]——[awaiting] 的豁免只在本次组合存续期间有意义：进程被杀时写库事务要么已提交
-         * （恢复后引用可见，文件自然被保留），要么未提交（文件是真孤儿，正该清理）。
+         * 台账要挺过进程重建：否则被杀后恢复的草稿文件没人认领。
+         * 只保存 [written]：进程被杀时写库事务要么已提交（恢复后引用可见，文件自然保留），
+         * 要么未提交（文件是无人引用的草稿，正该清理），两种情况都不再需要 [awaiting] 的豁免。
          */
         val Saver: Saver<SessionFileLedger, Any> = listSaver(
             save = { ledger -> listOf(ledger.written.joinToString(SEP)) },
@@ -76,13 +90,11 @@ data class SessionFileLedger(
 /** 一次对账的结果：[orphans] 交调用方删除，[ledger] 替换旧台账。 */
 data class Settlement(val orphans: Set<String>, val ledger: SessionFileLedger)
 
-/**
- * 本次路由可见的持久引用：全部人物的照片 + 当前详情里的全部音频。
- *
- * 音频引用只在「该人物的详情在屏」时可见（[com.lovebrain.app.model.KnowledgeSnapshot] 只含人物摘要，不带互动）。
- */
+/** 本次路由**确实可见**的持久引用；调用方负责只把看得见的放进来。 */
 fun referencedMediaFiles(photoPaths: Collection<String?>, audioPaths: Collection<String?>): Set<String> =
     (photoPaths + audioPaths).filterNotNull().toSet()
+
+private fun String.isAudio(): Boolean = startsWith(SupplementAudioFiles.PREFIX)
 
 /** 删除一批私有文件。只认本层写入的前缀——删除是不可逆动作，台账再可靠也不让任何路径误删别人的文件。 */
 fun deleteOwnedFiles(context: Context, fileNames: Collection<String>) {

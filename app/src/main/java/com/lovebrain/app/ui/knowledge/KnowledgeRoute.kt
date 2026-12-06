@@ -10,7 +10,7 @@ import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.collectAsState
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
-import androidx.compose.runtime.rememberCoroutineScope
+import androidx.compose.runtime.remember
 import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Modifier
@@ -24,6 +24,7 @@ import com.lovebrain.app.feature.knowledge.KnowledgeIntent
 import com.lovebrain.app.feature.knowledge.KnowledgeScreenState
 import com.lovebrain.app.feature.knowledge.KnowledgeUiState
 import com.lovebrain.app.feature.knowledge.SaveStatus
+import com.lovebrain.app.model.PersonDetail
 import com.lovebrain.app.model.PersonDraft
 import com.lovebrain.app.model.PersonId
 import com.lovebrain.app.viewmodel.KnowledgeViewModel
@@ -40,14 +41,29 @@ private fun currentDraft(editor: EditorState): PersonDraft? = when (editor) {
 }
 
 /**
- * 本次路由可见的持久引用：快照里全部人物的照片 + 当前详情里的全部音频。
- * 音频只能取自当前详情——[com.lovebrain.app.model.KnowledgeSnapshot] 只含人物摘要，不带互动。
- * 所以详情不在屏时音频引用不可见，等确认的音频此时不能结算（见 [SessionFileLedger.settle] 的调用方）。
+ * 屏上这个人物的详情；不在详情页、或详情还是**上一个人**的（切人物后新详情尚未加载）都返回 null。
+ *
+ * 切人物存在一个窗口：`screen` 已是新人物，`activeDetail` 还是旧人物的。此时旧详情里的音频引用
+ * 不能当作「可见」——它们属于已经离开视野的人。
  */
-private fun referencedFiles(state: KnowledgeUiState): Set<String> = referencedMediaFiles(
-    photoPaths = state.snapshot.people.map { it.photoPath },
-    audioPaths = state.activeDetail?.supplements?.map { it.audioPath }.orEmpty()
-)
+private fun onScreenDetail(state: KnowledgeUiState): PersonDetail? {
+    val id = (state.screen as? KnowledgeScreenState.Detail)?.id ?: return null
+    return state.activeDetail?.takeIf { it.summary.id == id }
+}
+
+/**
+ * 本次路由**确实可见**的持久引用：快照里全部人物的照片 + 屏上这个人物详情里的音频。
+ * 快照只含人物摘要，音频引用只在详情在屏时可见，所以音频那一半由 [onScreenDetail] 决定有没有。
+ */
+private class VisibleReferences(state: KnowledgeUiState) {
+    val files: Set<String> = referencedMediaFiles(
+        photoPaths = state.snapshot.people.map { it.photoPath },
+        audioPaths = onScreenDetail(state)?.supplements?.map { it.audioPath }.orEmpty()
+    )
+
+    /** 音频引用当前是否可见。为 false 时任何音频都不参与结算：看不见引用不等于没有引用。 */
+    val audio: Boolean = onScreenDetail(state) != null
+}
 
 /**
  * 知识库双视图（人物列表 / 人物详情 3 Tab）的路由壳：订阅 state、收集 effects、叠放抽屉。
@@ -66,7 +82,6 @@ fun KnowledgeRoute(viewModel: KnowledgeViewModel) {
     val state by viewModel.uiState.collectAsState()
     val palette = LoveBrainTheme.colors
     val context = LocalContext.current
-    val gestureScope = rememberCoroutineScope()
 
     var localSheet by rememberSaveable { mutableStateOf<LocalSheet?>(null) }
     var sheetPersonId by rememberSaveable { mutableStateOf<String?>(null) }
@@ -77,6 +92,15 @@ fun KnowledgeRoute(viewModel: KnowledgeViewModel) {
     var exportPersonId by rememberSaveable { mutableStateOf<String?>(null) }
     /** 本次会话写过的照片与音频：挺过旋转与进程重建。 */
     var ledger by rememberSaveable(stateSaver = SessionFileLedger.Saver) { mutableStateOf(SessionFileLedger()) }
+
+    /**
+     * 本组合是否还没处理完开场。`remember` 不保存状态，所以首次组合与进程重建后的组合它都是 false；
+     * 区别在于 [localSheet]：首次组合它必然为空，只有重建才会带着非空值进场。
+     * 所以「开场未处理完 + 抽屉非空」= 这抽屉是恢复带回来的，不是运行期打开的。
+     */
+    var opening by remember { mutableStateOf(true) }
+    val restored = opening && localSheet != null
+    LaunchedEffect(Unit) { opening = false }
 
     fun closeSheet() {
         localSheet = null
@@ -92,17 +116,25 @@ fun KnowledgeRoute(viewModel: KnowledgeViewModel) {
     }
 
     // 进程重建后，恢复出来的抽屉若依赖的状态已不在（新 ViewModel 的详情与编辑器是空的），渲染不出来，
-    // 却仍把底栏锁住：先关掉它
-    val detailId = (state.screen as? KnowledgeScreenState.Detail)?.id
-    val sheetSupported = when (localSheet) {
-        LocalSheet.MANAGE_PERSON -> sheetPersonId != null && state.snapshot.people.any { it.id.value == sheetPersonId }
-        LocalSheet.SUPPLEMENT -> sheetPersonId != null && detailId?.value == sheetPersonId
-        LocalSheet.CONTENT_EDITOR -> contentEditorKind != null && state.activeDetail != null
-        LocalSheet.ASSET_PICKER -> currentDraft(state.editor) != null
-        null, LocalSheet.TRANSFER -> true
-    }
-    if (!sheetSupported) {
-        LaunchedEffect(localSheet) { closeSheet() }
+    // 却仍把底栏锁住：先关掉它。
+    //
+    // Why 只查「恢复出来的」而不查运行期打开的：运行期点展牌时编辑器要等仓库查完详情才开，
+    // 那几帧里 editor 还是 Closed。若把「编辑器还没加载好」也当悬空关掉，图鉴选择器会在编辑抽屉
+    // 弹出之前就被秒关，用户永远看不到它。恢复出来的抽屉则是另一回事：新 ViewModel 从空状态起步，
+    // 不会自己把编辑器或详情加载出来，只能由这里关掉
+    if (restored && localSheet != null) {
+        val detailId = (state.screen as? KnowledgeScreenState.Detail)?.id
+        val sheetSupported = when (localSheet) {
+            LocalSheet.MANAGE_PERSON -> sheetPersonId != null && state.snapshot.people.any { it.id.value == sheetPersonId }
+            LocalSheet.SUPPLEMENT -> sheetPersonId != null && detailId?.value == sheetPersonId
+            LocalSheet.CONTENT_EDITOR -> contentEditorKind != null && state.activeDetail != null
+            LocalSheet.ASSET_PICKER -> currentDraft(state.editor) != null
+            LocalSheet.TRANSFER -> true
+            null -> true
+        }
+        if (!sheetSupported) {
+            LaunchedEffect(localSheet) { closeSheet() }
+        }
     }
 
     val hasLocalSheet = localSheet != null
@@ -119,14 +151,27 @@ fun KnowledgeRoute(viewModel: KnowledgeViewModel) {
     val snapshotReady = state.snapshot.people.isNotEmpty() || state.activeDetail != null
 
     // 结算：编辑器与抽屉全部关闭时，草稿已消失、引用关系是最终态。
-    // 只删「写过、不在等确认、且无人引用」的文件；等确认的那些要等引用落进快照
+    // 只删「写过、不在等确认、且确实无人引用」的文件；音频只在它的详情在屏时才参与结算。
+    //
+    // Why 以快照为键而不是以「关闭」为键：保存成功后编辑器立刻关闭，而真实数据库的快照回流是异步的。
+    // 若在关闭那一刻就结算，会赶在快照吐出新引用之前把刚保存的文件当孤儿删掉。
+    // 以快照为键意味着每一次结算看到的都是**已经到达**的引用；写库成功后快照总会再发射一次，
+    // 那一次结算里新引用已在场，文件自然被保留。
+    //
+    // 等确认的文件只在「这次保存确定没成」时才释放豁免，而唯一无时序依赖的证据是 [SaveStatus.Failed]：
+    // 它出现时编辑器还开着，此刻释放不会触发结算；等用户放弃、编辑器关闭时文件无人引用，才会被清理。
+    // 成功路径不经过 Failed，豁免由引用确认自然消解
     val everythingClosed = state.editor == EditorState.Closed && !hasLocalSheet
-    LaunchedEffect(everythingClosed, snapshotReady, state.snapshot, state.activeDetail?.supplements, ledger) {
+    LaunchedEffect(everythingClosed, snapshotReady, state.snapshot, state.activeDetail, state.screen, ledger) {
         if (!everythingClosed || !snapshotReady) return@LaunchedEffect
-        val result = ledger.settle(referencedFiles(state), audioReferenced = state.activeDetail != null)
+        val visible = VisibleReferences(state)
+        val result = ledger.settle(visible.files, audioReferenced = visible.audio)
         if (result.orphans.isEmpty() && result.ledger == ledger) return@LaunchedEffect
         deleteOwnedFiles(context, result.orphans)
         ledger = result.ledger
+    }
+    LaunchedEffect(state.save is SaveStatus.Failed) {
+        if (state.save is SaveStatus.Failed && ledger.awaiting.isNotEmpty()) ledger = ledger.finishSave()
     }
 
     val openManage: (PersonId) -> Unit = { id ->
@@ -164,7 +209,6 @@ fun KnowledgeRoute(viewModel: KnowledgeViewModel) {
         when (val screen = state.screen) {
             KnowledgeScreenState.ListScreen -> KnowledgeListScreen(
                 snapshot = state.snapshot,
-                gestureScope = gestureScope,
                 callbacks = KnowledgeListCallbacks(
                     onAddPerson = { viewModel.dispatch(KnowledgeIntent.EditPerson(null)) },
                     onOpenTransfer = { openTransfer(null) },
@@ -293,7 +337,9 @@ fun KnowledgeRoute(viewModel: KnowledgeViewModel) {
                 saving = state.save is SaveStatus.Saving,
                 callbacks = EditorCallbacks(
                     dispatch = viewModel::dispatch,
-                    onPhotoStaged = { name -> ledger = ledger.record(name) }
+                    onPhotoStaged = { name -> ledger = ledger.record(name) },
+                    // 保存成功后编辑器立刻关闭并触发结算，而快照回流是异步的：先把草稿照片标成等确认
+                    onSaveRequested = { draft -> ledger = ledger.await(listOf(draft.photoPath)) }
                 )
             )
         }

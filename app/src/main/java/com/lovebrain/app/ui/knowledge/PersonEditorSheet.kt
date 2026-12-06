@@ -60,7 +60,12 @@ import kotlinx.coroutines.launch
 class EditorCallbacks(
     val dispatch: (KnowledgeIntent) -> Unit,
     /** 一张照片已落成私有文件：路由层登记台账，去留由保存后的引用关系决定。 */
-    val onPhotoStaged: (String) -> Unit
+    val onPhotoStaged: (String) -> Unit,
+    /**
+     * 保存请求即将派发。路由层在这一刻把草稿里的照片标成「等快照确认」——
+     * 保存成功后编辑器立刻关闭并触发结算，而真实数据库的快照回流是异步的，不先标记就会被当孤儿删掉。
+     */
+    val onSaveRequested: (PersonDraft) -> Unit
 )
 
 /**
@@ -144,7 +149,10 @@ fun PersonEditorSheet(
         footer = {
             PrimaryButton(
                 text = if (editor is EditorState.Editing) "保存修改" else "创建人物",
-                onClick = { callbacks.dispatch(KnowledgeIntent.SaveDraft) },
+                onClick = {
+                    callbacks.onSaveRequested(draft)
+                    callbacks.dispatch(KnowledgeIntent.SaveDraft)
+                },
                 enabled = draft.name.isNotBlank() && !savingNow && !photoPending,
                 modifier = Modifier.fillMaxWidth().testTag(KnowledgeTags.EDITOR_SAVE)
             )

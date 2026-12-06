@@ -82,20 +82,23 @@ fun SupplementSheet(
     var audioMime by rememberSaveable { mutableStateOf(existing?.audioMime) }
     var error by rememberSaveable { mutableStateOf<String?>(null) }
     var status by rememberSaveable { mutableStateOf("可以文字记录，也可以录下自己的补充说明。") }
-    var recording by rememberSaveable { mutableStateOf(false) }
     var elapsedSeconds by remember { mutableIntStateOf(0) }
     /** 上传请求代次：旧回调晚到不得覆盖之后的选择。 */
     var audioEpoch by remember { mutableIntStateOf(0) }
 
-    /** 正在写入的录音文件；停录后清空。 */
-    var recordingFile by rememberSaveable { mutableStateOf<String?>(null) }
+    /**
+     * 正在写入的录音文件；停录后清空。
+     *
+     * 不进 `rememberSaveable`：它是硬件会话的一部分。配置变更时旧会话被 abort、文件已删，
+     * 把文件名带进新组合只会指向一个不存在的文件。录音态的真源是 [RecordingSession.isRecording]
+     */
+    var recordingFile by remember { mutableStateOf<String?>(null) }
 
     /** 稳定的录音会话：文件名在每次开录前由 [beginRecording] 指定，所以这里不绑定具体文件。 */
     val session = remember(context.applicationContext) {
         RecordingSession(
             context = context.applicationContext,
             onFinished = { outcome ->
-                recording = false
                 val finished = recordingFile
                 recordingFile = null
                 when (outcome) {
@@ -114,6 +117,9 @@ fun SupplementSheet(
         )
     }
 
+    /** 录音中与否只问会话：界面上所有「录音中」的禁用与文案都从这里读。 */
+    val recording = session.isRecording
+
     /** 换掉草稿里当前的音频。上一份若是本次抽屉新写出的（不是库里已保存的那份），立刻删除。 */
     fun replaceDraftAudio(next: String?) {
         val previous = audioPath
@@ -131,7 +137,7 @@ fun SupplementSheet(
         session.target(name)
         startRecording(
             session = session,
-            onStarted = { recording = true; status = "录音中 00:00" },
+            onStarted = { status = "录音中 00:00" },
             onFailed = {
                 recordingFile = null
                 error = it.message

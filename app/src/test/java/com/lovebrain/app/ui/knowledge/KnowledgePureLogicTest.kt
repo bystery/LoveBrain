@@ -170,7 +170,21 @@ class KnowledgePureLogicTest {
         // b 落进快照成为持久引用，a 被换掉：只删 a
         val result = ledger.settle(referenced = setOf("lb_avatar_b.jpg"), audioReferenced = true)
         assertEquals(setOf("lb_avatar_a.jpg"), result.orphans)
-        assertEquals(setOf("lb_avatar_b.jpg"), result.ledger.written)
+        // b 被数据层确认收下，整体退出台账：它此后归数据层管，不再参与界面层的任何对账
+        assertEquals(SessionFileLedger(), result.ledger)
+    }
+
+    @Test
+    fun `a confirmed file is out of reach of every later settlement`() {
+        // 这正是误删的根：已落库的文件若留在台账里，用户退回列表后引用从视野消失，下次对账就会删掉它
+        val confirmed = SessionFileLedger()
+            .record("lb_avatar_b.jpg")
+            .settle(referenced = setOf("lb_avatar_b.jpg"), audioReferenced = true)
+            .ledger
+        // 回到列表、快照暂时为空：文件必须已经不在台账里，无论引用是否可见都不会再被当成孤儿
+        val later = confirmed.settle(referenced = emptySet(), audioReferenced = false)
+        assertTrue(later.orphans.isEmpty())
+        assertEquals(SessionFileLedger(), later.ledger)
     }
 
     @Test
@@ -199,11 +213,67 @@ class KnowledgePureLogicTest {
     }
 
     @Test
-    fun `a landed reference leaves the waiting set and is kept`() {
+    fun `a landed reference leaves the ledger entirely and is kept`() {
         val waiting = SessionFileLedger().record("lb_audio_a.m4a").await(listOf("lb_audio_a.m4a"))
         val result = waiting.settle(referenced = setOf("lb_audio_a.m4a"), audioReferenced = true)
         assertTrue(result.orphans.isEmpty())
-        assertEquals(SessionFileLedger(written = setOf("lb_audio_a.m4a")), result.ledger)
+        // 音频引用只在详情在屏时可见：确认收下后必须退出台账，否则切人物时它必被误删
+        assertEquals(SessionFileLedger(), result.ledger)
+    }
+
+    @Test
+    fun `a landed audio survives leaving the detail that referenced it`() {
+        // 保存语音后回到列表 / 切到别的人物：引用看不见了，但文件早已退出台账，不该再出现在任何对账里
+        val landed = SessionFileLedger()
+            .record("lb_audio_a.m4a")
+            .await(listOf("lb_audio_a.m4a"))
+            .settle(referenced = setOf("lb_audio_a.m4a"), audioReferenced = true)
+            .ledger
+        assertTrue(landed.written.isEmpty() && landed.awaiting.isEmpty())
+        val offScreen = landed.settle(referenced = emptySet(), audioReferenced = true)
+        assertTrue(offScreen.orphans.isEmpty())
+    }
+
+    @Test
+    fun `audio written this session is never settled while its references are invisible`() {
+        // 列表态下任何音频都不参与结算——哪怕它既不在等确认也没被引用
+        val ledger = SessionFileLedger().record("lb_audio_draft.m4a")
+        val result = ledger.settle(referenced = emptySet(), audioReferenced = false)
+        assertTrue(result.orphans.isEmpty())
+        assertEquals(ledger, result.ledger)
+    }
+
+    @Test
+    fun `a finished save hands its files back to the reference check`() {
+        // 保存失败：豁免必须终结，否则无人引用的草稿文件永远删不掉
+        val failed = SessionFileLedger()
+            .record("lb_avatar_new.jpg")
+            .await(listOf("lb_avatar_new.jpg"))
+            .finishSave()
+        assertTrue(failed.awaiting.isEmpty())
+        val result = failed.settle(referenced = emptySet(), audioReferenced = true)
+        assertEquals(setOf("lb_avatar_new.jpg"), result.orphans)
+    }
+
+    @Test
+    fun `a finished save keeps files the snapshot does reference`() {
+        // 保存其实成功了、只是状态没及时同步：引用在场，文件照样保留
+        val finished = SessionFileLedger()
+            .record("lb_avatar_new.jpg")
+            .await(listOf("lb_avatar_new.jpg"))
+            .finishSave()
+        val result = finished.settle(referenced = setOf("lb_avatar_new.jpg"), audioReferenced = true)
+        assertTrue(result.orphans.isEmpty())
+        assertEquals(SessionFileLedger(), result.ledger)
+    }
+
+    @Test
+    fun `an awaiting photo is not deleted even while audio references are invisible`() {
+        // 头像保存后立刻退到列表：照片引用要等回流，此刻既不能当孤儿，也不能被音频规则误伤
+        val ledger = SessionFileLedger().record("lb_avatar_new.jpg").await(listOf("lb_avatar_new.jpg"))
+        val result = ledger.settle(referenced = emptySet(), audioReferenced = false)
+        assertTrue(result.orphans.isEmpty())
+        assertEquals(ledger, result.ledger)
     }
 
     @Test

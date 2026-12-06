@@ -18,7 +18,6 @@ import androidx.compose.foundation.lazy.grid.items
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
-import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
@@ -39,7 +38,6 @@ import com.lovebrain.app.core.designsystem.Spacing
 import com.lovebrain.app.model.KnowledgeSnapshot
 import com.lovebrain.app.model.PersonId
 import com.lovebrain.app.model.PersonSummary
-import kotlinx.coroutines.CoroutineScope
 
 /** 列表页对外的事件：全部由路由层翻译成 `KnowledgeIntent` 或抽屉开关。 */
 data class KnowledgeListCallbacks(
@@ -53,7 +51,7 @@ data class KnowledgeListCallbacks(
  * 人物列表（对齐原型 `02-list-view.js` 的 `render`）：
  * 顶栏恒在 → 置顶「特别关注（01）」沉浸大卡（无置顶自动隐藏）→「人物收藏」双列网格；空态给引导卡。
  *
- * 长按 500ms 出人物管理，短按进详情。手势作用域由 [gestureScope] 传入（见 [longPressCard] 的说明）。
+ * 长按 500ms 出人物管理，短按进详情（见 [longPressCard]）。
  *
  * Why 顶栏放在网格之外：空态下「导入与导出」是唯一入口——首次装机、或人物全删之后的用户只能靠它恢复备份。
  * 顶栏若跟着网格一起不渲染，这批用户就没有任何办法导入。
@@ -61,7 +59,6 @@ data class KnowledgeListCallbacks(
 @Composable
 fun KnowledgeListScreen(
     snapshot: KnowledgeSnapshot,
-    gestureScope: CoroutineScope,
     callbacks: KnowledgeListCallbacks
 ) {
     val palette = LoveBrainTheme.colors
@@ -92,14 +89,15 @@ fun KnowledgeListScreen(
         ) {
             if (hero != null) {
                 item(span = { GridItemSpan(2) }, key = "hero-section") { SectionLabel(title = "特别关注", count = "01") }
-                item(span = { GridItemSpan(2) }, key = "hero") {
-                    PersonCardSlot(summary = hero, size = PersonCardSize.HERO, pinned = true, gestureScope = gestureScope, callbacks = callbacks)
+                // key 带上人物 id：换置顶后这是一张新卡，而不是被复用的旧卡
+                item(span = { GridItemSpan(2) }, key = "hero-${hero.id.value}") {
+                    PersonCardSlot(summary = hero, size = PersonCardSize.HERO, pinned = true, callbacks = callbacks)
                 }
             }
             if (others.isNotEmpty()) {
                 item(span = { GridItemSpan(2) }, key = "others-section") { SectionLabel(title = "人物收藏", count = others.size.toString().padStart(2, '0')) }
                 items(others, key = { "person-${it.id.value}" }) { person ->
-                    PersonCardSlot(summary = person, size = PersonCardSize.GRID, pinned = false, gestureScope = gestureScope, callbacks = callbacks)
+                    PersonCardSlot(summary = person, size = PersonCardSize.GRID, pinned = false, callbacks = callbacks)
                 }
             }
         }
@@ -112,7 +110,6 @@ private fun PersonCardSlot(
     summary: PersonSummary,
     size: PersonCardSize,
     pinned: Boolean,
-    gestureScope: CoroutineScope,
     callbacks: KnowledgeListCallbacks
 ) {
     PersonCard(
@@ -121,7 +118,7 @@ private fun PersonCardSlot(
         pinned = pinned,
         modifier = Modifier
             .longPressCard(
-                gestureScope = gestureScope,
+                key = summary.id,
                 onClick = { callbacks.onOpenPerson(summary.id) },
                 onLongPress = { callbacks.onManagePerson(summary.id) }
             )

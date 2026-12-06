@@ -51,8 +51,3 @@ object PortableBackupParser {
         return ImportParseResult.Ready(envelope)
     }
 }
-
-/** 便携备份的导出文件名（原型：`persona-album-{all|person}-YYYY-MM-DD.json`）。 */
-fun exportFileName(scope: ExportScope, today: String): String = "persona-album-${scope.wire}-$today.json"
-
-enum class ExportScope(val wire: String) { ALL("all"), PERSON("person") }
