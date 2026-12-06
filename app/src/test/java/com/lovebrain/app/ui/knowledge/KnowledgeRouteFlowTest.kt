@@ -4,6 +4,7 @@ import android.content.Context
 import androidx.compose.runtime.CompositionLocalProvider
 import androidx.activity.ComponentActivity
 import androidx.compose.ui.geometry.Offset
+import androidx.compose.ui.semantics.SemanticsActions
 import androidx.compose.ui.semantics.SemanticsProperties
 import androidx.compose.ui.test.SemanticsMatcher
 import androidx.compose.ui.test.assertContentDescriptionEquals
@@ -13,7 +14,6 @@ import androidx.compose.ui.test.hasTestTag
 import androidx.compose.ui.test.hasText
 import androidx.compose.ui.test.assertIsDisplayed
 import androidx.compose.ui.test.assert
-import androidx.compose.ui.test.assertContentDescriptionEquals
 import androidx.compose.ui.test.click
 import androidx.compose.ui.test.junit4.StateRestorationTester
 import androidx.compose.ui.test.junit4.createAndroidComposeRule
@@ -28,6 +28,7 @@ import androidx.compose.ui.test.performScrollToNode
 import androidx.compose.ui.test.performTextInput
 import androidx.compose.ui.test.performTextReplacement
 import androidx.compose.ui.test.performTouchInput
+import androidx.compose.ui.test.swipeUp
 import androidx.test.core.app.ApplicationProvider
 import com.lovebrain.app.core.designsystem.LoveBrainTheme
 import com.lovebrain.app.domain.port.KnowledgeArchivePort
@@ -57,6 +58,7 @@ import com.lovebrain.app.viewmodel.KnowledgeViewModel
 import io.mockk.coEvery
 import io.mockk.every
 import io.mockk.mockk
+import kotlin.math.abs
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.test.StandardTestDispatcher
@@ -357,6 +359,112 @@ class KnowledgeRouteFlowTest {
 
         rule.onNodeWithTag(KnowledgeTags.TREND_EMPTY).assertIsDisplayed()
         rule.onNodeWithText("继续积累对话后生成趋势").assertIsDisplayed()
+    }
+
+    // ———————————————— 审查修复回归：Tab 轨吸顶 ————————————————
+
+    @Test
+    fun `tab rail sticks to the top of the scroller once the cover has scrolled away and stays clickable`() {
+        val chatDay = "2026-11-26"
+        val manyChats = listOf(ChatGroup(chatDay, (1..35).map { chat(chatDay, "message_$it", "记录 $it") }))
+        mount(PersonDetail(summary = person("p1"), chats = manyChats))
+        openDetail()
+        selectTab("RECORD")
+
+        val scroller = rule.onNodeWithTag(KnowledgeTags.DETAIL)
+        val viewport = scroller.fetchSemanticsNode().boundsInRoot
+        val coverBottomBefore = rule.onNodeWithTag(KnowledgeTags.TAB_RAIL).fetchSemanticsNode().boundsInRoot.top
+        // 多滑几次把封面整个送出视口：吸顶后轨道顶沿必须贴住滚动区顶沿
+        repeat(6) { scroller.performTouchInput { swipeUp() } }
+        drain()
+
+        val rail = rule.onNodeWithTag(KnowledgeTags.TAB_RAIL).fetchSemanticsNode().boundsInRoot
+        assertTrue(
+            "吸顶前轨道顶沿 $coverBottomBefore 应在滚动区顶沿 ${viewport.top} 之下（夹具前提：封面确实高于一屏的一部分）",
+            coverBottomBefore > viewport.top
+        )
+        assertTrue(
+            "吸顶后轨道顶沿 ${rail.top} 必须贴住滚动区顶沿 ${viewport.top}（不得飞出，也不得被推走）",
+            abs(rail.top - viewport.top) <= 1f
+        )
+        assertTrue("轨道必须整个留在视口内：$rail", rail.bottom <= viewport.bottom + 1f && rail.top >= 0f)
+        // 吸住之后仍是一枚能点的 Tab：切换必须真的生效
+        rule.onNodeWithTag("${KnowledgeTags.TAB_CHIP}PERSON").assertIsDisplayed().performClick()
+        drain()
+        assertEquals(KnowledgeTab.PERSON, (viewModel.uiState.value.screen as KnowledgeScreenState.Detail).tab)
+    }
+
+    @Test
+    fun `a tap on the sticky rail gap never falls through to the card scrolling underneath`() {
+        val personId = PersonId("p1")
+        val supplements = (1..12).map { index ->
+            SupplementItem("sup_$index", personId, "2026-11-${26 - index}", SupplementKind.NOTE, "互动 $index")
+        }
+        val chatDay = "2026-11-20"
+        mount(
+            PersonDetail(
+                summary = person(personId.value),
+                supplements = supplements,
+                chats = listOf(ChatGroup(chatDay, (1..35).map { chat(chatDay, "message_$it", "记录 $it") }))
+            )
+        )
+        openDetail()
+        selectTab("RECORD")
+
+        val scroller = rule.onNodeWithTag(KnowledgeTags.DETAIL)
+        val viewport = scroller.fetchSemanticsNode().boundsInRoot
+
+        // 把一颗整块可点的日期胶囊精确定位到缝隙正下方：点穿过去它就会被选中，按天筛选随即生效。
+        // 这一步同时是前提——没有它在底下垫着，「没被选中」什么也证明不了。
+        // 不能只用 performScrollTo：它按裁剪后的边界判断「已在视口内」，停在吸顶轨道正后方的节点会被误判成已就位；
+        // 轨道盖住的节点 boundsInRoot 也会被裁成零矩形，所以位置只能读不受裁剪影响的 positionInRoot
+        val victim = rule.onNode(hasText(chatDay) and hasAnyAncestor(hasTestTag(KnowledgeTags.CHAT_DAY_RAIL)))
+        victim.performScrollTo()
+        drain()
+        val scrollBy = rule.onNodeWithTag(KnowledgeTags.DETAIL).fetchSemanticsNode().config[SemanticsActions.ScrollBy].action
+            ?: error("滚动区必须暴露 ScrollBy 动作")
+        fun victimSpan(): ClosedFloatingPointRange<Float> {
+            val node = victim.fetchSemanticsNode()
+            val top = node.positionInRoot.y
+            return top..(top + node.size.height)
+        }
+
+        /** 轨道顶沿之下、胶囊之上那条没有胶囊的纸色带的中线（原型 `.tabrail` 的上内边距）——正是会点穿的缝隙。随滚动实时取。 */
+        fun gapCenter(): Float {
+            val railTop = rule.onNodeWithTag(KnowledgeTags.TAB_RAIL).fetchSemanticsNode().boundsInRoot.top
+            val pillTop = rule.onNodeWithTag("${KnowledgeTags.TAB_CHIP}PERSON").fetchSemanticsNode().boundsInRoot.top
+            return railTop + (pillTop - railTop) / 2f
+        }
+
+        // 胶囊随滚动上移；滚到它包住缝隙点为止。一次 6px，实测位置驱动，不靠一次算准
+        var span = victimSpan()
+        var steps = 0
+        while (span.start >= gapCenter() && steps < 600) {
+            check(scrollBy(0f, 6f)) { "夹具失效：滚动区拒绝了第 $steps 步滚动" }
+            drain()
+            span = victimSpan()
+            steps++
+        }
+        val rail = rule.onNodeWithTag(KnowledgeTags.TAB_RAIL).fetchSemanticsNode().boundsInRoot
+        val firstPillTop = rule.onNodeWithTag("${KnowledgeTags.TAB_CHIP}PERSON").fetchSemanticsNode().boundsInRoot.top
+        val gapY = gapCenter()
+        assertTrue("夹具前提：轨道必须已吸在滚动区顶沿 ${viewport.top}，实际顶沿 ${rail.top}", abs(rail.top - viewport.top) <= 1f)
+        assertTrue("夹具前提：$gapY 必须落在轨道自身内（胶囊之上），轨道 $rail 首个胶囊顶沿 $firstPillTop", gapY > rail.top && gapY < firstPillTop)
+        assertTrue(
+            "夹具前提：牺牲胶囊必须整个压在轨道下方（$steps 步后），缝隙点 $gapY 实际落在 $span 之外",
+            span.start < gapY && span.endInclusive > gapY
+        )
+        val victimNode = victim.fetchSemanticsNode()
+        val victimX = victimNode.positionInRoot.x + victimNode.size.width / 2f
+        assertTrue("夹具前提：$victimX 必须落在轨道横向范围内 $rail", victimX > rail.left && victimX < rail.right)
+
+        rule.onNodeWithTag(KnowledgeTags.TAB_RAIL).performTouchInput { click(Offset(victimX - rail.left, gapY - rail.top)) }
+        drain()
+        assertTrue(
+            "点在轨道缝隙上不得穿透到下方胶囊；实际选中日期 ${viewModel.uiState.value.selectedChatDay}",
+            viewModel.uiState.value.selectedChatDay == null
+        )
+        assertTrue("Tab 不得被误切，仍应是纪事", (viewModel.uiState.value.screen as KnowledgeScreenState.Detail).tab == KnowledgeTab.RECORD)
     }
 
     // ———————————————— 审查修复回归：图鉴瓦片 ————————————————

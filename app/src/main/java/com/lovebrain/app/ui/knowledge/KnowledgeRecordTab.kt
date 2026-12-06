@@ -57,7 +57,8 @@ fun RecordTab(
     val days = chatDayOptions(detail.chats)
 
     if (detail.supplements.isNotEmpty()) {
-        DetailCard {
+        // 本 Tab 是面板容器的唯一子节点，卡与卡之间的 11dp 间距不会自动给到这里，得自己补
+        DetailCard(modifier = Modifier.padding(bottom = KnowledgeSpec.CARD_GAP)) {
             CardHeader(title = "补充互动", icon = LbIcons.Notebook, note = "${detail.supplements.size} 条")
             Column(
                 modifier = Modifier.padding(top = KnowledgeSpec.SUPP_ITEMS_TOP),
