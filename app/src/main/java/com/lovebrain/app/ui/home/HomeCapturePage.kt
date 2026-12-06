@@ -241,10 +241,8 @@ private fun PermissionsTab(capture: CaptureUiState, onIntent: (HomeIntent) -> Un
             subtitle = stringResource(if (a11yGranted) R.string.home7_perm_a11y_granted else R.string.home7_perm_a11y_pending),
             badge = stringResource(if (a11yGranted) R.string.home7_perm_a11y_badge_granted else R.string.home7_perm_a11y_badge_go),
             tone = if (a11yGranted) TagTone.GOOD else TagTone.WARN,
-            // 锚点只挂在「去授权」这一可点态上。
-            modifier = Modifier
-                .padding(bottom = Spec.ROW_BOTTOM)
-                .then(if (a11yGranted) Modifier else Modifier.testTag(HomeTags.A11Y_GO)),
+            // 锚点只挂在「去授权」这一可点态上；行距由 PermissionRow 自己的 ROW_BOTTOM 收口，这里不再叠
+            modifier = if (a11yGranted) Modifier else Modifier.testTag(HomeTags.A11Y_GO),
             onTap = if (a11yGranted) null else requestA11y
         )
         DiagnosticsPanel(diagnostics = capture.diagnostics)

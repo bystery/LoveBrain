@@ -24,6 +24,7 @@ import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.draw.drawBehind
+import androidx.compose.ui.draw.shadow
 import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.Shape
@@ -192,7 +193,10 @@ fun DangerLink(text: String, onClick: () -> Unit, modifier: Modifier = Modifier,
     }
 }
 
-/** 圆形/圆角线框图标钮（原型 37×37）：[label] 进 contentDescription，供读屏与语义测试定位。 */
+/**
+ * 圆形/圆角线框图标钮（原型 37×37）：[label] 进 contentDescription，供读屏与语义测试定位。
+ * 默认是二级页顶栏的浅底样式；封面主题钮这类压在深色图上的，由调用方传入暗底 / 白边 / 白图标。
+ */
 @Composable
 fun IconButton(
     label: String,
@@ -201,20 +205,25 @@ fun IconButton(
     enabled: Boolean = true,
     icon: ImageVector,
     iconSize: Dp = 18.dp,
-    shape: Shape = CircleShape
+    shape: Shape = CircleShape,
+    size: Dp = Spec.SUBPAGE_HEADER_BUTTON,
+    containerColor: Color = LoveBrainTheme.colors.card.copy(alpha = 0.30f),
+    borderColor: Color = LoveBrainGlass.BorderGlass.copy(alpha = 0.83f),
+    iconTint: Color = LoveBrainTheme.colors.action,
+    elevation: Dp = 0.dp
 ) {
-    val palette = LoveBrainTheme.colors
     PressScaleBox(
         onClick = onClick,
         enabled = enabled,
         role = Role.Button,
         modifier = modifier
-            .size(Spec.SUBPAGE_HEADER_BUTTON)
+            .size(size)
+            .then(if (elevation > 0.dp) Modifier.shadow(elevation, shape, clip = false, ambientColor = Color.Black.copy(alpha = 0.13f), spotColor = Color.Black.copy(alpha = 0.13f)) else Modifier)
             .clip(shape)
-            .background(palette.card.copy(alpha = 0.30f))
-            .border(1.dp, LoveBrainGlass.BorderGlass.copy(alpha = 0.83f), shape)
+            .background(containerColor)
+            .border(1.dp, borderColor, shape)
             .semantics { contentDescription = label }
     ) {
-        HomeIcon(icon, tint = palette.action, modifier = Modifier.size(iconSize))
+        HomeIcon(icon, tint = iconTint, modifier = Modifier.size(iconSize))
     }
 }

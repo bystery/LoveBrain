@@ -8,6 +8,8 @@ import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
+import androidx.compose.foundation.layout.IntrinsicSize
+import androidx.compose.foundation.layout.fillMaxHeight
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
@@ -59,8 +61,9 @@ import com.lovebrain.app.ui.home.HomeSpec as Spec
 @Composable
 internal fun MagazineGrid(state: HomeUiState, onIntent: (HomeIntent) -> Unit) {
     val person = ResolveContext.person(state.knowledge, state.personId)
+    // 同一行两张卡等高：行高取两张卡里较高者，矮的那张由 GridCard 的 fillMaxHeight 铺满，底沿才对得齐
     Column(modifier = Modifier.padding(top = Spec.GRID_TOP), verticalArrangement = Arrangement.spacedBy(Spec.GRID_GAP)) {
-        Row(horizontalArrangement = Arrangement.spacedBy(Spec.GRID_GAP)) {
+        Row(modifier = Modifier.height(IntrinsicSize.Min), horizontalArrangement = Arrangement.spacedBy(Spec.GRID_GAP)) {
             GridCard(
                 title = stringResource(R.string.home7_card_inspiration),
                 tag = HomeTags.CARD_INSPIRATION,
@@ -83,7 +86,7 @@ internal fun MagazineGrid(state: HomeUiState, onIntent: (HomeIntent) -> Unit) {
                 RecentPersonCardContent(person)
             }
         }
-        Row(horizontalArrangement = Arrangement.spacedBy(Spec.GRID_GAP)) {
+        Row(modifier = Modifier.height(IntrinsicSize.Min), horizontalArrangement = Arrangement.spacedBy(Spec.GRID_GAP)) {
             GridCard(
                 title = stringResource(R.string.home7_card_week),
                 tag = HomeTags.CARD_WEEK,
@@ -126,6 +129,7 @@ private fun GridCard(
         role = Role.Button,
         modifier = modifier
             .testTag(tag)
+            .fillMaxHeight()
             .heightIn(min = Spec.CARD_MIN_HEIGHT)
             .shadow(LoveBrainElevation.Card, shape, clip = false, ambientColor = palette.dark.copy(alpha = 0.08f), spotColor = palette.dark.copy(alpha = 0.08f))
             .clip(shape)
@@ -213,39 +217,42 @@ private fun RecentPersonCardContent(person: PersonSummary?) {
         }
         return
     }
-    Row(horizontalArrangement = Arrangement.spacedBy(Spec.PERSON_ROW_GAP)) {
-        HomePersonAvatar(
-            person = person,
-            modifier = Modifier
-                .size(Spec.PERSON_PHOTO_WIDTH, Spec.PERSON_PHOTO_HEIGHT)
-                .clip(RoundedCornerShape(Spec.PERSON_PHOTO_RADIUS))
-        )
-        Column(modifier = Modifier.weight(1f)) {
-            Text(
-                text = person.name,
-                style = TextStyle(fontFamily = LoveBrainType.DisplaySerif, fontSize = Spec.PERSON_NAME_SIZE, lineHeight = Spec.PERSON_NAME_LINE_HEIGHT, fontWeight = FontWeight(Spec.PERSON_NAME_WEIGHT)),
-                color = palette.dark,
-                maxLines = 1,
-                overflow = TextOverflow.Ellipsis
+    // Why 必须包一层 Column：GridCard 的内容槽是 Box，直接发射多个子节点会让标签行叠到头像所在的 (0,0) 上
+    Column(modifier = Modifier.fillMaxWidth()) {
+        Row(horizontalArrangement = Arrangement.spacedBy(Spec.PERSON_ROW_GAP)) {
+            HomePersonAvatar(
+                person = person,
+                modifier = Modifier
+                    .size(Spec.PERSON_PHOTO_WIDTH, Spec.PERSON_PHOTO_HEIGHT)
+                    .clip(RoundedCornerShape(Spec.PERSON_PHOTO_RADIUS))
             )
-            val bioPreview = person.bio.split(" · ").filter { it.isNotBlank() }.take(2).joinToString(" · ")
-            if (bioPreview.isNotBlank()) {
+            Column(modifier = Modifier.weight(1f)) {
                 Text(
-                    text = bioPreview,
-                    style = HomeText.Tiny.copy(lineHeight = 12.6.sp),
-                    color = Spec.subText(palette),
+                    text = person.name,
+                    style = TextStyle(fontFamily = LoveBrainType.DisplaySerif, fontSize = Spec.PERSON_NAME_SIZE, lineHeight = Spec.PERSON_NAME_LINE_HEIGHT, fontWeight = FontWeight(Spec.PERSON_NAME_WEIGHT)),
+                    color = palette.dark,
                     maxLines = 1,
-                    overflow = TextOverflow.Ellipsis,
-                    modifier = Modifier.padding(vertical = Spec.PERSON_BIO_MARGIN_VERTICAL)
+                    overflow = TextOverflow.Ellipsis
                 )
+                val bioPreview = person.bio.split(" · ").filter { it.isNotBlank() }.take(2).joinToString(" · ")
+                if (bioPreview.isNotBlank()) {
+                    Text(
+                        text = bioPreview,
+                        style = HomeText.Tiny.copy(lineHeight = 12.6.sp),
+                        color = Spec.subText(palette),
+                        maxLines = 1,
+                        overflow = TextOverflow.Ellipsis,
+                        modifier = Modifier.padding(vertical = Spec.PERSON_BIO_MARGIN_VERTICAL)
+                    )
+                }
+                MiniArts(person)
             }
-            MiniArts(person)
         }
-    }
-    Spacer(Modifier.height(Spec.PERSON_TAG_TOP))
-    Row(horizontalArrangement = Arrangement.spacedBy(Spec.PERSON_TAG_GAP)) {
-        PersonTag(text = person.phase.wireValue, emphasized = true)
-        person.tags.take(2).forEach { tag -> PersonTag(text = tag, emphasized = false) }
+        Spacer(Modifier.height(Spec.PERSON_TAG_TOP))
+        Row(horizontalArrangement = Arrangement.spacedBy(Spec.PERSON_TAG_GAP)) {
+            PersonTag(text = person.phase.wireValue, emphasized = true)
+            person.tags.take(2).forEach { tag -> PersonTag(text = tag, emphasized = false) }
+        }
     }
 }
 
@@ -375,7 +382,7 @@ private fun UsageCardContent(state: HomeUiState) {
             if (total > 0) UsageRing(replyFraction = replyFraction, modifier = Modifier.fillMaxSize())
             Column(horizontalAlignment = Alignment.CenterHorizontally) {
                 Text(amount, style = HomeText.RingAmount, color = palette.dark, maxLines = 1)
-                Text(stringResource(R.string.home7_usage_total), style = HomeText.Tiny.copy(fontSize = 8.sp, lineHeight = 10.4.sp), color = palette.dark.copy(alpha = 0.76f), maxLines = 1)
+                Text(stringResource(R.string.home7_usage_total), style = HomeText.Tiny.copy(fontSize = 8.sp, lineHeight = 10.4.sp), color = palette.dark.copy(alpha = Spec.USAGE_CAPTION_ALPHA), maxLines = 1)
             }
         }
         Spacer(Modifier.height(Spec.USAGE_SECTION_GAP))

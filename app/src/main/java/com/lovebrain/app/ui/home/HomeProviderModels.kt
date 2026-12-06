@@ -164,6 +164,7 @@ private fun ModelUnit(
         }
         Spacer(Modifier.height(Spec.FIELD_MARGIN))
         FieldLabel(stringResource(R.string.home7_form_model_name))
+        Spacer(Modifier.height(Spec.FIELD_GAP))
         LbFieldInput(
             value = model.name,
             onValueChange = { submit(draft.copy(models = draft.models.mapIndexed { i, m -> if (i == index) m.copy(name = it) else m })) },

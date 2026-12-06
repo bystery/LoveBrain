@@ -14,6 +14,7 @@ import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.WindowInsets
 import androidx.compose.foundation.layout.asPaddingValues
+import androidx.compose.foundation.layout.fillMaxHeight
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
@@ -47,6 +48,7 @@ import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.CompositingStrategy
 import androidx.compose.ui.graphics.drawscope.DrawScope
 import androidx.compose.ui.graphics.graphicsLayer
+import androidx.compose.ui.graphics.lerp
 import androidx.compose.ui.graphics.vector.ImageVector
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.semantics.Role
@@ -61,6 +63,7 @@ import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import com.lovebrain.app.core.designsystem.LbIcons
 import com.lovebrain.app.core.designsystem.LoveBrainGlass
+import com.lovebrain.app.core.designsystem.LoveBrainPalette
 import com.lovebrain.app.core.designsystem.LoveBrainTheme
 import com.lovebrain.app.core.designsystem.LoveBrainType
 import com.lovebrain.app.core.designsystem.MotionTokens
@@ -186,7 +189,9 @@ fun HomeSubPage(
     Column(
         modifier = modifier
             .fillMaxSize()
-            // Why 用 padding 而非 offset：语义节点仍盖满内容区、原点与根重合，手势测试里「root 坐标即容器局部坐标」才成立
+            // Why padding 在 testTag 之前：带 tag 的语义节点应当就是用户看得见的那块纸色面板，
+            // 断言「面板在屏内 / 露出下层封面」时量的才是面板而不是连留白一起算。
+            // 代价是它的原点比根下移 SUBPAGE_TOP：对该节点 performTouchInput 时必须先减去 boundsInRoot.topLeft
             .padding(top = Spec.SUBPAGE_TOP + homeTopInset())
             .testTag(HomeTags.SUBPAGE)
             .clip(shape)
@@ -360,22 +365,26 @@ fun HeroPanel(
             .background(Brush.linearGradient(listOf(palette.card.copy(alpha = 0.70f), palette.card.copy(alpha = 0.32f))))
             .border(1.dp, LoveBrainGlass.BorderGlass, shape)
     ) {
-        AssetImage(
-            assetPath = artPath,
-            modifier = Modifier
-                .align(Alignment.CenterEnd)
-                .fillMaxWidth(Spec.HERO_FLOWER_WIDTH)
-                .matchParentSize()
-                .feather { size ->
-                    Brush.radialGradient(
-                        0.10f to Color.Black,
-                        0.72f to Color.Transparent,
-                        center = Offset(size.width * 0.80f, size.height * 0.60f),
-                        radius = size.maxDimension * 0.72f
-                    )
-                }
-                .alpha(Spec.HERO_FLOWER_ALPHA)
-        )
+        // Why 外面再包一层 matchParentSize 的 Box：直接把 fillMaxWidth(比例) 与 matchParentSize 串在一起，
+        // 后者会把宽约束重新钉回父宽，比例失效、花枝被拉满整卡。容器先定大小，图片才能在容器里按比例铺
+        Box(modifier = Modifier.matchParentSize()) {
+            AssetImage(
+                assetPath = artPath,
+                modifier = Modifier
+                    .align(Alignment.CenterEnd)
+                    .fillMaxWidth(Spec.HERO_FLOWER_WIDTH)
+                    .fillMaxHeight()
+                    .feather { size ->
+                        Brush.radialGradient(
+                            0.10f to Color.Black,
+                            0.72f to Color.Transparent,
+                            center = Offset(size.width * 0.80f, size.height * 0.60f),
+                            radius = size.maxDimension * 0.72f
+                        )
+                    }
+                    .alpha(Spec.HERO_FLOWER_ALPHA)
+            )
+        }
         Column(
             modifier = Modifier
                 .fillMaxWidth(Spec.HERO_COPY_MAX_WIDTH)
@@ -410,31 +419,52 @@ fun SubCard(
     )
 }
 
-/** 胶囊标签（原型 `.dtag`）：[tone] 四档对应默认 / good / warn / active。 */
+/**
+ * 胶囊标签（原型 `.dtag`）：[tone] 四档对应默认 / good / warn / active。
+ * good / warn 是「浅彩底 + 深字」：原型把 alpha 给的是浅粉彩底色（`#e2ead7a8` / `#f5e0c6b3`），
+ * 前景则是独立的深色（`#55734e` / `#8a603e`）——不能把同一个饱和色既当底又当字。
+ * 具体取值由 [pillColours] 给出，四档在五套主题下文字对比度均 ≥ 4.5:1（HomePresentationTest 逐一实算锁定）。
+ */
 enum class TagTone { NEUTRAL, GOOD, WARN, ACTIVE }
+
+/** 胶囊三色：底 / 字 / 边。纯函数，便于对五套主题逐一算对比度。 */
+internal data class PillColours(val background: Color, val foreground: Color, val border: Color)
+
+internal fun pillColours(tone: TagTone, palette: LoveBrainPalette): PillColours = when (tone) {
+    // `.dtag{background:#fff7ee88;border:1px solid #fffaf2aa;color:#8b5a60}`
+    // 原型字色是独立的玫瑰褐；`action`（accent 82% + dark）当字在绿主题只有 4.30:1，再向 dark 调 20% 才稳过 4.5:1
+    TagTone.NEUTRAL -> {
+        val ink = lerp(palette.action, palette.dark, 0.20f)
+        PillColours(palette.soft.copy(alpha = 0.53f), ink, LoveBrainGlass.BorderGlass.copy(alpha = 0.67f))
+    }
+    // `.dtag.good{background:#e2ead7a8;color:#55734e;border-color:#f3f5e7}`
+    // `success(#3E7A55)` 本身偏浅，直接当字在白底上只有约 3.8:1；向主题 dark 调深 40% 才稳过 4.5:1
+    TagTone.GOOD -> {
+        val ink = lerp(palette.success, palette.dark, 0.40f)
+        PillColours(palette.success.copy(alpha = 0.16f), ink, palette.success.copy(alpha = 0.24f))
+    }
+    // `.dtag.warn{background:#f5e0c6b3;color:#8a603e;border-color:#fff1df}`
+    // 保留暖褐调：向主题 dark 调深 75%（45% 只有 3.79:1）
+    TagTone.WARN -> {
+        val ink = lerp(palette.warning, palette.dark, 0.75f)
+        PillColours(palette.warning.copy(alpha = 0.18f), ink, palette.warning.copy(alpha = 0.30f))
+    }
+    // `.dtag.active{background:#aa6979;color:#fff9f2;border-color:#d9aab0}`
+    TagTone.ACTIVE -> PillColours(palette.action, Spec.ON_ACTION, palette.accent.copy(alpha = 0.85f))
+}
 
 @Composable
 fun Pill(text: String, tone: TagTone, modifier: Modifier = Modifier) {
-    val palette = LoveBrainTheme.colors
-    val (bg, fg, border) = when (tone) {
-        // `.dtag{background:#fff7ee88;border:1px solid #fffaf2aa;color:#8b5a60}`
-        TagTone.NEUTRAL -> Triple(palette.soft.copy(alpha = 0.53f), palette.action, LoveBrainGlass.BorderGlass.copy(alpha = 0.67f))
-        // `.dtag.good{background:#e2ead7a8;color:#55734e;border-color:#f3f5e7}`
-        TagTone.GOOD -> Triple(palette.success.copy(alpha = 0.66f), palette.success, palette.success.copy(alpha = 0.10f))
-        // `.dtag.warn{background:#f5e0c6b3;color:#8a603e;border-color:#fff1df}`
-        TagTone.WARN -> Triple(palette.warning.copy(alpha = 0.70f), palette.action, LoveBrainGlass.BorderGlass)
-        // `.dtag.active{background:#aa6979;color:#fff9f2;border-color:#d9aab0}`
-        TagTone.ACTIVE -> Triple(palette.action, Spec.ON_ACTION, palette.accent.copy(alpha = 0.85f))
-    }
+    val colours = pillColours(tone, LoveBrainTheme.colors)
     Text(
         text = text,
         style = HomeText.Caption,
-        color = fg,
+        color = colours.foreground,
         maxLines = 1,
         modifier = modifier
             .clip(RoundedCornerShape(Spec.TAG_RADIUS))
-            .background(bg)
-            .border(1.dp, border, RoundedCornerShape(Spec.TAG_RADIUS))
+            .background(colours.background)
+            .border(1.dp, colours.border, RoundedCornerShape(Spec.TAG_RADIUS))
             .padding(horizontal = Spec.TAG_HORIZONTAL, vertical = Spec.TAG_VERTICAL)
     )
 }

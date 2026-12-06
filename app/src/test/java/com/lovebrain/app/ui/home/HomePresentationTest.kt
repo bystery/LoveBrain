@@ -1,10 +1,14 @@
 package com.lovebrain.app.ui.home
 
+import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.toArgb
+import com.lovebrain.app.core.designsystem.LoveBrainDesignTokens
 import com.lovebrain.app.domain.prompt.AssetRegistry
 import com.lovebrain.app.model.ThemeId
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertNotNull
 import org.junit.Assert.assertNull
+import org.junit.Assert.assertTrue
 import org.junit.Test
 
 class HomePresentationTest {
@@ -71,4 +75,46 @@ class HomePresentationTest {
             assertNull("「$invalid」不得解析出星座图", zodiacArtPath(invalid))
         }
     }
+
+    @Test
+    fun `every pill tone keeps its label readable on all five themes`() {
+        // 胶囊底是半透明彩底，实际承托在 paper 或 card 之上：两种都要算。
+        // Why 4.5:1：WCAG AA 对正文字号的要求；回归前 good / warn 只有 1.9 / 2.0（同一个饱和色既当底又当字）
+        val failures = mutableListOf<String>()
+        ThemeId.entries.forEach { theme ->
+            val palette = LoveBrainDesignTokens.palette(theme)
+            TagTone.entries.forEach { tone ->
+                val colours = pillColours(tone, palette)
+                listOf(palette.paper, palette.card).forEach { surface ->
+                    val ratio = contrastRatio(colours.foreground, colours.background over surface)
+                    if (ratio < 4.5f) {
+                        failures += "$theme/${tone.name} on #${surface.toArgb().toUInt().toString(16)}: " +
+                            String.format(java.util.Locale.ROOT, "%.2f", ratio)
+                    }
+                }
+            }
+        }
+        assertTrue("胶囊文字对比度不足 4.5:1：\n${failures.joinToString("\n")}", failures.isEmpty())
+    }
+
+    /** WCAG 相对亮度。 */
+    private fun linear(channel: Float): Float =
+        if (channel <= 0.04045f) channel / 12.92f else Math.pow(((channel + 0.055f) / 1.055f).toDouble(), 2.4).toFloat()
+
+    private fun luminance(color: Color): Float =
+        0.2126f * linear(color.red) + 0.7152f * linear(color.green) + 0.0722f * linear(color.blue)
+
+    private fun contrastRatio(a: Color, b: Color): Float {
+        val la = luminance(a)
+        val lb = luminance(b)
+        return (maxOf(la, lb) + 0.05f) / (minOf(la, lb) + 0.05f)
+    }
+
+    /** 半透明色盖在不透明承托色上的实际颜色。 */
+    private infix fun Color.over(surface: Color): Color = Color(
+        red = red * alpha + surface.red * (1f - alpha),
+        green = green * alpha + surface.green * (1f - alpha),
+        blue = blue * alpha + surface.blue * (1f - alpha),
+        alpha = 1f
+    )
 }

@@ -12,7 +12,9 @@ import com.lovebrain.app.core.designsystem.LoveBrainType
 
 /**
  * 首页视觉规格单一事实源：几何逐值转录自 Phase 7.8 `home.html` 的最终级联
- * （`01-original` → `home-legacy-base` → `lb-v32` → `lb-r2` → `e3-refinement` → `08` 微调，CSS px 1:1 落为 dp）。
+ * （`01-original` → `lb-v32` → `lb-r2` → `e3-refinement` → `home-legacy-base` → `08` 微调，CSS px 1:1 落为 dp）。
+ * Why 顺序要紧：`home-legacy-base` 由 `12-theme-view.js` 运行时注入，排在 `e3-refinement` **之后**，
+ * 末尾又带一串 `!important`（封面暖白字、启动卡居中、工具条衬线标题）——把它当成较早的一层，这些值就会被算反。
  * 颜色只取 [LoveBrainPalette] 八色槽，不在 UI 侧散落魔法数。
  */
 internal object HomeSpec {
@@ -37,15 +39,22 @@ internal object HomeSpec {
     val LAYER_HORIZONTAL = 11.dp
 
     // ───────────── 品牌栏 `.brandbar` ─────────────
-    /** `.brandbtn{width:31px;height:31px;border:1px solid #fff7eb9c;border-radius:50%;background:#fff5ee44;color:#623b42}`。 */
+    /** `.brandbtn{width:31px;height:31px}`、`.brandbtn .ic{width:17px}`。 */
     val BRAND_BUTTON_SIZE = 31.dp
-    const val BRAND_BUTTON_BG_ALPHA = 0x44 / 255f
-    const val BRAND_BUTTON_BORDER_ALPHA = 0x9C / 255f
+    /**
+     * 主题钮配色取最终级联（`home-legacy-base.css` 末条，均带 !important）：
+     * `.phone .scene .brandbtn{background:rgba(48,30,43,.48);border:1px solid #fff9;box-shadow:0 2px 6px #0002}`。
+     * 较早的浅底深字版（`#fff5ee44` / `#623b42`）已被它覆盖。
+     */
+    val COVER_BUTTON_BG: Color = Color(0xFF301B2B).copy(alpha = 0.48f)
+    const val COVER_BUTTON_BORDER_ALPHA = 0.60f
+    val COVER_BUTTON_ELEVATION = 2.dp
     val BRAND_ICON = 17.dp
     val BRAND_CAPTION_TOP = 6.dp
     /**
-     * 封面文字固定暖白：`.lb-name{color:#fffaf6}`、`.scene .issue-no{color:#fff7ed}`。
-     * Why 不走色槽：这几行压在深色画报图上，原型在五套主题下都是固定值。
+     * 封面文字固定暖白 `#fffaf6`：`home-legacy-base.css` 用 !important 把
+     * `.phone .scene` 下的 `.headcopy p` / `.brandname` / `.brandcap` / `.brandbtn` / `.issue-no` 统一钉成这一个值。
+     * Why 不走色槽：这些字压在 B8 铺的左侧 `dark@94%` 压暗层上，原型在五套主题下都是固定值。
      */
     val COVER_INK = Color(0xFFFFFAF6)
 
@@ -70,10 +79,11 @@ internal object HomeSpec {
     val LAUNCH_BORDER = 1.5.dp
     /** 原型 1.5px 边框外再套 2px 柔光环 `0 0 0 2px`。 */
     val LAUNCH_HALO = 2.dp
-    /** `.launch{padding:12px 12px 12px 90px}`，窄屏收成 75px（`.launch{padding-left:75px}`）。 */
+    /**
+     * `.launch{padding:12px 12px 12px 90px}` 被 B6 末条覆盖：`.launch-copy` 改为绝对居中于整卡
+     * （`left/top:50%;transform:translate(-50%,-50%)`），`padding:0`——文案块只留上下 12dp，不再左右让位给饰物。
+     */
     val LAUNCH_PADDING_VERTICAL = 12.dp
-    val LAUNCH_PADDING_END = 12.dp
-    val LAUNCH_PADDING_START = 75.dp
     /** `.launch .ornament{width:80px!important;left:2px!important}` 与末条 `left:10px!important`。 */
     val LAUNCH_ORNAMENT_SIZE = 80.dp
     val LAUNCH_ORNAMENT_LEFT = 10.dp
@@ -110,6 +120,17 @@ internal object HomeSpec {
     val UTILITY_STATE_GAP = 6.dp
     /** `.refine .function .dot{width:6px;height:6px;box-shadow:none}`。 */
     val UTILITY_LAMP = 6.dp
+    /** B8：`.utility.glass{box-shadow:inset 0 1px 1px #fff9,0 3px 9px color-mix(dark 8%)}`——内高光 + 微投影。 */
+    const val UTILITY_SHADOW_ALPHA = 0.08f
+    const val UTILITY_HIGHLIGHT_ALPHA = 0.60f
+    /** B6 末条：`.function strong{font:600 serif;letter-spacing:.1px}`（衬线标题，覆盖 lb-v32 的 sans 钉值）。 */
+    val UTILITY_TITLE = TextStyle(
+        fontFamily = LoveBrainType.DisplaySerif,
+        fontSize = 12.sp,
+        lineHeight = 16.sp,
+        fontWeight = FontWeight.SemiBold,
+        letterSpacing = 0.1.sp
+    )
 
     // ───────────── 2×2 宫格 `.maggrid` ─────────────
     /** `.phone .maggrid{gap:var(--r2-gap)=10px;margin-top:10px}`。 */
@@ -192,6 +213,8 @@ internal object HomeSpec {
     const val USAGE_RING_STROKE_RATIO = 11f / 88f
     /** `.r2-cost-ring b{font-size:12px;line-height:1.2}`。 */
     val USAGE_AMOUNT_SIZE = 12.sp
+    /** B8：`.r2-cost-ring small{opacity:.9}`——环下「累计使用」小字比主值略淡。 */
+    const val USAGE_CAPTION_ALPHA = 0.90f
     /** `.r2-cost-legend{gap:3px;font-size:9px}`、`b{font-size:10px}`。 */
     val USAGE_LEGEND_GAP = 3.dp
     val USAGE_LEGEND_DOT = 6.dp
@@ -368,6 +391,9 @@ internal object HomeSpec {
     val LEDGER_PADDING_V = 17.dp
     val LEDGER_RADIUS = 16.dp
     val LEDGER_BOTTOM = 10.dp
+    /** `.ledger-hero img{width:45%;opacity:.45}`。 */
+    const val LEDGER_ART_WIDTH = 0.45f
+    const val LEDGER_ART_ALPHA = 0.45f
     /** `.ledger-hero>strong{font:500 35px/1.25 Georgia;letter-spacing:-.7px;margin:4px 0 10px}`。 */
     val LEDGER_AMOUNT = TextStyle(
         fontFamily = LoveBrainType.DisplaySerif,

@@ -91,8 +91,8 @@ private fun OverlayPermissionSheet(onIntent: (HomeIntent) -> Unit) {
     Box(
         modifier = Modifier
             .fillMaxSize()
-            // `.dveil{background:#21191f30}`：主题 dark 的 19%
-            .background(palette.dark.copy(alpha = 0.19f))
+            // `.dveil{background:#21191f30}`：与二级页浮层同一层遮罩，透明度统一由 HomeSpec 给出
+            .background(palette.dark.copy(alpha = Spec.VEIL_ALPHA))
             .clickable(
                 interactionSource = remember { MutableInteractionSource() },
                 indication = null

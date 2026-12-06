@@ -63,8 +63,9 @@ private fun ProviderListContent(state: HomeUiState, onIntent: (HomeIntent) -> Un
         eyebrow = stringResource(R.string.home7_page_providers_en),
         footer = {
             // `.dk.dwide{width:100%;margin-top:9px}`
+            // 资源串自带全角加号前缀，而线框图标已经承担了这个语义：显示时去掉字面加号，免得画出两个
             PrimaryButton(
-                text = stringResource(R.string.provider_add),
+                text = stringResource(R.string.provider_add).removePrefix("＋ "),
                 onClick = { onIntent(HomeIntent.EditProvider(null)) },
                 modifier = Modifier.fillMaxWidth().padding(top = 9.dp),
                 icon = LbIcons.HomePlus

@@ -37,6 +37,7 @@ import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import com.lovebrain.app.R
 import com.lovebrain.app.core.designsystem.LbIcons
+import com.lovebrain.app.core.designsystem.LoveBrainElevation
 import com.lovebrain.app.core.designsystem.LoveBrainGlass
 import com.lovebrain.app.core.designsystem.LoveBrainTheme
 import com.lovebrain.app.domain.usecase.ResolveContext
@@ -132,10 +133,11 @@ internal fun LaunchCard(state: HomeUiState, onIntent: (HomeIntent) -> Unit) {
                 }
                 .alpha(Spec.LAUNCH_SPRIG_ALPHA)
         )
+        // `.launch-copy` 绝对居中于整卡（B6 末条 !important）：文案块水平对称，饰物是压在其下的独立图层
         Column(
             modifier = Modifier
                 .fillMaxWidth()
-                .padding(start = Spec.LAUNCH_PADDING_START, end = Spec.LAUNCH_PADDING_END, top = Spec.LAUNCH_PADDING_VERTICAL, bottom = Spec.LAUNCH_PADDING_VERTICAL),
+                .padding(vertical = Spec.LAUNCH_PADDING_VERTICAL),
             horizontalAlignment = Alignment.CenterHorizontally
         ) {
             Row(verticalAlignment = Alignment.CenterVertically) {
@@ -261,9 +263,25 @@ internal fun UtilityBar(state: HomeUiState, onIntent: (HomeIntent) -> Unit) {
     Row(
         modifier = Modifier
             .fillMaxWidth()
+            .shadow(
+                LoveBrainElevation.Card,
+                shape,
+                clip = false,
+                ambientColor = palette.dark.copy(alpha = Spec.UTILITY_SHADOW_ALPHA),
+                spotColor = palette.dark.copy(alpha = Spec.UTILITY_SHADOW_ALPHA)
+            )
             .clip(shape)
             .background(Spec.glassFill(palette))
             .border(1.dp, Spec.GLASS_EDGE, shape)
+            // Why 高光画在内容之下、边框之内：原型 `inset 0 1px 1px #fff9` 只提亮上沿
+            .drawBehind {
+                drawLine(
+                    color = LoveBrainGlass.InnerHighlight.copy(alpha = Spec.UTILITY_HIGHLIGHT_ALPHA),
+                    start = Offset(Spec.UTILITY_RADIUS.toPx(), 1.dp.toPx()),
+                    end = Offset(size.width - Spec.UTILITY_RADIUS.toPx(), 1.dp.toPx()),
+                    strokeWidth = 1.dp.toPx()
+                )
+            }
             .padding(Spec.UTILITY_PADDING),
         verticalAlignment = Alignment.CenterVertically
     ) {
@@ -311,7 +329,7 @@ private fun UtilityButton(
             HomeIcon(icon, tint = palette.action, modifier = Modifier.size(Spec.UTILITY_ICON))
             Spacer(Modifier.width(Spec.UTILITY_GAP))
             Column {
-                Text(face.title, style = HomeText.CardTitle, color = palette.dark, maxLines = 1, overflow = TextOverflow.Ellipsis)
+                Text(face.title, style = Spec.UTILITY_TITLE, color = palette.dark, maxLines = 1, overflow = TextOverflow.Ellipsis)
                 Spacer(Modifier.height(4.dp))
                 Row(verticalAlignment = Alignment.CenterVertically) {
                     StatusLamp(color = face.lamp, size = Spec.UTILITY_LAMP)

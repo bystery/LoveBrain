@@ -176,9 +176,15 @@ class HomeRouteOverlayGestureTest {
             .map { it.boundsInRoot }
             .single { it.top > 0f }
 
-    /** 在二级页容器的局部坐标系里点击；容器与根 Box 同为 fillMaxSize 且原点重合，root 坐标可直接用。 */
+    /**
+     * 在二级页容器上点击一个 root 坐标 [point]。
+     * Why 必须减去容器自身的 topLeft：`performTouchInput` 的坐标是相对该节点 local 坐标系的，
+     * 而 SUBPAGE 节点让出了顶沿（`boundsInRoot.top = SUBPAGE_TOP`），直接传 root 坐标会让实际落点整体下移，
+     * 与「无浮层时同一坐标」的对照组不再同点。
+     */
     private fun tapOverlayAt(point: Offset) {
-        rule.onNodeWithTag(HomeTags.SUBPAGE).performTouchInput { click(point) }
+        val origin = boundsOf(HomeTags.SUBPAGE).topLeft
+        rule.onNodeWithTag(HomeTags.SUBPAGE).performTouchInput { click(point - origin) }
         drainViewModelJobs()
     }
 
@@ -205,12 +211,6 @@ class HomeRouteOverlayGestureTest {
         rule.onNodeWithTag(HomeTags.SUBPAGE).assertDoesNotExist()
         val launch = boundsOf(HomeTags.LAUNCH_CARD)
 
-        // 对照：无浮层时点启动卡必须触发 ToggleAssistant → start()，否则后面「启动卡没被点中」恒真
-        val startAfterControl = startCalls + 1
-        rule.onNodeWithTag(HomeTags.LAUNCH_CARD).performClick()
-        drainViewModelJobs()
-        assertEquals("对照组：无浮层时启动卡必须可点", startAfterControl, startCalls)
-
         // 改进人物页找「滚动区内、没有可点子节点、且正下方压着启动卡」的点。
         // Why 不在主题页找：版式照原型重排后，主题页在启动卡纵向范围内被页头与主题卡铺满，没有这样的留白；
         // 人物页是空态（只有一段居中文字），启动卡两侧有大片留白。这里验证的不变量不变——滚动容器自身拦住点击
@@ -232,15 +232,19 @@ class HomeRouteOverlayGestureTest {
         val clickables = rule.onAllNodes(inOverlay, useUnmergedTree = true)
             .fetchSemanticsNodes()
             .map { it.boundsInRoot }
-        // 在「启动卡 ∩ 滚动区」重叠带内按 4dp 网格扫，取第一个不属于任何浮层可点节点的点
+        // 在「启动卡 ∩ 滚动区」重叠带内按 4dp 网格扫，取第一个不属于任何浮层可点节点的点。
+        // Why 横向先让过圆角半径：启动卡是 37dp 圆角的胶囊，左右两端「在矩形内、却不在卡面上」，
+        // 那里的点击无浮层时本来也落不到卡上；取到这种点，下面的同点对照就无法成立。
+        // 纵向不让：卡高只有 90dp，缩掉两个半径就无处取点；胶囊左右两端之间整段都是直边
         val density = app.resources.displayMetrics.density
         val step = 4f * density
-        val xRange = generateSequence(launch.left + step) { it + step }.takeWhile { it < launch.right }
+        val radius = HomeSpec.LAUNCH_RADIUS.value * density
+        val xRange = generateSequence(launch.left + radius + step) { it + step }.takeWhile { it < launch.right - radius }
         val yRange = generateSequence(overlapTop + step) { it + step }.takeWhile { it < overlapBottom }
         val blank = xRange.flatMap { x -> yRange.map { y -> Offset(x, y) } }
             .firstOrNull { point -> clickables.none { it.contains(point) } }
 
-        // 前提一：确实找到了这样一个点——否则该处全是可点节点，「点击不穿透」证明不了拦截层的作用
+        // 前提一：确实找到了这样一个点——否则该处全是可点节点，「点击不穿透」证明不了任何事
         assertNotNull(
             "夹具前提：启动卡与滚动区的重叠带内须有一处没有可点子节点（可点节点：${clickables.size} 个）",
             blank
@@ -248,6 +252,23 @@ class HomeRouteOverlayGestureTest {
 
         // 前提二：该坐标确实在浮层正文滚动区内（不在标题栏/页脚）
         assertTrue("夹具前提：取点须落在二级页正文滚动区内", scroll.contains(blank!!))
+
+        // 同点对照：关掉浮层，对概览注入「同一 root 坐标」的触摸，它必须真的能点中启动卡。
+        // Why 不能沿用上面那次 performClick：那是语义点击，证明不了这个坐标命中得了；
+        // 而它正是下面「没命中」要有意义的前提
+        rule.onNodeWithContentDescription(text(R.string.home7_page_close)).performClick()
+        drainViewModelJobs()
+        rule.onNodeWithTag(HomeTags.SUBPAGE).assertDoesNotExist()
+        val startBeforeControlClick = startCalls
+        rule.onNodeWithTag(HomeTags.OVERVIEW).performTouchInput { click(blank) }
+        drainViewModelJobs()
+        assertEquals("同点对照：无浮层时该坐标必须命中启动卡", startBeforeControlClick + 1, startCalls)
+
+        // 重开人物页，同一个坐标再点一次：这次必须被浮层拦住
+        val startAfterControl = startCalls
+        rule.onNodeWithTag(HomeTags.PERSON_PILL).performClick()
+        drainViewModelJobs()
+        assertEquals("夹具前提：人物页应已重新打开", HomePage.RECENT_PEOPLE, currentPage())
 
         tapOverlayAt(blank)
         assertEquals("滚动区留白的点击不得穿透到下层启动卡", startAfterControl, startCalls)
@@ -284,8 +305,22 @@ class HomeRouteOverlayGestureTest {
         rule.onNodeWithTag(HomeTags.SUBPAGE).assertIsDisplayed()
         assertEquals(HomePage.INSPIRATION, currentPage())
 
-        // 前提：同一坐标此刻在浮层的正文滚动区之上，即标题栏留白内
+        // 前提一：同一坐标此刻在浮层的正文滚动区之上，即标题栏留白内
         assertTrue("夹具前提：该坐标须在二级页标题栏留白内", blank.y < overlayScrollBounds().top)
+
+        // 前提二：用实测几何复核取点时所依据的标题栏范围。取点是在无浮层时按 HomeSpec 推算的，
+        // 浮层真的打开后顶沿必须与推算一致，且取点落在「实测顶沿 .. 顶沿 + 57dp」之内——否则上面的坐标是错位的
+        val measuredTop = boundsOf(HomeTags.SUBPAGE).top
+        assertEquals(
+            "浮层顶沿应与取点时的推算一致",
+            HomeSpec.SUBPAGE_TOP.value * density,
+            measuredTop,
+            0.5f * density
+        )
+        assertTrue(
+            "取点须落在实测标题栏内：y=${blank.y / density}dp，标题栏 ${measuredTop / density}..${(measuredTop + HomeSpec.SUBPAGE_HEADER_HEIGHT.value * density) / density}dp",
+            blank.y >= measuredTop && blank.y < measuredTop + HomeSpec.SUBPAGE_HEADER_HEIGHT.value * density
+        )
 
         tapOverlayAt(blank)
         assertEquals("标题栏留白的点击不得穿透到下层主题钮", HomePage.INSPIRATION, currentPage())

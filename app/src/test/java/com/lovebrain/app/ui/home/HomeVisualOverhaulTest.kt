@@ -5,12 +5,15 @@ import androidx.compose.runtime.MutableState
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.setValue
+import androidx.compose.ui.test.assertCountEquals
 import androidx.compose.ui.test.assertIsDisplayed
 import androidx.compose.ui.test.junit4.createComposeRule
+import androidx.compose.ui.test.onAllNodesWithText
 import androidx.compose.ui.test.onNodeWithContentDescription
 import androidx.compose.ui.test.onNodeWithTag
 import androidx.compose.ui.test.onNodeWithText
 import androidx.compose.ui.test.performClick
+import androidx.compose.ui.test.performScrollTo
 import androidx.test.core.app.ApplicationProvider
 import com.lovebrain.app.R
 import com.lovebrain.app.core.designsystem.LoveBrainTheme
@@ -18,6 +21,10 @@ import com.lovebrain.app.core.testing.UiProbeApplication
 import com.lovebrain.app.core.testing.SourceScan
 import com.lovebrain.app.feature.home.HomeIntent
 import com.lovebrain.app.feature.home.HomeUiState
+import com.lovebrain.app.model.KnowledgeSnapshot
+import com.lovebrain.app.model.PersonId
+import com.lovebrain.app.model.PersonSummary
+import com.lovebrain.app.model.RelationPhase
 import com.lovebrain.app.model.ThemeId
 import com.lovebrain.app.ui.home.HomeSpec as Spec
 import org.junit.Assert.assertEquals
@@ -88,6 +95,50 @@ class HomeVisualOverhaulTest {
         // 通顶的是画报图；品牌栏作为封面最靠上的文字，必须让出品牌栏上距，而不是贴着屏幕顶
         val caption = rule.onNodeWithText(text(R.string.home7_brand_caption)).fetchSemanticsNode().boundsInRoot
         assertTrue("品牌小字应让出上距，实际 top=${caption.top}px", caption.top > 0f)
+    }
+
+    // ───────────────────────── 最近人物卡 ─────────────────────────
+
+    @Test
+    fun `recent person card stacks its tags below the avatar row instead of on top of it`() {
+        val person = PersonSummary(
+            id = PersonId("p_1"),
+            name = "林小鹿",
+            bio = "喜欢咖啡 · 插画师 · 养了一只猫",
+            tags = listOf("温柔", "好奇心"),
+            phase = RelationPhase.AMBIGUOUS,
+            mbti = "INFJ",
+            zodiac = "双鱼座"
+        )
+        // 最近人物卡取的是知识库里的当前人物
+        mount(HomeUiState(knowledge = KnowledgeSnapshot(people = listOf(person)), personId = person.id))
+
+        // 卡在封面与启动卡之下，先滚进视口再量几何
+        val card = rule.onNodeWithTag(HomeTags.CARD_RECENT)
+        card.performScrollTo()
+        val cardBounds = card.fetchSemanticsNode().boundsInRoot
+        fun inCard(label: String) = rule.onAllNodesWithText(label, useUnmergedTree = true)
+            .fetchSemanticsNodes()
+            .map { it.boundsInRoot }
+            .single { cardBounds.contains(it.center) }
+
+        val name = inCard(person.name)
+        val phase = inCard(RelationPhase.AMBIGUOUS.wireValue)
+        val trait = inCard("温柔")
+
+        // 回归守卫：有数据的人物卡曾把标签行直接叠在 (0,0)，盖住头像与姓名。
+        // 正确的层次是：头像行（姓名所在行）在上，关系阶段与特质标签依次在它下方
+        assertTrue(
+            "关系阶段标签应在姓名行之下：姓名 bottom=${name.bottom}px，标签 top=${phase.top}px",
+            phase.top >= name.bottom
+        )
+        assertTrue(
+            "特质标签应在姓名行之下：姓名 bottom=${name.bottom}px，标签 top=${trait.top}px",
+            trait.top >= name.bottom
+        )
+        // 三枚标签都要真的画出来，而不是因为缺数据被整体跳过
+        rule.onAllNodesWithText("温柔", useUnmergedTree = true).assertCountEquals(1)
+        rule.onAllNodesWithText("好奇心", useUnmergedTree = true).assertCountEquals(1)
     }
 
     // ───────────────────────── 二级页 ─────────────────────────

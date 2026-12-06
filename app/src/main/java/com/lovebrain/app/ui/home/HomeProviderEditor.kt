@@ -142,6 +142,7 @@ private fun BasicGroup(draft: ProviderConfig, onIntent: (HomeIntent) -> Unit) {
         )
         Spacer(Modifier.height(Spec.FIELD_MARGIN))
         FieldLabel(stringResource(R.string.home7_form_endpoint))
+        Spacer(Modifier.height(Spec.FIELD_GAP))
         LbFieldInput(
             value = draft.endpoint,
             onValueChange = { onIntent(HomeIntent.UpdateProviderDraft(draft.copy(endpoint = it))) },
@@ -196,7 +197,7 @@ private fun KeyGroup(
 private fun RequestGroup(draft: ProviderConfig, onIntent: (HomeIntent) -> Unit) {
     val palette = LoveBrainTheme.colors
     FormGroup(
-        icon = LbIcons.Gear,
+        icon = LbIcons.HomeClock,
         title = stringResource(R.string.home7_form_group_request),
         note = stringResource(R.string.home7_form_group_request_en)
     ) {

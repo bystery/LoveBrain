@@ -55,7 +55,7 @@ fun HomeUsagePage(state: HomeUiState, onIntent: (HomeIntent) -> Unit) {
         onBack = { onIntent(HomeIntent.Back) },
         eyebrow = stringResource(R.string.home7_page_usage_en)
     ) {
-        LedgerHero(state = state)
+        LedgerHero(state = state, modifier = Modifier.padding(bottom = Spec.LEDGER_BOTTOM))
         // `.expense-split{gap:8px}`
         Row(modifier = Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
             SplitCell(
@@ -98,12 +98,12 @@ fun HomeUsagePage(state: HomeUiState, onIntent: (HomeIntent) -> Unit) {
  * 原型里的拆分金额在这里造不出来，拿总额去凑就是假数。
  */
 @Composable
-private fun LedgerHero(state: HomeUiState) {
+private fun LedgerHero(state: HomeUiState, modifier: Modifier = Modifier) {
     val palette = LoveBrainTheme.colors
     val usage = state.usage
     val shape = RoundedCornerShape(Spec.LEDGER_RADIUS)
     Box(
-        modifier = Modifier
+        modifier = modifier
             .fillMaxWidth()
             .clip(shape)
             // `.ledger-hero{background:linear-gradient(135deg,#fff9f1bc,#e7babb5b);box-shadow:inset 0 1px 1px ...}`
@@ -111,24 +111,28 @@ private fun LedgerHero(state: HomeUiState) {
             .border(1.dp, LoveBrainGlass.BorderGlass, shape)
     ) {
         // `.ledger-hero img{right:0;bottom:-10px;width:45%;height:100%;opacity:.45;mask-image:radial-gradient(ellipse at 90% 60%,#000,transparent 75%)}`
-        AssetImage(
-            assetPath = themeArtPath(state.themeId, ThemeArtSlot.FLOWERS),
-            modifier = Modifier
-                .align(Alignment.BottomEnd)
-                .offset(y = 10.dp)
-                .fillMaxWidth(0.45f)
-                .fillMaxHeight()
-                .feather { size ->
-                    // `mask-image:radial-gradient(ellipse at 90% 60%,#000,transparent 75%)`
-                    Brush.radialGradient(
-                        0f to Color.Black,
-                        0.75f to Color.Transparent,
-                        center = Offset(size.width * 0.90f, size.height * 0.60f),
-                        radius = size.maxDimension
-                    )
-                }
-                .alpha(0.45f)
-        )
+        // Why 外面再包一层 matchParentSize 的 Box：本页在 verticalScroll 里，高度约束无限，直接 fillMaxHeight 不生效，
+        // 花枝只能按原图高度画；容器跟卡片一起量出高度后，图片才铺得满
+        Box(modifier = Modifier.matchParentSize()) {
+            AssetImage(
+                assetPath = themeArtPath(state.themeId, ThemeArtSlot.FLOWERS),
+                modifier = Modifier
+                    .align(Alignment.BottomEnd)
+                    .offset(y = 10.dp)
+                    .fillMaxWidth(Spec.LEDGER_ART_WIDTH)
+                    .fillMaxHeight()
+                    .feather { size ->
+                        // `mask-image:radial-gradient(ellipse at 90% 60%,#000,transparent 75%)`
+                        Brush.radialGradient(
+                            0f to Color.Black,
+                            0.75f to Color.Transparent,
+                            center = Offset(size.width * 0.90f, size.height * 0.60f),
+                            radius = size.maxDimension
+                        )
+                    }
+                    .alpha(Spec.LEDGER_ART_ALPHA)
+            )
+        }
         Column(
             modifier = Modifier.padding(horizontal = Spec.LEDGER_PADDING_H, vertical = Spec.LEDGER_PADDING_V)
         ) {

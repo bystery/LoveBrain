@@ -95,7 +95,8 @@ private fun WeekSummaryTab(summary: WeeklySummary, themeId: ThemeId) {
         eyebrow = stringResource(R.string.home7_week_hero_eyebrow),
         title = stringResource(R.string.home7_week_hero_title),
         body = dayRangeBody(summary.dailyPoints, R.string.home7_week_hero_range),
-        artPath = themeArtPath(themeId, ThemeArtSlot.CHESS)
+        artPath = themeArtPath(themeId, ThemeArtSlot.CHESS),
+        modifier = Modifier.padding(bottom = Spec.HERO_BOTTOM)
     )
     // `.dgrid{grid-template-columns:repeat(2,minmax(0,1fr));gap:6px}`
     Row(modifier = Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(Spec.METRIC_GRID_GAP)) {
@@ -228,7 +229,8 @@ private fun WeekMemoriesTab(activities: List<ActivityRecord>, dayPoints: List<We
         eyebrow = stringResource(R.string.home7_week_mem_hero_eyebrow),
         title = stringResource(R.string.home7_week_mem_hero_title),
         body = dayRangeBody(dayPoints, R.string.home7_week_mem_hero_range),
-        artPath = themeArtPath(themeId, ThemeArtSlot.FLOWERS)
+        artPath = themeArtPath(themeId, ThemeArtSlot.FLOWERS),
+        modifier = Modifier.padding(bottom = Spec.HERO_BOTTOM)
     )
     SubCard {
         if (activities.isEmpty()) {
