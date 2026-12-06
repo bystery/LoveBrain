@@ -6,6 +6,11 @@
     <uses-permission android:name="android.permission.FOREGROUND_SERVICE" />
     <uses-permission android:name="android.permission.FOREGROUND_SERVICE_SPECIAL_USE" />
     <uses-permission android:name="android.permission.POST_NOTIFICATIONS" />
+    <!-- 补充互动的 60 秒语音：仅用户主动点「开始录音」时运行时申请 -->
+    <uses-permission android:name="android.permission.RECORD_AUDIO" />
+
+    <!-- 无麦克风设备仍可安装使用：录音只是文字记录之外的选填补充 -->
+    <uses-feature android:name="android.hardware.microphone" android:required="false" />
 
     <queries>
         <intent>
