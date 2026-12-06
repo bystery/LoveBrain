@@ -1,11 +1,17 @@
 package com.lovebrain.app.ui.profile
 
-import androidx.compose.foundation.background
+import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.BoxWithConstraints
 import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.Spacer
+import androidx.compose.foundation.layout.WindowInsets
+import androidx.compose.foundation.layout.asPaddingValues
 import androidx.compose.foundation.layout.fillMaxSize
+import androidx.compose.foundation.layout.fillMaxWidth
+import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.padding
+import androidx.compose.foundation.layout.statusBars
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material3.SnackbarHost
@@ -19,13 +25,18 @@ import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.input.nestedscroll.nestedScroll
 import androidx.compose.ui.platform.testTag
-import com.lovebrain.app.core.designsystem.LoveBrainTheme
+import androidx.compose.ui.platform.LocalDensity
+import androidx.compose.ui.semantics.Role
+import androidx.compose.ui.semantics.clearAndSetSemantics
+import androidx.compose.ui.unit.Dp
+import androidx.compose.ui.unit.dp
 import com.lovebrain.app.core.designsystem.Spacing
 import com.lovebrain.app.feature.profile.ProfileEffect
 import com.lovebrain.app.feature.profile.ProfileIntent
 import com.lovebrain.app.feature.profile.ProfileSheetMode
 import com.lovebrain.app.feature.profile.ProfileUiState
 import com.lovebrain.app.model.ProfileDraft
+import com.lovebrain.app.ui.shell.SHELL_CONSUMES_STATUS_BAR
 import com.lovebrain.app.viewmodel.ProfileViewModel
 
 @Composable
@@ -85,27 +96,50 @@ internal fun ProfileViewModel.updateDraft(transform: (ProfileDraft) -> ProfileDr
 
 @Composable
 internal fun ProfileScreen(state: ProfileUiState, onIntent: (ProfileIntent) -> Unit) {
-    BoxWithConstraints(Modifier.fillMaxSize().background(LoveBrainTheme.colors.paper)) {
+    val screenSemantics = if (state.hasOpenModal) Modifier.clearAndSetSemantics { } else Modifier
+    BoxWithConstraints(Modifier.fillMaxSize().then(screenSemantics)) {
+        val topInset = profileTopInset()
+        val scroll = rememberScrollState()
         val cover = rememberProfileCoverReveal(state.coverExpanded) {
             onIntent(ProfileIntent.SetCoverExpanded(it))
         }
-        val coverHeight = maxHeight * (0.48f + 0.46f * cover.fraction)
+        val full = (maxHeight - 38.dp).coerceAtLeast(topInset)
+        val rest = minOf(maxHeight * 0.48f, full - 65.dp).coerceAtLeast(topInset)
+        val coverHeight = rest + (full - rest) * cover.fraction
+        val scrollDistance = with(LocalDensity.current) { scroll.value.toDp() }
+
+        ProfileWallpaper(
+            state.profile, seam = coverHeight - scrollDistance,
+            fullCoverHeight = full, reveal = cover.fraction, topInset = topInset
+        )
         Column(
             Modifier
                 .fillMaxSize()
+                .padding(top = topInset)
                 .nestedScroll(cover.connection)
-                .verticalScroll(rememberScrollState())
+                .verticalScroll(scroll, enabled = !state.hasOpenModal)
         ) {
-            ProfileCoverHeader(
-                profile = state.profile,
-                height = coverHeight,
-                reveal = cover.fraction,
-                expanded = state.coverExpanded,
-                onToggle = { onIntent(ProfileIntent.SetCoverExpanded(!state.coverExpanded)) },
-                onEdit = { onIntent(ProfileIntent.OpenBaseEditor) }
+            Spacer(
+                Modifier.fillMaxWidth().height(coverHeight - topInset).testTag("profile_cover")
+                    .clickable(
+                        enabled = !state.hasOpenModal,
+                        role = Role.Button,
+                        onClickLabel = if (state.coverExpanded) "收起封面" else "展开封面"
+                    ) { onIntent(ProfileIntent.SetCoverExpanded(!state.coverExpanded)) }
             )
             ProfileIdentity(state.profile, onIntent)
             ProfilePanelsSection(state.profile) { onIntent(ProfileIntent.OpenCategoryEditor(it)) }
         }
+
+        if (scrollDistance < 60.dp && !state.hasOpenModal) {
+            ProfileEditPill(
+                Modifier.align(Alignment.TopEnd).padding(top = topInset + 15.dp, end = 15.dp)
+            ) { onIntent(ProfileIntent.OpenBaseEditor) }
+        }
     }
 }
+
+// 壳层交还安全区后，壁纸与遮罩继续全出血，只有前景控件避开状态栏。
+@Composable
+internal fun profileTopInset(): Dp =
+    if (SHELL_CONSUMES_STATUS_BAR) 0.dp else WindowInsets.statusBars.asPaddingValues().calculateTopPadding()

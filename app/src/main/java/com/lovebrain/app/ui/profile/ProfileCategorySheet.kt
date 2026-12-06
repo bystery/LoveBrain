@@ -1,14 +1,21 @@
 package com.lovebrain.app.ui.profile
 
+import androidx.compose.foundation.background
+import androidx.compose.foundation.border
+import androidx.compose.foundation.clickable
 import androidx.compose.foundation.horizontalScroll
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.fillMaxWidth
+import androidx.compose.foundation.layout.heightIn
+import androidx.compose.foundation.layout.padding
+import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.rememberScrollState
-import androidx.compose.material3.FilterChip
+import androidx.compose.foundation.selection.selectable
+import androidx.compose.foundation.shape.CircleShape
+import androidx.compose.material3.Icon
 import androidx.compose.material3.Text
-import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
@@ -16,11 +23,23 @@ import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.draw.clip
+import androidx.compose.ui.draw.drawWithCache
+import androidx.compose.ui.geometry.CornerRadius
+import androidx.compose.ui.geometry.Offset
+import androidx.compose.ui.geometry.Size
+import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.PathEffect
+import androidx.compose.ui.graphics.drawscope.Stroke
+import androidx.compose.ui.graphics.vector.ImageVector
 import androidx.compose.ui.platform.testTag
+import androidx.compose.ui.semantics.Role
+import androidx.compose.ui.unit.dp
+import androidx.compose.ui.unit.sp
 import com.lovebrain.app.core.designsystem.LbFieldInput
+import com.lovebrain.app.core.designsystem.LbIcons
 import com.lovebrain.app.core.designsystem.LoveBrainTheme
-import com.lovebrain.app.core.designsystem.LoveBrainText
-import com.lovebrain.app.core.designsystem.Spacing
+import com.lovebrain.app.core.designsystem.LoveBrainType
 import com.lovebrain.app.feature.profile.ProfileCatalog
 import com.lovebrain.app.feature.profile.ProfileChoiceGroup
 import com.lovebrain.app.feature.profile.ProfileIntent
@@ -46,7 +65,10 @@ internal fun ProfileCategorySheet(
         }
     ) {
         if (category == ProfileCategory.FAMILY) {
-            Text("仅记录你愿意提供的个人背景，所有项目均可跳过。", style = LoveBrainText.Caption)
+            Text(
+                "仅记录你愿意提供的个人背景，所有项目均可跳过。",
+                style = LoveBrainType.Body13.copy(fontSize = 11.sp), color = LoveBrainTheme.colors.textSecondary
+            )
         }
         ProfileCatalog.groups(category).forEach { group ->
             val selected = editor.choices[group.id].orEmpty()
@@ -69,26 +91,33 @@ internal fun ProfileChoiceGroupEditor(
     var input by rememberSaveable(category, group.id) { mutableStateOf("") }
     var error by rememberSaveable(category, group.id) { mutableStateOf<String?>(null) }
     val options = (custom + group.options + selected).distinct()
-    Column {
-        ProfileFieldTitle(group.label, if (group.single) "单选" else "多选")
-        Column(Modifier.horizontalScroll(rememberScrollState())) {
+    Column(verticalArrangement = Arrangement.spacedBy(7.dp)) {
+        ProfileFieldTitle(group.label, if (group.single) "单选" else "多选 · 已选 ${selected.size}")
+        Column(Modifier.horizontalScroll(rememberScrollState()), verticalArrangement = Arrangement.spacedBy(6.dp)) {
             val (first, second) = options.withIndex().partition { it.index % 2 == 0 }
-            Row(horizontalArrangement = Arrangement.spacedBy(Spacing.xs)) {
-                first.forEach { (_, option) -> ProfileChoiceChip(category, group.id, option, selected, enabled, onIntent) }
+            Row(horizontalArrangement = Arrangement.spacedBy(7.dp)) {
+                first.forEach { (_, option) ->
+                    ProfileChoiceOption(category, group, option, option in selected, enabled, onIntent)
+                }
             }
-            Row(horizontalArrangement = Arrangement.spacedBy(Spacing.xs)) {
-                FilterChip(
-                    selected = false,
-                    onClick = { showCustom = true },
-                    label = { Text("＋ 自定义") },
+            Row(horizontalArrangement = Arrangement.spacedBy(7.dp)) {
+                ProfileOptionPill(
+                    label = "自定义",
+                    icon = LbIcons.Plus,
                     enabled = enabled,
-                    modifier = Modifier.testTag("profile_custom_${group.id}")
-                )
-                second.forEach { (_, option) -> ProfileChoiceChip(category, group.id, option, selected, enabled, onIntent) }
+                    modifier = Modifier.testTag("profile_custom_${group.id}"),
+                    dashed = true
+                ) { showCustom = true }
+                second.forEach { (_, option) ->
+                    ProfileChoiceOption(category, group, option, option in selected, enabled, onIntent)
+                }
             }
         }
         if (showCustom) {
-            Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
+            Row(
+                Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(6.dp),
+                verticalAlignment = Alignment.CenterVertically
+            ) {
                 LbFieldInput(
                     value = input,
                     onValueChange = {
@@ -100,7 +129,7 @@ internal fun ProfileChoiceGroupEditor(
                     hasError = error != null,
                     enabled = enabled
                 )
-                TextButton(enabled = enabled, onClick = {
+                ProfileSheetAction("添加", enabled) {
                     val clean = input.trim()
                     error = customOptionError(clean, options)
                     if (error == null) {
@@ -108,35 +137,93 @@ internal fun ProfileChoiceGroupEditor(
                         input = ""
                         showCustom = false
                     }
-                }) { Text("添加") }
+                }
             }
-            error?.let { Text(it, color = LoveBrainTheme.colors.error, style = LoveBrainText.Caption) }
+            error?.let { Text(it, color = LoveBrainTheme.colors.error, style = LoveBrainType.NavLabel) }
         }
     }
 }
 
 @Composable
-private fun ProfileChoiceChip(
+private fun ProfileChoiceOption(
     category: ProfileCategory,
-    groupId: String,
+    group: ProfileChoiceGroup,
     option: String,
-    selected: List<String>,
+    selected: Boolean,
     enabled: Boolean,
     onIntent: (ProfileIntent) -> Unit
 ) {
-    FilterChip(
-        selected = option in selected,
-        onClick = { onIntent(ProfileIntent.ToggleChoice(category, groupId, option)) },
-        label = { Text(option) },
-        enabled = enabled
-    )
+    ProfileOptionPill(
+        option, enabled, selected = selected, icon = LbIcons.Check.takeIf { selected },
+        role = if (group.single) Role.RadioButton else Role.Checkbox
+    ) { onIntent(ProfileIntent.ToggleChoice(category, group.id, option)) }
+}
+
+@Composable
+internal fun ProfileOptionPill(
+    label: String,
+    enabled: Boolean,
+    modifier: Modifier = Modifier,
+    selected: Boolean? = null,
+    icon: ImageVector? = null,
+    role: Role = Role.Button,
+    dashed: Boolean = false,
+    onClick: () -> Unit
+) {
+    val palette = LoveBrainTheme.colors
+    val active = selected == true
+    val fill = when {
+        !enabled -> palette.disabledBg
+        active -> palette.action
+        else -> palette.card
+    }
+    val ink = when {
+        !enabled -> palette.textHint
+        active -> Color.White
+        else -> palette.action
+    }
+    val border = if (dashed) {
+        Modifier.drawWithCache {
+            val line = 1.dp.toPx()
+            val dash = 3.dp.toPx()
+            val stroke = Stroke(line, pathEffect = PathEffect.dashPathEffect(floatArrayOf(dash, dash)))
+            onDrawWithContent {
+                drawContent()
+                drawRoundRect(
+                    palette.action.copy(alpha = 0.5f),
+                    topLeft = Offset(line / 2, line / 2),
+                    size = Size(size.width - line, size.height - line),
+                    cornerRadius = CornerRadius(size.height / 2), style = stroke
+                )
+            }
+        }
+    } else {
+        Modifier.border(1.dp, if (active && enabled) fill else palette.line, CircleShape)
+    }
+    val action = if (selected == null) {
+        Modifier.clickable(enabled = enabled, role = role, onClick = onClick)
+    } else {
+        Modifier.selectable(selected, enabled = enabled, role = role, onClick = onClick)
+    }
+    Row(
+        modifier.clip(CircleShape).background(fill).then(border).then(action)
+            .heightIn(min = 34.dp).padding(horizontal = 10.dp, vertical = 6.dp),
+        horizontalArrangement = Arrangement.spacedBy(4.dp),
+        verticalAlignment = Alignment.CenterVertically
+    ) {
+        icon?.let { Icon(it, contentDescription = null, modifier = Modifier.size(12.dp), tint = ink) }
+        Text(label, color = ink, style = LoveBrainType.Button)
+    }
 }
 
 @Composable
 internal fun ProfileFieldTitle(title: String, hint: String? = null) {
-    Row(horizontalArrangement = Arrangement.spacedBy(Spacing.sm), verticalAlignment = Alignment.CenterVertically) {
-        Text(title, style = LoveBrainText.Subtitle, color = LoveBrainTheme.colors.dark)
-        hint?.let { Text(it, style = LoveBrainText.Caption, color = LoveBrainTheme.colors.textSecondary) }
+    Row(
+        Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceBetween,
+        verticalAlignment = Alignment.CenterVertically
+    ) {
+        Text(title, style = LoveBrainType.Button, color = LoveBrainTheme.colors.dark)
+        hint?.let { Text(it, style = LoveBrainType.NavLabel, color = LoveBrainTheme.colors.textSecondary) }
     }
 }
 

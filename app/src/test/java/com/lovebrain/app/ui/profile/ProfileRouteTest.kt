@@ -13,6 +13,7 @@ import androidx.compose.ui.test.performScrollTo
 import androidx.compose.ui.test.performTextReplacement
 import androidx.compose.ui.test.performTouchInput
 import androidx.compose.ui.test.swipeDown
+import androidx.compose.ui.test.swipeUp
 import com.lovebrain.app.core.designsystem.LoveBrainTheme
 import com.lovebrain.app.core.testing.UiProbeApplication
 import com.lovebrain.app.domain.port.PrivateMediaStorePort
@@ -160,6 +161,21 @@ class ProfileRouteTest {
         assertTrue(viewModel.uiState.value.coverExpanded)
     }
 
+    @Test
+    fun `upward drag returns the expanded cover to the identity`() {
+        mount()
+        val cover = rule.onNodeWithTag("profile_cover")
+        cover.performClick()
+        drain()
+        assertTrue(viewModel.uiState.value.coverExpanded)
+        rule.onNodeWithText("编辑资料").assertIsDisplayed()
+
+        cover.performTouchInput { swipeUp(startY = height * 0.7f, endY = height * 0.54f) }
+        drain()
+        assertFalse(viewModel.uiState.value.coverExpanded)
+        rule.onNodeWithText("我的资料").assertIsDisplayed()
+    }
+
     private fun mount() {
         val media = mockk<PrivateMediaStorePort>()
         rule.setContent {
@@ -174,7 +190,7 @@ class ProfileRouteTest {
     }
 
     private fun close() {
-        rule.onNodeWithText("关闭").performClick()
+        rule.onNodeWithContentDescription("关闭").performClick()
         drain()
         assertFalse(viewModel.uiState.value.hasOpenModal)
     }

@@ -5,18 +5,22 @@ import androidx.compose.animation.core.animate
 import androidx.compose.animation.core.spring
 import androidx.compose.foundation.Image
 import androidx.compose.foundation.background
+import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
+import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
+import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.fillMaxSize
-import androidx.compose.foundation.layout.fillMaxWidth
-import androidx.compose.foundation.layout.height
+import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.padding
+import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.shape.CircleShape
+import androidx.compose.material3.Icon
 import androidx.compose.material3.Text
-import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
+import androidx.compose.runtime.key
 import androidx.compose.runtime.mutableFloatStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.rememberCoroutineScope
@@ -25,70 +29,124 @@ import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
-import androidx.compose.ui.draw.clipToBounds
+import androidx.compose.ui.draw.drawWithCache
+import androidx.compose.ui.draw.shadow
 import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.ImageBitmap
 import androidx.compose.ui.input.nestedscroll.NestedScrollConnection
 import androidx.compose.ui.input.nestedscroll.NestedScrollSource
 import androidx.compose.ui.layout.ContentScale
 import androidx.compose.ui.platform.LocalDensity
-import androidx.compose.ui.platform.testTag
+import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.unit.Dp
+import androidx.compose.ui.unit.IntOffset
+import androidx.compose.ui.unit.IntSize
 import androidx.compose.ui.unit.Velocity
 import androidx.compose.ui.unit.dp
+import androidx.compose.ui.unit.sp
+import com.lovebrain.app.core.designsystem.LbIcons
+import com.lovebrain.app.core.designsystem.LoveBrainElevation
+import com.lovebrain.app.core.designsystem.LoveBrainGlass
+import com.lovebrain.app.core.designsystem.LoveBrainShadows
 import com.lovebrain.app.core.designsystem.LoveBrainTheme
-import com.lovebrain.app.core.designsystem.LoveBrainText
-import com.lovebrain.app.core.designsystem.Spacing
+import com.lovebrain.app.core.designsystem.LoveBrainType
+import com.lovebrain.app.domain.prompt.AssetRegistry
 import com.lovebrain.app.model.UserProfile
-import com.lovebrain.app.ui.knowledge.RoleAvatar
+import com.lovebrain.app.ui.knowledge.KnowledgeImageState
+import com.lovebrain.app.ui.knowledge.rememberKnowledgeImage
 import com.lovebrain.app.ui.media.rememberPrivateAvatar
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Job
 import kotlinx.coroutines.launch
+import kotlin.math.roundToInt
 
 @Composable
-internal fun ProfileCoverHeader(
-    profile: UserProfile,
-    height: Dp,
-    reveal: Float,
-    expanded: Boolean,
-    onToggle: () -> Unit,
-    onEdit: () -> Unit
-) {
-    val palette = LoveBrainTheme.colors
-    val description = if (expanded) "收起封面" else "展开封面"
-    Box(
-        Modifier.fillMaxWidth().height(height).clipToBounds().background(palette.wall)
-            .clickable(onClickLabel = description, onClick = onToggle).testTag("profile_cover")
-    ) {
-        ProfilePortrait(profile.avatarIndex, profile.photoPath, Modifier.fillMaxSize())
-        Box(
-            Modifier.matchParentSize().background(
-                Brush.verticalGradient(
-                    0f to Color.Transparent,
-                    0.6f to Color.Transparent,
-                    1f to palette.paper.copy(alpha = 1f - 0.84f * reveal)
-                )
-            )
-        )
-        TextButton(
-            onClick = onEdit,
-            modifier = Modifier.align(Alignment.TopEnd).padding(Spacing.lg).clip(CircleShape)
-                .background(palette.paper.copy(alpha = 0.88f))
-        ) {
-            Text("编辑资料", color = palette.dark, style = LoveBrainText.Subtitle)
+internal fun ProfileWallpaper(profile: UserProfile, seam: Dp, fullCoverHeight: Dp, reveal: Float, topInset: Dp) {
+    val dusk = LoveBrainTheme.colors.dusk
+    val portrait = rememberProfilePortrait(profile.avatarIndex, profile.photoPath)
+    Box(Modifier.fillMaxSize().drawWithCache {
+        val seamY = seam.toPx()
+        val artwork = portrait?.takeIf { size.width > 0f }?.let {
+            val naturalHeight = size.width * it.height / it.width
+            // 只有超过满展高度的照片需要缩小；普通立绘保持同一裁切基准。
+            val height = naturalHeight - (naturalHeight - fullCoverHeight.toPx()).coerceAtLeast(0f) * reveal
+            IntSize((size.width * height / naturalHeight).roundToInt(), height.roundToInt())
         }
+        val fadeEnd = minOf(seamY + 100.dp.toPx(), artwork?.height?.toFloat() ?: size.height)
+        val fadeStart = minOf(seamY - 55.dp.toPx(), fadeEnd - 55.dp.toPx())
+        val photoFade = Brush.verticalGradient(listOf(Color.Transparent, dusk), startY = fadeStart, endY = fadeEnd)
+        val heroFade = Brush.verticalGradient(
+            0f to Color.Transparent,
+            29f / 188f to dusk.copy(alpha = 0.25f),
+            58f / 188f to dusk.copy(alpha = 0.65f),
+            120f / 188f to dusk.copy(alpha = 0.87f),
+            1f to dusk,
+            startY = seamY - 58.dp.toPx(),
+            endY = seamY + 130.dp.toPx()
+        )
+        val topShade = if (topInset > 0.dp) {
+            Brush.verticalGradient(
+                listOf(Color.Black.copy(alpha = 0.48f), Color.Transparent),
+                startY = topInset.toPx(), endY = topInset.toPx() + 95.dp.toPx()
+            )
+        } else {
+            Brush.verticalGradient(listOf(Color.Black.copy(alpha = 0.32f), Color.Transparent), endY = 95.dp.toPx())
+        }
+        onDrawBehind {
+            drawRect(dusk)
+            if (portrait != null && artwork != null && artwork.width > 0 && fadeEnd > 0f) {
+                drawImage(
+                    portrait, dstOffset = IntOffset(((size.width - artwork.width) / 2).roundToInt(), 0),
+                    dstSize = artwork
+                )
+                drawRect(photoFade)
+                drawRect(heroFade)
+                drawRect(topShade)
+            }
+        }
+    })
+}
+
+@Composable
+internal fun ProfileEditPill(modifier: Modifier, onClick: () -> Unit) {
+    val palette = LoveBrainTheme.colors
+    Row(
+        modifier.shadow(LoveBrainElevation.FloatingButton, CircleShape)
+            .clip(CircleShape)
+            .background(Brush.verticalGradient(listOf(
+                Color.White.copy(alpha = 0.20f),
+                palette.dusk.copy(alpha = 0.44f)
+            )))
+            .border(1.dp, LoveBrainGlass.BorderGlass, CircleShape)
+            .clickable(role = Role.Button, onClick = onClick)
+            .heightIn(min = 35.dp).padding(horizontal = 13.dp, vertical = 7.dp),
+        horizontalArrangement = Arrangement.spacedBy(5.dp),
+        verticalAlignment = Alignment.CenterVertically
+    ) {
+        Icon(LbIcons.Edit, contentDescription = null, modifier = Modifier.size(13.dp), tint = Color.White)
+        Text(
+            "编辑资料", color = Color.White,
+            style = LoveBrainType.Button.copy(fontSize = 11.sp, shadow = LoveBrainShadows.CoverTextSoft)
+        )
     }
 }
 
 @Composable
 internal fun ProfilePortrait(avatarIndex: Int, photoPath: String?, modifier: Modifier) {
+    rememberProfilePortrait(avatarIndex, photoPath)?.let {
+        Image(it, null, modifier, contentScale = ContentScale.Crop, alignment = Alignment.TopCenter)
+    }
+}
+
+@Composable
+private fun rememberProfilePortrait(avatarIndex: Int, photoPath: String?): ImageBitmap? {
     val photo = rememberPrivateAvatar(photoPath)
-    if (photo == null) {
-        RoleAvatar(avatarIndex, modifier, ContentScale.Crop)
-    } else {
-        Image(photo, null, modifier, contentScale = ContentScale.Crop, alignment = Alignment.TopCenter)
+    if (photo != null) return photo
+    val path = AssetRegistry.roleAvatarPath(avatarIndex)
+    return key(path) {
+        (rememberKnowledgeImage(path).value as? KnowledgeImageState.Ready)?.image
     }
 }
 
@@ -134,7 +192,7 @@ internal class ProfileCoverReveal(
         override suspend fun onPreFling(available: Velocity): Velocity {
             if (!dragged) return Velocity.Zero
             dragged = false
-            val expanded = when {
+            val shouldExpand = when {
                 fraction == 0f -> false
                 fraction == 1f -> true
                 available.y > velocityThreshold -> true
@@ -142,8 +200,8 @@ internal class ProfileCoverReveal(
                 else -> fraction >= 0.45f
             }
             val consumed = if (fraction > 0f) available.y else 0f
-            settle(expanded)
-            onExpanded(expanded)
+            settle(shouldExpand)
+            onExpanded(shouldExpand)
             return Velocity(0f, consumed)
         }
     }
