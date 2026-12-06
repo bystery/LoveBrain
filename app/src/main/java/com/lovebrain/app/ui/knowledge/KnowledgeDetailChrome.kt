@@ -2,6 +2,7 @@ package com.lovebrain.app.ui.knowledge
 
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
+import androidx.compose.foundation.ScrollState
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
@@ -13,18 +14,22 @@ import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.remember
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.vector.ImageVector
+import androidx.compose.ui.layout.layout
+import androidx.compose.ui.layout.onPlaced
+import androidx.compose.ui.layout.positionInParent
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.text.style.TextOverflow
-import androidx.compose.ui.unit.dp
 import com.lovebrain.app.core.designsystem.LbIcons
 import com.lovebrain.app.core.designsystem.LoveBrainTheme
 import com.lovebrain.app.feature.knowledge.KnowledgeTab
+import kotlin.math.roundToInt
 
 /**
  * 详情页纸色顶栏（原型 `.topline`，终态见 `05-cover-alignment.css`）：36 / 1fr / 36 三栏网格——
@@ -67,6 +72,34 @@ internal fun DetailTopBar(onBack: () -> Unit, onManage: () -> Unit, modifier: Mo
     }
 }
 
+/** Tab 轨在滚动内容里的自然顶边（不含滚动偏移）。布局阶段写入、放置阶段读取，刻意不用快照状态：它不该触发重组。 */
+private class StickyTop {
+    var y: Float = 0f
+}
+
+/**
+ * 让滚动内容里的一个子节点吸在滚动容器顶部——CSS `position:sticky;top:0` 的逐字等价。
+ *
+ * 只改放置位置、不改文档流：节点照常占据它在内容里的位置，所以上方的封面与下方的面板都按原样排布，
+ * 滚动定位（`performScrollTo`）与语义树不受影响。节点自己的自然顶边滚过容器顶多少，就把它平移回多少。
+ *
+ * 自然顶边由 [Modifier.onPlaced] 记进 [anchor]：它与滚动值同属「滚动内容」坐标系，可以直接相减。
+ * 平移在放置阶段完成，滚动时只重跑放置，不触发重组。吸住后抬到上层，否则滚过来的卡片会盖住轨道。
+ */
+@Composable
+private fun rememberStickyTop(): StickyTop = remember { StickyTop() }
+
+private fun Modifier.stickyWithin(scrollState: ScrollState, anchor: StickyTop): Modifier = this
+    .onPlaced { anchor.y = it.positionInParent().y }
+    .layout { measurable, constraints ->
+        val placeable = measurable.measure(constraints)
+        layout(placeable.width, placeable.height) {
+            val pinnedBy = (scrollState.value - anchor.y).coerceAtLeast(0f)
+            // `placeRelative` 只有整数位置的重载（Offset / IntOffset 在 JVM 上同被打包成 long，但此处收的是 IntOffset）
+            placeable.placeRelative(x = 0, y = -pinnedBy.roundToInt(), zIndex = if (pinnedBy > 0f) 1f else 0f)
+        }
+    }
+
 /** 一个 Tab：图标 + 文案。图标与文案的映射是原型 `dicon(i)` 的固定搭配。 */
 internal data class DetailTabChip(val tab: KnowledgeTab, val label: String, val icon: ImageVector)
 
@@ -78,15 +111,24 @@ internal val DETAIL_TABS = listOf(
 
 /**
  * Tab 轨道（原型 `.tabrail`）：纸色实底、下沿 1dp 分割线，三颗等宽胶囊。
- * 未选中是柔色底 + 描边 + 强调色字；选中是强调色实底 + 白字。原型是 `position:sticky`，
- * 这里放在滚动容器之外、内容之上，效果等价且不需要嵌套滚动。
+ * 未选中是柔色底 + 描边 + 强调色字；选中是强调色实底 + 白字。
+ *
+ * 吸顶对应原型 `.tabrail{position:sticky;top:0;z-index:5}`，由 [stickyWithin] 实现：
+ * 轨道仍是滚动内容里的普通一员（封面在上、面板在下），只是滚过容器顶后被平移回顶部贴住。
  */
 @Composable
-internal fun DetailTabRail(selected: KnowledgeTab, onSelect: (KnowledgeTab) -> Unit, modifier: Modifier = Modifier) {
+internal fun DetailTabRail(
+    selected: KnowledgeTab,
+    onSelect: (KnowledgeTab) -> Unit,
+    modifier: Modifier = Modifier,
+    scrollState: ScrollState
+) {
     val palette = LoveBrainTheme.colors
+    val stickyTop = rememberStickyTop()
     Column(
         modifier = modifier
             .fillMaxWidth()
+            .stickyWithin(scrollState, stickyTop)
             .background(palette.paper)
             .testTag(KnowledgeTags.TAB_RAIL)
             .padding(top = KnowledgeSpec.TAB_RAIL_TOP)

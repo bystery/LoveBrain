@@ -137,15 +137,19 @@ internal fun TrendPlot(trend: List<TrendPoint>, viewport: TrendViewport, modifie
                 }
             }
     ) {
+        // 原型 SVG 的 `viewBox 0 0 … 138`：下面所有几何量（线宽、点径、虚线步长）都是 viewBox 单位，
+        // 必须乘上这个换算比才落到像素。不乘的话它们会被当成物理 px，3× 屏上只有设计值的三分之一
         val scaleY = size.height / KnowledgeSpec.TREND_PLOT_HEIGHT.value
         val scroll = viewport.scrollPx
         val baseline = TrendLayout.yOf(0, size.height)
 
         // 四条水平虚线：y = 21 / 51 / 82 / 112
-        val gridDash = PathEffect.dashPathEffect(floatArrayOf(KnowledgeSpec.TREND_GRID_DASH_ON, KnowledgeSpec.TREND_GRID_DASH_OFF))
+        val gridDash = PathEffect.dashPathEffect(
+            floatArrayOf(KnowledgeSpec.TREND_GRID_DASH_ON * scaleY, KnowledgeSpec.TREND_GRID_DASH_OFF * scaleY)
+        )
         listOf(21f, 51f, 82f, 112f).forEach { gridY ->
             val y = gridY * scaleY
-            drawLine(KnowledgeSpec.TREND_GRID, Offset(0f, y), Offset(size.width, y), strokeWidth = 1f, pathEffect = gridDash)
+            drawLine(KnowledgeSpec.TREND_GRID, Offset(0f, y), Offset(size.width, y), strokeWidth = 1f * scaleY, pathEffect = gridDash)
         }
 
         val line = Path()
@@ -169,7 +173,11 @@ internal fun TrendPlot(trend: List<TrendPoint>, viewport: TrendViewport, modifie
                 )
             )
         )
-        drawPath(line, KnowledgeSpec.TREND_LINE, style = Stroke(KnowledgeSpec.TREND_STROKE_WIDTH, cap = StrokeCap.Round, join = StrokeJoin.Round))
+        drawPath(
+            line,
+            KnowledgeSpec.TREND_LINE,
+            style = Stroke(KnowledgeSpec.TREND_STROKE_WIDTH * scaleY, cap = StrokeCap.Round, join = StrokeJoin.Round)
+        )
 
         val selectedIndex = viewport.selected.floatValue.roundToInt().coerceIn(0, trend.size - 1)
         val lastIndex = trend.size - 1
@@ -178,14 +186,19 @@ internal fun TrendPlot(trend: List<TrendPoint>, viewport: TrendViewport, modifie
             if (x < -stepPx || x > size.width + stepPx) return@forEachIndexed
             val y = TrendLayout.yOf(point.score, size.height)
             val center = Offset(x, y)
-            val radius = if (index == lastIndex) KnowledgeSpec.TREND_DOT_LAST else KnowledgeSpec.TREND_DOT
+            val radius = (if (index == lastIndex) KnowledgeSpec.TREND_DOT_LAST else KnowledgeSpec.TREND_DOT) * scaleY
             if (index == selectedIndex) {
-                drawCircle(KnowledgeSpec.TREND_HALO.copy(alpha = KnowledgeSpec.TREND_HALO_ALPHA), radius = KnowledgeSpec.TREND_HALO_RADIUS, center = center)
+                drawCircle(
+                    KnowledgeSpec.TREND_HALO.copy(alpha = KnowledgeSpec.TREND_HALO_ALPHA),
+                    radius = KnowledgeSpec.TREND_HALO_RADIUS * scaleY,
+                    center = center
+                )
             }
-            drawCircle(Color.White, radius = radius + KnowledgeSpec.TREND_DOT_RING, center = center)
+            drawCircle(Color.White, radius = radius + KnowledgeSpec.TREND_DOT_RING * scaleY, center = center)
             drawCircle(KnowledgeSpec.TREND_LINE, radius = radius, center = center)
         }
 
+        // 字号是 sp，本身已随系统密度与字体缩放，不再乘 scaleY
         val labelStyle = TextStyle(fontSize = KnowledgeSpec.TREND_AXIS_LABEL_SIZE.sp, color = KnowledgeSpec.TREND_AXIS_LABEL)
         val labelBaseline = KnowledgeSpec.TREND_AXIS_Y * scaleY
         trend.forEachIndexed { index, point ->

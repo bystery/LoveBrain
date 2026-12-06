@@ -138,7 +138,7 @@ private fun MemoryRow(memory: MemoryItem) {
     val palette = LoveBrainTheme.colors
     var expanded by rememberSaveable(memory.id) { mutableStateOf(false) }
     val cardShape = RoundedCornerShape(KnowledgeSpec.MEMORY_CARD_RADIUS)
-    Row(modifier = Modifier.fillMaxWidth()) {
+    Row(modifier = Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(KnowledgeSpec.MEMORY_GAP)) {
         val lead = KnowledgeSpec.MEMORY_DATE_WIDTH + KnowledgeSpec.MEMORY_LEAD
         Text(
             text = memory.shortDate,

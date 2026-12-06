@@ -6,11 +6,14 @@ import androidx.activity.ComponentActivity
 import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.semantics.SemanticsProperties
 import androidx.compose.ui.test.SemanticsMatcher
+import androidx.compose.ui.test.assertContentDescriptionEquals
 import androidx.compose.ui.test.hasAnyAncestor
+import androidx.compose.ui.test.hasContentDescription
 import androidx.compose.ui.test.hasTestTag
 import androidx.compose.ui.test.hasText
 import androidx.compose.ui.test.assertIsDisplayed
 import androidx.compose.ui.test.assert
+import androidx.compose.ui.test.assertContentDescriptionEquals
 import androidx.compose.ui.test.click
 import androidx.compose.ui.test.junit4.StateRestorationTester
 import androidx.compose.ui.test.junit4.createAndroidComposeRule
@@ -21,6 +24,7 @@ import androidx.compose.ui.test.onNodeWithTag
 import androidx.compose.ui.test.onNodeWithText
 import androidx.compose.ui.test.performClick
 import androidx.compose.ui.test.performScrollTo
+import androidx.compose.ui.test.performScrollToNode
 import androidx.compose.ui.test.performTextInput
 import androidx.compose.ui.test.performTextReplacement
 import androidx.compose.ui.test.performTouchInput
@@ -353,6 +357,67 @@ class KnowledgeRouteFlowTest {
 
         rule.onNodeWithTag(KnowledgeTags.TREND_EMPTY).assertIsDisplayed()
         rule.onNodeWithText("继续积累对话后生成趋势").assertIsDisplayed()
+    }
+
+    // ———————————————— 审查修复回归：图鉴瓦片 ————————————————
+
+    @Test
+    fun `zodiac tiles show the sign name and its element instead of the same name twice`() {
+        mount(PersonDetail(summary = person("p1")))
+        openDetail()
+        rule.onNodeWithTag(KnowledgeTags.ZODIAC_BADGE).performClick()
+        drain()
+        rule.onNodeWithTag(KnowledgeTags.ASSET_PICKER).assertIsDisplayed()
+
+        // 原型 `<b>白羊座</b><small>火象星座</small>`：主文与副文是两行不同的文字
+        val aries = "${KnowledgeTags.ASSET_OPTION}白羊座"
+        // 瓦片自身可点，合并树里两行文字都并进瓦片：文字只能在未合并树里找
+        rule.onNode(hasText("白羊座") and hasAnyAncestor(hasTestTag(aries)), useUnmergedTree = true).assertIsDisplayed()
+        rule.onNode(hasText("火象星座") and hasAnyAncestor(hasTestTag(aries)), useUnmergedTree = true).assertIsDisplayed()
+        // 读屏标签把两行连起来念；修复前它是「白羊座 白羊座」
+        rule.onNodeWithTag(aries).assertContentDescriptionEquals("白羊座 火象星座")
+        rule.onNodeWithTag("${KnowledgeTags.ASSET_OPTION}金牛座").assertContentDescriptionEquals("金牛座 土象星座")
+    }
+
+    @Test
+    fun `mbti tiles show the stored code and its chinese name`() {
+        mount(PersonDetail(summary = person("p1")))
+        openDetail()
+        rule.onNodeWithTag(KnowledgeTags.MBTI_BADGE).performClick()
+        drain()
+
+        val intj = "${KnowledgeTags.ASSET_OPTION}INTJ"
+        // 封面上也有一枚「INTJ」徽章，必须以瓦片为祖先限定，否则会匹配到遮罩底下的那一枚
+        rule.onNode(hasText("INTJ") and hasAnyAncestor(hasTestTag(intj)), useUnmergedTree = true).assertIsDisplayed()
+        rule.onNode(hasText("建筑师") and hasAnyAncestor(hasTestTag(intj)), useUnmergedTree = true).assertIsDisplayed()
+        rule.onNodeWithTag(intj).assertContentDescriptionEquals("INTJ 建筑师")
+    }
+
+    // ———————————————— 审查修复回归：编辑器两栏 ————————————————
+
+    @Test
+    fun `city and job labels sit above their own fields and never overlap them`() {
+        mount(withPeople = false)
+        openEditorFromList()
+
+        // 抽屉自身可点，合并树里全部内容并成一个节点：滚动容器与边界只能在未合并树里找
+        val editor = hasTestTag(KnowledgeTags.EDITOR_SHEET)
+        // 默认草稿的 MBTI / 星座把两栏排在视口外，先按输入框滚进屏内。
+        // 抽屉里带滚动动作的有 4 个（正文、头像栏、色板、图鉴条），只有正文是竖向滚动
+        rule.onNode(SemanticsMatcher.keyIsDefined(SemanticsProperties.VerticalScrollAxisRange) and hasAnyAncestor(editor), useUnmergedTree = true)
+            .performScrollToNode(hasContentDescription("城市，例如 杭州"))
+
+        // 修复前字段名与输入框叠在同一个 Box 的左上角；现在字段名必须整个落在输入框上方
+        val cityField = rule.onNodeWithContentDescription("城市，例如 杭州", useUnmergedTree = true).fetchSemanticsNode().boundsInRoot
+        val cityLabel = rule.onNodeWithText("城市", useUnmergedTree = true).fetchSemanticsNode().boundsInRoot
+        assertTrue("字段名必须在输入框上方：label.bottom=${cityLabel.bottom} field.top=${cityField.top}", cityLabel.bottom <= cityField.top)
+
+        val jobField = rule.onNodeWithContentDescription("职业，例如 设计师", useUnmergedTree = true).fetchSemanticsNode().boundsInRoot
+        val jobLabel = rule.onNodeWithText("职业", useUnmergedTree = true).fetchSemanticsNode().boundsInRoot
+        assertTrue("字段名必须在输入框上方：label.bottom=${jobLabel.bottom} field.top=${jobField.top}", jobLabel.bottom <= jobField.top)
+
+        // 两栏并排、互不重叠
+        assertTrue("城市栏必须在职业栏左侧", cityField.right <= jobField.left)
     }
 
     // ———————————————— 编辑器闭环 ————————————————

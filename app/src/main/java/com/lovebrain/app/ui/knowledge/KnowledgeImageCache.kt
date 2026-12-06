@@ -8,6 +8,7 @@ import androidx.compose.runtime.State
 import androidx.compose.runtime.produceState
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.staticCompositionLocalOf
+import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.graphics.ImageBitmap
 import androidx.compose.ui.graphics.asImageBitmap
@@ -75,23 +76,29 @@ fun rememberKnowledgeImage(assetPath: String): State<KnowledgeImageState> {
     }
 }
 
-/** 画一张资产图；解码完成前不占位（装饰图晚一帧出现优于画一块假底色）。 */
+/**
+ * 画一张资产图；解码完成前不占位（装饰图晚一帧出现优于画一块假底色）。
+ *
+ * [alignment] 是裁切 / 对齐时的锚点（CSS `object-position`）：默认居中，调用方按原型的取值显式传入。
+ * 它排在参数表末尾并带默认值——既有的位置参数调用（含 `ui/profile`）不需要改。
+ */
 @Composable
 fun KnowledgeAssetImage(
     assetPath: String,
     modifier: Modifier = Modifier,
-    contentScale: ContentScale = ContentScale.Crop
+    contentScale: ContentScale = ContentScale.Crop,
+    alignment: Alignment = Alignment.Center
 ) {
     val state = rememberKnowledgeImage(assetPath).value
     if (state is KnowledgeImageState.Ready) {
-        Image(bitmap = state.image, contentDescription = null, modifier = modifier, contentScale = contentScale)
+        Image(bitmap = state.image, contentDescription = null, modifier = modifier, contentScale = contentScale, alignment = alignment)
     }
 }
 
 /** 12 套角色立绘之一。 */
 @Composable
-fun RoleAvatar(avatarIndex: Int, modifier: Modifier = Modifier, contentScale: ContentScale = ContentScale.Crop) {
-    KnowledgeAssetImage(AssetRegistry.roleAvatarPath(avatarIndex), modifier, contentScale)
+fun RoleAvatar(avatarIndex: Int, modifier: Modifier = Modifier, contentScale: ContentScale = ContentScale.Crop, alignment: Alignment = Alignment.Center) {
+    KnowledgeAssetImage(AssetRegistry.roleAvatarPath(avatarIndex), modifier, contentScale, alignment)
 }
 
 /** MBTI（[type] 如 "INTJ"）或星座（[key] 如 "leo"）展牌图；[path] 由调用方从注册表取，未选时不画。 */

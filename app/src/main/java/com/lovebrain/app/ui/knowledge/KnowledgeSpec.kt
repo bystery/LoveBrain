@@ -50,8 +50,6 @@ internal object KnowledgeSpec {
     val HEADER_BUTTON_GAP: Dp = 2.dp
     /** `.header-actions.naked .add svg{width:23px;height:23px}`。 */
     val HEADER_ICON: Dp = 23.dp
-    /** `stroke-width:1.55`。 */
-    const val HEADER_ICON_STROKE: Float = 1.55f
     /** `.eyebrow{font-size:8px;letter-spacing:2px;margin-bottom:5px}`：未声明字族，继承 sans。 */
     val EYEBROW: TextStyle = TextStyle(fontSize = 8.sp, lineHeight = 11.sp, letterSpacing = 2.sp)
     /** `.eyebrow{margin-bottom:5px}`。 */
@@ -134,8 +132,17 @@ internal object KnowledgeSpec {
     const val PHASE_DOT_ALPHA: Float = 0.65f
     /** `.phase{gap:4px}`。 */
     val PHASE_DOT_GAP: Dp = 4.dp
+    /** 列表卡上的阶段标规格（上面各项的集合），见 [PhaseBadgeSpec]。 */
+    val PHASE_BADGE: PhaseBadgeSpec = PhaseBadgeSpec(
+        radius = PHASE_RADIUS,
+        paddingH = PHASE_PADDING_H,
+        paddingV = PHASE_PADDING_V,
+        dot = PHASE_DOT,
+        dotGap = PHASE_DOT_GAP,
+        dotAlpha = PHASE_DOT_ALPHA
+    )
     /** `.phase{font-size:9px;font-weight:650;letter-spacing:.5px;color:var(--ink)}`——卡片内联了 `--ink:${p.ink}`，取**人物** ink 而非主题 dark。 */
-    val PHASE: TextStyle = TextStyle(fontSize = 9.sp, lineHeight = 12.sp, fontWeight = FontWeight.Bold, letterSpacing = 0.5.sp)
+    val PHASE: TextStyle = TextStyle(fontSize = 9.sp, lineHeight = 12.sp, fontWeight = FontWeight(650), letterSpacing = 0.5.sp)
     /** `.pinned{right:11px;top:12px}`。 */
     val PINNED_END: Dp = 11.dp
     /** `.pinned{top:12px}`。 */
@@ -146,8 +153,6 @@ internal object KnowledgeSpec {
     const val PINNED_ICON_STROKE: Float = 1.4f
     /** `.pinned{gap:3px}`。 */
     val PINNED_GAP: Dp = 3.dp
-    /** 置顶图钉 `viewBox 0 0 16 16` 的 path（逐字取自 `card()`）。 */
-    const val PINNED_PATH: String = "M5 2h6l-1 5 3 3H3l3-3-1-5M8 10v5"
     /** `.pinned{text-shadow:0 1px 5px #392b3d55}`。 */
     val PINNED_SHADOW: Color = Color(0xFF392B3D).copy(alpha = 0x55 / 255f)
     /** `.pinned{font-size:9px;letter-spacing:.5px;text-shadow:0 1px 5px #392b3d55}`。 */
@@ -178,6 +183,8 @@ internal object KnowledgeSpec {
     val TAGS_TOP: Dp = 7.dp
     /** `.tags{gap:3px}`。 */
     val TAG_GAP: Dp = 3.dp
+    /** `.card .tags{max-height:34px;overflow:hidden}`：标签最多两行，放不下的裁掉，不去挤右下角的雷达。 */
+    val TAGS_MAX_HEIGHT: Dp = 34.dp
     /** `.tag{padding:3px 5px}`（小卡与预览卡；大卡另见 HERO_TAG_PADDING_*）。 */
     val TAG_PADDING_H: Dp = 5.dp
     /** `.tag{padding:3px 5px}`。 */
@@ -234,8 +241,6 @@ internal object KnowledgeSpec {
     const val RADAR_HERO_STROKE: Float = 1.7f
     /** 数据多边形 `fill-opacity:.28`。 */
     const val RADAR_FILL_ALPHA: Float = 0.28f
-    /** 大卡同值（`v=1` 时两者都是 .28）。 */
-    const val RADAR_FILL_ALPHA_HERO: Float = 0.28f
     /** 数据点半径（小卡 2.7、大卡 2）。 */
     const val RADAR_DOT: Float = 2.7f
     /** 大卡数据点半径。 */
@@ -302,8 +307,6 @@ internal object KnowledgeSpec {
     val EMPTY_PAPER_FRONT_TOP: Dp = 5.dp
     /** `.empty-art .paper{border:1px solid #e2cbd8}`。 */
     val EMPTY_PAPER_BORDER_WIDTH: Dp = 1.dp
-    /** `.empty-art svg{stroke-width:1.3}`。 */
-    const val EMPTY_PAPER_ICON_STROKE: Float = 1.3f
 
     // ───────────── 详情顶栏 `.topline`（`05-cover-alignment` 终态） ─────────────
     /** `.phone.detail-system>.topline{display:grid;grid-template-columns:36px 1fr 36px;height:39px;padding:0 12px;border-bottom:1px solid var(--app-line)}`。 */
@@ -314,12 +317,8 @@ internal object KnowledgeSpec {
     val TOP_BAR_SIDE: Dp = 36.dp
     /** `.topline{padding:0 12px}`。 */
     val TOP_BAR_HORIZONTAL: Dp = 12.dp
-    /** `.topline .iconbtn{width:36px;height:32px;padding:7px;border-radius:0;background:transparent;border:0;box-shadow:none}`。 */
-    val TOP_BAR_BUTTON_HEIGHT: Dp = 32.dp
     /** `.topline .iconbtn .icon{width:18px;height:18px}`。 */
     val TOP_BAR_ICON: Dp = 18.dp
-    /** `.detail-system .icon{stroke-width:1.7}`。 */
-    const val TOP_BAR_ICON_STROKE: Float = 1.7f
     /** `.topline span{font-size:13px;color:var(--app-accent);font-weight:400}`（标题「人物志」）。 */
     val TOP_BAR_TITLE: TextStyle = TextStyle(fontSize = 13.sp, lineHeight = 18.sp, fontWeight = FontWeight.Normal)
 
@@ -332,8 +331,6 @@ internal object KnowledgeSpec {
     val COVER_HEIGHT: Dp = 177.dp
     /** `.cover-art{border-radius:14px!important;overflow:hidden}`。 */
     val COVER_RADIUS: Dp = 14.dp
-    /** `.cover-art{padding:17px}`。 */
-    val COVER_PADDING: Dp = 17.dp
     /** `.cover-art .artimg{inset:0 0 0 35%!important}`：立绘从 35% 起铺到右缘。 */
     const val COVER_ART_START: Float = 0.35f
     /** `.artimg{mask-image:linear-gradient(90deg,transparent 0,#000 36%)}`：立绘左缘向左羽化融进房间底图。 */
@@ -365,17 +362,29 @@ internal object KnowledgeSpec {
     /** `.cover-art .phase{background:#fffaf4!important}`（米白底）。 */
     val COVER_PHASE_BACKGROUND: Color = Color(0xFFFFFAF4)
     /** `.cover-art .phase{font-size:10px!important;color:var(--app-accent)!important}`，字重 650。 */
-    val COVER_PHASE: TextStyle = TextStyle(fontSize = 10.sp, lineHeight = 14.sp, fontWeight = FontWeight.Bold)
+    val COVER_PHASE: TextStyle = TextStyle(fontSize = 10.sp, lineHeight = 14.sp, fontWeight = FontWeight(650))
     /** `.cover-art .phase:before{display:inline-block;background:currentColor}`：5px 圆点，颜色随文字（accent）。 */
     val COVER_PHASE_DOT: Dp = 5.dp
+    /** `.cover-art .phase{gap:5px}`（圆点与文字）。 */
+    val COVER_PHASE_DOT_GAP: Dp = 5.dp
+    /** 详情封面上的阶段标规格（上面各项的集合）：圆点实心随文字色，见 [PhaseBadgeSpec]。 */
+    val COVER_PHASE_BADGE: PhaseBadgeSpec = PhaseBadgeSpec(
+        radius = COVER_PHASE_RADIUS,
+        paddingH = COVER_PHASE_PADDING_H,
+        paddingV = COVER_PHASE_PADDING_V,
+        dot = COVER_PHASE_DOT,
+        dotGap = COVER_PHASE_DOT_GAP,
+        dotAlpha = 1f
+    )
     /** `.cover-art .nameblock{left:16px;top:17px}`（最后一条 `05` 规则）。 */
     val NAMEBLOCK_START: Dp = 16.dp
     /** `.cover-art .nameblock{top:17px}`。 */
     val NAMEBLOCK_TOP: Dp = 17.dp
-    /** `.nameblock{max-width:65%!important}`。 */
-    const val NAMEBLOCK_MAX_FRACTION: Float = 0.65f
-    /** `07`：`.kb-name-with-ring{max-width:min(65%,calc(100% - 112px))!important}`——给右上角阶段标让位。 */
-    val NAMEBLOCK_RESERVE_END: Dp = 112.dp
+    /**
+     * `07` 终态 `.kb-name-with-ring{max-width:calc(100% - 100px)!important}`：名字块最宽到「封面宽 − 100dp」，
+     * 给右上角阶段标让位。同文件里更早的 `min(65%,calc(100% - 112px))` 与 `05` 的 `65%` 都被它覆写了。
+     */
+    val NAMEBLOCK_END_RESERVE: Dp = 100.dp
     /** `.nameblock h2{font-size:28px;font-weight:500;line-height:1.15;margin-bottom:5px}` + `.nameblock{text-shadow:0 2px 6px #0005}`。 */
     val COVER_NAME: TextStyle = TextStyle(fontFamily = LoveBrainType.DisplaySerif, fontSize = 28.sp, fontWeight = FontWeight.Medium, letterSpacing = 0.5.sp, lineHeight = 32.sp, shadow = Shadow(color = Color.Black.copy(alpha = 0x33 / 255f), offset = Offset(0f, 2f), blurRadius = 6f))
     /** `.kb-name-copy p{font-size:11px;white-space:nowrap}`（副签名，与名字块共用 `text-shadow`）。 */
@@ -428,8 +437,6 @@ internal object KnowledgeSpec {
     const val EXHIBIT_UNKNOWN_DASH_OFF: Float = 4f
     /** 原型 `unknownArt()`：问号路径 `stroke-width` 为 3。 */
     const val EXHIBIT_UNKNOWN_STROKE: Float = 3f
-    /** 封面花枝 `<g>` 的 `opacity` 为 .5。 */
-    const val DECOR_GROUP_OPACITY: Float = 0.50f
 
     // ───────────── Tab 轨道 `.tabrail` ─────────────
     /** `.tabrail{margin-top:4px!important}`（`05`）。 */
@@ -451,7 +458,7 @@ internal object KnowledgeSpec {
     /** `.tabrail .tabChip{gap:5px}`。 */
     val TAB_LABEL_GAP: Dp = 5.dp
     /** `.tabChip{font-size:12px!important}`；`03` 的 `.phone :is(…,.tabChip,…){font-weight:550}` 特异性高于基础层的 600。 */
-    val TAB_LABEL: TextStyle = TextStyle(fontSize = 12.sp, lineHeight = 16.sp, fontWeight = FontWeight.SemiBold)
+    val TAB_LABEL: TextStyle = TextStyle(fontSize = 12.sp, lineHeight = 16.sp, fontWeight = FontWeight(550))
     /** `.detail-system .icon{stroke-width:1.7}`。 */
     const val TAB_ICON_STROKE: Float = 1.7f
     /** `.tabChip.active{color:white!important}`（`05`），落为与卡片叠印同款暖白。 */
@@ -477,7 +484,7 @@ internal object KnowledgeSpec {
     /** `.cardHead{margin-bottom:11px!important}`。 */
     val CARD_HEAD_BOTTOM: Dp = 11.dp
     /** `.cardTitle h3{font-size:14px!important}`；`03` 把 `.cardTitle h3` 字重钉为 550。 */
-    val CARD_TITLE: TextStyle = TextStyle(fontSize = 14.sp, lineHeight = 19.sp, fontWeight = FontWeight.SemiBold)
+    val CARD_TITLE: TextStyle = TextStyle(fontSize = 14.sp, lineHeight = 19.sp, fontWeight = FontWeight(550))
     /** `.content .cardTitle .icon{width:15px;height:15px}`。 */
     val CARD_TITLE_ICON: Dp = 15.dp
     /** `.cardTitle{gap:6px}`。 */
@@ -557,7 +564,7 @@ internal object KnowledgeSpec {
     /** `.guide{margin-top:10px}`。 */
     val GUIDE_TOP: Dp = 10.dp
     /** `.guidetitle{font-size:12px;font-weight:650;color:var(--accent)}`。 */
-    val GUIDE_TITLE: TextStyle = TextStyle(fontSize = 12.sp, lineHeight = 17.sp, fontWeight = FontWeight.Bold)
+    val GUIDE_TITLE: TextStyle = TextStyle(fontSize = 12.sp, lineHeight = 17.sp, fontWeight = FontWeight(650))
     /** `.guidetitle .icon{width:14px;height:14px}`。 */
     val GUIDE_ICON: Dp = 14.dp
     /** `.guidetitle{gap:5px}`。 */
@@ -618,8 +625,6 @@ internal object KnowledgeSpec {
     val SUPP_SECTION_TOP: Dp = 12.dp
 
     // ───────────── 相处 Tab：趋势卡 `.trendCombined` ─────────────
-    /** `.trendCombined{border-radius:15px;overflow:hidden}`；内边距不是 `01` 的 0——`03` 的 `.phone.detail-system .content .card{padding:13px!important}` 特异度更高而胜出，所以沿用通用卡壳 [CARD_PADDING]。 */
-    val TREND_CARD_RADIUS: Dp = 15.dp
     /** 折线与数据点 `stroke=#9678bf`（JS 内联字面色，全主题相同）。 */
     val TREND_LINE: Color = Color(0xFF9678BF)
     /** 折线下方的面积渐变 `#b5a0ce`，不透明度自上 0.32 渐到 0.04。 */
@@ -680,8 +685,6 @@ internal object KnowledgeSpec {
     const val TREND_BASELINE: Float = 112f
     /** `y = 112 − value×0.91`：分值 0–100 映射到像素高。 */
     const val TREND_VALUE_SCALE: Float = 0.91f
-    /** 一屏显示 7 个点（6 段步距）。 */
-    const val TREND_WINDOW: Int = 7
     /** x 轴标签基线 `y=130`。 */
     const val TREND_AXIS_Y: Float = 130f
     /** 标题行趋势图标 `color:#9477b8`。 */
@@ -734,8 +737,6 @@ internal object KnowledgeSpec {
     val TREND_EMPTY: TextStyle = TextStyle(fontSize = 12.sp, lineHeight = 17.sp)
     /** `.trendIntro{margin:6px 0 0!important;padding:2px 0 0!important;background:transparent}`（`04`）。 */
     val TREND_INTRO_TOP: Dp = 6.dp
-    /** `.trendIntro{padding:2px 0 0!important}`：编辑行与上方焦点行的间距。 */
-    val TREND_INTRO_PADDING_TOP: Dp = 2.dp
     /** `.stateSummary{font-size:15px;line-height:1.6;margin:0 0 7px}`。 */
     val STATE_SUMMARY: TextStyle = TextStyle(fontSize = 15.sp, lineHeight = 24.sp)
     /** `.stateSummary{margin-bottom:7px}`。 */
@@ -758,14 +759,8 @@ internal object KnowledgeSpec {
     val STATE_CHIP: TextStyle = TextStyle(fontSize = 10.sp, lineHeight = 14.sp)
 
     // ───────────── 纪事 Tab ─────────────
-    /** `.chatToolbar{gap:7px;margin-bottom:12px}`。 */
-    val CHAT_TOOLBAR_BOTTOM: Dp = 12.dp
     /** `.chatToolbar{gap:7px}`（`03` 与末层均为 7）。 */
     val CHAT_TOOLBAR_GAP: Dp = 7.dp
-    /** `.chatSearch,.chatSelect{height:38px}`。 */
-    val CHAT_FIELD_HEIGHT: Dp = 38.dp
-    /** `.chatSearch,.chatSelect{border-radius:9px}`（`03`）。 */
-    val CHAT_FIELD_RADIUS: Dp = 9.dp
     /** `.chatSearch{font-size:12px}`。 */
     val CHAT_FIELD_TEXT: TextStyle = TextStyle(fontSize = 12.sp, lineHeight = 16.sp)
     /** `.chatDay{font-size:11px;color:var(--sub);text-align:center;margin:12px 0 10px}`。 */
@@ -859,7 +854,7 @@ internal object KnowledgeSpec {
     /** `.suppicon .icon{width:16px;height:16px}`。 */
     val SUPP_ICON: Dp = 16.dp
     /** `.suppbutton strong{font-size:12px;line-height:1.3;font-weight:650}`。 */
-    val SUPP_TITLE: TextStyle = TextStyle(fontSize = 12.sp, lineHeight = 16.sp, fontWeight = FontWeight.Bold)
+    val SUPP_TITLE: TextStyle = TextStyle(fontSize = 12.sp, lineHeight = 16.sp, fontWeight = FontWeight(650))
     /** `.suppbutton small{font-size:10px;margin-top:3px}`。 */
     val SUPP_NOTE: TextStyle = TextStyle(fontSize = 10.sp, lineHeight = 14.sp)
     /** `.suppbutton small{margin-top:3px}`。 */
@@ -928,7 +923,9 @@ internal object KnowledgeSpec {
     val SHEET_PADDING_H: Dp = 16.dp
     /** `.sheet{padding-bottom:17px}`。 */
     val SHEET_PADDING_BOTTOM: Dp = 17.dp
-    /** `.sheet{box-shadow:0 -9px 35px #30233322}`（向上投影）。 */
+    /** `.sheet{box-shadow:0 -9px 35px #30233322}`（向上投影）的 35px 模糊半径，落为阴影抬升高度。 */
+    val SHEET_SHADOW_ELEVATION: Dp = 35.dp
+    /** `.sheet{box-shadow:0 -9px 35px #30233322}`（向上投影）的颜色。 */
     val SHEET_SHADOW: Color = Color(0xFF302333).copy(alpha = 0x22 / 255f)
     /** `.grip{width:33px;height:4px;border-radius:4px;margin:0 auto 13px}`。 */
     val GRIP_WIDTH: Dp = 33.dp
@@ -941,7 +938,7 @@ internal object KnowledgeSpec {
     /** `.sheet-head{margin-bottom:12px}`。 */
     val SHEET_HEAD_BOTTOM: Dp = 12.dp
     /** `.sheet-head h2{font:500 22px/1.35 Georgia}` 被 `03` 改为 sans、字重 550、字距 0。 */
-    val SHEET_TITLE: TextStyle = TextStyle(fontSize = 22.sp, lineHeight = 30.sp, fontWeight = FontWeight.SemiBold)
+    val SHEET_TITLE: TextStyle = TextStyle(fontSize = 22.sp, lineHeight = 30.sp, fontWeight = FontWeight(550))
     /** `.sheet-head p{font-size:10px;margin:4px 0 0}`。 */
     val SHEET_NOTE: TextStyle = TextStyle(fontSize = 10.sp, lineHeight = 14.sp)
     /** `.sheet-head p{margin-top:4px}`。 */
@@ -960,10 +957,6 @@ internal object KnowledgeSpec {
     val FIELD_LABEL_BOTTOM: Dp = 5.dp
     /** `.field small,.sectionlabel small{font-size:9px;font-weight:400}`。 */
     val FIELD_HINT: TextStyle = TextStyle(fontSize = 9.sp, lineHeight = 12.sp)
-    /** `.field-input{height:37px;border-radius:8px;padding:8px 10px;font-size:13px}`。 */
-    val FIELD_INPUT_HEIGHT: Dp = 37.dp
-    /** `.field-input{border-radius:8px}`。 */
-    val FIELD_INPUT_RADIUS: Dp = 8.dp
     /** `.field-input{font-size:13px}`。 */
     val FIELD_INPUT_TEXT: TextStyle = TextStyle(fontSize = 13.sp, lineHeight = 18.sp)
     /** `.sectionlabel{font-size:11px;font-weight:600;margin:11px 0 6px}`。 */
@@ -1012,8 +1005,6 @@ internal object KnowledgeSpec {
     val ACTION_ROW_PADDING_H: Dp = 4.dp
     /** `.action svg{width:19px;height:19px;stroke-width:1.5}`。 */
     val ACTION_ROW_ICON: Dp = 19.dp
-    /** `.action svg{stroke-width:1.5}`。 */
-    const val ACTION_ROW_ICON_STROKE: Float = 1.5f
     /** `.action{gap:10px}`。 */
     val ACTION_ROW_GAP: Dp = 10.dp
     /** `.action{font-size:13px}`。 */
@@ -1104,8 +1095,6 @@ internal object KnowledgeSpec {
     val ASSET_CAPTION: TextStyle = TextStyle(fontSize = 10.sp, lineHeight = 14.sp)
     /** `.assetgrid button.current{outline:2px solid var(--accent);outline-offset:-1px}`。 */
     val ASSET_SELECTED_BORDER: Dp = 2.dp
-    /** `.assetgrid .clearasset{grid-column:1/-1}`：「未填写」清空项独占一行。 */
-    const val ASSET_CLEAR_SPAN: Boolean = true
 
     // ───────────── 人物编辑器头像栏 `#avatars`（`08` 终态） ─────────────
     /** `#avatars.avatars{grid-template-rows:repeat(2,74px)}`。 */
@@ -1126,12 +1115,10 @@ internal object KnowledgeSpec {
     val AVATAR_TILE_BORDER: Dp = 1.dp
     /** `.avatar-choice.upload{font-size:10px}`：上传格的说明字。 */
     val AVATAR_UPLOAD_TEXT: TextStyle = TextStyle(fontSize = 10.sp, lineHeight = 14.sp)
-    /** `.avatar-choice.upload span{font-size:19px;line-height:1.2}`：上传格的加号。 */
-    val AVATAR_UPLOAD_PLUS: TextStyle = TextStyle(fontSize = 19.sp, lineHeight = 23.sp)
+    /** 上传格的加号：原型 `.avatar-choice.upload span{font-size:19px}` 是 19px 的字符，这里换成 19dp 的矢量图标。 */
+    val AVATAR_UPLOAD_ICON: Dp = 19.dp
     /** `.avatar-choice .portrait{border-radius:5px}`：瓦片里立绘的圆角。 */
     val AVATAR_PORTRAIT_RADIUS: Dp = 5.dp
-    /** `.swatches{grid-template-columns:repeat(6,1fr);gap:5px}`。 */
-    const val SWATCH_COLUMNS: Int = 6
     /** `.swatches{gap:5px}`：色板圆点之间的间距。 */
     val SWATCH_GAP: Dp = 5.dp
     /** `.swatch i{width:29px;height:29px;border-radius:50%;border:2px solid #fcf8f5;outline:1px solid #ded0d6}`。 */
@@ -1146,8 +1133,6 @@ internal object KnowledgeSpec {
     val SWATCH_NAME: TextStyle = TextStyle(fontSize = 9.sp, lineHeight = 13.sp)
     /** `.swatch{gap:4px}`：圆点与名称的间距。 */
     val SWATCH_NAME_TOP: Dp = 4.dp
-    /** `.swatch.on i:after{content:'✓';font-size:13px}`：选中圆点里的对勾。 */
-    val SWATCH_CHECK: TextStyle = TextStyle(fontSize = 13.sp, lineHeight = 17.sp)
     /** 同上：对勾图标取字形字号 13px 为边长。 */
     val SWATCH_CHECK_SIZE: Dp = 13.dp
     /** `.more{margin-top:11px;padding-top:9px;border-top:1px solid #eadfe2}`：折叠分区「补充基本资料」的上边距。 */
@@ -1206,8 +1191,8 @@ internal object KnowledgeSpec {
     val KIND_ICON_GAP: Dp = 4.dp
     /** `.kindgrid button{font-size:11px}`。 */
     val KIND: TextStyle = TextStyle(fontSize = 11.sp, lineHeight = 15.sp)
-    /** `.kindgrid button.on{font-weight:650}`：CSS 650 在 Compose 落为 Bold（700）。 */
-    val KIND_CHOSEN: TextStyle = TextStyle(fontSize = 11.sp, lineHeight = 15.sp, fontWeight = FontWeight.Bold)
+    /** `.kindgrid button.on{font-weight:650}`：按原值取 650，不取整。 */
+    val KIND_CHOSEN: TextStyle = TextStyle(fontSize = 11.sp, lineHeight = 15.sp, fontWeight = FontWeight(650))
     /** `.kindgrid button.on{border-color:#bc94ad}`：选中种类的描边。 */
     val KIND_CHOSEN_EDGE: Color = Color(0xFFBC94AD)
     /** `.sheet textarea.field-input{min-height:62px;line-height:1.6}`：多行输入的最小高。 */
@@ -1296,10 +1281,13 @@ internal object KnowledgeSpec {
     fun coverSideShade(palette: LoveBrainPalette): Brush =
         Brush.horizontalGradient(0f to palette.dark, COVER_SHADE_END to palette.dark.copy(alpha = 0f))
 
-    /** `.cover-art:after` 第二层 `linear-gradient(0deg,#24192355,transparent 75%)`：自底向上 25% 内渐透明。 */
+    /**
+     * `.cover-art:after` 第二层 `linear-gradient(0deg,#24192355,transparent 75%)`（终态见 `05`）。
+     * CSS 的 `0deg` 是自底向上：底边最深、升到 75% 高度处已透明，顶部那 25% 全透明。
+     * Compose 的 `verticalGradient` 以 0f 为顶，所以透明止于 [COVER_BOTTOM_SHADE_START]、最深在 1f。
+     */
     fun coverBottomShade(): Brush = Brush.verticalGradient(
-        0f to Color.Transparent,
-        (1f - COVER_BOTTOM_SHADE_START) to Color.Transparent,
+        COVER_BOTTOM_SHADE_START to Color.Transparent,
         1f to COVER_BOTTOM_SHADE
     )
 
@@ -1313,9 +1301,12 @@ internal object KnowledgeSpec {
     /** `.traitglyph{background:#f4e9ef}`：rose 下就是 `--soft` 的原值，其余主题的映射值也都贴近各自 soft，直接取槽位。 */
     fun traitGlyphPlate(palette: LoveBrainPalette): Color = palette.soft
 
-    /** `.primary:disabled{background:#d9c6d1}`。 */
+    /**
+     * `.primary:disabled{background:#d9c6d1}`：强调色压淡后的粉灰。以强调色为起点、向纸色靠 70%
+     * （rose 下算得 `#ddcbdb`，贴近原型）；起点与比例反过来会得到偏深的暗紫。
+     */
     fun buttonDisabled(palette: LoveBrainPalette): Color =
-        lerp(palette.paper, palette.accent, BUTTON_DISABLED_ACCENT_FRACTION)
+        lerp(palette.accent, palette.paper, BUTTON_DISABLED_ACCENT_FRACTION)
 
     /** `.action.delete small{color:#b38a90}`：原型里它是危险主色 `#a64e58` 压在纸面上的弱化档（按相对亮度反解约 0.68 不透明度）。原型的 `#a64e58` 在其余主题会被重映射到强调色族而非红色，工程沿用固定的 [LoveBrainPalette.error]（与 `ui/home` 的 `DangerLink` 一致），弱化档同理。 */
     fun dangerMuted(palette: LoveBrainPalette): Color =

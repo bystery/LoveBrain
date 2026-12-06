@@ -121,10 +121,11 @@ fun TransferSheet(
                 color = KnowledgeInk.ink(palette, KnowledgeInk.MUTED),
                 modifier = Modifier.padding(top = KnowledgeSpec.TRANSFER_INTRO_TOP, bottom = KnowledgeSpec.TRANSFER_INTRO_BOTTOM)
             )
+            // 原型 `.import-preview{margin:8px 0 14px}`
             PreviewList(
                 modifier = Modifier
                     .testTag(KnowledgeTags.IMPORT_PREVIEW)
-                    .padding(bottom = KnowledgeSpec.TRANSFER_PREVIEW_BOTTOM)
+                    .padding(top = KnowledgeSpec.TRANSFER_PREVIEW_TOP, bottom = KnowledgeSpec.TRANSFER_PREVIEW_BOTTOM)
             ) {
                 current.envelope.records.forEach { record ->
                     PreviewRow(name = record.name, phase = record.phase)

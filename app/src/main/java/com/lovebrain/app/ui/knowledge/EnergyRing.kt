@@ -1,10 +1,10 @@
 package com.lovebrain.app.ui.knowledge
 
 import androidx.compose.foundation.Canvas
+import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.fillMaxSize
-import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.size
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
@@ -17,7 +17,6 @@ import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.semantics.contentDescription
 import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.unit.Dp
-import androidx.compose.ui.unit.dp
 import com.lovebrain.app.core.designsystem.LoveBrainTheme
 import com.lovebrain.app.core.designsystem.PersonPalette
 
@@ -72,7 +71,11 @@ fun EnergyRing(
                 )
             }
         }
-        Column(horizontalAlignment = Alignment.CenterHorizontally) {
+        // 原型 `.kb-ring-text{flex-direction:column;gap:2px}`：数值与结论两行之间留 2
+        Column(
+            horizontalAlignment = Alignment.CenterHorizontally,
+            verticalArrangement = Arrangement.spacedBy(KnowledgeSpec.RING_TEXT_GAP)
+        ) {
             Text(text = ringValue(ratio), style = KnowledgeSpec.RING_VALUE, color = KnowledgeSpec.RING_INK)
             Text(text = ringNote(ratio), style = KnowledgeSpec.RING_NOTE, color = KnowledgeSpec.RING_INK)
         }

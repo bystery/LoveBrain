@@ -4,6 +4,7 @@ import androidx.compose.foundation.background
 import androidx.compose.foundation.border
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
+import androidx.compose.foundation.layout.BoxWithConstraints
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.fillMaxHeight
@@ -12,9 +13,11 @@ import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
+import androidx.compose.foundation.layout.widthIn
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.runtime.Composable
 import androidx.compose.ui.Alignment
+import androidx.compose.ui.BiasAlignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.draw.clipToBounds
@@ -66,6 +69,7 @@ internal fun DetailCover(summary: PersonSummary?, trait: String?, ratio: Int?, c
             ink = palette.accent,
             plate = KnowledgeSpec.COVER_PHASE_BACKGROUND,
             style = KnowledgeSpec.COVER_PHASE,
+            spec = KnowledgeSpec.COVER_PHASE_BADGE,
             modifier = Modifier.align(Alignment.TopEnd).padding(KnowledgeSpec.COVER_PHASE_OFFSET)
         )
         if (summary != null) {
@@ -107,42 +111,53 @@ private fun CoverPortrait(summary: PersonSummary?, modifier: Modifier = Modifier
         PersonPortrait(
             avatarIndex = summary.avatarIndex,
             photoFileName = summary.photoPath,
-            // 原型 `object-position:center 25%`：立绘偏上取景，脸不会被裁掉
             modifier = Modifier.fillMaxSize(),
             contentScale = ContentScale.Crop,
-            maxEdgePx = 1080
+            maxEdgePx = 1080,
+            // 原型 `05`（终态）`.artimg img{object-position:center 25%!important}`：取景锚点偏上 25%。
+            // 立绘是竖版（约 3:4），落进这块横向槽位要裁掉约四成高度，居中裁会削到头顶与下巴；
+            // `BiasAlignment` 的取值范围是 -1..1，25% 换算成 2 × 0.25 − 1 = −0.5
+            alignment = BiasAlignment(0f, KnowledgeSpec.COVER_ART_ALIGNMENT_Y * 2f - 1f)
         )
     }
 }
 
-/** 左上名字块（原型 `.kb-name-with-ring`）：名字与签名一列，能量环在其右侧 16dp。 */
+/**
+ * 左上名字块（原型 `.kb-name-with-ring`）：名字与签名一列，能量环在其右侧 16dp。
+ *
+ * 宽度按内容、不撑满，最宽到「封面宽 − 100dp」（原型终态 `.kb-name-with-ring{max-width:calc(100% - 100px)!important}`），
+ * 给右上角阶段标让位。上限要在封面的坐标系里算，所以量宽的容器排在 `start` 内边距之前。
+ */
 @Composable
 private fun CoverNameBlock(summary: PersonSummary, trait: String?, ratio: Int?, tone: PersonPalette, modifier: Modifier = Modifier) {
-    Row(
-        modifier = modifier
-            .padding(start = KnowledgeSpec.NAMEBLOCK_START, top = KnowledgeSpec.NAMEBLOCK_TOP)
-            .fillMaxWidth(KnowledgeSpec.NAMEBLOCK_MAX_FRACTION),
-        horizontalArrangement = Arrangement.spacedBy(KnowledgeSpec.NAME_RING_GAP),
-        verticalAlignment = Alignment.Top
-    ) {
-        Column(modifier = Modifier.weight(1f, fill = false)) {
-            Text(
-                text = summary.name,
-                style = KnowledgeText.CoverName,
-                color = KnowledgeSpec.COVER_INK,
-                maxLines = 1,
-                overflow = TextOverflow.Ellipsis
-            )
-            Text(
-                text = trait?.takeIf { it.isNotBlank() } ?: "慢慢认识 TA",
-                style = KnowledgeText.CoverTrait,
-                color = KnowledgeSpec.COVER_INK.copy(alpha = KnowledgeSpec.COVER_TRAIT_ALPHA),
-                maxLines = 1,
-                overflow = TextOverflow.Ellipsis,
-                modifier = Modifier.padding(top = KnowledgeSpec.NAMEBLOCK_TRAIT_TOP)
-            )
+    BoxWithConstraints(modifier = modifier) {
+        val maxNameWidth = (maxWidth - KnowledgeSpec.NAMEBLOCK_END_RESERVE).coerceAtLeast(0.dp)
+        Row(
+            modifier = Modifier
+                .padding(start = KnowledgeSpec.NAMEBLOCK_START, top = KnowledgeSpec.NAMEBLOCK_TOP)
+                .widthIn(max = maxNameWidth),
+            horizontalArrangement = Arrangement.spacedBy(KnowledgeSpec.NAME_RING_GAP),
+            verticalAlignment = Alignment.Top
+        ) {
+            Column(modifier = Modifier.weight(1f, fill = false)) {
+                Text(
+                    text = summary.name,
+                    style = KnowledgeText.CoverName,
+                    color = KnowledgeSpec.COVER_INK,
+                    maxLines = 1,
+                    overflow = TextOverflow.Ellipsis
+                )
+                Text(
+                    text = trait?.takeIf { it.isNotBlank() } ?: "慢慢认识 TA",
+                    style = KnowledgeText.CoverTrait,
+                    color = KnowledgeSpec.COVER_INK.copy(alpha = KnowledgeSpec.COVER_TRAIT_ALPHA),
+                    maxLines = 1,
+                    overflow = TextOverflow.Ellipsis,
+                    modifier = Modifier.padding(top = KnowledgeSpec.NAMEBLOCK_TRAIT_TOP)
+                )
+            }
+            EnergyRing(ratio = ratio, tone = tone, side = KnowledgeSpec.RING_SIZE)
         }
-        EnergyRing(ratio = ratio, tone = tone, side = KnowledgeSpec.RING_SIZE)
     }
 }
 
@@ -204,7 +219,7 @@ private fun Exhibit(kind: CatalogKind, value: String?, side: Dp, tag: String, on
             if (entry != null) {
                 KnowledgeAssetImage(
                     assetPath = entry.assetPath,
-                    // 原型 MBTI 图 `object-position:left center`、星座图 `center top`：这里统一等比填满方格
+                    // 原型 `06`：图鉴原画 `object-fit:fill!important`（非等比，直接拉满方格），MBTI 另取 `object-position:left center`
                     modifier = Modifier.fillMaxSize(),
                     contentScale = ContentScale.FillBounds
                 )

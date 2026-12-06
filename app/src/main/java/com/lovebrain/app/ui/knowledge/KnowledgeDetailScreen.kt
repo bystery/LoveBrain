@@ -92,13 +92,14 @@ fun KnowledgeDetailScreen(
     )
 
     // 纵向三段：顶栏固定、中间滚动（`weight(1f)`）、底部补充条固定——不需要叠放，底部条也就遮不住最后一张卡
+    val scrollState = rememberScrollState()
     Column(modifier = Modifier.fillMaxSize().background(palette.paper)) {
         DetailTopBar(onBack = callbacks.onBack, onManage = callbacks.onManage)
         Column(
             modifier = Modifier
                 .fillMaxWidth()
                 .weight(1f)
-                .verticalScroll(rememberScrollState())
+                .verticalScroll(scrollState)
                 .testTag(KnowledgeTags.DETAIL)
         ) {
             DetailCover(summary = detail?.summary, trait = detail?.trait, ratio = detail?.ratio, callbacks = callbacks)
@@ -107,7 +108,8 @@ fun KnowledgeDetailScreen(
                 onSelect = { next ->
                     focusedSupplementId = null
                     callbacks.onSelectTab(next)
-                }
+                },
+                scrollState = scrollState
             )
             if (detail == null) {
                 Text(
@@ -134,7 +136,13 @@ fun KnowledgeDetailScreen(
     }
 }
 
-/** 当前 Tab 的面板：三张面板都收同一组编辑回调；纪事另收筛选状态与定位目标。 */
+/**
+ * 当前 Tab 的面板：三张面板都收同一组编辑回调；纪事另收筛选状态与定位目标。
+ *
+ * 卡与卡之间由这里的 [KnowledgeSpec.CARD_GAP] 分隔（原型 `.sectionWrap{gap:11px}`），
+ * 所以「人物」「相处」直接把卡片作为本容器的直接子节点发射；「纪事」的段落间距各不相同
+ * （工具栏下 12、日期头上下 12/10……），它把自己收成唯一的一个子节点，间距在它内部按原型给。
+ */
 @Composable
 private fun DetailPanel(
     detail: PersonDetail,
@@ -151,34 +159,42 @@ private fun DetailPanel(
     Column(
         modifier = Modifier
             .fillMaxWidth()
-            .padding(start = KnowledgeSpec.PAGE_HORIZONTAL, end = KnowledgeSpec.PAGE_HORIZONTAL, top = KnowledgeSpec.CONTENT_TOP)
+            .padding(
+                start = KnowledgeSpec.DETAIL_HORIZONTAL,
+                end = KnowledgeSpec.DETAIL_HORIZONTAL,
+                top = KnowledgeSpec.CONTENT_TOP,
+                bottom = KnowledgeSpec.CONTENT_BOTTOM
+            ),
+        verticalArrangement = Arrangement.spacedBy(KnowledgeSpec.CARD_GAP)
     ) {
         when (tab) {
             KnowledgeTab.PERSON -> PersonTab(detail = detail, tone = tone, edits = edits)
             KnowledgeTab.RELATE -> RelateTab(detail = detail, edits = edits)
-            KnowledgeTab.RECORD -> RecordTab(
-                detail = detail,
-                tone = tone,
-                query = chatSearchQuery,
-                selectedDay = selectedChatDay,
-                archivedCandidates = archivedCandidates,
-                focusedSupplementId = focusedSupplementId,
-                audio = audio,
-                callbacks = RecordCallbacks(
-                    onSearch = callbacks.onSearch,
-                    onSelectDay = callbacks.onSelectDay,
-                    onEditSupplement = callbacks.onEditSupplement,
-                    onDeleteSupplement = callbacks.onDeleteSupplement,
-                    onAddSupplement = callbacks.onAddSupplement
+            KnowledgeTab.RECORD -> Column {
+                RecordTab(
+                    detail = detail,
+                    tone = tone,
+                    query = chatSearchQuery,
+                    selectedDay = selectedChatDay,
+                    archivedCandidates = archivedCandidates,
+                    focusedSupplementId = focusedSupplementId,
+                    audio = audio,
+                    callbacks = RecordCallbacks(
+                        onSearch = callbacks.onSearch,
+                        onSelectDay = callbacks.onSelectDay,
+                        onEditSupplement = callbacks.onEditSupplement,
+                        onDeleteSupplement = callbacks.onDeleteSupplement,
+                        onAddSupplement = callbacks.onAddSupplement
+                    )
                 )
-            )
+            }
         }
     }
 }
 
 /**
- * 底部通栏「补充互动」条（原型 `.suppbar` / `#supp-open`）：白卡底 + 细顶线，按钮里是
- * 27dp 图标框 + 标题副标 + 麦克风 + 右箭头。整条固定在底部，不随内容滚动。
+ * 底部通栏「补充互动」条（原型 `.suppbar` / `#supp-open`）：纸色底 + 1dp 顶线，按钮是白卡底，
+ * 里头是 27dp 图标框 + 标题副标 + 麦克风 + 右箭头。整条固定在底部，不随内容滚动。
  */
 @Composable
 private fun SupplementBar(enabled: Boolean, onClick: () -> Unit, modifier: Modifier = Modifier) {
@@ -188,9 +204,10 @@ private fun SupplementBar(enabled: Boolean, onClick: () -> Unit, modifier: Modif
     Column(
         modifier = modifier
             .fillMaxWidth()
-            .background(palette.card)
-            .padding(top = KnowledgeSpec.SUPP_BAR_TOP, bottom = KnowledgeSpec.SUPP_BAR_BOTTOM, start = KnowledgeSpec.SUPP_BAR_HORIZONTAL, end = KnowledgeSpec.SUPP_BAR_HORIZONTAL)
+            .background(palette.paper)
     ) {
+        // 原型 `.suppbar{border-top:1px solid #ede2e2}`：条与上方滚动区之间的一根分隔线
+        HorizontalRule()
         PressScaleBox(
             onClick = onClick,
             enabled = enabled,
@@ -199,6 +216,7 @@ private fun SupplementBar(enabled: Boolean, onClick: () -> Unit, modifier: Modif
             contentAlignment = Alignment.CenterStart,
             modifier = Modifier
                 .fillMaxWidth()
+                .padding(top = KnowledgeSpec.SUPP_BAR_TOP, bottom = KnowledgeSpec.SUPP_BAR_BOTTOM, start = KnowledgeSpec.SUPP_BAR_HORIZONTAL, end = KnowledgeSpec.SUPP_BAR_HORIZONTAL)
                 .clip(shape)
                 .background(palette.card)
                 .border(KnowledgeSpec.CARD_BORDER_WIDTH, palette.line, shape)

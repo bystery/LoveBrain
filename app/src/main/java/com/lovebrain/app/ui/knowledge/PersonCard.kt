@@ -2,12 +2,16 @@ package com.lovebrain.app.ui.knowledge
 
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
+import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
-import androidx.compose.foundation.layout.Row
+import androidx.compose.foundation.layout.ExperimentalLayoutApi
+import androidx.compose.foundation.layout.FlowRow
+import androidx.compose.foundation.layout.fillMaxHeight
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
+import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
@@ -17,6 +21,7 @@ import androidx.compose.runtime.Composable
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
+import androidx.compose.ui.draw.clipToBounds
 import androidx.compose.ui.draw.shadow
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.text.TextStyle
@@ -118,6 +123,7 @@ fun PersonCard(
             ink = tone.ink,
             plate = KnowledgeSpec.PHASE_BACKGROUND,
             style = KnowledgeSpec.PHASE,
+            spec = KnowledgeSpec.PHASE_BADGE,
             modifier = Modifier.align(Alignment.TopStart).padding(KnowledgeSpec.PHASE_OFFSET)
         )
         if (pinned && !preview) {
@@ -136,7 +142,7 @@ fun PersonCard(
     }
 }
 
-/** 立绘：大卡只铺左侧 75% 并把右缘羽化进人物底色，其余铺满。照片优先于立绘。 */
+/** 立绘：大卡铺满全高、只占左侧 75% 宽并把右缘羽化进人物底色（原型 `.hero .portrait{right:25%}`），其余铺满。照片优先于立绘。 */
 @Composable
 private fun CardPortrait(summary: PersonSummary, hero: Boolean) {
     if (hero) {
@@ -144,7 +150,8 @@ private fun CardPortrait(summary: PersonSummary, hero: Boolean) {
             avatarIndex = summary.avatarIndex,
             photoFileName = summary.photoPath,
             modifier = Modifier
-                .fillMaxSize(KnowledgeSpec.HERO_PORTRAIT_END)
+                .fillMaxHeight()
+                .fillMaxWidth(KnowledgeSpec.HERO_PORTRAIT_END)
                 .feather { KnowledgeSpec.heroPortraitMask() }
         )
     } else {
@@ -152,14 +159,29 @@ private fun CardPortrait(summary: PersonSummary, hero: Boolean) {
     }
 }
 
-/** 左下名字块：名字、简介（有才画）、标签（有才画，最多三枚）。 */
+/**
+ * 左下名字块：名字、简介（有才画）、标签（有才画，最多三枚）。
+ *
+ * 右缘一律给右下角的雷达让位：大卡按卡宽比例留出右侧 43%（原型 `.hero .identity{left:15px;right:43%}`），
+ * 小卡与预览卡留固定内边距（`.grid .identity{right:48px}` / `.preview .card .identity{right:45px}`）。
+ * [modifier] 由父 `Box` 用 `Modifier.align(...)` 给出对齐。
+ */
+@OptIn(ExperimentalLayoutApi::class)
 @Composable
 private fun CardIdentity(summary: PersonSummary, metrics: PersonCardSize, modifier: Modifier = Modifier) {
-    val end = if (metrics.identityEndFraction > 0f) Modifier.fillMaxWidth(1f - metrics.identityEndFraction) else Modifier
+    // 大卡的比例约束必须排在 start 内边距之前：fillMaxWidth 以外层（整张卡）为基准，
+    // 排在 padding 之后会按「扣掉 start 之后的宽度」再取比例，右缘就不是 43% 了
+    val width = if (metrics.identityEndFraction > 0f) {
+        Modifier
+            .fillMaxWidth(1f - metrics.identityEndFraction)
+            .padding(start = metrics.identityStart)
+    } else {
+        Modifier.padding(start = metrics.identityStart, end = metrics.identityEnd)
+    }
     Column(
         modifier = modifier
-            .padding(start = metrics.identityStart, bottom = metrics.identityBottom)
-            .then(end)
+            .then(width)
+            .padding(bottom = metrics.identityBottom)
     ) {
         Text(
             text = summary.name.ifBlank { "新人物" },
@@ -179,7 +201,15 @@ private fun CardIdentity(summary: PersonSummary, metrics: PersonCardSize, modifi
             )
         }
         if (summary.tags.isNotEmpty()) {
-            Row(modifier = Modifier.padding(top = KnowledgeSpec.TAGS_TOP), horizontalArrangement = androidx.compose.foundation.layout.Arrangement.spacedBy(KnowledgeSpec.TAG_GAP)) {
+            // 原型 `.tags{flex-wrap:wrap;max-height:34px;overflow:hidden}`：放不下就换行，最多两行，超出裁掉
+            FlowRow(
+                modifier = Modifier
+                    .padding(top = KnowledgeSpec.TAGS_TOP)
+                    .heightIn(max = KnowledgeSpec.TAGS_MAX_HEIGHT)
+                    .clipToBounds(),
+                horizontalArrangement = Arrangement.spacedBy(KnowledgeSpec.TAG_GAP),
+                verticalArrangement = Arrangement.spacedBy(KnowledgeSpec.TAG_GAP)
+            ) {
                 summary.tags.take(3).forEach { tag -> PosterTag(text = tag, metrics = metrics) }
             }
         }

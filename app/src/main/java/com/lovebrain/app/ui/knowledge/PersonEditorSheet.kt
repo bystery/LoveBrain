@@ -5,10 +5,10 @@ import androidx.activity.result.PickVisualMediaRequest
 import androidx.activity.result.contract.ActivityResultContracts
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
+import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.padding
-import androidx.compose.foundation.layout.width
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.DisposableEffect
@@ -201,7 +201,8 @@ fun PersonEditorSheet(
             textStyle = KnowledgeText.FieldInput
         )
         Row(modifier = Modifier.padding(top = KnowledgeSpec.FIELD_GAP), horizontalArrangement = Arrangement.spacedBy(KnowledgeSpec.INPUTS_GAP)) {
-            Box(modifier = Modifier.weight(1f)) {
+            // 两栏各自是「字段名在上、输入框在下」：必须纵向排，叠放会让字段名盖在输入框上
+            Column(modifier = Modifier.weight(1f)) {
                 PersonEditorFieldLabel(text = "城市")
                 LbFieldInput(
                     value = draft.city,
@@ -211,7 +212,7 @@ fun PersonEditorSheet(
                     textStyle = KnowledgeText.FieldInput
                 )
             }
-            Box(modifier = Modifier.weight(1f)) {
+            Column(modifier = Modifier.weight(1f)) {
                 PersonEditorFieldLabel(text = "职业")
                 LbFieldInput(
                     value = draft.job,

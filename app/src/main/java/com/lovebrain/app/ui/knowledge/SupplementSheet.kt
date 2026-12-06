@@ -208,6 +208,10 @@ fun SupplementSheet(
         closeLabel = "关闭补充互动",
         onDismiss = callbacks.onDismiss,
         tag = KnowledgeTags.SUPPLEMENT_SHEET,
+        // 原型 `.suppsheet .sheet-head{margin-bottom:7px}` 与 `.suppsheet .sheet-footer{padding-top:10px}`：
+        // 这张抽屉的头距与页脚顶距比通用值更紧
+        headBottom = KnowledgeSpec.SUPP_SHEET_HEAD_BOTTOM,
+        footerTop = KnowledgeSpec.SUPP_SHEET_FOOTER_TOP,
         footer = {
             PrimaryButton(
                 text = "保存互动",

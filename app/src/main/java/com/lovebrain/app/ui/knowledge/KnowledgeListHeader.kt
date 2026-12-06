@@ -127,7 +127,9 @@ internal fun EmptyLibrary(modifier: Modifier = Modifier, onAddPerson: () -> Unit
             text = "把想了解的人收藏在这里。\n每一次聊天，都让档案慢慢丰富。",
             style = KnowledgeText.EmptyBody,
             color = KnowledgeInk.ink(palette, KnowledgeInk.MUTED),
-            textAlign = TextAlign.Center
+            textAlign = TextAlign.Center,
+            // 原型 `.empty-state p{margin:0 0 10px}`：在统一的 12px 间距之外，说明与按钮之间再多留 10
+            modifier = Modifier.padding(bottom = KnowledgeSpec.EMPTY_BODY_BOTTOM)
         )
         PrimaryButton(
             text = "添加第一个人物",

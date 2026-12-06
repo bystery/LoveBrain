@@ -86,16 +86,16 @@ internal fun AvatarRail(
         // 上传格在末尾那一列的顶行：初始不可见，右滑才露出来
         Column(modifier = columnModifier, verticalArrangement = Arrangement.spacedBy(KnowledgeSpec.AVATAR_TILE_GAP)) {
             AvatarTile(selected = photoSet, enabled = enabled, label = "上传照片", onClick = onUpload) {
+                // 原型这里是 19px 的字符「＋」；App 一律用矢量图标，不用字符冒充图标
                 Column(
                     modifier = Modifier.fillMaxSize(),
                     horizontalAlignment = Alignment.CenterHorizontally,
-                    verticalArrangement = Arrangement.Center
+                    verticalArrangement = Arrangement.spacedBy(KnowledgeSpec.SWATCH_NAME_TOP, Alignment.CenterVertically)
                 ) {
-                    Text(
-                        text = "＋",
-                        style = KnowledgeSpec.AVATAR_UPLOAD_PLUS,
-                        color = LoveBrainTheme.colors.accent,
-                        modifier = Modifier.padding(bottom = KnowledgeSpec.SWATCH_NAME_TOP)
+                    KnowledgeIcon(
+                        imageVector = LbIcons.Plus,
+                        tint = LoveBrainTheme.colors.accent,
+                        modifier = Modifier.size(KnowledgeSpec.AVATAR_UPLOAD_ICON)
                     )
                     Text(
                         text = if (photoSet) "已选" else "照片",

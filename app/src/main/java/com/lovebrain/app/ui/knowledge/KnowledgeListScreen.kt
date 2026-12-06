@@ -67,7 +67,8 @@ fun KnowledgeListScreen(
             .fillMaxSize()
             .background(palette.paper)
             .testTag(KnowledgeTags.ROOT)
-            .padding(top = knowledgeTopInset())
+            // 状态栏安全区之下再留原型 `.main{padding:10px 13px 20px}` 的 10dp 顶距
+            .padding(top = knowledgeTopInset() + KnowledgeSpec.PAGE_TOP)
     ) {
         LibraryHeader(
             onAddPerson = callbacks.onAddPerson,

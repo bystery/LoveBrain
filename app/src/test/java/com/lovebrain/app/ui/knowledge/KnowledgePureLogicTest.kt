@@ -335,6 +335,34 @@ class KnowledgePureLogicTest {
         assertNull(KnowledgeCatalog.find(CatalogKind.ZODIAC, null))
     }
 
+    @Test
+    fun `zodiac entries carry their element as the note and never repeat the name twice`() {
+        // 原型瓦片是 `<b>星座名</b><small>ZOD[v][0]</small>`：主文是落盘值，副文是元素。
+        // 星座条目的 value 与 title 同为「白羊座」，副文若取 title 就会上下两行都显示星座名
+        assertEquals("白羊座", KnowledgeCatalog.find(CatalogKind.ZODIAC, "白羊座")?.title)
+        assertEquals("火象星座", KnowledgeCatalog.find(CatalogKind.ZODIAC, "白羊座")?.note)
+        assertEquals("土象星座", KnowledgeCatalog.find(CatalogKind.ZODIAC, "金牛座")?.note)
+        assertEquals("风象星座", KnowledgeCatalog.find(CatalogKind.ZODIAC, "双子座")?.note)
+        assertEquals("水象星座", KnowledgeCatalog.find(CatalogKind.ZODIAC, "巨蟹座")?.note)
+        KnowledgeCatalog.zodiac.forEach { entry ->
+            assertTrue("副文不得与主文重复：${entry.value}", entry.note != entry.value && entry.note != entry.title)
+        }
+        // 黄道序每四个一轮元素
+        val elements = listOf("火象星座", "土象星座", "风象星座", "水象星座")
+        KnowledgeCatalog.zodiac.forEachIndexed { index, entry ->
+            assertEquals(elements[index % 4], entry.note)
+        }
+    }
+
+    @Test
+    fun `mbti entries have a chinese title distinct from the stored value`() {
+        // 原型 `<b>INTJ</b><small>MB[v][0]</small>` 的副文是中文名，落在 title 上
+        assertEquals("建筑师", KnowledgeCatalog.find(CatalogKind.MBTI, "INTJ")?.title)
+        KnowledgeCatalog.mbti.forEach { entry ->
+            assertTrue("副文不得与主文重复：${entry.value}", entry.title != entry.value)
+        }
+    }
+
     // ———————————————— 补充互动排序 ————————————————
 
     @Test
