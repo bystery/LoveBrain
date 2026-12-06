@@ -1,6 +1,7 @@
 package com.lovebrain.app.ui.home
 
 import androidx.compose.foundation.background
+import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.interaction.MutableInteractionSource
 import androidx.compose.foundation.layout.Arrangement
@@ -11,6 +12,7 @@ import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
+import androidx.compose.foundation.layout.offset
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
@@ -22,18 +24,26 @@ import androidx.compose.runtime.Composable
 import androidx.compose.runtime.remember
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
-import androidx.compose.ui.draw.alpha
 import androidx.compose.ui.draw.clip
+import androidx.compose.ui.draw.shadow
+import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.unit.dp
 import com.lovebrain.app.R
+import com.lovebrain.app.core.designsystem.LbIcons
+import com.lovebrain.app.core.designsystem.LoveBrainGlass
 import com.lovebrain.app.core.designsystem.LoveBrainTheme
 import com.lovebrain.app.core.designsystem.Spacing
 import com.lovebrain.app.feature.home.HomeIntent
 import com.lovebrain.app.feature.home.HomeUiState
-
-/** 概览页：封面 → 启动玻璃卡 → 缺项提示 → 双工具条 → 2×2 宫格；只渲染 state 并派发意图。 */
+import com.lovebrain.app.ui.home.HomeSpec as Spec
+/**
+ * 概览页：封面 → 启动玻璃卡 → 缺项提示 → 双工具条 → 2×2 宫格；只渲染 state 并派发意图。
+ *
+ * 整页底色是 `wall` 而非 `paper`：封面底部渐变正是融进 `wall`，二者同色才没有那条生硬的水平切线。
+ * 玻璃卡半透的 `card` 叠在 `wall` 上才透出墙色——这是原型玻璃质感的来源。
+ */
 @Composable
 fun HomeOverviewScreen(state: HomeUiState, onIntent: (HomeIntent) -> Unit) {
     val palette = LoveBrainTheme.colors
@@ -45,20 +55,23 @@ fun HomeOverviewScreen(state: HomeUiState, onIntent: (HomeIntent) -> Unit) {
         Column(
             modifier = Modifier
                 .fillMaxSize()
-                .background(palette.paper)
+                .background(Spec.pageBackground(palette))
                 .verticalScroll(rememberScrollState())
         ) {
             CoverSection(state = state, onIntent = onIntent)
             Column(
-                modifier = Modifier.padding(horizontal = Spacing.lg),
+                modifier = Modifier
+                    // `.layer{margin-top:-22px}`：启动卡上压封面，封面羽化的底缘藏在卡后
+                    .offset(y = -Spec.LAYER_OVERLAP)
+                    .padding(horizontal = Spec.LAYER_HORIZONTAL),
                 verticalArrangement = Arrangement.spacedBy(Spacing.md)
             ) {
-                Spacer(Modifier.height(6.dp))
                 LaunchCard(state = state, onIntent = onIntent)
                 SetupHints(state = state, onIntent = onIntent)
                 UtilityBar(state = state, onIntent = onIntent)
                 MagazineGrid(state = state, onIntent = onIntent)
-                Spacer(Modifier.height(Spacing.md))
+                // 上压了 22dp，底部要多还回同量，最后一张卡才不会被内容区裁掉
+                Spacer(Modifier.height(Spacing.md + Spec.LAYER_OVERLAP))
             }
         }
         if (state.showOverlayPermissionSheet) {
@@ -67,14 +80,19 @@ fun HomeOverviewScreen(state: HomeUiState, onIntent: (HomeIntent) -> Unit) {
     }
 }
 
-/** 自绘底部浮层：无 Activity token 的 AlertDialog 会崩，且红线明令内弹窗禁用 AlertDialog。 */
+/**
+ * 自绘底部浮层（原型 `.sheet`）：遮罩通顶，纸色圆角大底板 + 顶部把手条。
+ * 无 Activity token 的 AlertDialog 会崩，且红线明令内弹窗禁用 AlertDialog。
+ */
 @Composable
 private fun OverlayPermissionSheet(onIntent: (HomeIntent) -> Unit) {
     val palette = LoveBrainTheme.colors
+    val shape = RoundedCornerShape(topStart = 22.dp, topEnd = 22.dp)
     Box(
         modifier = Modifier
             .fillMaxSize()
-            .background(palette.dark.copy(alpha = 0.4f))
+            // `.dveil{background:#21191f30}`：主题 dark 的 19%
+            .background(palette.dark.copy(alpha = 0.19f))
             .clickable(
                 interactionSource = remember { MutableInteractionSource() },
                 indication = null
@@ -85,8 +103,10 @@ private fun OverlayPermissionSheet(onIntent: (HomeIntent) -> Unit) {
             modifier = Modifier
                 .testTag(HomeTags.PERMISSION_SHEET)
                 .fillMaxWidth()
-                .clip(RoundedCornerShape(topStart = 22.dp, topEnd = 22.dp))
+                .shadow(Spec.SUBPAGE_RADIUS, shape, clip = false, ambientColor = Color.Black.copy(alpha = 0.15f), spotColor = Color.Black.copy(alpha = 0.15f))
+                .clip(shape)
                 .background(palette.paper)
+                .border(1.dp, LoveBrainGlass.BorderGlass, shape)
                 .clickable(
                     interactionSource = remember { MutableInteractionSource() },
                     indication = null
@@ -112,14 +132,15 @@ private fun OverlayPermissionSheet(onIntent: (HomeIntent) -> Unit) {
                 IconButton(
                     label = stringResource(R.string.home7_page_close),
                     onClick = { onIntent(HomeIntent.DismissPermissionSheet) },
-                    icon = { CloseGlyph() }
+                    icon = LbIcons.Close
                 )
             }
             Spacer(Modifier.height(Spacing.sm))
             Text(
                 text = stringResource(R.string.home7_sheet_overlay_body),
-                style = HomeText.Body,
-                color = palette.textSecondary
+                style = HomeText.Small,
+                color = Spec.subText(palette),
+                modifier = Modifier.padding(end = 37.dp)
             )
             Spacer(Modifier.height(Spacing.lg))
             PrimaryButton(

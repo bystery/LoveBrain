@@ -3,6 +3,7 @@ package com.lovebrain.app.ui.home
 import android.content.Context
 import android.content.Intent
 import androidx.compose.foundation.background
+import androidx.compose.foundation.border
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
@@ -14,7 +15,6 @@ import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.selection.toggleable
 import androidx.compose.foundation.shape.RoundedCornerShape
-import androidx.compose.material3.Checkbox
 import androidx.compose.material3.CircularProgressIndicator
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
@@ -23,19 +23,24 @@ import androidx.compose.runtime.key
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
+import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.semantics.Role
+import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import com.lovebrain.app.R
 import com.lovebrain.app.core.designsystem.LbFieldInput
+import com.lovebrain.app.core.designsystem.LoveBrainGlass
 import com.lovebrain.app.core.designsystem.LoveBrainTheme
 import com.lovebrain.app.core.designsystem.Spacing
 import com.lovebrain.app.feature.home.HomeIntent
 import com.lovebrain.app.feature.home.HomeUiState
+import com.lovebrain.app.ui.home.HomeSpec as Spec
 
-private val AppNameStyle = HomeText.Small.copy(fontSize = 13.sp, lineHeight = 18.sp)
+/** `.drow .copy strong{font-size:13px}`。 */
+private val AppNameStyle = HomeText.Body.copy(fontWeight = FontWeight.SemiBold, lineHeight = 18.sp)
 
 /** 包枚举的三格真实状态：读不出 ≠ 整机没有应用，合成一格就会对用户谎报「没有可授权的 App」。 */
 internal sealed interface AppScan {
@@ -109,33 +114,55 @@ private fun ScopeAppList(apps: List<CaptureAppRow>, query: String, allowed: Set<
     }
 }
 
+/**
+ * 应用行（原型 `.dcheckrows .drow`）：应用名首字底座 + 名称/状态 + 右端复选框。
+ * 整行承载勾选语义与点击；[HomeCheckBox] 不接点击，只画状态——语义只挂一处，读屏与测试落在行节点上。
+ */
 @Composable
 private fun ScopeAppRow(row: CaptureAppRow, allowed: Boolean, onToggle: () -> Unit) {
     val palette = LoveBrainTheme.colors
+    val markShape = RoundedCornerShape(Spec.APP_MARK_RADIUS)
+    val rowShape = RoundedCornerShape(Spec.CARD_INNER_RADIUS)
     Row(
         modifier = Modifier
             .fillMaxWidth()
-            .padding(bottom = 7.dp)
-            .clip(RoundedCornerShape(12.dp))
-            .background(palette.card)
-            // 整行承载勾选语义与点击，Checkbox 自身不接点击。
+            // `.drow{margin-bottom:7px}`
+            .padding(bottom = Spec.ROW_BOTTOM)
+            .clip(rowShape)
+            // `.dpanel{background:linear-gradient(145deg,#fff9f0b3,#fff3eb51)}`
+            .background(Brush.linearGradient(listOf(palette.card.copy(alpha = 0.70f), palette.card.copy(alpha = 0.32f))))
+            .border(1.dp, LoveBrainGlass.BorderGlass, rowShape)
             .toggleable(value = allowed, role = Role.Checkbox, onValueChange = { onToggle() })
-            .padding(10.dp),
-        verticalAlignment = Alignment.CenterVertically
+            .padding(Spec.PANEL_PADDING),
+        verticalAlignment = Alignment.CenterVertically,
+        horizontalArrangement = Arrangement.spacedBy(Spec.ROW_GAP)
     ) {
-        Box(Modifier.size(34.dp).clip(RoundedCornerShape(8.dp)).background(palette.soft), contentAlignment = Alignment.Center) {
+        // `.dappmark{width:34px;height:34px;border-radius:10px;font:650 14px;color:#fff}`。
+        // 底色取主题 action：原型里每个应用手填的 `--appcolor` 在真机上没有来源，不臆造。
+        Box(
+            modifier = Modifier
+                .size(Spec.APP_MARK)
+                .clip(markShape)
+                .background(palette.action)
+                .border(1.dp, LoveBrainGlass.BorderGlass, markShape),
+            contentAlignment = Alignment.Center
+        ) {
             // 取首个码点而非首个 UTF-16 单元：emoji 开头的应用名用 take(1) 会画出半个代理对。
-            Text(String(Character.toChars(row.label.codePointAt(0))), style = HomeText.UtilityTitle, color = palette.dark)
+            Text(
+                text = String(Character.toChars(row.label.codePointAt(0))),
+                style = HomeText.Body.copy(fontWeight = FontWeight(650), fontSize = 14.sp, lineHeight = 18.sp),
+                color = Spec.ON_ACTION,
+                maxLines = 1
+            )
         }
         TitleSubtitle(
             title = row.label,
             subtitle = stringResource(if (allowed) R.string.home7_scope_allowed else R.string.home7_scope_blocked),
             titleStyle = AppNameStyle,
-            subtitleStyle = HomeText.Small,
-            modifier = Modifier.padding(horizontal = 10.dp),
+            subtitleStyle = HomeText.Caption,
             maxLines = 1
         )
-        Checkbox(checked = allowed, onCheckedChange = null)
+        HomeCheckBox(checked = allowed)
     }
 }
 

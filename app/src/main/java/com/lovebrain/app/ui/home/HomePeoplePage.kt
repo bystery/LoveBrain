@@ -1,6 +1,5 @@
 package com.lovebrain.app.ui.home
 
-import androidx.compose.foundation.Canvas
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
 import androidx.compose.foundation.layout.Arrangement
@@ -19,32 +18,35 @@ import androidx.compose.runtime.key
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
+import androidx.compose.ui.draw.drawBehind
 import androidx.compose.ui.geometry.Offset
-import androidx.compose.ui.graphics.Color
-import androidx.compose.ui.graphics.StrokeCap
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.semantics.Role
-import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import com.lovebrain.app.R
+import com.lovebrain.app.core.designsystem.LbIcons
+import com.lovebrain.app.core.designsystem.LoveBrainGlass
 import com.lovebrain.app.core.designsystem.LoveBrainTheme
-import com.lovebrain.app.core.designsystem.Spacing
 import com.lovebrain.app.domain.usecase.ResolveContext
 import com.lovebrain.app.feature.home.HomeIntent
 import com.lovebrain.app.feature.home.HomeUiState
 import com.lovebrain.app.model.PersonSummary
+import com.lovebrain.app.ui.home.HomeSpec as Spec
 
 /**
- * 切换人物页：按知识库给定的顺序列出人物，点谁就把谁设为当前。
+ * 切换人物页（原型 `recentPage`）：一块 flush 面板，内含每个人物一行（`.drow`），行间 1dp 分割线。
+ * 按知识库给定的顺序列出人物，点谁就把谁设为当前。
  * 「当前」与 [ResolveContext.person] 用同一套解析规则（最近选择 → 置顶 → 首位），保证首页实际在用的那个人在本页被标出来。
  */
 @Composable
 fun HomePeoplePage(state: HomeUiState, onIntent: (HomeIntent) -> Unit) {
+    val palette = LoveBrainTheme.colors
     val currentId = ResolveContext.person(state.knowledge, state.personId)?.id
+    val shape = RoundedCornerShape(Spec.CARD_INNER_RADIUS)
     HomeSubPage(
         title = stringResource(R.string.home7_page_people),
         backLabel = stringResource(R.string.home7_page_close),
@@ -53,8 +55,10 @@ fun HomePeoplePage(state: HomeUiState, onIntent: (HomeIntent) -> Unit) {
         Column(
             modifier = Modifier
                 .fillMaxWidth()
-                .testTag(HomeTags.PEOPLE_LIST),
-            verticalArrangement = Arrangement.spacedBy(7.dp)
+                .testTag(HomeTags.PEOPLE_LIST)
+                .clip(shape)
+                .background(palette.card)
+                .border(1.dp, palette.line, shape)
         ) {
             val people = state.knowledge.people
             if (people.isEmpty()) {
@@ -71,126 +75,93 @@ fun HomePeoplePage(state: HomeUiState, onIntent: (HomeIntent) -> Unit) {
 }
 
 /**
- * 单个人物行。
+ * 单个人物行（原型 `personRow` → `.drow`）：47×52 头像 + 姓名/简介/标签胶囊 + 右端「当前」或箭头。
  * 置顶人物不加标记：首页没有可用的「置顶」文案资源，一个无标签的色点只会让人误读，而置顶者本就排在列表前部。
  */
 @Composable
 private fun PersonRow(person: PersonSummary, isCurrent: Boolean, onIntent: (HomeIntent) -> Unit) {
     val palette = LoveBrainTheme.colors
-    val shape = RoundedCornerShape(15.dp)
+    val faceShape = RoundedCornerShape(Spec.PERSON_FACE_RADIUS)
     PressScaleBox(
         onClick = { onIntent(HomeIntent.SelectPerson(person.id)) },
         role = Role.Button,
         modifier = Modifier
             .fillMaxWidth()
-            .clip(shape)
-            .background(palette.card)
-            .border(1.dp, palette.line, shape)
+            // `.dpanel.flush .drow{border-bottom:1px solid #d9b8b34f;border-radius:0;padding:12px 10px}`
+            .drawBehind {
+                drawLine(palette.line.copy(alpha = 0.31f), Offset(0f, size.height), Offset(size.width, size.height), strokeWidth = 1.dp.toPx())
+            }
     ) {
         Row(
             modifier = Modifier
                 .fillMaxWidth()
-                .padding(11.dp),
+                .padding(horizontal = Spec.ROW_PADDING_H, vertical = Spec.ROW_FLUSH_PADDING_V),
             verticalAlignment = Alignment.CenterVertically
         ) {
             HomePersonAvatar(
                 person = person,
                 modifier = Modifier
-                    .size(53.dp, 58.dp)
-                    .clip(RoundedCornerShape(12.dp))
+                    .size(Spec.PERSON_FACE_WIDTH, Spec.PERSON_FACE_HEIGHT)
+                    .clip(faceShape)
+                    .border(1.dp, LoveBrainGlass.BorderGlass, faceShape)
             )
-            Spacer(Modifier.width(10.dp))
+            Spacer(Modifier.width(Spec.PERSON_FACE_GAP))
             Column(modifier = Modifier.weight(1f)) {
                 Text(
                     text = person.name,
-                    style = HomeText.Small.copy(fontSize = 13.sp, fontWeight = FontWeight.SemiBold),
+                    // `.dperson .copy strong{font:550 18px var(--serif)}`
+                    style = HomeText.PageTitle.copy(fontSize = 18.sp, lineHeight = 24.sp),
                     color = palette.dark,
                     maxLines = 1,
                     overflow = TextOverflow.Ellipsis
                 )
                 if (person.bio.isNotBlank()) {
-                    Text(text = person.bio, style = HomeText.Small, color = palette.textSecondary)
+                    Text(
+                        text = person.bio,
+                        style = HomeText.Small,
+                        color = Spec.subText(palette),
+                        modifier = Modifier.padding(top = 4.dp)
+                    )
                 }
-                Spacer(Modifier.height(4.dp))
                 Row(
-                    // Why: 只给非首个子项加间距：一个人物没有标签时只剩阶段胶囊，spacedBy 不会给它留悬空的外边距。
-                    horizontalArrangement = Arrangement.spacedBy(4.dp, Alignment.Start),
+                    // `.dchips{gap:5px;margin-top:6px;flex-wrap:wrap}`
+                    modifier = Modifier.padding(top = 6.dp),
+                    horizontalArrangement = Arrangement.spacedBy(5.dp, Alignment.Start),
                     verticalAlignment = Alignment.CenterVertically
                 ) {
-                    // Why: 阶段胶囊不参与 weight，行宽再紧也保持完整；标签按剩余空间分宽（fill=false：够宽时贴内容，
+                    // Why 阶段胶囊不参与 weight，行宽再紧也保持完整；标签按剩余空间分宽（fill=false：够宽时贴内容，
                     // 不够时才收窄省略），于是长标签只会截断自己，不会把阶段或右侧的「当前」挤掉。
-                    PersonChip(text = person.phase.wireValue, contentColor = palette.dark)
+                    Pill(text = person.phase.wireValue, tone = TagTone.NEUTRAL)
                     person.tags.take(2).forEach { tag ->
-                        PersonChip(
-                            text = tag,
-                            contentColor = palette.textSecondary,
-                            modifier = Modifier.weight(1f, fill = false)
-                        )
+                        Pill(text = tag, tone = TagTone.NEUTRAL, modifier = Modifier.weight(1f, fill = false))
                     }
                 }
             }
-            Spacer(Modifier.width(Spacing.sm))
+            Spacer(Modifier.width(Spec.ROW_TRAILING_GAP))
             if (isCurrent) {
                 Pill(text = stringResource(R.string.home7_people_current), tone = TagTone.ACTIVE)
             } else {
-                ChevronGlyph()
+                // 这一行可以切过去；当前人物在同一个位置换成「当前」胶囊，不再画箭头
+                HomeIcon(LbIcons.ChevronRight, tint = palette.action, modifier = Modifier.size(Spec.ROW_ARROW))
             }
         }
     }
 }
 
-/** 空态只陈述现状：首页没有「去知识库」的意图可派发，这张卡不做可点。 */
+/** 空态只陈述现状（原型 `.dempty`）：首页没有「去知识库」的意图可派发，这块面板不做可点。 */
 @Composable
 private fun PeopleEmptyState() {
     val palette = LoveBrainTheme.colors
     Column(
         modifier = Modifier
             .fillMaxWidth()
-            .clip(RoundedCornerShape(15.dp))
-            .background(palette.soft)
-            .padding(18.dp),
+            .padding(24.dp, 12.dp),
         horizontalAlignment = Alignment.CenterHorizontally
     ) {
-        Text(
-            text = stringResource(R.string.home7_people_empty),
-            style = HomeText.PageTitle,
-            color = palette.dark,
-            textAlign = TextAlign.Center
-        )
-        Spacer(Modifier.height(Spacing.xs))
-        Text(
-            text = stringResource(R.string.home7_people_empty_action),
-            style = HomeText.Small,
-            color = palette.textSecondary,
-            textAlign = TextAlign.Center
-        )
-    }
-}
-
-/** 阶段与标签共用的小胶囊：9sp，比通用 [Pill] 低一档，避免和右侧「当前」抢注意力。 */
-@Composable
-private fun PersonChip(text: String, contentColor: Color, modifier: Modifier = Modifier) {
-    Text(
-        text = text,
-        style = HomeText.Tiny,
-        color = contentColor,
-        maxLines = 1,
-        overflow = TextOverflow.Ellipsis,
-        modifier = modifier
-            .clip(RoundedCornerShape(20.dp))
-            .background(LoveBrainTheme.colors.soft)
-            .padding(horizontal = 7.dp, vertical = 3.dp)
-    )
-}
-
-/** 向右箭头：这一行可以切过去。当前人物在同一个位置换成「当前」胶囊，不再画箭头。 */
-@Composable
-private fun ChevronGlyph(modifier: Modifier = Modifier) {
-    val color = LoveBrainTheme.colors.textSecondary
-    Canvas(modifier.size(16.dp)) {
-        val tailX = size.width * 0.32f
-        val tip = Offset(size.width * 0.68f, size.height / 2f)
-        drawLine(color, Offset(tailX, 2f), tip, strokeWidth = 1.8f, cap = StrokeCap.Round)
-        drawLine(color, tip, Offset(tailX, size.height - 2f), strokeWidth = 1.8f, cap = StrokeCap.Round)
+        IconBox(LbIcons.Person, modifier = Modifier.size(44.dp))
+        Spacer(Modifier.height(10.dp))
+        Text(stringResource(R.string.home7_people_empty), style = HomeText.SectionTitle, color = palette.dark, textAlign = TextAlign.Center)
+        Spacer(Modifier.height(7.dp))
+        Text(stringResource(R.string.home7_people_empty_action), style = HomeText.Small, color = Spec.subText(palette), textAlign = TextAlign.Center)
     }
 }

@@ -5,12 +5,15 @@ import androidx.compose.foundation.border
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.ColumnScope
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.heightIn
+import androidx.compose.foundation.layout.offset
 import androidx.compose.foundation.layout.padding
+import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material3.Text
@@ -18,21 +21,22 @@ import androidx.compose.runtime.Composable
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
-import androidx.compose.ui.draw.scale
+import androidx.compose.ui.geometry.Offset
+import androidx.compose.ui.graphics.Brush
+import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.semantics.Role
-import androidx.compose.ui.text.TextStyle
-import androidx.compose.ui.text.font.FontFamily
-import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import com.lovebrain.app.R
+import com.lovebrain.app.core.designsystem.LbIcons
+import com.lovebrain.app.core.designsystem.LoveBrainGlass
 import com.lovebrain.app.core.designsystem.LoveBrainTheme
-import com.lovebrain.app.core.designsystem.Spacing
 import com.lovebrain.app.feature.home.HomeIntent
 import com.lovebrain.app.feature.home.HomeUiState
 import com.lovebrain.app.model.InspirationItem
 import com.lovebrain.app.model.InspirationTab
+import com.lovebrain.app.ui.home.HomeSpec as Spec
 
 /** 今日灵感：当前条目、收藏集与 Tab 全在 [HomeUiState]，本页只渲染并转发意图。 */
 @Composable
@@ -55,9 +59,9 @@ fun HomeInspirationPage(state: HomeUiState, onIntent: (HomeIntent) -> Unit) {
                     }
                 )
             },
-            onSelect = { onIntent(HomeIntent.SelectInspirationTab(it)) }
+            onSelect = { onIntent(HomeIntent.SelectInspirationTab(it)) },
+            modifier = Modifier.padding(bottom = Spec.SEG_BUTTON_BOTTOM)
         )
-        Spacer(Modifier.height(Spacing.md))
         when (state.inspirationTab) {
             InspirationTab.TODAY -> TodayInspiration(
                 item = current,
@@ -74,12 +78,7 @@ fun HomeInspirationPage(state: HomeUiState, onIntent: (HomeIntent) -> Unit) {
 }
 
 @Composable
-private fun TodayInspiration(
-    item: InspirationItem?,
-    savedIds: Set<String>,
-    artPath: String,
-    onIntent: (HomeIntent) -> Unit
-) {
+private fun TodayInspiration(item: InspirationItem?, savedIds: Set<String>, artPath: String, onIntent: (HomeIntent) -> Unit) {
     val palette = LoveBrainTheme.colors
     // 没有当前条目就只留卡壳：不渲染按钮，免得对空气派发「换一条 / 收藏」
     if (item == null) {
@@ -90,84 +89,102 @@ private fun TodayInspiration(
     }
     QuoteCard(artPath = artPath) {
         // U+201C 是标点而非文案，资源表里没有它的 key；写码位转义，免得被编辑器的智能引号换成形近字符
+        Text(text = "\u201C", style = HomeText.QuoteMark, color = palette.accent.copy(alpha = 0.47f), modifier = Modifier.padding(vertical = 4.dp))
         Text(
-            text = "\u201C",
-            style = TextStyle(fontFamily = FontFamily.Serif, fontSize = 48.sp, fontWeight = FontWeight.Medium),
-            color = palette.accent.copy(alpha = 0.5f)
+            text = item.quote,
+            // `.polish .dquote blockquote{font-size:21px}` 后写覆盖了 24px，行高仍取 1.65 倍
+            style = HomeText.Quote.copy(fontSize = 21.sp, lineHeight = 35.sp),
+            color = Spec.stateText(palette),
+            modifier = Modifier.padding(top = 6.dp, bottom = 12.dp)
         )
-        Text(text = item.quote, style = HomeText.Quote, color = palette.dark)
     }
-    Spacer(Modifier.height(Spacing.sm))
-    Row(horizontalArrangement = Arrangement.spacedBy(Spacing.sm), verticalAlignment = Alignment.CenterVertically) {
+    // `.dactions{gap:7px;margin-top:11px}`
+    Row(
+        modifier = Modifier.fillMaxWidth().padding(top = 11.dp),
+        horizontalArrangement = Arrangement.spacedBy(7.dp),
+        verticalAlignment = Alignment.CenterVertically
+    ) {
         SecondaryButton(
             text = stringResource(R.string.home7_inspiration_next),
-            onClick = { onIntent(HomeIntent.NextInspiration) }
+            onClick = { onIntent(HomeIntent.NextInspiration) },
+            icon = LbIcons.Refresh,
+            modifier = Modifier.weight(1f)
         )
         if (item.id in savedIds) {
             SecondaryButton(
                 text = stringResource(R.string.home7_inspiration_saved_state),
-                onClick = { onIntent(HomeIntent.ToggleInspirationFavorite(item.id)) }
+                onClick = { onIntent(HomeIntent.ToggleInspirationFavorite(item.id)) },
+                icon = LbIcons.Star,
+                modifier = Modifier.weight(1f)
             )
         } else {
             PrimaryButton(
                 text = stringResource(R.string.home7_inspiration_save),
-                onClick = { onIntent(HomeIntent.ToggleInspirationFavorite(item.id)) }
+                onClick = { onIntent(HomeIntent.ToggleInspirationFavorite(item.id)) },
+                icon = LbIcons.Star,
+                modifier = Modifier.weight(1f)
             )
         }
     }
-    Spacer(Modifier.height(Spacing.md))
     SectionTitle(
         title = stringResource(R.string.home7_inspiration_about),
         note = stringResource(R.string.home7_inspiration_about_en)
     )
-    Spacer(Modifier.height(Spacing.xs))
     ReflectionCard(note = item.note)
 }
 
-/** 引语卡：装饰图先声明并贴死右下角（不进 18dp 内边距），文字层后声明，所以压在图上。 */
+/** 引语卡（原型 `.dpanel.dquote`）：右下角咖啡图径向羽化垫底，引号与引语压在上层；底部 72dp 留给咖啡图。 */
 @Composable
-private fun QuoteCard(artPath: String?, content: @Composable () -> Unit) {
+private fun QuoteCard(artPath: String?, content: @Composable ColumnScope.() -> Unit) {
     val palette = LoveBrainTheme.colors
+    val shape = RoundedCornerShape(Spec.CARD_INNER_RADIUS)
     Box(
         modifier = Modifier
             .fillMaxWidth()
-            .heightIn(min = 200.dp)
-            .clip(RoundedCornerShape(18.dp))
-            .background(palette.soft)
+            .heightIn(min = Spec.QUOTE_MIN_HEIGHT)
+            .clip(shape)
+            .background(Brush.linearGradient(listOf(palette.card.copy(alpha = 0.70f), palette.card.copy(alpha = 0.32f))))
+            .border(1.dp, LoveBrainGlass.BorderGlass, shape)
     ) {
+        // `.dquote .coffee{right:-5px;bottom:-5px;width:76%;height:105px;mask-image:radial-gradient(ellipse at 65% 60%,#000 24%,transparent 73%)}`
         if (artPath != null) {
             AssetImage(
                 assetPath = artPath,
                 modifier = Modifier
                     .align(Alignment.BottomEnd)
+                    .offset(x = 5.dp, y = 5.dp)
                     .fillMaxWidth(0.76f)
                     .height(105.dp)
+                    .feather { size ->
+                        Brush.radialGradient(
+                            0.24f to Color.Black,
+                            0.73f to Color.Transparent,
+                            center = Offset(size.width * 0.65f, size.height * 0.60f),
+                            radius = size.maxDimension * 0.73f
+                        )
+                    }
             )
         }
         Column(
-            modifier = Modifier
-                .fillMaxWidth()
-                .padding(18.dp)
-        ) {
-            content()
-        }
+            modifier = Modifier.fillMaxWidth().padding(
+                start = Spec.QUOTE_PADDING_H,
+                end = Spec.QUOTE_PADDING_H,
+                top = Spec.QUOTE_PADDING_TOP,
+                bottom = Spec.QUOTE_PADDING_BOTTOM
+            ),
+            content = content
+        )
     }
 }
 
+/** 小练习（原型 `panelD`）：`.dpanel` 的标题与正文。 */
 @Composable
 private fun ReflectionCard(note: String) {
     val palette = LoveBrainTheme.colors
-    Column(
-        modifier = Modifier
-            .fillMaxWidth()
-            .clip(RoundedCornerShape(15.dp))
-            .background(palette.card)
-            .border(1.dp, palette.line, RoundedCornerShape(15.dp))
-            .padding(13.dp)
-    ) {
-        Text(stringResource(R.string.home7_inspiration_exercise), style = HomeText.SectionTitle, color = palette.dark)
-        Spacer(Modifier.height(Spacing.xs))
-        Text(note, style = HomeText.Body, color = palette.dark)
+    SubCard {
+        Text(stringResource(R.string.home7_inspiration_exercise), style = HomeText.CardTitle, color = Spec.stateText(palette))
+        Spacer(Modifier.height(6.dp))
+        Text(note, style = HomeText.Body, color = Spec.stateText(palette))
     }
 }
 
@@ -178,12 +195,16 @@ private fun SavedInspirationList(saved: List<InspirationItem>, onIntent: (HomeIn
         title = stringResource(R.string.home7_inspiration_mine),
         note = stringResource(R.string.home7_inspiration_mine_count, saved.size)
     )
-    Spacer(Modifier.height(Spacing.xs))
     if (saved.isEmpty()) {
-        Text(stringResource(R.string.home7_inspiration_empty), style = HomeText.Body, color = palette.textSecondary)
+        Text(
+            text = stringResource(R.string.home7_inspiration_empty),
+            style = HomeText.Small,
+            color = Spec.subText(palette),
+            modifier = Modifier.padding(vertical = 10.dp)
+        )
         return
     }
-    Column(verticalArrangement = Arrangement.spacedBy(Spacing.sm)) {
+    Column(verticalArrangement = Arrangement.spacedBy(Spec.ROW_BOTTOM)) {
         saved.forEach { item ->
             SavedQuoteCard(
                 quote = item.quote,
@@ -194,11 +215,11 @@ private fun SavedInspirationList(saved: List<InspirationItem>, onIntent: (HomeIn
     }
 }
 
-/** 收藏夹里的一行（原型 `.drow`）：引语在左、进入箭头在右，整行都是热区。 */
+/** 收藏夹里的一行（原型 `.drow`）：引语在左、线框箭头在右，整行都是热区。 */
 @Composable
 private fun SavedQuoteCard(quote: String, onClick: () -> Unit) {
     val palette = LoveBrainTheme.colors
-    val shape = RoundedCornerShape(15.dp)
+    val shape = RoundedCornerShape(Spec.CARD_INNER_RADIUS)
     // 内边距放在内容上而不是可点链上：整张卡连同边距都是热区
     PressScaleBox(
         onClick = onClick,
@@ -206,19 +227,17 @@ private fun SavedQuoteCard(quote: String, onClick: () -> Unit) {
         modifier = Modifier
             .fillMaxWidth()
             .clip(shape)
-            .background(palette.card)
-            .border(1.dp, palette.line, shape),
+            .background(Brush.linearGradient(listOf(palette.card.copy(alpha = 0.70f), palette.card.copy(alpha = 0.32f))))
+            .border(1.dp, LoveBrainGlass.BorderGlass, shape),
         centerContent = {
             Row(
-                modifier = Modifier
-                    .fillMaxWidth()
-                    .padding(horizontal = 13.dp, vertical = 13.dp),
+                modifier = Modifier.fillMaxWidth().padding(horizontal = Spec.ROW_PADDING_H, vertical = Spec.ROW_PADDING_V),
                 verticalAlignment = Alignment.CenterVertically
             ) {
-                Text(quote, style = HomeText.SectionTitle, color = palette.dark, modifier = Modifier.weight(1f))
-                Spacer(Modifier.width(Spacing.sm))
-                // BackGlyph 画的是「‹」；水平镜像即「›」，不另写一份字形
-                BackGlyph(modifier = Modifier.scale(scaleX = -1f, scaleY = 1f))
+                // `.dlistquote{font:500 15px/1.6 var(--serif)}`
+                Text(quote, style = HomeText.PageTitle.copy(fontSize = 15.sp, lineHeight = 24.sp), color = Spec.stateText(palette), modifier = Modifier.weight(1f))
+                Spacer(Modifier.width(Spec.ROW_GAP))
+                HomeIcon(LbIcons.ChevronRight, tint = palette.action, modifier = Modifier.size(Spec.ROW_ARROW))
             }
         }
     )

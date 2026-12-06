@@ -49,4 +49,26 @@ class HomePresentationTest {
             paths.forEach { path -> assertNotNull(loader.getResource(path)) }
         }
     }
+
+    @Test
+    fun `zodiac resolves only the twelve schema names stored on a person`() {
+        val loader = checkNotNull(javaClass.classLoader)
+        // 库里存的是 schema 枚举的中文名；每中文名都要落到一张真实打包的图，且 12 张互不相同
+        val chineseNames = listOf(
+            "白羊座", "金牛座", "双子座", "巨蟹座", "狮子座", "处女座",
+            "天秤座", "天蝎座", "射手座", "摩羯座", "水瓶座", "双鱼座"
+        )
+        val paths = chineseNames.map { name ->
+            val path = zodiacArtPath(name)
+            assertNotNull("「$name」应能解析到星座图", path)
+            assertNotNull("星座图须真实打包：$path", loader.getResource(checkNotNull(path)))
+            path
+        }
+        assertEquals(chineseNames.size, paths.distinct().size)
+        assertEquals("images/zodiac-aries.webp", zodiacArtPath(" 白羊座 "))
+        // 英文键、路径片段、空值与未知名都不是合法输入：一律 null，不猜、不画
+        for (invalid in listOf(null, "", "  ", "aries", "INFJ", "../aries", "双鱼座.webp", "蛇夫座")) {
+            assertNull("「$invalid」不得解析出星座图", zodiacArtPath(invalid))
+        }
+    }
 }

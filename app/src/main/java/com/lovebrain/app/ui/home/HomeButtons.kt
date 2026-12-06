@@ -2,19 +2,18 @@ package com.lovebrain.app.ui.home
 
 import androidx.compose.animation.core.animateFloatAsState
 import androidx.compose.animation.core.tween
-import androidx.compose.foundation.Canvas
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.interaction.MutableInteractionSource
 import androidx.compose.foundation.interaction.collectIsPressedAsState
+import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.BoxScope
-import androidx.compose.foundation.layout.height
+import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
-import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material3.Text
@@ -24,21 +23,45 @@ import androidx.compose.runtime.remember
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
+import androidx.compose.ui.draw.drawBehind
 import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.graphics.Color
-import androidx.compose.ui.graphics.StrokeCap
+import androidx.compose.ui.graphics.Shape
 import androidx.compose.ui.graphics.graphicsLayer
+import androidx.compose.ui.graphics.vector.ImageVector
 import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.semantics.contentDescription
 import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
+import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.dp
+import androidx.compose.ui.unit.sp
+import com.lovebrain.app.core.designsystem.LoveBrainGlass
 import com.lovebrain.app.core.designsystem.LoveBrainTheme
+import com.lovebrain.app.core.designsystem.LoveBrainType
 import com.lovebrain.app.core.designsystem.MotionTokens
-import com.lovebrain.app.core.designsystem.Spacing
+import com.lovebrain.app.ui.home.HomeSpec as Spec
 
-/** 原型 `ease-snappy` 按压：`scale(0.975)` 110ms，不叠涟漪。禁用时整体降透明且不吃点击。 */
+/** 原型 `ease-snappy` 按压：`scale(0.975)` 110ms，不叠涟漪；禁用时整体降透明且不吃点击。 */
+@Composable
+private fun Modifier.pressScale(enabled: Boolean, role: Role?, onClick: () -> Unit): Modifier {
+    val interaction = remember { MutableInteractionSource() }
+    val pressed by interaction.collectIsPressedAsState()
+    val scale by animateFloatAsState(
+        targetValue = if (pressed) MotionTokens.SCALE_PRESS else 1f,
+        animationSpec = tween(MotionTokens.MOTION_PRESS_MS),
+        label = "pressScale"
+    )
+    return this
+        .graphicsLayer {
+            scaleX = scale
+            scaleY = scale
+            alpha = if (enabled) 1f else 0.45f
+        }
+        .clickable(interactionSource = interaction, indication = null, enabled = enabled, role = role, onClick = onClick)
+}
+
 @Composable
 fun PressScaleBox(
     onClick: () -> Unit,
@@ -72,111 +95,126 @@ fun PressScaleBoxScope(
     }
 }
 
-/** 原型 `ease-snappy` 按压的唯一实现：`scale(0.975)` 110ms，不叠涟漪；禁用时整体降透明且不吃点击。 */
+/** 主按钮（原型 `.dprimary`，`lb-v32` 钉为主题 accent 实底 + 白字）。 */
 @Composable
-private fun Modifier.pressScale(enabled: Boolean, role: Role?, onClick: () -> Unit): Modifier {
-    val interaction = remember { MutableInteractionSource() }
-    val pressed by interaction.collectIsPressedAsState()
-    val scale by animateFloatAsState(
-        targetValue = if (pressed) MotionTokens.SCALE_PRESS else 1f,
-        animationSpec = tween(MotionTokens.MOTION_PRESS_MS),
-        label = "pressScale"
-    )
-    return this
-        .graphicsLayer {
-            scaleX = scale
-            scaleY = scale
-            alpha = if (enabled) 1f else 0.45f
+fun PrimaryButton(
+    text: String,
+    onClick: () -> Unit,
+    modifier: Modifier = Modifier,
+    enabled: Boolean = true,
+    icon: ImageVector? = null,
+    small: Boolean = false
+) {
+    val palette = LoveBrainTheme.colors
+    val shape = RoundedCornerShape(Spec.BUTTON_RADIUS)
+    PressScaleBox(
+        onClick = onClick,
+        enabled = enabled,
+        role = Role.Button,
+        modifier = modifier
+            .heightIn(min = if (small) Spec.SMALL_BUTTON_MIN_HEIGHT else Spec.BUTTON_MIN_HEIGHT)
+            .clip(shape)
+            .background(if (enabled) palette.action else palette.disabledBg)
+            .border(1.dp, if (enabled) palette.action else palette.disabledBg, shape)
+            .padding(
+                horizontal = if (small) Spec.SMALL_BUTTON_PADDING_H else Spec.BUTTON_PADDING_H,
+                vertical = if (small) Spec.SMALL_BUTTON_PADDING_V else Spec.BUTTON_PADDING_V
+            )
+    ) {
+        ActionLabel(text = text, icon = icon, color = if (enabled) Spec.ON_ACTION else palette.textHint, small = small)
+    }
+}
+
+/** 次按钮（原型 `.dsecondary`，`lb-v32` 钉为 card 底 + line 边 + ink 字）。 */
+@Composable
+fun SecondaryButton(
+    text: String,
+    onClick: () -> Unit,
+    modifier: Modifier = Modifier,
+    enabled: Boolean = true,
+    icon: ImageVector? = null,
+    small: Boolean = false
+) {
+    val palette = LoveBrainTheme.colors
+    val shape = RoundedCornerShape(Spec.BUTTON_RADIUS)
+    val container = if (enabled) palette.card else palette.disabledBg
+    PressScaleBox(
+        onClick = onClick,
+        enabled = enabled,
+        role = Role.Button,
+        modifier = modifier
+            .heightIn(min = if (small) Spec.SMALL_BUTTON_MIN_HEIGHT else Spec.BUTTON_MIN_HEIGHT)
+            .clip(shape)
+            .background(container)
+            // Why 高光画在边框之内：原型 `inset 0 1px 0 #fffdfa` 只提亮上沿
+            .drawBehind { drawLine(LoveBrainGlass.InnerHighlight.copy(alpha = 0.65f), Offset(Spec.BUTTON_RADIUS.toPx(), 1.dp.toPx()), Offset(size.width - Spec.BUTTON_RADIUS.toPx(), 1.dp.toPx()), strokeWidth = 1.dp.toPx()) }
+            .border(1.dp, palette.line, shape)
+            .padding(
+                horizontal = if (small) Spec.SMALL_BUTTON_PADDING_H else Spec.BUTTON_PADDING_H,
+                vertical = if (small) Spec.SMALL_BUTTON_PADDING_V else Spec.BUTTON_PADDING_V
+            )
+    ) {
+        ActionLabel(text = text, icon = icon, color = if (enabled) palette.dark else palette.textHint, small = small)
+    }
+}
+
+/** 按钮内容：可选 13dp 线框图标 + 单行文字（`.dprimary,.dsecondary{gap:6px;font-size:12px}`，小按钮 10px）。 */
+@Composable
+private fun ActionLabel(text: String, icon: ImageVector?, color: Color, small: Boolean) {
+    Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(6.dp)) {
+        icon?.let { HomeIcon(it, tint = color, modifier = Modifier.size(Spec.SMALL_BUTTON_ICON)) }
+        Text(
+            text = text,
+            style = LoveBrainType.Button.let { if (small) it.copy(fontSize = 10.sp) else it },
+            color = color,
+            maxLines = 1,
+            overflow = TextOverflow.Ellipsis
+        )
+    }
+}
+
+/** 危险动作链接（原型 `.dangerlink`）：error 色文字 + 底部细线。 */
+@Composable
+fun DangerLink(text: String, onClick: () -> Unit, modifier: Modifier = Modifier, icon: ImageVector? = null) {
+    val palette = LoveBrainTheme.colors
+    PressScaleBox(
+        onClick = onClick,
+        role = Role.Button,
+        modifier = modifier
+            .heightIn(min = Spec.BUTTON_MIN_HEIGHT)
+            .drawBehind { drawLine(palette.error.copy(alpha = 0.62f), Offset(0f, size.height), Offset(size.width, size.height), strokeWidth = 1.dp.toPx()) }
+            .padding(horizontal = 14.dp, vertical = 9.dp)
+    ) {
+        Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(6.dp)) {
+            icon?.let { HomeIcon(it, tint = palette.error, modifier = Modifier.size(Spec.SMALL_BUTTON_ICON)) }
+            Text(text, style = HomeText.Small.copy(fontWeight = FontWeight.Medium), color = palette.error, maxLines = 1)
         }
-        .clickable(interactionSource = interaction, indication = null, enabled = enabled, role = role, onClick = onClick)
-}
-
-/** 主按钮（原型 `.dprimary`）。 */
-@Composable
-fun PrimaryButton(text: String, onClick: () -> Unit, modifier: Modifier = Modifier, enabled: Boolean = true) {
-    val palette = LoveBrainTheme.colors
-    PressScaleBox(
-        onClick = onClick,
-        enabled = enabled,
-        role = Role.Button,
-        modifier = modifier
-            .heightIn(min = 40.dp)
-            .clip(RoundedCornerShape(10.dp))
-            .background(if (enabled) palette.accent else palette.disabledBg)
-            .padding(horizontal = Spacing.md, vertical = Spacing.sm)
-    ) {
-        Text(text, style = HomeText.Small.copy(fontWeight = FontWeight.Medium), color = Color.White, maxLines = 1, overflow = TextOverflow.Ellipsis)
     }
 }
 
-/** 次按钮（原型 `.dsecondary`）。 */
-@Composable
-fun SecondaryButton(text: String, onClick: () -> Unit, modifier: Modifier = Modifier, enabled: Boolean = true) {
-    val palette = LoveBrainTheme.colors
-    PressScaleBox(
-        onClick = onClick,
-        enabled = enabled,
-        role = Role.Button,
-        modifier = modifier
-            .heightIn(min = 34.dp)
-            .clip(RoundedCornerShape(10.dp))
-            .background(palette.card)
-            .border(1.dp, palette.line, RoundedCornerShape(10.dp))
-            .padding(horizontal = Spacing.md, vertical = Spacing.sm)
-    ) {
-        Text(text, style = HomeText.Small.copy(fontWeight = FontWeight.Medium), color = palette.accent, maxLines = 1, overflow = TextOverflow.Ellipsis)
-    }
-}
-
-/** 危险动作链接（原型 `.dangerlink`）。 */
-@Composable
-fun DangerLink(text: String, onClick: () -> Unit, modifier: Modifier = Modifier) {
-    PressScaleBox(
-        onClick = onClick,
-        role = Role.Button,
-        modifier = modifier
-            .heightIn(min = 34.dp)
-            .padding(horizontal = Spacing.sm)
-    ) {
-        Text(text, style = HomeText.Small.copy(fontWeight = FontWeight.Medium), color = LoveBrainTheme.colors.error)
-    }
-}
-
-/** 圆形图标钮（原型 37×37）：[label] 进 contentDescription，供读屏与语义测试定位。 */
+/** 圆形/圆角线框图标钮（原型 37×37）：[label] 进 contentDescription，供读屏与语义测试定位。 */
 @Composable
 fun IconButton(
     label: String,
     onClick: () -> Unit,
     modifier: Modifier = Modifier,
     enabled: Boolean = true,
-    icon: @Composable () -> Unit
+    icon: ImageVector,
+    iconSize: Dp = 18.dp,
+    shape: Shape = CircleShape
 ) {
+    val palette = LoveBrainTheme.colors
     PressScaleBox(
         onClick = onClick,
         enabled = enabled,
         role = Role.Button,
         modifier = modifier
-            .size(37.dp)
-            .clip(CircleShape)
-            .background(LoveBrainTheme.colors.soft)
+            .size(Spec.SUBPAGE_HEADER_BUTTON)
+            .clip(shape)
+            .background(palette.card.copy(alpha = 0.30f))
+            .border(1.dp, LoveBrainGlass.BorderGlass.copy(alpha = 0.83f), shape)
             .semantics { contentDescription = label }
-    ) { icon() }
-}
-
-/** 关闭「✕」字形。 */
-@Composable
-fun CloseGlyph(modifier: Modifier = Modifier, color: Color = LoveBrainTheme.colors.dark) {
-    Canvas(modifier.size(14.dp)) {
-        drawLine(color, Offset(2f, 2f), Offset(size.width - 2f, size.height - 2f), strokeWidth = 1.6f, cap = StrokeCap.Round)
-        drawLine(color, Offset(size.width - 2f, 2f), Offset(2f, size.height - 2f), strokeWidth = 1.6f, cap = StrokeCap.Round)
-    }
-}
-
-/** 返回「‹」字形。 */
-@Composable
-fun BackGlyph(modifier: Modifier = Modifier, color: Color = LoveBrainTheme.colors.dark) {
-    Canvas(modifier.size(16.dp)) {
-        drawLine(color, Offset(size.width * 0.62f, 2f), Offset(size.width * 0.3f, size.height / 2f), strokeWidth = 1.8f, cap = StrokeCap.Round)
-        drawLine(color, Offset(size.width * 0.3f, size.height / 2f), Offset(size.width * 0.62f, size.height - 2f), strokeWidth = 1.8f, cap = StrokeCap.Round)
+    ) {
+        HomeIcon(icon, tint = palette.action, modifier = Modifier.size(iconSize))
     }
 }

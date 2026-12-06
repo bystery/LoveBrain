@@ -10,16 +10,16 @@ import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
+import androidx.compose.foundation.layout.offset
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
-import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
-import androidx.compose.ui.graphics.Brush
+import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.semantics.Role
@@ -27,15 +27,16 @@ import androidx.compose.ui.semantics.SemanticsProperties
 import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
+import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.dp
-import androidx.compose.ui.unit.sp
 import com.lovebrain.app.R
-import com.lovebrain.app.core.designsystem.LoveBrainDesignTokens
+import com.lovebrain.app.core.designsystem.LoveBrainGlass
 import com.lovebrain.app.core.designsystem.LoveBrainTheme
 import com.lovebrain.app.core.designsystem.Spacing
 import com.lovebrain.app.feature.home.HomeIntent
 import com.lovebrain.app.feature.home.HomeUiState
 import com.lovebrain.app.model.ThemeId
+import com.lovebrain.app.ui.home.HomeSpec as Spec
 
 /**
  * 更改主题页：五个主题各一张可点卡。选择经 [HomeIntent.SelectTheme] 落库，高亮只认回流的 state.themeId，本页不自持选中态。
@@ -67,68 +68,80 @@ fun HomeThemePage(state: HomeUiState, onIntent: (HomeIntent) -> Unit) {
 }
 
 /**
- * 单个主题选项。色板预览的是「这个选项主题」的调色板，卡片底与普通边框取当前应用主题，两者不是同一个 palette，
- * 所以预览色只能从 [LoveBrainDesignTokens.palette] 取。
+ * 单个主题选项：`.swatch` 房间图色板 + 名称/描述 + 当前标签。
+ * 色板图只回答「这个主题长什么样」，卡片底与选中边框取当前应用主题，所以本页不做任何调色板预览。
  */
 @Composable
 private fun ThemeOption(theme: ThemeId, isCurrent: Boolean, onIntent: (HomeIntent) -> Unit) {
     val palette = LoveBrainTheme.colors
-    val preview = LoveBrainDesignTokens.palette(theme)
-    val shape = RoundedCornerShape(12.dp)
+    val shape = RoundedCornerShape(Spec.THEME_OPTION_RADIUS)
+    val swatchShape = RoundedCornerShape(Spec.THEME_SWATCH_RADIUS)
     PressScaleBox(
         onClick = { onIntent(HomeIntent.SelectTheme(theme)) },
         role = Role.RadioButton,
         modifier = Modifier
             .fillMaxWidth()
             .clip(shape)
-            .background(palette.card)
-            .border(if (isCurrent) 1.5.dp else 1.dp, if (isCurrent) preview.accent else palette.line, shape)
+            // `.theme-option{background:#fff8f0a3;border:1px solid #fffcf4}`；`.selected{border-color:#b7848b;background:#fffaf4ba}`
+            .background(palette.card.copy(alpha = if (isCurrent) 0.73f else 0.64f))
+            .border(1.dp, if (isCurrent) palette.accentDeep else LoveBrainGlass.BorderGlass, shape)
             .testTag(HomeTags.THEME_OPTION)
             .semantics { this[SemanticsProperties.Selected] = isCurrent }
     ) {
         Row(
             modifier = Modifier
                 .fillMaxWidth()
-                .padding(10.dp),
-            verticalAlignment = Alignment.CenterVertically
+                .padding(Spec.THEME_OPTION_PADDING),
+            verticalAlignment = Alignment.CenterVertically,
+            horizontalArrangement = Arrangement.spacedBy(Spec.THEME_OPTION_GAP)
         ) {
+            // `.swatch`：房间图 cover（`lb-v32` 用 !important 盖掉了原渐变），上面叠两枚半透明白瓦片
             Box(
                 modifier = Modifier
-                    .size(64.dp, 46.dp)
-                    .clip(RoundedCornerShape(9.dp))
+                    .size(Spec.THEME_SWATCH_WIDTH, Spec.THEME_SWATCH_HEIGHT)
+                    .clip(swatchShape)
+                    .border(1.dp, LoveBrainGlass.BorderGlass, swatchShape)
             ) {
                 AssetImage(assetPath = themeArtPath(theme, ThemeArtSlot.ROOM), modifier = Modifier.fillMaxSize())
-                Box(
-                    modifier = Modifier
-                        .fillMaxSize()
-                        .background(
-                            Brush.linearGradient(
-                                listOf(preview.accent.copy(alpha = 0.55f), preview.paper.copy(alpha = 0.25f))
-                            )
-                        )
-                )
+                SwatchTile(offset = Spec.THEME_SWATCH_TILE_FIRST)
+                SwatchTile(offset = Spec.THEME_SWATCH_TILE_SECOND)
             }
-            Spacer(Modifier.width(10.dp))
             Column(modifier = Modifier.weight(1f)) {
                 Text(
                     text = theme.displayName,
-                    style = HomeText.Small.copy(fontSize = 13.sp, fontWeight = FontWeight.SemiBold),
+                    // `.theme-option b{font-size:13px}`
+                    style = HomeText.Body.copy(fontWeight = FontWeight.SemiBold),
                     color = palette.dark,
                     maxLines = 1,
                     overflow = TextOverflow.Ellipsis
                 )
                 Text(
                     text = stringResource(theme.descriptionRes()),
+                    // `.theme-option small{font-size:10px;color:#9b7a79}`
                     style = HomeText.Caption,
-                    color = palette.textSecondary
+                    color = Spec.cardSubText(palette),
+                    modifier = Modifier.padding(top = 4.dp)
                 )
             }
             if (isCurrent) {
-                Spacer(Modifier.width(Spacing.sm))
                 Pill(text = stringResource(R.string.home7_theme_current), tone = TagTone.ACTIVE)
             }
         }
     }
+}
+
+/** `.swatch i{width:34px;height:23px;border:1px solid #fff9;border-radius:7px;background:#ffffff45}`。 */
+@Composable
+private fun SwatchTile(offset: Pair<Dp, Dp>) {
+    val shape = RoundedCornerShape(Spec.THEME_SWATCH_TILE_RADIUS)
+    Box(
+        modifier = Modifier
+            .offset(x = offset.first, y = offset.second)
+            .size(Spec.THEME_SWATCH_TILE_WIDTH, Spec.THEME_SWATCH_TILE_HEIGHT)
+            .clip(shape)
+            .background(Color.White.copy(alpha = 0.27f))
+            .border(1.dp, Color.White.copy(alpha = 0.60f), shape)
+    )
 }
 
 /** Why: 文案只走资源，主题到描述资源的映射全仓只许有这一处。 */

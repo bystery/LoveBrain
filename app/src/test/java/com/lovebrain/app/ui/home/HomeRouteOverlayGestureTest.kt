@@ -3,10 +3,13 @@ package com.lovebrain.app.ui.home
 import android.content.Context
 import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.geometry.Rect
+import androidx.compose.ui.semantics.SemanticsActions
 import androidx.compose.ui.semantics.SemanticsProperties
 import androidx.compose.ui.test.SemanticsMatcher
 import androidx.compose.ui.test.assertIsDisplayed
 import androidx.compose.ui.test.click
+import androidx.compose.ui.test.hasAnyAncestor
+import androidx.compose.ui.test.hasTestTag
 import androidx.compose.ui.test.junit4.createComposeRule
 import androidx.compose.ui.test.onAllNodesWithTag
 import androidx.compose.ui.test.onNodeWithContentDescription
@@ -53,6 +56,7 @@ import kotlinx.coroutines.test.setMain
 import org.junit.After
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
+import org.junit.Assert.assertNotNull
 import org.junit.Assert.assertTrue
 import org.junit.Before
 import org.junit.Rule
@@ -207,25 +211,46 @@ class HomeRouteOverlayGestureTest {
         drainViewModelJobs()
         assertEquals("对照组：无浮层时启动卡必须可点", startAfterControl, startCalls)
 
-        // 再进主题页，找正落在启动卡范围内的卡片间隙：该处是浮层正文滚动容器的留白，没有可点子节点
-        rule.onNodeWithContentDescription(text(R.string.home7_change_theme)).performClick()
+        // 改进人物页找「滚动区内、没有可点子节点、且正下方压着启动卡」的点。
+        // Why 不在主题页找：版式照原型重排后，主题页在启动卡纵向范围内被页头与主题卡铺满，没有这样的留白；
+        // 人物页是空态（只有一段居中文字），启动卡两侧有大片留白。这里验证的不变量不变——滚动容器自身拦住点击
+        rule.onNodeWithTag(HomeTags.PERSON_PILL).performClick()
         drainViewModelJobs()
-        val cards = rule.onAllNodesWithTag(HomeTags.THEME_OPTION, useUnmergedTree = true)
-            .fetchSemanticsNodes()
-            .map { it.boundsInRoot }
-        // 前提：确实存在一个落在启动卡范围内的卡片间隙，否则下面的点击证明不了任何事
-        val gap = cards.zipWithNext().map { (a, b) -> a.bottom to b.top }
-            .single { (top, bottom) -> top > launch.top && bottom < launch.bottom }
-        val blank = Offset(launch.center.x, (gap.first + gap.second) / 2f)
-
-        // 前提：同一坐标此刻在浮层里，且落在正文滚动容器内（不在标题栏/页脚）
+        assertEquals("夹具前提：人物页应已打开", HomePage.RECENT_PEOPLE, currentPage())
+        val scroll = overlayScrollBounds()
+        val overlapTop = maxOf(launch.top, scroll.top)
+        val overlapBottom = minOf(launch.bottom, scroll.bottom)
         assertTrue(
-            "夹具前提：卡片间隙须落在二级页正文滚动区内",
-            overlayScrollBounds().contains(blank)
+            "夹具前提：启动卡须有一段露在二级页正文滚动区之后，否则下面的点击证明不了任何事",
+            overlapBottom - overlapTop > with(app.resources.displayMetrics) { 8f * density }
         )
 
+        // 只看「浮层内」的可点节点。Why 必须限定祖先：概览恒在组合中，其启动卡/工具条/宫格同样带 OnClick，
+        // 且与浮层共用同一片坐标——不限定就会把被遮住的下层节点也算成「浮层内有东西」，扫描永远找不到留白。
+        // 扫描是纯几何计算，不触发重组；用未合并树：合并会把可点容器与其子节点并成一颗，漏判子节点
+        val inOverlay = SemanticsMatcher.keyIsDefined(SemanticsActions.OnClick) and hasAnyAncestor(hasTestTag(HomeTags.SUBPAGE))
+        val clickables = rule.onAllNodes(inOverlay, useUnmergedTree = true)
+            .fetchSemanticsNodes()
+            .map { it.boundsInRoot }
+        // 在「启动卡 ∩ 滚动区」重叠带内按 4dp 网格扫，取第一个不属于任何浮层可点节点的点
+        val density = app.resources.displayMetrics.density
+        val step = 4f * density
+        val xRange = generateSequence(launch.left + step) { it + step }.takeWhile { it < launch.right }
+        val yRange = generateSequence(overlapTop + step) { it + step }.takeWhile { it < overlapBottom }
+        val blank = xRange.flatMap { x -> yRange.map { y -> Offset(x, y) } }
+            .firstOrNull { point -> clickables.none { it.contains(point) } }
+
+        // 前提一：确实找到了这样一个点——否则该处全是可点节点，「点击不穿透」证明不了拦截层的作用
+        assertNotNull(
+            "夹具前提：启动卡与滚动区的重叠带内须有一处没有可点子节点（可点节点：${clickables.size} 个）",
+            blank
+        )
+
+        // 前提二：该坐标确实在浮层正文滚动区内（不在标题栏/页脚）
+        assertTrue("夹具前提：取点须落在二级页正文滚动区内", scroll.contains(blank!!))
+
         tapOverlayAt(blank)
-        assertEquals("卡片间隙的点击不得穿透到下层启动卡", startAfterControl, startCalls)
+        assertEquals("滚动区留白的点击不得穿透到下层启动卡", startAfterControl, startCalls)
     }
 
     @Test
@@ -234,10 +259,13 @@ class HomeRouteOverlayGestureTest {
 
         // 坐标定在「下层主题钮 ∩ 浮层标题栏」这条重叠带的中心：既压着下层可点节点，又落在浮层没有可点子节点的留白里。
         // Why 不能取主题钮中心：它多半在浮层滚动容器后面，那里本来就不透明，点上去证明不了拦截层的作用。
-        // 浮层标题栏高 57dp，与下层几何无关，所以无浮层时就能算出这个坐标
+        // 标题栏 = 浮层顶沿 + 57dp，与下层几何无关，所以无浮层时就能算出这个坐标。
+        // 浮层顶沿取 HomeSpec.SUBPAGE_TOP（浮层露出下层封面的高度）：写死「从屏幕顶起 57dp」会在该值变动后悄悄错位
         val themeButton = boundsOf(HomeTags.THEME_BUTTON)
-        val headerBottom = with(app.resources.displayMetrics) { 57f * density }
-        val overlap = themeButton.intersect(Rect(0f, 0f, themeButton.right, headerBottom))
+        val density = app.resources.displayMetrics.density
+        val headerTop = HomeSpec.SUBPAGE_TOP.value * density
+        val headerBottom = headerTop + HomeSpec.SUBPAGE_HEADER_HEIGHT.value * density
+        val overlap = themeButton.intersect(Rect(0f, headerTop, themeButton.right, headerBottom))
         assertFalse("夹具前提：主题钮须有一部分露在浮层标题栏之下", overlap.isEmpty)
         val blank = overlap.center
 

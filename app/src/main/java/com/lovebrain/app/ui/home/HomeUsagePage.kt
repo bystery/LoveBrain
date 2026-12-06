@@ -7,31 +7,40 @@ import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
+import androidx.compose.foundation.layout.fillMaxHeight
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.heightIn
+import androidx.compose.foundation.layout.offset
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.shape.RoundedCornerShape
-import androidx.compose.material3.HorizontalDivider
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.draw.alpha
 import androidx.compose.ui.draw.clip
+import androidx.compose.ui.draw.drawBehind
+import androidx.compose.ui.geometry.Offset
+import androidx.compose.ui.graphics.Brush
+import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.res.stringResource
+import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import com.lovebrain.app.R
+import com.lovebrain.app.core.designsystem.LbIcons
+import com.lovebrain.app.core.designsystem.LoveBrainGlass
 import com.lovebrain.app.core.designsystem.LoveBrainTheme
-import com.lovebrain.app.core.designsystem.Spacing
 import com.lovebrain.app.feature.home.HomeIntent
 import com.lovebrain.app.feature.home.HomeUiState
 import com.lovebrain.app.model.UsageEntry
 import com.lovebrain.app.model.UsageFilter
 import com.lovebrain.app.model.UsageKind
+import com.lovebrain.app.ui.home.HomeSpec as Spec
 import java.text.SimpleDateFormat
 import java.util.Date
 import java.util.Locale
@@ -39,7 +48,6 @@ import java.util.Locale
 /** 累计使用：总额、两格拆分、可筛选的明细账。筛选与数据都在 [HomeUiState]，本页只渲染并转发意图。 */
 @Composable
 fun HomeUsagePage(state: HomeUiState, onIntent: (HomeIntent) -> Unit) {
-    val palette = LoveBrainTheme.colors
     val usage = state.usage
     HomeSubPage(
         title = stringResource(R.string.home7_page_usage),
@@ -47,70 +55,25 @@ fun HomeUsagePage(state: HomeUiState, onIntent: (HomeIntent) -> Unit) {
         onBack = { onIntent(HomeIntent.Back) },
         eyebrow = stringResource(R.string.home7_page_usage_en)
     ) {
-        Box(
-            modifier = Modifier
-                .fillMaxWidth()
-                .clip(RoundedCornerShape(16.dp))
-                .background(palette.soft)
-        ) {
-            // 装饰图先声明并压在下层；金额文字后声明，保证可读
-            AssetImage(
-                assetPath = themeArtPath(state.themeId, ThemeArtSlot.FLOWERS),
-                modifier = Modifier
-                    .align(Alignment.BottomEnd)
-                    .fillMaxWidth(0.45f)
-                    .height(90.dp)
-            )
-            Column(
-                modifier = Modifier
-                    .fillMaxWidth()
-                    .padding(17.dp)
-            ) {
-                Text(stringResource(R.string.home7_usage_total_en), style = HomeText.Eyebrow, color = palette.accent)
-                Spacer(Modifier.height(Spacing.xs))
-                val priced = usage.measuredAmountMicros != null
-                Text(
-                    text = stringResource(if (priced) R.string.home7_usage_total else R.string.home7_usage_unpriced),
-                    style = HomeText.Small,
-                    color = palette.textSecondary
-                )
-                Spacer(Modifier.height(Spacing.xs))
-                // 未计费时显示「—」：null 是未知，不是 0，绝不能画成 ¥0.00
-                Text(
-                    text = formatAmount(usage.measuredAmountMicros),
-                    style = HomeText.BigAmount,
-                    color = palette.dark,
-                    modifier = Modifier.testTag(HomeTags.USAGE_AMOUNT)
-                )
-                Spacer(Modifier.height(Spacing.xs))
-                Text(
-                    text = stringResource(R.string.home7_usage_replies_meta, usage.replyCount),
-                    style = HomeText.Small,
-                    color = palette.textSecondary
-                )
-                Text(
-                    text = stringResource(R.string.home7_usage_memory_meta, usage.memoryCount),
-                    style = HomeText.Small,
-                    color = palette.textSecondary
-                )
-            }
-        }
-        Spacer(Modifier.height(Spacing.sm))
-        Row(horizontalArrangement = Arrangement.spacedBy(Spacing.sm)) {
+        LedgerHero(state = state)
+        // `.expense-split{gap:8px}`
+        Row(modifier = Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
             SplitCell(
+                icon = LbIcons.Chat,
                 title = stringResource(R.string.home7_usage_split_replies),
-                value = stringResource(R.string.home7_usage_replies_meta, usage.replyCount),
+                value = usage.replyCount.toString(),
+                note = stringResource(R.string.home7_usage_replies_meta, usage.replyCount),
                 modifier = Modifier.weight(1f)
             )
             SplitCell(
+                icon = LbIcons.Notebook,
                 title = stringResource(R.string.home7_usage_split_memory),
-                value = stringResource(R.string.home7_usage_memory_meta, usage.memoryCount),
+                value = usage.memoryCount.toString(),
+                note = stringResource(R.string.home7_usage_memory_meta, usage.memoryCount),
                 modifier = Modifier.weight(1f)
             )
         }
-        Spacer(Modifier.height(Spacing.md))
         SectionTitle(title = stringResource(R.string.home7_usage_recent))
-        Spacer(Modifier.height(Spacing.xs))
         HomeSegmentTabs(
             options = UsageFilter.entries,
             selected = state.usageFilter,
@@ -123,10 +86,76 @@ fun HomeUsagePage(state: HomeUiState, onIntent: (HomeIntent) -> Unit) {
                     }
                 )
             },
-            onSelect = { onIntent(HomeIntent.FilterUsage(it)) }
+            onSelect = { onIntent(HomeIntent.FilterUsage(it)) },
+            modifier = Modifier.padding(bottom = Spec.SEG_BUTTON_BOTTOM)
         )
-        Spacer(Modifier.height(Spacing.sm))
         UsageEntryList(entries = state.usageEntries)
+    }
+}
+
+/**
+ * 总额卡（原型 `.ledger-hero`）。两格拆分只报次数、不报金额：[com.lovebrain.app.model.UsageSummary] 没有按类拆分的金额，
+ * 原型里的拆分金额在这里造不出来，拿总额去凑就是假数。
+ */
+@Composable
+private fun LedgerHero(state: HomeUiState) {
+    val palette = LoveBrainTheme.colors
+    val usage = state.usage
+    val shape = RoundedCornerShape(Spec.LEDGER_RADIUS)
+    Box(
+        modifier = Modifier
+            .fillMaxWidth()
+            .clip(shape)
+            // `.ledger-hero{background:linear-gradient(135deg,#fff9f1bc,#e7babb5b);box-shadow:inset 0 1px 1px ...}`
+            .background(Brush.linearGradient(listOf(palette.card.copy(alpha = 0.74f), palette.accent.copy(alpha = 0.36f))))
+            .border(1.dp, LoveBrainGlass.BorderGlass, shape)
+    ) {
+        // `.ledger-hero img{right:0;bottom:-10px;width:45%;height:100%;opacity:.45;mask-image:radial-gradient(ellipse at 90% 60%,#000,transparent 75%)}`
+        AssetImage(
+            assetPath = themeArtPath(state.themeId, ThemeArtSlot.FLOWERS),
+            modifier = Modifier
+                .align(Alignment.BottomEnd)
+                .offset(y = 10.dp)
+                .fillMaxWidth(0.45f)
+                .fillMaxHeight()
+                .feather { size ->
+                    // `mask-image:radial-gradient(ellipse at 90% 60%,#000,transparent 75%)`
+                    Brush.radialGradient(
+                        0f to Color.Black,
+                        0.75f to Color.Transparent,
+                        center = Offset(size.width * 0.90f, size.height * 0.60f),
+                        radius = size.maxDimension
+                    )
+                }
+                .alpha(0.45f)
+        )
+        Column(
+            modifier = Modifier.padding(horizontal = Spec.LEDGER_PADDING_H, vertical = Spec.LEDGER_PADDING_V)
+        ) {
+            Text(stringResource(R.string.home7_usage_total_en), style = HomeText.Eyebrow, color = palette.accent)
+            // 未计费时说明是「未计费」：null 是未知，不是 0
+            val priced = usage.measuredAmountMicros != null
+            Text(
+                text = stringResource(if (priced) R.string.home7_usage_total else R.string.home7_usage_unpriced),
+                style = HomeText.Small,
+                color = Spec.subText(palette),
+                modifier = Modifier.padding(top = 7.dp)
+            )
+            // 未计费显示「—」：null 是未知，绝不能画成 ¥0.00
+            Text(
+                text = formatAmount(usage.measuredAmountMicros),
+                style = HomeText.BigAmount,
+                color = palette.action,
+                modifier = Modifier
+                    .padding(top = 4.dp, bottom = 10.dp)
+                    .testTag(HomeTags.USAGE_AMOUNT)
+            )
+            // `.ledger-meta{gap:9px;flex-wrap:wrap}`
+            Row(horizontalArrangement = Arrangement.spacedBy(9.dp), verticalAlignment = Alignment.CenterVertically) {
+                Text(stringResource(R.string.home7_usage_replies_meta, usage.replyCount), style = HomeText.Caption, color = Spec.subText(palette))
+                Text(stringResource(R.string.home7_usage_memory_meta, usage.memoryCount), style = HomeText.Caption, color = Spec.subText(palette))
+            }
+        }
     }
 }
 
@@ -140,87 +169,104 @@ private fun formatAmount(amountMicros: Long?): String =
 private const val AMOUNT_FORMAT = "\u00A5%.2f"
 private const val MICROS_PER_UNIT = 1_000_000.0
 
+/** 拆分格（原型 `.expense-box`）：图标 + 类别 / 次数 / 说明。 */
 @Composable
-private fun SplitCell(title: String, value: String, modifier: Modifier = Modifier) {
+private fun SplitCell(icon: androidx.compose.ui.graphics.vector.ImageVector, title: String, value: String, note: String, modifier: Modifier = Modifier) {
     val palette = LoveBrainTheme.colors
+    val shape = RoundedCornerShape(Spec.EXPENSE_BOX_RADIUS)
     Column(
         modifier = modifier
-            .clip(RoundedCornerShape(12.dp))
-            .background(palette.card)
-            .border(1.dp, palette.line, RoundedCornerShape(12.dp))
-            .padding(12.dp)
+            .clip(shape)
+            .background(palette.card.copy(alpha = 0.50f))
+            .border(1.dp, LoveBrainGlass.BorderGlass, shape)
+            .padding(horizontal = Spec.EXPENSE_BOX_PADDING_H, vertical = Spec.EXPENSE_BOX_PADDING_V),
+        verticalArrangement = Arrangement.spacedBy(Spec.EXPENSE_BOX_GAP)
     ) {
-        Text(title, style = HomeText.Caption, color = palette.textSecondary)
-        Spacer(Modifier.height(Spacing.xs))
-        Text(value, style = HomeText.CardTitle, color = palette.dark)
+        Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(5.dp)) {
+            HomeIcon(icon, tint = palette.accent, modifier = Modifier.size(14.dp))
+            Text(title, style = HomeText.Caption, color = Spec.subText(palette), maxLines = 1)
+        }
+        Text(value, style = HomeText.BoxAmount, color = Spec.stateText(palette))
+        Text(note, style = HomeText.Caption, color = Spec.subText(palette))
     }
 }
 
 @Composable
 private fun UsageEntryList(entries: List<UsageEntry>) {
     val palette = LoveBrainTheme.colors
+    val shape = RoundedCornerShape(13.dp)
+    // 行间分割线画在行自己的底边；末行不画，免得紧贴容器边框出现双线
     Column(
         modifier = Modifier
             .fillMaxWidth()
-            .clip(RoundedCornerShape(15.dp))
-            .background(palette.card)
-            .border(1.dp, palette.line, RoundedCornerShape(15.dp))
+            .clip(shape)
+            .background(palette.card.copy(alpha = 0.42f))
+            .border(1.dp, LoveBrainGlass.BorderGlass, shape)
             .testTag(HomeTags.USAGE_LIST)
+            .padding(horizontal = 10.dp)
     ) {
         if (entries.isEmpty()) {
             Text(
                 text = stringResource(R.string.home7_usage_empty),
                 style = HomeText.Body,
-                color = palette.textSecondary,
-                modifier = Modifier.padding(13.dp)
+                color = Spec.subText(palette),
+                modifier = Modifier.padding(vertical = 13.dp)
             )
-            return@Column
-        }
-        entries.forEachIndexed { index, entry ->
-            if (index > 0) HorizontalDivider(thickness = 1.dp, color = palette.line)
-            UsageEntryRow(entry)
+        } else {
+            entries.forEachIndexed { index, entry ->
+                UsageEntryRow(entry = entry, divider = index < entries.lastIndex, dividerColor = palette.line)
+            }
         }
     }
 }
 
 @Composable
-private fun UsageEntryRow(entry: UsageEntry) {
+private fun UsageEntryRow(entry: UsageEntry, divider: Boolean, dividerColor: Color) {
     val palette = LoveBrainTheme.colors
+    val iconShape = RoundedCornerShape(Spec.EXPENSE_ICON_RADIUS)
     Row(
         modifier = Modifier
             .fillMaxWidth()
-            .heightIn(min = 56.dp)
-            .padding(horizontal = 13.dp, vertical = Spacing.sm),
-        verticalAlignment = Alignment.CenterVertically
+            .heightIn(min = Spec.EXPENSE_ROW_MIN_HEIGHT)
+            .drawBehind {
+                if (divider) drawLine(dividerColor, Offset(0f, size.height), Offset(size.width, size.height), strokeWidth = 1.dp.toPx())
+            }
+            .padding(vertical = Spec.EXPENSE_ROW_PADDING_V),
+        verticalAlignment = Alignment.CenterVertically,
+        horizontalArrangement = Arrangement.spacedBy(6.dp)
     ) {
+        // `.exp-icon{background:#ead0cd8f;color:#a66b75}`：回复/分享走对话图标，记忆/互动记录走笔记本
+        val icon = if (entry.kind == UsageKind.REPLY || entry.kind == UsageKind.SHARE) LbIcons.Chat else LbIcons.Notebook
         Box(
             modifier = Modifier
-                .size(29.dp)
-                .clip(RoundedCornerShape(8.dp))
-                .background(palette.soft)
-        )
-        Spacer(Modifier.width(Spacing.sm))
-        Column(modifier = Modifier.weight(1f)) {
+                .size(Spec.EXPENSE_ICON)
+                .clip(iconShape)
+                .background(palette.accent.copy(alpha = 0.22f)),
+            contentAlignment = Alignment.Center
+        ) {
+            HomeIcon(icon, tint = palette.action, modifier = Modifier.size(15.dp))
+        }
+        Column(modifier = Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(4.dp)) {
             Text(
                 text = stringResource(usageKindLabel(entry.kind)),
-                style = HomeText.CardTitle,
-                color = palette.dark,
+                style = HomeText.Small.copy(fontWeight = FontWeight.SemiBold),
+                color = Spec.stateText(palette),
                 maxLines = 1,
                 overflow = TextOverflow.Ellipsis
             )
             Text(
                 text = stringResource(R.string.home7_usage_entry_meta, formatEntryTime(entry.epochMillis), entryDisplayNames(entry)),
-                style = HomeText.Caption,
-                color = palette.textSecondary,
-                maxLines = 1,
+                style = HomeText.Tiny,
+                color = Spec.subText(palette),
+                maxLines = 2,
                 overflow = TextOverflow.Ellipsis
             )
         }
-        Spacer(Modifier.width(Spacing.sm))
+        Spacer(Modifier.width(2.dp))
         Text(
             text = formatAmount(entry.amountMicros),
             style = HomeText.EntryAmount,
-            color = palette.dark,
+            color = Spec.stateText(palette),
             maxLines = 1
         )
     }
@@ -243,7 +289,6 @@ private fun entryDisplayNames(entry: UsageEntry): String =
 
 // U+00B7 是标点而非文案，资源表没有它的 key；与 home7_usage_entry_meta 里的间隔点同一码位
 private const val SEPARATOR = " \u00B7 "
-private const val ENTRY_TIME_PATTERN = "MM.dd HH:mm"
-
+// SimpleDateFormat 非线程安全：每次格式化各建各的，不共享实例
 private fun formatEntryTime(epochMillis: Long): String =
-    SimpleDateFormat(ENTRY_TIME_PATTERN, Locale.getDefault()).format(Date(epochMillis))
+    SimpleDateFormat("MM.dd HH:mm", Locale.getDefault()).format(Date(epochMillis))

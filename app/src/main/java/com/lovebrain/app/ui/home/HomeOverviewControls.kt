@@ -1,6 +1,5 @@
 package com.lovebrain.app.ui.home
 
-import androidx.compose.foundation.Canvas
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
 import androidx.compose.foundation.layout.Arrangement
@@ -22,13 +21,12 @@ import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.alpha
 import androidx.compose.ui.draw.clip
-import androidx.compose.ui.geometry.CornerRadius
+import androidx.compose.ui.draw.drawBehind
+import androidx.compose.ui.draw.shadow
 import androidx.compose.ui.geometry.Offset
-import androidx.compose.ui.geometry.Size
 import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
-import androidx.compose.ui.graphics.StrokeCap
-import androidx.compose.ui.graphics.drawscope.Stroke
+import androidx.compose.ui.graphics.vector.ImageVector
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.semantics.Role
@@ -38,6 +36,8 @@ import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import com.lovebrain.app.R
+import com.lovebrain.app.core.designsystem.LbIcons
+import com.lovebrain.app.core.designsystem.LoveBrainGlass
 import com.lovebrain.app.core.designsystem.LoveBrainTheme
 import com.lovebrain.app.domain.usecase.ResolveContext
 import com.lovebrain.app.feature.home.HomeIntent
@@ -45,106 +45,136 @@ import com.lovebrain.app.feature.home.HomeUiState
 import com.lovebrain.app.model.AssistantBlocker
 import com.lovebrain.app.model.AssistantState
 import com.lovebrain.app.model.HomePage
-
+import com.lovebrain.app.ui.home.HomeSpec as Spec
 /** 助手四态 → 卡面文案与灯色，集中一处，页面别处不再各判一遍。 */
 private class LaunchFace(val title: String, val status: String, val lamp: Color)
 
 @Composable
 private fun launchFace(state: HomeUiState): LaunchFace {
-    val palette = LoveBrainTheme.colors
-    val launch = stringResource(R.string.home7_launch)
     val running = stringResource(R.string.home7_launch_stop)
     val needsSetup = stringResource(R.string.home7_status_needs_setup)
     return when (val assistant = state.assistant) {
-        AssistantState.Idle -> LaunchFace(launch, stringResource(R.string.home7_status_idle), palette.textHint)
-        AssistantState.Checking -> LaunchFace(stringResource(R.string.home7_launch_cancel), stringResource(R.string.home7_status_checking), palette.warning)
+        AssistantState.Idle -> LaunchFace(stringResource(R.string.home7_launch), stringResource(R.string.home7_status_idle), Spec.Lamp.GRAY)
+        AssistantState.Checking -> LaunchFace(stringResource(R.string.home7_launch_cancel), stringResource(R.string.home7_status_checking), Spec.Lamp.AMBER)
         AssistantState.Running ->
-            if (ResolveContext.model(state.providers) == null) LaunchFace(running, needsSetup, palette.warning)
-            else LaunchFace(running, stringResource(R.string.home7_status_running), palette.success)
+            if (ResolveContext.model(state.providers) == null) LaunchFace(running, needsSetup, Spec.Lamp.AMBER)
+            else LaunchFace(running, stringResource(R.string.home7_status_running), Spec.Lamp.GREEN)
         is AssistantState.Blocked -> when (assistant.reason) {
-            AssistantBlocker.OVERLAY_PERMISSION -> LaunchFace(launch, stringResource(R.string.home7_hint_overlay), palette.error)
-            AssistantBlocker.SERVICE_FAILURE -> LaunchFace(launch, stringResource(R.string.home7_status_idle), palette.error)
-            AssistantBlocker.PROVIDER_CONFIGURATION -> LaunchFace(launch, needsSetup, palette.warning)
+            AssistantBlocker.OVERLAY_PERMISSION -> LaunchFace(stringResource(R.string.home7_launch), stringResource(R.string.home7_hint_overlay), Spec.Lamp.GRAY)
+            AssistantBlocker.SERVICE_FAILURE -> LaunchFace(stringResource(R.string.home7_launch), stringResource(R.string.home7_status_idle), Spec.Lamp.GRAY)
+            AssistantBlocker.PROVIDER_CONFIGURATION -> LaunchFace(stringResource(R.string.home7_launch), needsSetup, Spec.Lamp.AMBER)
         }
     }
 }
 
+/**
+ * 启动情感助手大胶囊卡（原型 `.launch.glass`）：37dp 圆角玻璃底 + 1.5dp 白边 + 2dp 柔光环，
+ * 左棋子饰物、右花枝，中央衬线标题 + 渐变圆形右箭头（Idle 态）+ 状态灯与状态词。
+ */
 @Composable
 internal fun LaunchCard(state: HomeUiState, onIntent: (HomeIntent) -> Unit) {
     val palette = LoveBrainTheme.colors
     val face = launchFace(state)
+    val idle = state.assistant == AssistantState.Idle
+    val shape = RoundedCornerShape(Spec.LAUNCH_RADIUS)
     PressScaleBoxScope(
         onClick = { onIntent(HomeIntent.ToggleAssistant) },
         role = Role.Button,
         modifier = Modifier
             .testTag(HomeTags.LAUNCH_CARD)
             .fillMaxWidth()
-            .heightIn(min = 90.dp)
-            .clip(RoundedCornerShape(37.dp))
-            .background(palette.soft)
-            .border(1.5.dp, palette.card, RoundedCornerShape(37.dp))
+            .heightIn(min = Spec.LAUNCH_MIN_HEIGHT)
+            // `box-shadow: … ,0 0 0 2px #e7bfb83b`：边框外的主题色柔光环
+            .shadow(Spec.LAUNCH_HALO, shape, clip = false, ambientColor = palette.accent.copy(alpha = Spec.LAUNCH_HALO_ALPHA), spotColor = palette.accent.copy(alpha = Spec.LAUNCH_HALO_ALPHA))
+            .clip(shape)
+            .background(Spec.glassFill(palette))
+            .border(Spec.LAUNCH_BORDER, Spec.LAUNCH_BORDER_COLOR, shape)
+            // Why 内高光画在边框之内、内容之下：原型 `inset 0 1px 1px #fffdf9dd` 只提亮上沿
+            .drawBehind {
+                drawLine(
+                    color = LoveBrainGlass.InnerHighlight,
+                    start = Offset(Spec.LAUNCH_RADIUS.toPx(), Spec.LAUNCH_BORDER.toPx()),
+                    end = Offset(size.width - Spec.LAUNCH_RADIUS.toPx(), Spec.LAUNCH_BORDER.toPx()),
+                    strokeWidth = 1.dp.toPx()
+                )
+            }
             .semantics { stateDescription = face.status }
     ) {
         AssetImage(
             assetPath = themeArtPath(state.themeId, ThemeArtSlot.CHESS),
             modifier = Modifier
                 .align(Alignment.CenterStart)
-                .padding(start = 18.dp)
-                .size(80.dp, 83.dp)
-                .alpha(0.86f)
+                .padding(start = Spec.LAUNCH_ORNAMENT_LEFT)
+                .size(Spec.LAUNCH_ORNAMENT_SIZE)
+                // `mask-image:radial-gradient(ellipse,#000 27%,transparent 75%)`：饰物边缘融进卡面
+                .feather {
+                    Brush.radialGradient(
+                        0.27f to Color.Black,
+                        0.75f to Color.Transparent,
+                        center = Offset(size.width * 0.5f, size.height * 0.5f),
+                        radius = size.maxDimension * 0.5f
+                    )
+                }
+                .alpha(Spec.LAUNCH_ORNAMENT_ALPHA)
         )
         AssetImage(
             assetPath = themeArtPath(state.themeId, ThemeArtSlot.FLOWERS),
             modifier = Modifier
                 .align(Alignment.BottomEnd)
-                .padding(end = 9.dp)
-                .size(105.dp, 73.dp)
-                .alpha(0.61f)
+                .size(Spec.LAUNCH_SPRIG_WIDTH, Spec.LAUNCH_SPRIG_HEIGHT)
+                .feather {
+                    Brush.radialGradient(
+                        0.42f to Color.Black,
+                        0.74f to Color.Transparent,
+                        center = Offset(size.width * 0.5f, size.height * 0.5f),
+                        radius = size.maxDimension * 0.5f
+                    )
+                }
+                .alpha(Spec.LAUNCH_SPRIG_ALPHA)
         )
         Column(
-            modifier = Modifier.padding(horizontal = 110.dp),
+            modifier = Modifier
+                .fillMaxWidth()
+                .padding(start = Spec.LAUNCH_PADDING_START, end = Spec.LAUNCH_PADDING_END, top = Spec.LAUNCH_PADDING_VERTICAL, bottom = Spec.LAUNCH_PADDING_VERTICAL),
             horizontalAlignment = Alignment.CenterHorizontally
         ) {
             Row(verticalAlignment = Alignment.CenterVertically) {
                 Text(face.title, style = HomeText.LaunchTitle, color = palette.dark, maxLines = 1)
-                if (state.assistant == AssistantState.Idle) {
-                    Spacer(Modifier.width(7.dp))
+                if (idle) {
+                    Spacer(Modifier.width(Spec.LAUNCH_TITLE_GAP))
                     ArrowBadge()
                 }
             }
-            Spacer(Modifier.height(5.dp))
+            Spacer(Modifier.height(Spec.LAUNCH_STATUS_TOP))
             Row(verticalAlignment = Alignment.CenterVertically) {
-                StatusLamp(color = face.lamp)
-                Spacer(Modifier.width(5.dp))
-                Text(face.status, style = HomeText.Caption.copy(fontWeight = FontWeight.Medium), color = palette.textSecondary)
+                StatusLamp(color = face.lamp, size = Spec.LAUNCH_LAMP)
+                Spacer(Modifier.width(Spec.LAUNCH_STATUS_GAP))
+                Text(
+                    text = face.status,
+                    style = HomeText.State,
+                    color = Spec.stateText(palette),
+                    maxLines = 1,
+                    overflow = TextOverflow.Ellipsis
+                )
             }
         }
     }
 }
 
-/** Idle 态标题右侧的圆形箭头。 */
+/** Idle 态标题右侧的圆形箭头：`linear-gradient(145deg,#d19c99,#a75c67)` → accent→dark 渐变，带内高光与柔投影。 */
 @Composable
 private fun ArrowBadge() {
     val palette = LoveBrainTheme.colors
     Box(
         modifier = Modifier
-            .size(22.dp)
+            .size(Spec.LAUNCH_ARROW_SIZE)
+            .shadow(1.dp, CircleShape, clip = false, ambientColor = Color.Black.copy(alpha = 0.27f), spotColor = Color.Black.copy(alpha = 0.27f))
             .clip(CircleShape)
-            .background(Brush.verticalGradient(listOf(palette.accent, palette.dark))),
+            .background(Brush.linearGradient(listOf(palette.accent, palette.dark)))
+            .border(1.dp, Color.White.copy(alpha = 0.60f), CircleShape),
         contentAlignment = Alignment.Center
     ) {
-        RightArrowGlyph()
-    }
-}
-
-@Composable
-private fun RightArrowGlyph() {
-    Canvas(modifier = Modifier.size(14.dp)) {
-        val midY = size.height / 2f
-        val tipX = size.width - 3.5f
-        drawLine(Color.White, Offset(3.5f, midY), Offset(tipX, midY), strokeWidth = 1.8f, cap = StrokeCap.Round)
-        drawLine(Color.White, Offset(tipX, midY), Offset(tipX - 4f, midY - 4f), strokeWidth = 1.8f, cap = StrokeCap.Round)
-        drawLine(Color.White, Offset(tipX, midY), Offset(tipX - 4f, midY + 4f), strokeWidth = 1.8f, cap = StrokeCap.Round)
+        HomeIcon(LbIcons.ChevronRight, tint = Spec.ON_ACTION, modifier = Modifier.size(Spec.LAUNCH_ARROW_ICON))
     }
 }
 
@@ -168,15 +198,18 @@ internal fun SetupHints(state: HomeUiState, onIntent: (HomeIntent) -> Unit) {
     }
 }
 
+/** 缺项提示条（原型 `.hint`）：暖色底 + 1dp 边框，右端是文字动作。 */
 @Composable
 private fun HintBar(text: String, action: String, tag: String, onClick: () -> Unit) {
     val palette = LoveBrainTheme.colors
+    val shape = RoundedCornerShape(Spec.HINT_RADIUS)
     Row(
         modifier = Modifier
             .fillMaxWidth()
-            .clip(RoundedCornerShape(9.dp))
+            .clip(shape)
             .background(palette.warning.copy(alpha = 0.14f))
-            .padding(horizontal = 10.dp, vertical = 4.dp),
+            .border(1.dp, palette.warning.copy(alpha = 0.26f), shape)
+            .padding(horizontal = Spec.HINT_HORIZONTAL, vertical = Spec.HINT_VERTICAL),
         horizontalArrangement = Arrangement.SpaceBetween,
         verticalAlignment = Alignment.CenterVertically
     ) {
@@ -201,55 +234,55 @@ private class UtilityFace(val title: String, val status: String, val lamp: Color
 
 @Composable
 private fun providerFace(state: HomeUiState): UtilityFace {
-    val palette = LoveBrainTheme.colors
     val model = ResolveContext.model(state.providers)
     val provider = state.providers.providers.firstOrNull { it.id == state.providers.activeId }
     return if (model == null) {
-        UtilityFace(stringResource(R.string.home7_provider_add_config), stringResource(R.string.home7_provider_pending), palette.warning)
+        UtilityFace(stringResource(R.string.home7_provider_add_config), stringResource(R.string.home7_provider_pending), Spec.Lamp.AMBER)
     } else {
-        UtilityFace("${provider?.name.orEmpty()} · ${model.modelName}", stringResource(R.string.home7_provider_ready), palette.success)
+        UtilityFace("${provider?.name.orEmpty()} · ${model.modelName}", stringResource(R.string.home7_provider_ready), Spec.Lamp.GREEN)
     }
 }
 
 @Composable
 private fun captureFace(state: HomeUiState): UtilityFace {
-    val palette = LoveBrainTheme.colors
     // 真值只认 effectiveEnabled：requestedEnabled 为真但缺授权/范围时，捕获实际并未生效
     return if (state.capture.effectiveEnabled) {
-        UtilityFace(stringResource(R.string.home7_capture_on), stringResource(R.string.home7_capture_enabled), palette.success)
+        UtilityFace(stringResource(R.string.home7_capture_on), stringResource(R.string.home7_capture_enabled), Spec.Lamp.GREEN)
     } else {
-        UtilityFace(stringResource(R.string.home7_capture_pick), stringResource(R.string.home7_capture_disabled), palette.textHint)
+        UtilityFace(stringResource(R.string.home7_capture_pick), stringResource(R.string.home7_capture_disabled), Spec.Lamp.GRAY)
     }
 }
 
+/** 双工具条（原型 `.utility.glass`）：20dp 圆角玻璃条，内含线框图标 + 标题 + 状态灯/状态词，中间细分割线。 */
 @Composable
 internal fun UtilityBar(state: HomeUiState, onIntent: (HomeIntent) -> Unit) {
     val palette = LoveBrainTheme.colors
+    val shape = RoundedCornerShape(Spec.UTILITY_RADIUS)
     Row(
         modifier = Modifier
             .fillMaxWidth()
-            .clip(RoundedCornerShape(20.dp))
-            .background(palette.card)
-            .border(1.dp, palette.line, RoundedCornerShape(20.dp))
-            .padding(4.dp),
+            .clip(shape)
+            .background(Spec.glassFill(palette))
+            .border(1.dp, Spec.GLASS_EDGE, shape)
+            .padding(Spec.UTILITY_PADDING),
         verticalAlignment = Alignment.CenterVertically
     ) {
         UtilityButton(
             face = providerFace(state),
-            icon = { ProviderGlyph() },
+            icon = LbIcons.Plug,
             tag = HomeTags.UTIL_PROVIDERS,
             modifier = Modifier.weight(1f),
             onClick = { onIntent(HomeIntent.Open(HomePage.PROVIDERS)) }
         )
         Box(
             modifier = Modifier
-                .height(40.dp)
+                .height(Spec.UTILITY_DIVIDER_HEIGHT)
                 .width(1.dp)
-                .background(palette.line)
+                .background(palette.accent.copy(alpha = 0.34f))
         )
         UtilityButton(
             face = captureFace(state),
-            icon = { CaptureGlyph() },
+            icon = LbIcons.Capture,
             tag = HomeTags.UTIL_CAPTURE,
             modifier = Modifier.weight(1f),
             onClick = { onIntent(HomeIntent.Open(HomePage.CAPTURE)) }
@@ -260,7 +293,7 @@ internal fun UtilityBar(state: HomeUiState, onIntent: (HomeIntent) -> Unit) {
 @Composable
 private fun UtilityButton(
     face: UtilityFace,
-    icon: @Composable () -> Unit,
+    icon: ImageVector,
     tag: String,
     modifier: Modifier = Modifier,
     onClick: () -> Unit
@@ -271,59 +304,21 @@ private fun UtilityButton(
         role = Role.Button,
         modifier = modifier
             .testTag(tag)
-            .heightIn(min = 66.dp)
-            .clip(RoundedCornerShape(16.dp))
-            .padding(horizontal = 10.dp, vertical = 10.dp)
+            .heightIn(min = Spec.UTILITY_BUTTON_HEIGHT)
+            .padding(horizontal = Spec.UTILITY_BUTTON_PADDING_H, vertical = Spec.UTILITY_BUTTON_PADDING_V)
     ) {
         Row(verticalAlignment = Alignment.CenterVertically) {
-            Box(modifier = Modifier.size(25.dp), contentAlignment = Alignment.Center) { icon() }
-            Spacer(Modifier.width(9.dp))
+            HomeIcon(icon, tint = palette.action, modifier = Modifier.size(Spec.UTILITY_ICON))
+            Spacer(Modifier.width(Spec.UTILITY_GAP))
             Column {
-                Text(face.title, style = HomeText.UtilityTitle, color = palette.dark, maxLines = 1, overflow = TextOverflow.Ellipsis)
-                Spacer(Modifier.height(3.dp))
+                Text(face.title, style = HomeText.CardTitle, color = palette.dark, maxLines = 1, overflow = TextOverflow.Ellipsis)
+                Spacer(Modifier.height(4.dp))
                 Row(verticalAlignment = Alignment.CenterVertically) {
-                    StatusLamp(color = face.lamp, modifier = Modifier.size(6.dp))
-                    Spacer(Modifier.width(5.dp))
-                    Text(face.status, style = HomeText.Caption, color = palette.textSecondary, maxLines = 1, overflow = TextOverflow.Ellipsis)
+                    StatusLamp(color = face.lamp, size = Spec.UTILITY_LAMP)
+                    Spacer(Modifier.width(Spec.UTILITY_STATE_GAP))
+                    Text(face.status, style = HomeText.State, color = Spec.stateText(palette), maxLines = 1, overflow = TextOverflow.Ellipsis)
                 }
             }
         }
-    }
-}
-
-/** 供应商图标：圆角方块叠两道横线（模型列表）。 */
-@Composable
-private fun ProviderGlyph() {
-    // Canvas 的绘制 lambda 不是 composable，颜色必须在进入前取好
-    val accent = LoveBrainTheme.colors.accent
-    Canvas(modifier = Modifier.size(25.dp)) {
-        drawRoundRect(
-            color = accent,
-            topLeft = Offset(3f, 3f),
-            size = Size(size.width - 6f, size.height - 6f),
-            cornerRadius = CornerRadius(6f, 6f),
-            style = Stroke(width = 1.6f)
-        )
-        drawLine(accent, Offset(8f, 10f), Offset(size.width - 8f, 10f), strokeWidth = 1.6f, cap = StrokeCap.Round)
-        drawLine(accent, Offset(8f, 15f), Offset(size.width - 8f, 15f), strokeWidth = 1.6f, cap = StrokeCap.Round)
-    }
-}
-
-/** 捕获图标：圆点加一段弧（捕捉信号）。 */
-@Composable
-private fun CaptureGlyph() {
-    val accent = LoveBrainTheme.colors.accent
-    Canvas(modifier = Modifier.size(25.dp)) {
-        val center = Offset(size.width / 2f, size.height * 0.62f)
-        drawCircle(accent, radius = 3.2f, center = center)
-        drawArc(
-            color = accent,
-            startAngle = 205f,
-            sweepAngle = 130f,
-            useCenter = false,
-            topLeft = Offset(center.x - 8.5f, center.y - 8.5f),
-            size = Size(17f, 17f),
-            style = Stroke(width = 1.6f, cap = StrokeCap.Round)
-        )
     }
 }

@@ -16,7 +16,6 @@ import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.shape.RoundedCornerShape
-import androidx.compose.material3.Switch
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
@@ -28,6 +27,8 @@ import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
+import androidx.compose.ui.graphics.Brush
+import androidx.compose.ui.graphics.vector.ImageVector
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.res.stringResource
@@ -37,6 +38,8 @@ import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import com.lovebrain.app.AppConfig
 import com.lovebrain.app.R
+import com.lovebrain.app.core.designsystem.LbIcons
+import com.lovebrain.app.core.designsystem.LoveBrainGlass
 import com.lovebrain.app.core.designsystem.LoveBrainTheme
 import com.lovebrain.app.core.designsystem.Spacing
 import com.lovebrain.app.feature.home.CaptureUiState
@@ -44,6 +47,7 @@ import com.lovebrain.app.feature.home.HomeIntent
 import com.lovebrain.app.feature.home.HomeUiState
 import com.lovebrain.app.model.CaptureRuntimeDiagnostics
 import com.lovebrain.app.model.CaptureTab
+import com.lovebrain.app.ui.home.HomeSpec as Spec
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.withContext
@@ -86,38 +90,21 @@ fun HomeCapturePage(state: HomeUiState, onIntent: (HomeIntent) -> Unit) {
         eyebrow = stringResource(R.string.home7_page_capture_en)
     ) {
         HeroPanel(
-            eyebrow = "YOUR PRIVACY\n/ CONTROL",
+            // 资源里带换行；原型眉标是单行「YOUR PRIVACY / CONTROL」，换行会让 Hero 多占一行
+            eyebrow = stringResource(R.string.home7_capture_hero_eyebrow).replace('\n', ' '),
             title = stringResource(R.string.home7_capture_hero_title),
             body = stringResource(R.string.home7_capture_hero_body),
-            artPath = themeArtPath(state.themeId, ThemeArtSlot.FLOWERS)
+            artPath = themeArtPath(state.themeId, ThemeArtSlot.FLOWERS),
+            modifier = Modifier.padding(bottom = Spec.HERO_BOTTOM)
         )
-        Gap()
-        CardRow {
-            TitleSubtitle(
-                title = stringResource(R.string.home7_capture_allow),
-                subtitle = stringResource(
-                    R.string.home7_capture_scope_count,
-                    captureStateWord(state.capture),
-                    state.capture.settings.allowedPackageNames.size
-                ),
-                titleStyle = CardTitleStyle,
-                subtitleStyle = HomeText.Caption
-            )
-            // 画的是有效态而非用户意愿：缺同意 / 缺无障碍 / 没选应用时意愿可以已是开，但开关必须显示为关。
-            Switch(
-                checked = state.capture.effectiveEnabled,
-                onCheckedChange = { onIntent(HomeIntent.ToggleCapture) },
-                modifier = Modifier.padding(start = Spacing.sm).testTag(HomeTags.CAPTURE_SWITCH)
-            )
-        }
-        Gap()
+        CaptureStatusPanel(state = state, onIntent = onIntent)
         HomeSegmentTabs(
             options = CaptureTab.entries,
             selected = state.captureTab,
             label = { tab -> stringResource(if (tab == CaptureTab.SCOPE) R.string.home7_tab_scope else R.string.home7_tab_permissions) },
-            onSelect = { onIntent(HomeIntent.SelectCaptureTab(it)) }
+            onSelect = { onIntent(HomeIntent.SelectCaptureTab(it)) },
+            modifier = Modifier.padding(bottom = Spec.SEG_BUTTON_BOTTOM)
         )
-        Gap()
         when (state.captureTab) {
             CaptureTab.SCOPE -> ScopeTab(state = state, scan = scan, onRetry = { retryTick++ }, onIntent = onIntent)
             CaptureTab.PERMISSIONS -> PermissionsTab(capture = state.capture, onIntent = onIntent)
@@ -137,23 +124,50 @@ private fun captureStateWord(capture: CaptureUiState): String = stringResource(
     }
 )
 
-/** 15dp 圆角卡底行（状态面板与权限两行同一档）；[onTap] 为空即整卡不可点，点击挂在裁剪之后涟漪才跟圆角。 */
+/** 15dp 圆角卡底行（原型 `.dpanel` / `.drow`：145° 玻璃渐变 + 细边 + 内高光）；[onTap] 为空即整卡不可点，点击挂在裁剪之后涟漪才跟圆角。 */
 @Composable
 private fun CardRow(modifier: Modifier = Modifier, onTap: (() -> Unit)? = null, content: @Composable RowScope.() -> Unit) {
     val palette = LoveBrainTheme.colors
-    val shape = RoundedCornerShape(15.dp)
+    val shape = RoundedCornerShape(Spec.CARD_INNER_RADIUS)
     Row(
         modifier = modifier
             .fillMaxWidth()
             .clip(shape)
-            .background(palette.card)
-            .border(1.dp, palette.line, shape)
+            .background(Brush.linearGradient(listOf(palette.card.copy(alpha = 0.70f), palette.card.copy(alpha = 0.32f))))
+            .border(1.dp, LoveBrainGlass.BorderGlass, shape)
             .then(if (onTap != null) Modifier.clickable(onClick = onTap) else Modifier)
-            .padding(Spacing.md),
-        horizontalArrangement = Arrangement.SpaceBetween,
+            .padding(Spec.PANEL_PADDING),
+        horizontalArrangement = Arrangement.spacedBy(Spec.ROW_GAP),
         verticalAlignment = Alignment.CenterVertically,
         content = content
     )
+}
+
+/**
+ * 捕获开关面板（原型 `.dpanel > .dperson`）：图标底座 + 「允许捕获」读数 + 右端紧凑开关。
+ * 开关画的是有效态而非用户意愿：缺同意 / 缺无障碍 / 没选应用时意愿可以已是开，但开关必须显示为关。
+ */
+@Composable
+private fun CaptureStatusPanel(state: HomeUiState, onIntent: (HomeIntent) -> Unit) {
+    CardRow(modifier = Modifier.padding(bottom = Spec.PANEL_BOTTOM)) {
+        IconBox(LbIcons.Capture)
+        TitleSubtitle(
+            title = stringResource(R.string.home7_capture_allow),
+            subtitle = stringResource(
+                R.string.home7_capture_scope_count,
+                captureStateWord(state.capture),
+                state.capture.settings.allowedPackageNames.size
+            ),
+            titleStyle = CardTitleStyle,
+            subtitleStyle = HomeText.Caption
+        )
+        // `.dswitch{margin-left:auto}`：开关贴右端；`toggleable` 落在轨道自身，读屏与测试是同一个节点
+        HomeSwitch(
+            checked = state.capture.effectiveEnabled,
+            onCheckedChange = { onIntent(HomeIntent.ToggleCapture) },
+            modifier = Modifier.testTag(HomeTags.CAPTURE_SWITCH)
+        )
+    }
 }
 
 /** 卡片与应用行共用的「标题 + 副文案」列，占满剩余宽度。 */
@@ -168,17 +182,25 @@ internal fun RowScope.TitleSubtitle(
 ) {
     val palette = LoveBrainTheme.colors
     Column(modifier.weight(1f)) {
-        Text(title, style = titleStyle, color = palette.dark, maxLines = maxLines, overflow = TextOverflow.Ellipsis)
-        Spacer(Modifier.height(Spacing.xs))
-        Text(subtitle, style = subtitleStyle, color = palette.textSecondary, maxLines = maxLines, overflow = TextOverflow.Ellipsis)
+        Text(title, style = titleStyle, color = Spec.stateText(palette), maxLines = maxLines, overflow = TextOverflow.Ellipsis)
+        // `.dperson .copy small{margin-top:4px}`
+        Spacer(Modifier.height(4.dp))
+        Text(subtitle, style = subtitleStyle, color = Spec.subText(palette), maxLines = maxLines, overflow = TextOverflow.Ellipsis)
     }
 }
 
-/** 12dp 圆角 soft 底的说明面板（授权披露 / 诊断读数共用）。 */
+/** 13dp 圆角 soft 底的说明面板（授权披露 / 诊断读数共用）。 */
 @Composable
 private fun SoftPanel(modifier: Modifier = Modifier, content: @Composable ColumnScope.() -> Unit) {
+    val palette = LoveBrainTheme.colors
+    val shape = RoundedCornerShape(Spec.FORM_GROUP_RADIUS)
     Column(
-        modifier = modifier.fillMaxWidth().clip(RoundedCornerShape(12.dp)).background(LoveBrainTheme.colors.soft).padding(Spacing.md),
+        modifier = modifier
+            .fillMaxWidth()
+            .clip(shape)
+            .background(palette.soft)
+            .border(1.dp, palette.line, shape)
+            .padding(Spec.CARD_INNER_PADDING),
         content = content
     )
 }
@@ -190,8 +212,10 @@ private fun PermissionsTab(capture: CaptureUiState, onIntent: (HomeIntent) -> Un
     val consentAgreed = capture.consentAgreed
     val toggleConsent: () -> Unit = { showConsent = !showConsent }
     val requestA11y: () -> Unit = { onIntent(HomeIntent.RequestAccessibilityPermission) }
-    Column(verticalArrangement = Arrangement.spacedBy(Spacing.sm)) {
+    // 行距由各行自带（`.drow{margin-bottom:7px}`），这里不再叠统一间隔
+    Column {
         PermissionRow(
+            icon = LbIcons.ShieldCheck,
             title = stringResource(R.string.home7_perm_consent),
             subtitle = stringResource(if (consentAgreed) R.string.home7_perm_consent_agreed else R.string.home7_perm_consent_pending),
             badge = stringResource(if (consentAgreed) R.string.home7_perm_consent_badge_agreed else R.string.home7_perm_consent_badge_pending),
@@ -206,16 +230,21 @@ private fun PermissionsTab(capture: CaptureUiState, onIntent: (HomeIntent) -> Un
                     onIntent(HomeIntent.AcceptCaptureConsent(AppConfig.CAPTURE_DISCLOSURE_VERSION))
                     if (!a11yGranted) onIntent(HomeIntent.RequestAccessibilityPermission)
                     showConsent = false
-                }
+                },
+                // 披露面板展开时与上下两行各留一行的间距
+                modifier = Modifier.padding(bottom = Spec.ROW_BOTTOM)
             )
         }
         PermissionRow(
+            icon = LbIcons.ShieldCheck,
             title = stringResource(R.string.home7_perm_a11y),
             subtitle = stringResource(if (a11yGranted) R.string.home7_perm_a11y_granted else R.string.home7_perm_a11y_pending),
             badge = stringResource(if (a11yGranted) R.string.home7_perm_a11y_badge_granted else R.string.home7_perm_a11y_badge_go),
             tone = if (a11yGranted) TagTone.GOOD else TagTone.WARN,
             // 锚点只挂在「去授权」这一可点态上。
-            modifier = if (a11yGranted) Modifier else Modifier.testTag(HomeTags.A11Y_GO),
+            modifier = Modifier
+                .padding(bottom = Spec.ROW_BOTTOM)
+                .then(if (a11yGranted) Modifier else Modifier.testTag(HomeTags.A11Y_GO)),
             onTap = if (a11yGranted) null else requestA11y
         )
         DiagnosticsPanel(diagnostics = capture.diagnostics)
@@ -224,6 +253,7 @@ private fun PermissionsTab(capture: CaptureUiState, onIntent: (HomeIntent) -> Un
 
 @Composable
 private fun PermissionRow(
+    icon: androidx.compose.ui.graphics.vector.ImageVector,
     title: String,
     subtitle: String,
     badge: String,
@@ -231,21 +261,23 @@ private fun PermissionRow(
     modifier: Modifier = Modifier,
     onTap: (() -> Unit)? = null
 ) {
-    CardRow(modifier = modifier, onTap = onTap) {
+    // `.drow{margin-bottom:7px}`：行距由行自带，省掉外层统一间隔
+    CardRow(modifier = modifier.padding(bottom = Spec.ROW_BOTTOM), onTap = onTap) {
+        IconBox(icon)
         TitleSubtitle(title = title, subtitle = subtitle, titleStyle = CardTitleStyle, subtitleStyle = HomeText.Caption)
-        Pill(text = badge, tone = tone, modifier = Modifier.padding(start = Spacing.sm))
+        Pill(text = badge, tone = tone)
     }
 }
 
 /** 自绘内联面板而非 AlertDialog：内弹窗禁用系统对话框是本工程的输入法安全红线。 */
 @Composable
-private fun ConsentPanel(onCancel: () -> Unit, onAgree: () -> Unit) {
+private fun ConsentPanel(onCancel: () -> Unit, onAgree: () -> Unit, modifier: Modifier = Modifier) {
     val palette = LoveBrainTheme.colors
-    SoftPanel(Modifier.testTag(HomeTags.CONSENT_PANEL)) {
+    SoftPanel(Modifier.testTag(HomeTags.CONSENT_PANEL).then(modifier)) {
         Text(stringResource(R.string.capture_disclosure_title), style = HomeText.PageTitle, color = palette.dark)
         DisclosureParagraphs.forEach { textRes ->
             Spacer(Modifier.height(Spacing.sm))
-            Text(stringResource(textRes), style = HomeText.Caption, color = palette.textSecondary)
+            Text(stringResource(textRes), style = HomeText.Caption, color = Spec.subText(palette))
         }
         Spacer(Modifier.height(Spacing.sm))
         Row(horizontalArrangement = Arrangement.spacedBy(Spacing.sm)) {
@@ -279,14 +311,12 @@ private fun DiagnosticsPanel(diagnostics: CaptureRuntimeDiagnostics) {
             ) {
                 // Why 弹性权重给标签而不是值：带 weight 的子项会先量满剩余宽度，无权重的一侧只剩最小宽度。
                 // 之前权重在值那边，四个标签被压成几像素，真机上只能看到右边的数值、看不到标签名
-                Text(label, style = HomeText.Small, color = palette.dark, modifier = Modifier.weight(1f))
+                // 标签字号不得低于 11sp：HomeCaptureTruthTest 以它估算「标签显示得下」
+                Text(label, style = HomeText.Small, color = Spec.stateText(palette), modifier = Modifier.weight(1f))
                 Spacer(Modifier.width(Spacing.md))
                 // 拒因是英文标识（allowlist_empty / consent_pending …），不许它被折行或截断
-                Text(value, style = HomeText.Caption, color = palette.textSecondary, maxLines = 1, softWrap = false)
+                Text(value, style = HomeText.Caption, color = Spec.subText(palette), maxLines = 1, softWrap = false)
             }
         }
     }
 }
-
-@Composable
-private fun Gap() = Spacer(Modifier.height(Spacing.md))

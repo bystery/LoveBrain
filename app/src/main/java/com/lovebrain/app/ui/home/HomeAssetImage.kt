@@ -7,6 +7,7 @@ import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.State
 import androidx.compose.runtime.produceState
+import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.graphics.ImageBitmap
 import androidx.compose.ui.graphics.asImageBitmap
@@ -16,9 +17,9 @@ import com.lovebrain.app.domain.prompt.AssetRegistry
 import com.lovebrain.app.model.PersonSummary
 import com.lovebrain.app.model.ThemeId
 import com.lovebrain.app.ui.media.rememberPrivateAvatar
+import java.util.Locale
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.withContext
-import java.util.Locale
 
 sealed interface AssetImageState {
     data object Loading : AssetImageState
@@ -47,11 +48,12 @@ fun rememberAssetImage(assetPath: String): State<AssetImageState> {
 fun AssetImage(
     assetPath: String,
     modifier: Modifier = Modifier,
-    contentScale: ContentScale = ContentScale.Crop
+    contentScale: ContentScale = ContentScale.Crop,
+    alignment: Alignment = Alignment.Center
 ) {
     val state = rememberAssetImage(assetPath).value
     if (state is AssetImageState.Ready) {
-        Image(bitmap = state.image, contentDescription = null, modifier = modifier, contentScale = contentScale)
+        Image(bitmap = state.image, contentDescription = null, modifier = modifier, contentScale = contentScale, alignment = alignment)
     }
 }
 
@@ -68,6 +70,24 @@ internal fun mbtiArtPath(type: String?): String? {
     val normalized = type?.trim()?.uppercase(Locale.ROOT) ?: return null
     val index = AssetRegistry.MBTI_TYPES.indexOf(normalized)
     return AssetRegistry.MBTI_IMAGE_PATHS.getOrNull(index)
+}
+
+/**
+ * 星座中文名 → 资产 key，成对写死。
+ * Why 不能像 [mbtiArtPath] 那样直接查表：落盘值是中文名（`04_bg_facts.schema.json` 的枚举），
+ * 而 [AssetRegistry.ZODIAC_KEYS] 是字母序英文键——按下标去配会把「白羊座」配上「水瓶座」的图。
+ */
+private val ZODIAC_ASSET_KEYS = mapOf(
+    "白羊座" to "aries", "金牛座" to "taurus", "双子座" to "gemini", "巨蟹座" to "cancer",
+    "狮子座" to "leo", "处女座" to "virgo", "天秤座" to "libra", "天蝎座" to "scorpio",
+    "射手座" to "sagittarius", "摩羯座" to "capricorn", "水瓶座" to "aquarius", "双鱼座" to "pisces"
+)
+
+/** 与 [mbtiArtPath] 同一把尺：只认 schema 枚举内的 12 个中文名，其余一律 null（不画图，不猜）。 */
+internal fun zodiacArtPath(name: String?): String? {
+    val trimmed = name?.trim() ?: return null
+    val key = ZODIAC_ASSET_KEYS[trimmed] ?: return null
+    return AssetRegistry.ZODIAC_IMAGE_PATHS.getOrNull(AssetRegistry.ZODIAC_KEYS.indexOf(key))
 }
 
 @Composable

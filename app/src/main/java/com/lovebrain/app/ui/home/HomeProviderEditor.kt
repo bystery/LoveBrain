@@ -1,6 +1,5 @@
 package com.lovebrain.app.ui.home
 
-import androidx.compose.foundation.Canvas
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
 import androidx.compose.foundation.interaction.MutableInteractionSource
@@ -12,10 +11,8 @@ import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.padding
-import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.shape.RoundedCornerShape
-import androidx.compose.material3.RadioButton
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.getValue
@@ -26,10 +23,7 @@ import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
-import androidx.compose.ui.geometry.Offset
-import androidx.compose.ui.geometry.Size
-import androidx.compose.ui.graphics.StrokeCap
-import androidx.compose.ui.graphics.drawscope.Stroke
+import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.semantics.Role
@@ -38,12 +32,14 @@ import androidx.compose.ui.unit.dp
 import com.lovebrain.app.GenerationTimeoutTier
 import com.lovebrain.app.R
 import com.lovebrain.app.core.designsystem.LbFieldInput
+import com.lovebrain.app.core.designsystem.LbIcons
 import com.lovebrain.app.core.designsystem.LoveBrainTheme
 import com.lovebrain.app.core.designsystem.Spacing
 import com.lovebrain.app.feature.home.HomeIntent
 import com.lovebrain.app.feature.home.HomeUiState
 import com.lovebrain.app.feature.home.ProviderEditorState
 import com.lovebrain.app.model.ProviderConfig
+import com.lovebrain.app.ui.home.HomeSpec as Spec
 
 /** [remember] 的 key：换一家供应商编辑时，确认框与明文开关都要复位。 */
 private fun editorSessionKey(editor: ProviderEditorState.Editing): List<Any?> = listOf(editor.originalId, editor.draft.id)
@@ -78,9 +74,8 @@ internal fun ProviderFormContent(state: HomeUiState, editor: ProviderEditorState
     ) {
         Column(modifier = Modifier.testTag(HomeTags.PROVIDER_FORM)) {
             FormIntro(isNew = isNew, draftName = draft.name)
-            Spacer(Modifier.height(Spacing.sm))
+            // 表单块自带底距（`.cfg-group{margin:0 0 9px}`），这里不再叠统一间隔
             BasicGroup(draft = draft, onIntent = onIntent)
-            Spacer(Modifier.height(Spacing.sm))
             KeyGroup(
                 draft = draft,
                 apiKeyDraft = editor.apiKeyDraft,
@@ -88,20 +83,18 @@ internal fun ProviderFormContent(state: HomeUiState, editor: ProviderEditorState
                 onToggleKeyVisible = { keyVisible = !keyVisible },
                 onIntent = onIntent
             )
-            Spacer(Modifier.height(Spacing.sm))
             ModelsGroup(state = state, editor = editor, onIntent = onIntent)
-            Spacer(Modifier.height(Spacing.sm))
             RequestGroup(draft = draft, onIntent = onIntent)
             editor.error?.let { message ->
-                Spacer(Modifier.height(Spacing.sm))
                 Text(message, style = HomeText.Small, color = LoveBrainTheme.colors.error)
+                Spacer(Modifier.height(Spacing.sm))
             }
             // 仅编辑已有供应商时可删；新建的还没有落库，没有东西可删
             if (!isNew) {
-                Spacer(Modifier.height(Spacing.sm))
                 DangerLink(
                     text = stringResource(R.string.home7_form_delete_provider),
-                    onClick = { confirmDelete = true }
+                    onClick = { confirmDelete = true },
+                    icon = LbIcons.HomeTrash
                 )
                 if (confirmDelete) {
                     Spacer(Modifier.height(Spacing.sm))
@@ -121,13 +114,13 @@ private fun FormIntro(isNew: Boolean, draftName: String) {
     val palette = LoveBrainTheme.colors
     val title = if (isNew) stringResource(R.string.home7_form_add_title)
     else draftName.takeIf { it.isNotBlank() } ?: stringResource(R.string.home7_form_edit_title)
-    Column {
+    Column(modifier = Modifier.padding(bottom = Spec.FORM_GROUP_BOTTOM)) {
         Text(title, style = HomeText.PageTitle, color = palette.dark)
         Spacer(Modifier.height(Spacing.xs))
         Text(
             stringResource(if (isNew) R.string.home7_form_add_sub else R.string.home7_form_edit_sub),
             style = HomeText.Small,
-            color = palette.textSecondary
+            color = Spec.subText(palette)
         )
     }
 }
@@ -135,17 +128,19 @@ private fun FormIntro(isNew: Boolean, draftName: String) {
 @Composable
 private fun BasicGroup(draft: ProviderConfig, onIntent: (HomeIntent) -> Unit) {
     FormGroup(
+        icon = LbIcons.Plug,
         title = stringResource(R.string.home7_form_group_basic),
         note = stringResource(R.string.home7_form_group_basic_en)
     ) {
-        Spacer(Modifier.height(Spacing.sm))
+        // `.df{gap:5px;margin-bottom:9px}`：字段名紧贴自己的输入框，字段之间留 9dp
         FieldLabel(stringResource(R.string.home7_form_name))
+        Spacer(Modifier.height(Spec.FIELD_GAP))
         LbFieldInput(
             value = draft.name,
             onValueChange = { onIntent(HomeIntent.UpdateProviderDraft(draft.copy(name = it))) },
             placeholder = stringResource(R.string.home7_form_name_hint)
         )
-        Spacer(Modifier.height(Spacing.sm))
+        Spacer(Modifier.height(Spec.FIELD_MARGIN))
         FieldLabel(stringResource(R.string.home7_form_endpoint))
         LbFieldInput(
             value = draft.endpoint,
@@ -172,10 +167,10 @@ private fun KeyGroup(
     val hasStoredKey = draft.credentialRef != null
     val hasKey = hasStoredKey || apiKeyDraft.isNotBlank()
     FormGroup(
+        icon = LbIcons.ShieldCheck,
         title = stringResource(R.string.home7_form_group_key),
         note = stringResource(if (hasKey) R.string.home7_form_key_configured else R.string.home7_form_key_pending)
     ) {
-        Spacer(Modifier.height(Spacing.sm))
         LbFieldInput(
             value = apiKeyDraft,
             onValueChange = { onIntent(HomeIntent.UpdateProviderDraft(draft, it)) },
@@ -185,70 +180,61 @@ private fun KeyGroup(
             ),
             passwordVisible = keyVisible,
             trailingAction = {
+                // 线框眼睛（原型 `.keyeye`）：图标与无障碍名都不随状态变，按下即切换显隐
                 IconButton(
                     label = stringResource(R.string.home7_form_key_toggle),
                     onClick = onToggleKeyVisible,
-                    icon = { KeyVisibilityGlyph(visible = keyVisible) }
+                    icon = LbIcons.Eye,
+                    iconSize = 16.dp
                 )
             }
         )
     }
 }
 
-/** Key 显隐钮：明文时画一只“眼”，遮罩时加一道斜线。颜色在组合内取好再进 DrawScope（那里不是 @Composable）。 */
-@Composable
-private fun KeyVisibilityGlyph(visible: Boolean, modifier: Modifier = Modifier) {
-    val color = LoveBrainTheme.colors.dark
-    Canvas(modifier.size(16.dp)) {
-        val w = size.width
-        val h = size.height
-        drawOval(color, topLeft = Offset(1f, h * 0.28f), size = Size(w - 2f, h * 0.44f), style = Stroke(1.6f))
-        drawCircle(color, radius = 2.2f, center = Offset(w / 2f, h / 2f))
-        // 隐藏态才画斜线：与“禁止可见”的通行记号一致
-        if (!visible) {
-            drawLine(color, Offset(2f, h - 2f), Offset(w - 2f, 2f), strokeWidth = 1.6f, cap = StrokeCap.Round)
-        }
-    }
-}
-
 @Composable
 private fun RequestGroup(draft: ProviderConfig, onIntent: (HomeIntent) -> Unit) {
+    val palette = LoveBrainTheme.colors
     FormGroup(
+        icon = LbIcons.Gear,
         title = stringResource(R.string.home7_form_group_request),
         note = stringResource(R.string.home7_form_group_request_en)
     ) {
-        Spacer(Modifier.height(Spacing.sm))
         FieldLabel(stringResource(R.string.home7_form_timeout))
-        Spacer(Modifier.height(Spacing.xs))
+        Spacer(Modifier.height(Spec.FIELD_GAP))
         // 档位只遍历 GenerationTimeoutTier.options，不在 UI 侧硬编码秒数
         Row(
             modifier = Modifier
                 .fillMaxWidth()
                 .testTag(HomeTags.TIMEOUT_OPTIONS),
-            horizontalArrangement = Arrangement.spacedBy(Spacing.xs)
+            horizontalArrangement = Arrangement.spacedBy(Spec.FIELD_GAP)
         ) {
             GenerationTimeoutTier.options.forEach { tier ->
+                val selected = draft.timeoutSeconds == tier.seconds
+                // 语义挂在含文字的整块上（文字自身可点、可选中）；单选钮只画状态，不另起可点节点
                 Row(
                     modifier = Modifier
                         .weight(1f)
-                        .clip(RoundedCornerShape(8.dp))
+                        .clip(RoundedCornerShape(Spec.BUTTON_RADIUS))
+                        .background(if (selected) palette.card else Color.Transparent)
                         .selectable(
                             interactionSource = remember { MutableInteractionSource() },
                             indication = null,
-                            selected = draft.timeoutSeconds == tier.seconds,
+                            selected = selected,
                             role = Role.RadioButton,
                             onClick = { onIntent(HomeIntent.UpdateProviderDraft(draft.copy(timeoutSeconds = tier.seconds))) }
-                        ),
+                        )
+                        .padding(Spec.SMALL_BUTTON_PADDING_H, Spec.SMALL_BUTTON_PADDING_V),
                     verticalAlignment = Alignment.CenterVertically
                 ) {
-                    RadioButton(selected = draft.timeoutSeconds == tier.seconds, onClick = null)
+                    HomeRadio(selected = selected)
+                    Spacer(Modifier.width(Spec.FIELD_GAP))
                     Text(
                         stringResource(R.string.home7_form_timeout_option, tier.seconds),
                         style = HomeText.Small,
-                        color = LoveBrainTheme.colors.textPrimary,
+                        color = Spec.stateText(palette),
                         maxLines = 1,
-                        overflow = TextOverflow.Ellipsis,
-                        modifier = Modifier.weight(1f)
+                        overflow = TextOverflow.Ellipsis
                     )
                 }
             }
@@ -260,14 +246,15 @@ private fun RequestGroup(draft: ProviderConfig, onIntent: (HomeIntent) -> Unit) 
 @Composable
 private fun DeleteProviderConfirm(providerName: String, onCancel: () -> Unit, onConfirm: () -> Unit) {
     val palette = LoveBrainTheme.colors
+    val shape = RoundedCornerShape(Spec.FORM_GROUP_RADIUS)
     Column(
         modifier = Modifier
             .fillMaxWidth()
             .testTag(HomeTags.DELETE_CONFIRM)
-            .clip(RoundedCornerShape(12.dp))
+            .clip(shape)
             .background(palette.error.copy(alpha = 0.08f))
-            .border(1.dp, palette.error.copy(alpha = 0.24f), RoundedCornerShape(12.dp))
-            .padding(Spacing.md)
+            .border(1.dp, palette.error.copy(alpha = 0.24f), shape)
+            .padding(Spec.FORM_GROUP_PADDING)
     ) {
         Text(
             stringResource(R.string.home7_form_delete_title, providerName),
@@ -275,7 +262,7 @@ private fun DeleteProviderConfirm(providerName: String, onCancel: () -> Unit, on
             color = palette.dark
         )
         Spacer(Modifier.height(Spacing.xs))
-        Text(stringResource(R.string.home7_form_delete_body), style = HomeText.Small, color = palette.textSecondary)
+        Text(stringResource(R.string.home7_form_delete_body), style = HomeText.Small, color = Spec.subText(palette))
         Spacer(Modifier.height(Spacing.sm))
         Row(horizontalArrangement = Arrangement.spacedBy(Spacing.sm), verticalAlignment = Alignment.CenterVertically) {
             SecondaryButton(
