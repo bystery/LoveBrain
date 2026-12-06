@@ -2,25 +2,25 @@
 #
 # scripts/run_upgrade_test.sh
 #
-# The published-fixture -> candidate覆盖升级 gate (v1.4.0 -> candidate since
-# F04 2026-10-15; the fixture shares the CURRENT pin, so the pair is REAL),
-# driven from one repo-local script so
-# the workflow YAML contains no inline shell ( 第8节 step 1.2 / 第3节).
+# The published-fixture -> candidate over-install gate (the fixture is the
+# published v1.4.x APK and shares the CURRENT pin, so the pair is REAL), driven
+# from one repo-local script so the workflow YAML contains no inline shell.
 #
 # What it does, in order, failing hard at any step:
 #   1. verifies BOTH APKs' metadata and signing certificates (candidate must be
-#      the final signed/R8 release build signed with the current pinned key —
-#      the audited job used assembleDebug; the old fixture must share the CURRENT
-#      pin — a historical-pin (v1.3.x) fixture exits 3 with the migration warning
-#      before any device work, see below)
+#      the final signed/R8 release build signed with the current pinned key;
+#      the old fixture must share the CURRENT pin — a historical-pin (v1.3.x)
+#      fixture exits 3 with the migration warning before any device work)
 #   2. installs the published v1.4.0 APK for real (no `|| true`)
 #   3. starts it and waits for it to be in the foreground
 #   4. writes real fixture data through scripts/write_upgrade_fixture.sh
 #   5. clears logcat, then upgrade-installs the candidate with -r (data kept)
-#   6. asserts old data readable / schema migrated / screens work and dumps +
-#      scans logcat, failing on FATAL EXCEPTION (the audited pipeline's grep
-#      returned success even when a crash was present)
+#   6. asserts the legacy knowledge base was migrated into the v1.5 Room
+#      database, the screens work, and logcat carries no FATAL EXCEPTION
 #
+# The post-upgrade assertions live in scripts/assert_upgrade_state.sh; the
+# activity list below is the v1.5 entry points (the old single-Activity app
+# and its SetupActivity / KnowledgeBaseActivity are gone).
 # Usage:
 #   bash scripts/run_upgrade_test.sh --old-apk fixtures/app-release.apk \
 #        --candidate-apk app/build/outputs/apk/release/app-release.apk \
@@ -72,12 +72,13 @@ MAPPING="${LOVEBRAIN_R8_MAPPING:-app/build/outputs/mapping/release/mapping.txt}"
 mkdir -p "$OUT_DIR"
 BASELINE="$SCRIPT_DIR/signing-baseline.txt"
 
-# The schema assertion floor must follow the app, not a number typed into a shell
-# script: read KnowledgeSchemaVersion.CURRENT and fail if it cannot be found.
-SCHEMA_SRC="$SCRIPT_DIR/../app/src/main/java/com/lovebrain/app/model/KnowledgeSchemaVersion.kt"
-CURRENT_SCHEMA="$(grep -m1 'const val CURRENT: Int' "$SCHEMA_SRC" | sed 's/.*: Int = //; s/[^0-9].*//')" || CURRENT_SCHEMA=""
-[ -n "$CURRENT_SCHEMA" ] || die "cannot read KnowledgeSchemaVersion.CURRENT from $SCHEMA_SRC — the schema assertion would be a guess"
-log "expected post-upgrade schema version: $CURRENT_SCHEMA (from KnowledgeSchemaVersion.kt)"
+# The v1.5 Room database the legacy knowledge base is migrated into. The name
+# is owned by LoveBrainDatabase; read it from the source so a rename fails here
+# instead of silently asserting against a file that no longer exists.
+DB_SRC="$SCRIPT_DIR/../app/src/main/java/com/lovebrain/app/data/db/LoveBrainDatabase.kt"
+DB_NAME="$(grep -m1 'const val DB_NAME' "$DB_SRC" | sed 's/.*= *//; s/[";]//g')"
+[ -n "$DB_NAME" ] || die "cannot read LoveBrainDatabase.DB_NAME from $DB_SRC — the migration assertion would target a guessed file"
+log "v1.5 Room database: $DB_NAME (from LoveBrainDatabase.kt)"
 
 require_cmd adb
 export PATH="$(sdk_root)/platform-tools:$PATH"
@@ -110,9 +111,9 @@ fi
 log "upgrade pair: $OLD_NAME($OLD_CODE) -> $CAND_NAME($CAND_CODE)"
 
 # The candidate must be the signed release build matching the CURRENT pin.
-# Since F04 (2026-10-15) the upgrade fixture is the published v1.4.0, which
-# carries that SAME current pin — so the normal path here is: old fixture and
-# candidate share one key, and the over-install is a meaningful test.
+# The upgrade fixture is a published v1.4.x build, which carries that SAME
+# current pin — so old fixture and candidate share one key, and the
+# over-install is a meaningful test.
 # A fixture carrying the HISTORICAL (v1.3.x) certificate stays a loud, dedicated
 # exit 3 with the migration warning: Android refuses that over-install
 # (INSTALL_FAILED_UPDATE_INCOMPATIBLE) no matter what this script does, and the
@@ -147,7 +148,7 @@ if [ "$OLD_FP" = "$HIST_FP" ] && [ "$OLD_FP" != "$CUR_FP" ]; then
   exit 3
 fi
 [ "$OLD_FP" = "$CUR_FP" ] ||
-  die "old APK signer $OLD_FP is not the current release pin — the fixture is unvouched (F04: the upgrade fixture is the published v1.4.0, same key as the candidate)"
+  die "old APK signer $OLD_FP is not the current release pin — the fixture is unvouched (the upgrade fixture is a published v1.4.x build, same key as the candidate)"
 ok "old fixture and candidate share one release key — over-install is a meaningful test"
 
 # ── 2. install the old version for real ─────────────────────────────────────
@@ -188,11 +189,16 @@ esac
 # ── 4. write the upgrade fixture ────────────────────────────────────────────
 bash "$SCRIPT_DIR/write_upgrade_fixture.sh" --package "$PKG" --out-dir "$OUT_DIR"
 
-# ── 5.覆盖安装 the candidate ──────────────────────────────────────────────────
+# ── 5. over-install the candidate ──────────────────────────────────────────
 adb logcat -c || die "could not clear logcat before the upgrade install"
 device_upgrade_install "$CANDIDATE_APK"
 
 # ── 6. assertions + crash scan ──────────────────────────────────────────────
+# The legacy -> Room migration runs on a background coroutine after the app
+# starts, so the candidate has to be launched before anything can assert on it.
+# assert_upgrade_state.sh waits for the migration to land instead of sleeping.
+adb logcat -c || die "could not clear logcat before the first candidate launch"
+device_start_activity "$PKG/.ui.MainActivity" >/dev/null
 LOGCAT="$OUT_DIR/logcat-upgrade.txt"
 sleep 5
 if ! adb logcat -d -v time >"$LOGCAT"; then
@@ -206,26 +212,26 @@ bash "$SCRIPT_DIR/assert_upgrade_state.sh" \
   --manifest "$OUT_DIR/upgrade-fixture-manifest.txt" \
   --expected-version-name "$CAND_NAME" \
   --expected-version-code "$CAND_CODE" \
-  --min-schema-version "$CURRENT_SCHEMA" \
+  --database "$DB_NAME" \
   --logcat "$LOGCAT" \
   --out-dir "$OUT_DIR" \
-  --activity "$PKG/.ui.SetupActivity" \
-  --activity "$PKG/.ui.KnowledgeBaseActivity"
+  --activity "$PKG/.ui.MainActivity"
 
 CAND_DEBUGGABLE="$(sed -n 's/^debuggable=//p' "$OUT_DIR/candidate-metadata.txt")"
 {
   printf '# Upgrade test evidence\n\n'
   printf '| item | value |\n|---|---|\n'
   printf '| old (installed first) | `%s` versionCode %s |\n' "$OLD_NAME" "$OLD_CODE"
-  printf '| candidate (覆盖安装) | `%s` versionCode %s |\n' "$CAND_NAME" "$CAND_CODE"
+  printf '| candidate (over-installed) | `%s` versionCode %s |\n' "$CAND_NAME" "$CAND_CODE"
   printf '| candidate SHA-256 | `%s` |\n' "$CAND_SHA"
   printf '| candidate build kind | android:debuggable=%s (release must be absent/false), R8 mapping `%s` |\n' "${CAND_DEBUGGABLE:-unknown}" "$MAPPING"
-  printf '| post-upgrade schema floor | `%s` (KnowledgeSchemaVersion.CURRENT) |\n' "$CURRENT_SCHEMA"
+  printf '| post-upgrade data | legacy knowledge base migrated into Room database `%s` |\n' "$DB_NAME"
   printf '| package | `%s` |\n' "$PKG"
-  printf '\nThe candidate is the final signed/R8 release APK, upgrade-installed over the\n'
+  printf '\nThe candidate is the final signed/R8 release APK, over-installed on top of the\n'
   printf 'published old version with `-r` so /data survived. The assertions in\n'
-  printf 'scripts/assert_upgrade_state.sh prove the old data is still readable, the\n'
-  printf 'schema migrated, the screens come up, and logcat carries no FATAL EXCEPTION.\n'
+  printf 'scripts/assert_upgrade_state.sh prove the legacy knowledge base was migrated\n'
+  printf 'into the v1.5 Room database, the migrated rows are readable, the screen comes\n'
+  printf 'up, and logcat carries no FATAL EXCEPTION.\n'
 } >"$OUT_DIR/upgrade-evidence.md"
 
 ok "upgrade test complete: $OLD_NAME -> $CAND_NAME verified (evidence in $OUT_DIR)"

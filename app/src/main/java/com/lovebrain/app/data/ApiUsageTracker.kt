@@ -4,13 +4,9 @@ import com.lovebrain.app.model.ApiStats
 import com.lovebrain.app.model.CostScope
 import com.lovebrain.app.model.ProviderRequestConfig
 import com.lovebrain.app.model.StreamUsage
-import com.lovebrain.app.model.UsageCostEvent
 import com.lovebrain.app.util.L
 import com.lovebrain.app.util.UsagePricer
-import kotlinx.coroutines.flow.Flow
-import kotlinx.coroutines.flow.MutableSharedFlow
 import kotlinx.coroutines.flow.MutableStateFlow
-import kotlinx.coroutines.flow.asSharedFlow
 import kotlinx.serialization.json.JsonNull
 import kotlinx.serialization.json.JsonObject
 import kotlinx.serialization.json.int
@@ -21,8 +17,7 @@ import java.util.concurrent.atomic.AtomicInteger
 import java.util.concurrent.atomic.AtomicLong
 
 /**
- * 用量与计费的唯一所有者：请求计数、统计快照的持久化、token 用量入账、
- * 双条件计费判定与成本事件发射。
+ * 用量与计费的唯一所有者：请求计数、统计快照的持久化、token 用量入账与双条件计费判定。
  */
 internal class ApiUsageTracker(private val securePrefs: SecurePrefs) {
 
@@ -35,10 +30,6 @@ internal class ApiUsageTracker(private val securePrefs: SecurePrefs) {
     private val _totalCacheMissTokens = AtomicLong(0L)
 
     private val _stats = MutableStateFlow(ApiStats())
-
-    /** 计费事件流（logUsage 双条件命中后 tryEmit；VM 订阅聚合） */
-    private val _costEvents = MutableSharedFlow<UsageCostEvent>(replay = 0, extraBufferCapacity = 8)
-    val costEvents: Flow<UsageCostEvent> = _costEvents.asSharedFlow()
 
     /** 当前统计快照：日志摘要用，口径与内部 _stats.value 逐字一致 */
     val stats: ApiStats get() = _stats.value
@@ -89,7 +80,6 @@ internal class ApiUsageTracker(private val securePrefs: SecurePrefs) {
 
     /**
      * 一次请求开始（流式）：请求数 +1 并刷新快照。
-     * 与搬前 `_totalRequests.incrementAndGet(); refreshStats()` 逐字同序。
      */
     fun startRequest() {
         _totalRequests.incrementAndGet()
@@ -98,7 +88,7 @@ internal class ApiUsageTracker(private val securePrefs: SecurePrefs) {
 
     /**
      * 一次请求开始（非流式）：只 +1 计数，不在此处刷新快照——
-     * 搬前的 `generateRawWithMetadata` 就是这个口径（快照由随后的 success/failure 刷新落盘）。
+     * 快照由随后的 success/failure 刷新落盘。
      */
     fun countRequest() {
         _totalRequests.incrementAndGet()
@@ -130,7 +120,7 @@ internal class ApiUsageTracker(private val securePrefs: SecurePrefs) {
     /**
      * 计费必须绑定实际请求 config，禁止读取响应时的 active ticket/model。
      * @param config 请求开始时冻结的 ProviderRequestConfig 快照
-     * @param scope  计费来源标识（FOREGROUND=悬浮窗流式 / BACKGROUND=后台 generateRaw）
+     * @param scope  计费来源标识（FOREGROUND=悬浮窗流式 / BACKGROUND=后台非流式），只进日志
      */
     fun logUsage(
         root: JsonObject,
@@ -151,7 +141,7 @@ internal class ApiUsageTracker(private val securePrefs: SecurePrefs) {
         _totalCacheMissTokens.addAndGet(miss.toLong())
         refreshStats()
         L.w("API usage: prompt=$prompt(hit=$hit,miss=$miss) completion=$completion")
-        // 计费双条件使用 config.baseUrl / config.model，不再读 getActiveTicket()/getActiveModel()
+        // 计费双条件使用 config.baseUrl / config.model：响应回来时用户可能已切走工单，不能读 active 的
         val hasCacheFields = usage.containsKey("prompt_cache_hit_tokens") || usage.containsKey("prompt_cache_miss_tokens")
         var costYuan: Double? = null
         if (UsagePricer.shouldBill(config.baseUrl, hasCacheFields)) {
@@ -160,7 +150,6 @@ internal class ApiUsageTracker(private val securePrefs: SecurePrefs) {
             val cost = UsagePricer.costYuan(hit.toLong(), miss.toLong(), completion.toLong(), tier, peak)
             if (cost > 0.0) {
                 costYuan = cost
-                _costEvents.tryEmit(UsageCostEvent(cost, System.currentTimeMillis(), scope))
                 L.w("Cost billed: ${"%.4f".format(cost)} yuan (tier=$tier, peak=$peak, scope=$scope)")
             }
         }

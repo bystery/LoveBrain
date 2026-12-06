@@ -155,8 +155,9 @@ class HomeViewModel(
     fun dispatch(intent: HomeIntent) {
         when (intent) {
             is HomeIntent.Open -> _uiState.update { it.copy(page = intent.page) }
-            HomeIntent.Back -> _uiState.update {
-                it.copy(page = HomePage.OVERVIEW, providerEditor = ProviderEditorState.Closed)
+            HomeIntent.Back -> {
+                _uiState.update { it.copy(page = HomePage.OVERVIEW) }
+                closeProviderEditor()
             }
             HomeIntent.ToggleAssistant -> toggleAssistant()
             HomeIntent.RefreshPermissions -> assistantService.refreshPermissions()
@@ -175,7 +176,7 @@ class HomeViewModel(
                 )
             }
             HomeIntent.SaveProvider -> saveProviderDraft()
-            HomeIntent.CancelProviderEdit -> _uiState.update { it.copy(providerEditor = ProviderEditorState.Closed) }
+            HomeIntent.CancelProviderEdit -> closeProviderEditor()
             is HomeIntent.ActivateProvider -> viewModelScope.launch {
                 val res = providers.activate(intent.id)
                 if (res is CommitResult.Failure) _effects.tryEmit(HomeEffect.ShowMessage(res.message))
@@ -189,7 +190,7 @@ class HomeViewModel(
                 // 删的正是手上这张表单时必须关掉它，否则留着一张幽灵表单，再点保存会把已删供应商原样建回来
                 val editingId = (_uiState.value.providerEditor as? ProviderEditorState.Editing)?.draft?.id
                 if (editingId == intent.id) {
-                    _uiState.update { it.copy(providerEditor = ProviderEditorState.Closed) }
+                    closeProviderEditor()
                 }
             }
             is HomeIntent.VerifyDraftModel -> verifyDraftModel(intent.modelId)
@@ -281,8 +282,26 @@ class HomeViewModel(
             activeModelId = ModelId("deepseek-chat"),
             timeoutSeconds = 120
         )
+        // 换了一张表：上一张表的在途探测不得再回写任何东西（草稿、验证态、提示语都算）
+        verifyRequestId = null
         _uiState.update {
-            it.copy(providerEditor = ProviderEditorState.Editing(originalId = existing?.id, draft = draft))
+            it.copy(
+                providerEditor = ProviderEditorState.Editing(originalId = existing?.id, draft = draft),
+                verifyingModelId = null,
+                verificationStatus = ConnectionVerification.UNTESTED
+            )
+        }
+    }
+
+    private fun closeProviderEditor() {
+        // 同上：关表单即作废在途探测的回写资格
+        verifyRequestId = null
+        _uiState.update {
+            it.copy(
+                providerEditor = ProviderEditorState.Closed,
+                verifyingModelId = null,
+                verificationStatus = ConnectionVerification.UNTESTED
+            )
         }
     }
 
@@ -290,7 +309,7 @@ class HomeViewModel(
         val editing = _uiState.value.providerEditor as? ProviderEditorState.Editing ?: return
         viewModelScope.launch {
             when (val res = providers.save(editing.draft, editing.apiKeyDraft.takeIf { it.isNotBlank() })) {
-                CommitResult.Success -> _uiState.update { it.copy(providerEditor = ProviderEditorState.Closed) }
+                CommitResult.Success -> closeProviderEditor()
                 is CommitResult.Failure -> _uiState.update {
                     it.copy(providerEditor = editing.copy(error = res.message))
                 }
@@ -316,6 +335,8 @@ class HomeViewModel(
         }) { resolvedUrl ->
             _uiState.update { state ->
                 val open = state.providerEditor as? ProviderEditorState.Editing ?: return@update state
+                // 表单在途期间被换成另一家：旧探测带回的地址不得写进新表单
+                if (open.draft.id != editing.draft.id) return@update state
                 state.copy(
                     providerEditor = open.copy(
                         draft = open.draft.copy(

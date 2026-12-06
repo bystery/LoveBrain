@@ -32,7 +32,7 @@ import androidx.compose.ui.window.Popup
 import androidx.compose.ui.window.PopupProperties
 
 /**
- * overlay 窗口专用 TextToolbar（移植自 post-1.4.2 4c33f9c5 稳定性修复）。
+ * overlay 窗口专用 TextToolbar。
  *
  * 悬浮窗 `TYPE_APPLICATION_OVERLAY` 没有 Activity 窗口 token，系统 ActionMode 挂不上。
  * 这里自绘不抢焦点的 Popup，通过不可变快照与 showGeneration 避免闪跳、下标错位和焦点打架。

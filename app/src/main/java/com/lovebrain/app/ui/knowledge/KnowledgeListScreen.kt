@@ -25,7 +25,6 @@ import com.lovebrain.app.core.designsystem.LoveBrainTheme
 import com.lovebrain.app.model.KnowledgeSnapshot
 import com.lovebrain.app.model.PersonId
 import com.lovebrain.app.model.PersonSummary
-import com.lovebrain.app.ui.shell.SHELL_CONSUMES_STATUS_BAR
 
 /** 列表页对外的事件：全部由路由层翻译成 `KnowledgeIntent` 或抽屉开关。 */
 data class KnowledgeListCallbacks(
@@ -36,13 +35,11 @@ data class KnowledgeListCallbacks(
 )
 
 /**
- * 知识库自己需要补的顶部安全区，口径与首页的 `homeTopInset`（`ui/home/HomeComponents.kt`）一致：
- * 壳层代吃状态栏期间恒为 0（否则叠成双重留白）；壳层撤掉那一步后自动变成真实状态栏高度。
+ * 知识库自己需要补的顶部安全区，口径与首页的 `homeTopInset`（`ui/home/HomeComponents.kt`）一致。
  * 列表顶栏与详情顶栏都是纸色实底通顶，状态栏区域由页面自己的纸色底填充，图标用深色。
  */
 @Composable
-internal fun knowledgeTopInset(): Dp =
-    if (SHELL_CONSUMES_STATUS_BAR) 0.dp else WindowInsets.statusBars.asPaddingValues().calculateTopPadding()
+internal fun knowledgeTopInset(): Dp = WindowInsets.statusBars.asPaddingValues().calculateTopPadding()
 
 /**
  * 人物列表（对齐原型 `02-list-view.js` 的 `render`）：

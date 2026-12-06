@@ -55,7 +55,7 @@ internal object OpenAiChatWire {
      * 一条帧的解析结果。
      * [content] 为该帧的文本增量（没有则 null）；
      * [usageRoot] 非 null 表示这条帧带 usage，需要按整颗 chunk 入账——
-     * 计费口径要求把「带 usage 的那条 chunk」整颗传给入账方，搬前就是这个形状。
+     * 计费口径要求把「带 usage 的那条 chunk」整颗传给入账方。
      */
     class SseFrame(val content: String?, val usageRoot: JsonObject?)
 
@@ -78,7 +78,7 @@ internal object OpenAiChatWire {
         thinkingShapeIndex: Int = 0
     ): String {
         val body = buildJsonObject {
-            // model 来自 config 快照，不再读 getActiveModel()
+            // model 一律来自请求开始时冻结的 config 快照，不回读当前激活工单
             put("model", config.model)
             put("temperature", temperature)
             if (stream) {
@@ -135,6 +135,20 @@ internal object OpenAiChatWire {
         (current + 1).takeIf { it < THINKING_WIRE_SHAPES.size }
 
     /**
+     * 一次失败之后该不该换 wire shape 重发——流式与非流式两条链共用的唯一判据。
+     *
+     * 只有思考模式（[thinking] == 1）才存在"换一种 thinking 参数"这回事。直出模式的请求体里
+     * 本就没有任何 thinking 族字段，供应商报的 "unsupported" 不可能是在说它：
+     * 同一份载荷重发多少次结果都一样，重发只是把用户多扣几次限流额度。
+     *
+     * @param thinking 本次生成实际生效的思考模式（0 直出 / 1 思考）
+     * @param rejected 供应商是否明确拒收了 thinking 族参数
+     * @param currentShape 这一轮用的 wire shape 下标
+     */
+    fun shouldRetryNextShape(thinking: Int, rejected: Boolean, currentShape: Int): Int? =
+        if (thinking != 1 || !rejected) null else nextThinkingShape(currentShape)
+
+    /**
      * 使用冻结的 [config] 构建请求，禁止再读取实时工单。
      * URL 来自 config.baseUrl（已在配置解析阶段 normalize），Authorization 来自 config.apiKey。
      */
@@ -184,7 +198,7 @@ internal object OpenAiChatWire {
      * 载荷不是合法 JSON 时按异常抛出，由流式循环逐帧吞掉（坏帧不终止整条流）。
      *
      * 顺序要紧：带 usage 的那一帧 `choices` 是空数组，取增量必然抛——
-     * usage 必须先把整颗 chunk 交出去，账单不能被那一抛吞掉（搬前就是这个次序，逐字保持）。
+     * usage 必须先把整颗 chunk 交出去，账单不能被那一抛吞掉。
      */
     fun parseChunk(payload: String): SseFrame {
         val chunk = json.parseToJsonElement(payload).jsonObject

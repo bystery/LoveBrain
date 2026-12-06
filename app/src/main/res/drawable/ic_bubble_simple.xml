@@ -1,9 +1,9 @@
 <?xml version="1.0" encoding="utf-8"?>
 <!--
-  App 图标简化版（2026-08-12 第4轮迭代）
+  App 图标简化版
   · 与启动图标（白色气泡 + 蓝色爱心）同构，去掉品牌蓝填充，改为：
     白色气泡轮廓（描边）+ 白色爱心（填充），在渐变主球上呈现极简线框风格。
-  · 用于悬浮小球图标（需求修改清单 #14：小球图标 → 使用 App 图标的简化版）。
+  · 用于悬浮小球图标。
 -->
 <vector xmlns:android="http://schemas.android.com/apk/res/android"
     android:width="24dp"

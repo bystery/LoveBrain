@@ -2,17 +2,14 @@ package com.lovebrain.app.data
 
 import com.lovebrain.app.AppConfig
 import com.lovebrain.app.domain.port.AiGateway
-import com.lovebrain.app.model.ApiStats
 import com.lovebrain.app.model.ConnectionTestResult
 import com.lovebrain.app.model.CostScope
 import com.lovebrain.app.model.ProviderFailure
 import com.lovebrain.app.model.ProviderFailureException
 import com.lovebrain.app.model.ProviderRequestConfig
-import com.lovebrain.app.model.ProviderTicket
-import com.lovebrain.app.model.RawGenerationResult
 import com.lovebrain.app.model.ReplyFailureKind
+import com.lovebrain.app.model.RawGenerationResult
 import com.lovebrain.app.model.StreamEvent
-import com.lovebrain.app.model.UsageCostEvent
 import com.lovebrain.app.util.L
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.Dispatchers
@@ -36,10 +33,9 @@ import java.io.IOException
  * [AiGateway] 端口的实现与这一层的装配者。
  * - 流式请求使用 callbackFlow + enqueue，协程取消时自动中断网络请求。
  * - JSON 解析使用 kotlinx.serialization，Kotlin 默认值正确生效。
- * - 内置请求统计计数器（线程安全 AtomicInteger/AtomicLong），摘要进日志（logStatsSummary）。
  *
- * 自己只留两件事：**端口的实现**（generateStream / generateRawWithMetadata / testConnection，
- * 外加 thinking 降级链与协程取消、背压的接线）与**对外的门面**（工单身份、统计与计费事件）。
+ * 自己只留一件事：**端口的实现**（generateStream / generateRawWithMetadata / testConnection，
+ * 外加 thinking 降级链与协程取消、背压的接线）。
  * 四个各有变化理由的协作者：
  * - [ProviderConfigResolver]：一张工单怎样冻结成一个请求的身份（含地址准入）；
  * - [ApiUsageTracker]：用量计数与计费口径；
@@ -72,27 +68,7 @@ class DeepSeekRepository(securePrefs: SecurePrefs) : AiGateway {
         isLenient = true
     }
 
-    // ═══════════ 工单系统门面（委托 [ProviderConfigResolver]） ═══════════
-
-    /** 获取所有工单列表 */
-    fun getAllTickets(): List<ProviderTicket> = configResolver.allTickets()
-
-    /** 获取激活工单 */
-    fun getActiveTicket(): ProviderTicket? = configResolver.activeTicket()
-
-    /** 获取激活工单的 API Key */
-    fun getActiveApiKey(): String? = configResolver.activeApiKey()
-
-    /** 获取激活工单绑定的模型名（一工单 = 一模型） */
-    fun getActiveModel(): String? = configResolver.activeModel()
-
-    /**
-     * 设置激活工单
-     * @param ticketId 工单 ID
-     */
-    fun activateTicket(ticketId: String) {
-        configResolver.activateTicket(ticketId)
-    }
+    // ═══════════ 请求身份（委托 [ProviderConfigResolver]） ═══════════
 
     /**
      * 公开快照入口——供 GenerationEngine 在整轮生成开始时冻结 Provider 身份。
@@ -112,18 +88,8 @@ class DeepSeekRepository(securePrefs: SecurePrefs) : AiGateway {
     override fun configForTicket(ticketId: String): ProviderRequestConfig? =
         try { configResolver.resolveFor(ticketId) } catch (e: IllegalArgumentException) { null }
 
-    // ═══════════ 统计与计费门面（委托 [ApiUsageTracker]） ═══════════
-
-    /** 计费事件流（双条件命中后 tryEmit；VM 订阅聚合） */
-    override val costEvents: Flow<UsageCostEvent> = usageTracker.costEvents
-
-    override fun apiStats(): ApiStats = usageTracker.stats
-
-    /** 从持久化存储恢复统计数据 */
-    fun restoreStats() = usageTracker.restoreStats()
-
     /** 输出统计摘要到日志（每次生成后调用） */
-    fun logStatsSummary() = usageTracker.logStatsSummary()
+    private fun logStatsSummary() = usageTracker.logStatsSummary()
 
     // ═══════════ 流式生成（主生成用） ═══════════
 
@@ -132,6 +98,7 @@ class DeepSeekRepository(securePrefs: SecurePrefs) : AiGateway {
      *
      * 降级链只在用户显式开启思考模式时才可能触发（见 [effectiveThinking]）：
      * 供应商拒收当前 thinking wire shape 时换下一种重发，四种都被拒则按参数不支持失败。
+     * 直出模式一次失败即返——请求体里本就没有 thinking 族字段，同样的载荷重发多少次结果都一样。
      * 重发是安全的——拒收发生在读响应头时，此时还没有任何 token 发给调用方。
      *
      * @param config 请求级不可变配置快照。传 null 时内部自行 resolve。
@@ -182,15 +149,17 @@ class DeepSeekRepository(securePrefs: SecurePrefs) : AiGateway {
             return@flow
         }
 
+        // 降级链只属于思考模式：直出请求体里没有任何 thinking 族字段，
+        // 供应商报的 "unsupported" 不可能是在说它，重发同一载荷只是白等四次。
+        val thinking = effectiveThinking(resolvedConfig, thinkingOverride)
         var shape = 0
         while (true) {
             // 降级重试是同一次生成内的续发，不是一次新的用户请求：只记一次请求
             if (shape == 0) usageTracker.startRequest()
             var retryShape: Int? = null
-            streamOnce(resolvedConfig, systemPrompt, userPrompt, thinkingOverride, shape).collect { event ->
+            streamOnce(resolvedConfig, systemPrompt, userPrompt, thinking, shape).collect { event ->
                 val next = (event as? StreamEvent.Error)?.failure
-                    ?.takeIf { it.thinkingParamRejected }
-                    ?.let { OpenAiChatWire.nextThinkingShape(shape) }
+                    ?.let { OpenAiChatWire.shouldRetryNextShape(thinking, it.thinkingParamRejected, shape) }
                 if (next == null) {
                     emit(event)
                 } else {
@@ -216,12 +185,12 @@ class DeepSeekRepository(securePrefs: SecurePrefs) : AiGateway {
         config: ProviderRequestConfig,
         systemPrompt: String,
         userPrompt: String,
-        thinkingOverride: Int?,
+        thinking: Int,
         thinkingShapeIndex: Int
     ): Flow<StreamEvent> = callbackFlow {
         val request = requestFor(
             config, systemPrompt, userPrompt, AppConfig.TEMPERATURE_MAIN,
-            stream = true, effectiveThinking(config, thinkingOverride), thinkingShapeIndex
+            stream = true, thinking, thinkingShapeIndex
         )
         val call = CancellableHttpTransport.streamClient(config.streamReadTimeoutSec).newCall(request)
         val accumulated = StringBuilder()
@@ -329,12 +298,6 @@ class DeepSeekRepository(securePrefs: SecurePrefs) : AiGateway {
 
     // ═══════════ 非流式生成（辅助任务用） ═══════════
 
-    override suspend fun generateRaw(systemPrompt: String, userPrompt: String): String {
-        val config = try { configResolver.resolveActive() } catch (_: IllegalArgumentException) { return "" }
-            ?: return ""
-        return generateRaw(config, systemPrompt, userPrompt)
-    }
-
     override suspend fun generateRawWithMetadata(
         systemPrompt: String,
         userPrompt: String,
@@ -347,16 +310,6 @@ class DeepSeekRepository(securePrefs: SecurePrefs) : AiGateway {
     }
 
     /**
-     * 接受外部冻结 config 的 generateRaw overload。
-     * 供调用方在已持有 config 快照时复用，确保请求身份一致。
-     */
-    suspend fun generateRaw(
-        config: ProviderRequestConfig,
-        systemPrompt: String,
-        userPrompt: String
-    ): String = generateRawWithMetadata(config, systemPrompt, userPrompt).content
-
-    /**
      * 带元数据的非流式生成——返回 content + finish_reason。thinking 降级链与流式同一条规则，
      * 只是这里能直接拿到 typed 异常，顺序写即可。
      *
@@ -366,8 +319,7 @@ class DeepSeekRepository(securePrefs: SecurePrefs) : AiGateway {
      * - "content_filter"：安全过滤
      * - null / 其他：未知
      *
-     * 供画像 reflect 等需要判断是否截断的调用方使用。
-     * 传统 generateRaw 委托此方法，只取 content。
+     * 配置不完整时返回空 content 而不是抛，调用方按空串处理。
      */
     suspend fun generateRawWithMetadata(
         config: ProviderRequestConfig,
@@ -376,11 +328,13 @@ class DeepSeekRepository(securePrefs: SecurePrefs) : AiGateway {
     ): RawGenerationResult {
         // 降级重试是同一次生成内的续发，不是一次新的用户请求：只记一次请求
         usageTracker.countRequest()
+        // 与流式同一条规则：直出请求体不带 thinking 族字段，降级链对它没有意义
+        val thinking = effectiveThinking(config, thinkingOverride = null)
         var shape = 0
         while (true) {
             val request = requestFor(
                 config, systemPrompt, userPrompt, AppConfig.TEMPERATURE_RAW,
-                stream = false, effectiveThinking(config, thinkingOverride = null), shape
+                stream = false, thinking, shape
             )
             // CancellationException 必须重新抛出，不计入 failCount
             val attempt = try {
@@ -404,9 +358,8 @@ class DeepSeekRepository(securePrefs: SecurePrefs) : AiGateway {
                 usageTracker.recordFailure()
                 ProviderFailure.fromThrowable(e)
             }
-            val next = attempt.takeIf { it.thinkingParamRejected }
-                ?.let { OpenAiChatWire.nextThinkingShape(shape) }
-            // 降级链用尽：把分类后的失败原样交给调用方（它按 kind 决定控制流）
+            val next = OpenAiChatWire.shouldRetryNextShape(thinking, attempt.thinkingParamRejected, shape)
+            // 降级链用尽或直出模式：把分类后的失败原样交给调用方（它按 kind 决定控制流）
             if (next == null) return RawGenerationResult(content = "", finishReason = null, error = ProviderFailureException(attempt))
             shape = next
             L.w("thinking 参数被拒收，降级到 wire shape=$shape 重试")

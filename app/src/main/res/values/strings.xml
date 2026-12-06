@@ -1,352 +1,22 @@
 <?xml version="1.0" encoding="utf-8"?>
 <resources>
     <string name="app_name">LoveBrain</string>
+
     <string name="accessibility_capture_desc">LoveBrain 消息捕获服务：在你开启消息捕获后，监听聊天应用中的长按与窗口变化事件，并读取相关节点文本，用于识别你主动长按且出现"复制"菜单的消息。捕获到的文字会进入 LoveBrain 悬浮窗；当你请求 AI 回复时，相关内容会发送给你配置的模型供应商；当你完成一轮并保存时，部分内容可能写入本地知识库。服务不会自动点击或发送消息。你可以随时关闭消息捕获或在系统设置中撤销无障碍权限。</string>
-
-    <!-- : 面板核心文案 -->
-    <string name="panel_generate_reply">生成回复</string>
-    <string name="panel_generate_reply_with_count">生成回复 · %1$d条消息</string>
-    <string name="panel_generate_opening">生成开场</string>
-    <string name="panel_retry">重试</string>
-    <string name="panel_save_to_kb">记入知识库</string>
-    <string name="panel_stop">停止</string>
-    <string name="kb_edit_editor_hint">编辑「%1$s」正文</string>
-    <string name="scheme_custom_hint">自定义改写要求</string>
-    <string name="scheme_not_suitable">本轮不适合</string>
-    <string name="scheme_not_generated">未生成</string>
-    <string name="memory_wrong_input_hint">输入正确内容（可选，留空仅停用）</string>
-    <string name="panel_collapse">收起面板</string>
-
-    <!-- : 主动发空态文案 -->
-    <!-- 空态蓝字入口（主动发）：两种模式的文案 -->
-    <string name="proactive_empty_send_one">点此主动发 →</string>
-    <string name="proactive_empty_turn_off">主动发模式已开启，点击关闭</string>
-    <!-- 候选卡的策略行标签：可发送正文与策略说明视觉分离——角度是常驻短说明，
-         时机/先别发/需要准备默认收起、按需展开；标签一律从资源取，页面不内联中文。
-         `proactive_strategy_line` 是"标签：内容"的行格式，冒号住在资源里，代码零内联标点。 -->
-    <string name="proactive_label_angle">角度</string>
-    <string name="proactive_label_timing">时机</string>
-    <string name="proactive_label_hold_back">先别发</string>
-    <string name="proactive_label_prepare">需要准备</string>
-    <string name="proactive_strategy_line">%1$s：%2$s</string>
-    <!-- 整卡点击 = 复制可发送正文；读屏要点得出"这颗点了会干什么"（动作名同样进资源） -->
-    <string name="a11y_copy_opener">复制这条开场</string>
-    <!-- 折叠控件的读屏公告（stateDescription）：读屏唯一听得见的"现在收起/展开" -->
-    <!-- 折叠/展开这类"动作"的公告与供应商空态 -->
-    <string name="action_expand">展开</string>
-    <string name="action_collapse">收起</string>
-    <string name="provider_empty">还没有供应商</string>
     <string name="provider_add">＋ 添加供应商</string>
-    <!-- 屏幕上那行字与开关的 contentDescription 共用这一颗：两处各写一遍迟早念出两个版本 -->
-    <string name="provider_thinking_mode">思考模式</string>
-    <string name="panel_retry_tap">点击重试</string>
-    <string name="provider_open_settings">去设置</string>
-    <string name="hint_saved">已保存</string>
-    <string name="hint_conflict_kept_draft">文件已被后台修改，已保留你的草稿，请重新打开查看</string>
-    <string name="hint_save_failed">保存失败，请重试</string>
-    <!-- 编辑页那一篇"成功但为空"与"没读出来"两格的话。原本空态那句是页面里一颗自画的居中 Text——
-         同一件事就有两种答案；现在交共用状态件画，句子逐字搬进来、一个字没改。 -->
-    <string name="kb_edit_empty_hint">还没有内容，点右上「编辑」添加</string>
-    <string name="kb_edit_read_failed">这些文件没读出来，请重试</string>
-    <string name="kb_save">保存</string>
-    <!-- 首页缺项行「知识库缺失去管理」那颗出口的标签：配置缺失要说清哪项没完成，并给出对应配置的去处。
-         此前这一行临时借了 `kb_new_kb`「新建知识库」——那是"新建"的动作名，不是"去管理页"的去处名，
-         借读会让用户以为点下去直接建库。单独一颗，不动其它页。 -->
-    <string name="home_go_manage">去管理</string>
-    <!-- 「正在编辑 / 保存中 / 已保存 / 失败」四态必须彼此可辨：那颗转圈以前复用「保存」这颗名，
-         读屏念出来与按钮本身一模一样，等于四态里少了一态。单独一颗，不改行为。 -->
-    <string name="kb_saving">保存中</string>
-    <string name="kb_next_step">下一步</string>
-    <string name="kb_finish_profile">完成，AI 生成画像</string>
-    <string name="provider_save">保存</string>
-    <string name="provider_save_changes">保存修改</string>
 
-    <string name="state_expanded">已展开</string>
-    <string name="state_collapsed">已收起</string>
-    <string name="feedback_retry">重试</string>
-    <string name="feedback_empty_hint">还没有已踩案例。点踩一条回复就会自动记在这里。</string>
-
-    <!-- : 错误文案 -->
-    <string name="error_provider_missing">请先配置一个可用的模型供应商</string>
-    <!-- 自定义 Provider 高级设置里的生成超时档位（有界白名单 60/120/180/300，默认 120）：
-         超时只许落在这几档上，服务侧才校验得住，自由输入的秒数管不住 -->
-    <string name="provider_timeout_title">生成超时上限（高级）</string>
-    <string name="provider_timeout_tier_label">%1$d 秒</string>
-
-    <!-- : 无障碍 -->
-    <string name="a11y_close_onboarding">关闭使用提示</string>
-    <string name="a11y_close_notice">关闭通知</string>
-
-    <!-- : 使用提示 -->
-    <string name="onboarding_title">使用提示</string>
-    <!-- ：累计费用区分「已知 / 不足一分 / 无法计价」。%1$s 是那一家页面自己带的货币符号（首页 ￥、面板 ¥） -->
-    <string name="cost_stated_label">已统计费用</string>
-    <string name="cost_stated_row">已统计费用：%1$s</string>
     <string name="cost_unknown">—</string>
-    <string name="cost_below_cent">不足 %1$s0.01</string>
+
     <!-- 悬浮窗顶栏用量胶囊：口径与首页用量页一致（回复 / 记忆更新），数据来自同进程 UsageRepository -->
     <string name="floating_metric_replies">回复 %1$d 次</string>
     <string name="floating_metric_memory">记忆 %1$d 次</string>
-    <!-- 页级弱化文字动作（LbTextAction）的文案：原来写成内联中文，量出来 38x25dp -->
-    <string name="onboarding_skip">跳过</string>
-    <!-- 首页覆盖式引导每格的两条出口与被指那一格的名字。
-         2026-10-06 正式落键：此前临时借 `onboarding_skip`/
-         `a11y_close_onboarding`/`capture_apps_title`，读起来是"跳过/关闭/捕获范围"，
-         不是"稍后/不再提示/消息捕获"这三件事。 -->
-    <string name="guide_defer">稍后</string>
-    <string name="guide_stop">不再提示</string>
-    <string name="guide_capture_entry">消息捕获</string>
 
-    <!-- : 消息捕获 allowlist -->
-    <string name="capture_apps_title">捕获范围</string>
-    <string name="capture_apps_intro">仅捕获你选择的应用</string>
-    <string name="capture_apps_none_to_authorize">这台设备没有列出可启动的应用，暂时没有可授权的对象。</string>
-    <string name="capture_apps_scan_failed">读不出已安装的应用，请重试。</string>
-    <string name="capture_apps_row_subtitle_none">未选择应用 · 不会捕获任何内容</string>
-    <string name="capture_apps_allow">允许捕获</string>
     <string name="capture_apps_search">搜索应用</string>
     <string name="capture_apps_no_results">没有匹配的应用</string>
-    <!-- 页头返回那颗的读屏名字（中英各一份，屏幕上是箭头字形，不占文案位） -->
-    <string name="common_back">返回</string>
 
-    <!-- /: 面板主操作 -->
-    <string name="panel_analysing_with_seconds">%1$s · %2$d 点击停止</string>
-    <string name="panel_mode_reply">回复</string>
-    <string name="panel_mode_counseling">谈心</string>
-    <!-- 谈心输入框的占位文案与读屏名字共用这一颗：两处各写一遍迟早念出两个版本 -->
-    <string name="counseling_input_hint">说说你的困惑，军师帮你分析…</string>
-    <string name="panel_mode_proactive">主动发</string>
-    <string name="panel_result_menu">更多操作</string>
-    <!-- 通知条走共用的 LbEmptyState：这两句原来写死在 ResultArea 的自画条里（`UiStringLiteralBudgetTest`
-         的 TEXT 那一栏数着的就是那两处），一起进资源，中英各一份。中文逐字照旧。 -->
-    <string name="panel_input_changed">输入已修改，当前答案基于修改前内容</string>
-    <string name="panel_regenerate_with_new_input">按新输入生成</string>
-    <string name="panel_copy">复制</string>
-
-    <!-- : 首页 -->
-    <string name="home_capture_status_on">已开启 · 长按消息自动捕获</string>
-    <string name="home_capture_status_off">已关闭 · 点击开启</string>
-    <string name="home_capture_no_permission">尚未授予无障碍权限</string>
-    <string name="home_grant_accessibility">去授权</string>
-    <string name="home_off">关</string>
-    <string name="home_on">开</string>
-    <!-- 首页重新加入一块**累计使用小卡**（新近的决定优先于旧规「不恢复使用概览」，
-         但只维持一块简洁小卡，不恢复仪表盘）。数字全部来自盘上那五颗既有读数，标签只到这一族；
-         花费那一格的值复用已有的 cost_unknown / cost_below_cent，不造第二份同义文案。 -->
-    <string name="home_usage_generated">累计生成</string>
-    <string name="home_usage_copied">复制</string>
-    <string name="home_usage_adopted">采纳</string>
-    <string name="home_usage_cost">花费</string>
-    <!-- 计数那一格带单位的整串：%1$d 是那五颗读数之一换算出来的数，单位「次」住在资源里 -->
-    <string name="home_usage_count">%1$d 次</string>
-    <!--  LbStatusBadge：状态词与颜色只有 core/designsystem/LbStatusBadge.kt 一份 -->
-    <string name="status_running">运行中</string>
-    <string name="status_hidden">已隐藏</string>
-    <string name="status_off">未启动</string>
-    <string name="status_no_permission">未授权</string>
-    <string name="status_window_missing">窗口未出现</string>
     <!-- 同一件事首页与前台通知共用一句，旧代码是两处各写一遍（"点击恢复" / "点此恢复"） -->
     <string name="status_hidden_desc">军师已暂时隐藏，点击恢复</string>
-    <string name="home_desc_not_started">点击启动军师悬浮窗</string>
-    <string name="panel_phase_analysing">分析对话</string>
-    <string name="panel_phase_drafting">生成方案</string>
-    <string name="panel_phase_deep_analysing">深度分析</string>
-    <!--  知识库页四态：空态/错误态文案搬进资源，中英两边各一份 -->
-    <string name="kb_empty_message">还没有知识库。给她建一份专属档案，军师回复会更懂她。</string>
-    <string name="kb_empty_action">现在建一份</string>
-    <string name="kb_new_kb">新建知识库</string>
-    <string name="kb_load_failed">读不出知识库列表，请重试</string>
-    <string name="action_retry">重试</string>
-
-    <!-- 反馈案例页这一族名字进资源：页头、导出、类别与格式芯片。
-         之前它们散在 Kotlin 里，英文环境下读屏照样念中文；类别名现在只有一个来源
-         （页头芯片与卡片首行共用 `categoryDisplayName`，不再各写一遍）。 -->
-    <string name="feedback_cases_title">已踩案例</string>
-    <plurals name="feedback_case_count">
-        <item quantity="one">%1$d 条</item>
-        <item quantity="other">%1$d 条</item>
-    </plurals>
-    <string name="feedback_export_json">导出</string>
-    <!-- 回复结果那一排的"已踩"档：点了踩才出现（2026-10-03 定下的行为）。
-         同排的"全部 %d""已赞 %d"此刻还写死在 ResultArea 里，是历史账，
-         这条只是"新增一条文案不往硬字面量账上再加一笔"，整排并到资源那一刀留待后续一笔结清。 -->
-    <string name="scheme_filter_disliked">已踩 %1$d</string>
-    <string name="feedback_category_understanding_error">理解错误</string>
-    <string name="feedback_category_expression_dislike">表达不喜欢</string>
-    <string name="feedback_category_other">其他</string>
-
-    <!-- 图标型动作的读屏名字（LbTextAction 图标档）：屏幕上只有字形，这一句是读屏唯一听得见的
-         "这颗在干什么"。之前它们散在 Kotlin 里写成内联中文，英文环境下资源翻好了、读屏仍念中文。
-         ⚠ 「赞」「踩」两条刻意保持与被替换的那两个内联字面量**逐字相同**：
-         `ResultAreaTouchTargetsTest` 钉的就是树上那两个字，判据不能顺手改宽。 -->
-    <string name="a11y_home_about">关于</string>
-    <string name="a11y_delete_message">删除消息</string>
-    <!-- 消息行撤掉可见「她/我」标签与尾部叉号之后，角色这一面只剩读屏这一条出口：
-         位置与颜色说给眼睛，这两句说给耳朵。第三条是列表尾部那一条备注区的名字。 -->
-    <string name="a11y_message_her">她的消息</string>
-    <string name="a11y_message_me">我的消息</string>
-    <!-- 消息行方向映射的横滑揭示标签：消息行拖动过程中亮在气泡让开的那一头（"改成她 / 改成我"），
-         向外那一侧的"删除"复用本文件里既有的 a11y_action_delete 那一颗，不另抄第二份同一个词。
-         这两句屏幕上看得见，所以不进 a11y_ 前缀那一族。 -->
-    <string name="swipe_action_to_her">改成她</string>
-    <string name="swipe_action_to_me">改成我</string>
-    <string name="idea_section_title">我的想法</string>
-    <string name="a11y_scheme_like">赞</string>
-    <string name="a11y_scheme_dislike">踩</string>
-    <string name="a11y_action_confirm">确认</string>
     <string name="a11y_action_cancel">取消</string>
-    <string name="a11y_action_edit">编辑</string>
-    <string name="a11y_action_delete">删除</string>
-    <!-- 2026-10-06 结清内联字面量预算（`UiStringLiteralBudgetTest` 组件实参那一栏 实测 53 → 预算 42）：
-         知识库母版页那张卡的第四颗动作「重命名」与动作行里的「导出」原本内联在 Kotlin，
-         「当前使用 / 阶段：X / 已对话 N 轮」三颗是把 meta 那一行交回公共件时从一个整句拆出来的。
-         中英同拍（英文那一侧与中文同批补写），逐条对应上面那颗 key。 -->
-    <string name="a11y_action_rename">重命名</string>
-    <string name="a11y_action_export">导出</string>
-    <string name="kb_card_in_use">当前使用</string>
-    <string name="kb_card_stage">阶段：%1$s</string>
-    <string name="kb_card_turns">已对话 %1$d 轮</string>
-    <string name="a11y_set_current_model">设为当前</string>
-    <string name="a11y_test_connection">测试连接</string>
-    <!-- 备注行（屏幕上只有那行灰字，前缀是 `ADVISOR_NOTE_PREFIX`）的读屏名字：
-         整行可点 = 编辑完整正文，这一句是这颗唯一说给耳朵的"点了会怎样"。 -->
-    <string name="a11y_edit_advisor_note">编辑军师备注</string>
-
-    <!-- 悬浮窗齿轮那扇整窗设置页。这一页只放"面板上的显示 + 这一块库的内容 + 助手开关"这三组，
-         供应商与模型、生成超时、消息捕获范围都不在这一页（各有各的入口，别在这一页再列一遍）；
-         标题与标签一律纯文字，不新增图标档；值与保存流程仍走首页那一份配置源。 -->
-    <string name="settings_title">设置</string>
-    <string name="settings_opacity_label">透明度</string>
-    <string name="settings_opacity_percent">%1$d%%</string>
-    <!-- 2026-10-11：设置页分成「显示 / 内容 / 悬浮助手」三组，组名画在外框之外。
-         分组标题与三档尺寸名一律进资源，不内联进 Kotlin（UiStringLiteralBudgetTest 的 COMPONENT 那一栏
-         会按 `Lb…(` 调用里的字面量计数）。`当前知识库`、`持续意图` 两组的标题沿用已有的 kb 切换器标签与
-         `intent_label`，不另发明第二份同名文案。 -->
-    <string name="settings_group_assistant">悬浮助手</string>
-    <string name="settings_group_reply">回复显示</string>
-    <!-- 行标签与组名同字（原型那一行就叫「悬浮助手」）：这一行没有"开启"两个字的位置，
-         开关自己那一份读屏名字与这行标签共用同一条资源，不另造第二份同名文案。 -->
-    <string name="settings_assistant_label">悬浮助手</string>
-    <string name="settings_assistant_close">关闭悬浮助手</string>
-    <string name="settings_bubble_size_label">悬浮图标大小</string>
-    <string name="settings_bubble_size_small">小</string>
-    <string name="settings_bubble_size_standard">标准</string>
-    <string name="settings_bubble_size_large">大</string>
-    <string name="settings_card_vertical_label">回复卡片纵向排列</string>
-    <!-- 2026-10-11 设置页重排：整页改成「显示 / 内容」两组 + 单列的「悬浮助手」，
-         组名与行标签一律进资源（不内联进 Kotlin）。一行式分段选择器的档位名沿用上面
-         `settings_bubble_size_small/standard/large`，这里只补两组新名字与"上下/左右"两个选项。 -->
-    <string name="settings_group_display">显示</string>
-    <string name="settings_group_content">内容</string>
-    <string name="settings_bubble_size_row_label">图标大小</string>
-    <string name="settings_reply_card_row_label">回复卡片</string>
-    <string name="settings_reply_layout_vertical">上下</string>
-    <string name="settings_reply_layout_horizontal">左右</string>
-    <string name="settings_kb_current_label">当前知识库</string>
-    <string name="assistant_state_running">运行中</string>
-    <string name="assistant_state_stopped">已停止</string>
-    <!-- 持续意图收成"开关 + 同一行输入与保存"两态；期限/已完成/首次介绍浮层那一批文案随语义一并退役。 -->
-    <string name="intent_row_placeholder">输入希望军师参考的意图…</string>
-    <string name="intent_row_hint">开着时每轮生成都会参考这句。</string>
-    <string name="intent_saved_notice">已保存</string>
-    <string name="intent_save_failed_notice">保存失败，请重试</string>
-    <!-- 2026-10-10：屏上那颗表示"只看这一轮"的**符号**（不是词、不是句子）也归这一族持有，
-         `translatable="false"` = 不随语言环境换字形；读屏念的中文全名仍由 `contentDescription` 给。
-         语义两条钉死：单色 ⇒ 吃胶囊那两档墨色；它**不是**锁形（🔒 会被读成"锁住这个窗口"），也不是 emoji 字形。
-         这颗字形不是定案：没有可对照的设计材料说清该用哪一颗，要不要换一颗留给用户指认。 -->
-    <string name="panel_round_scope_glyph" translatable="false">◉</string>
-
-    <!-- 使用概览页（页头 + 累计统计那一卡）。中文逐字照搬 Kotlin 里原来的那句，一个字没改；
-         英文是后补的镜像。之前页名与五行统计标签是内联中文，英文环境下读屏念的是中文。 -->
-
-    <!-- 关于页。页名那一格不在这里另开一份：与首页那颗入口、与那颗箭头的读屏名字共用
-         上面已有的 a11y_home_about（同一句话抄两处迟早漂，同一笔账见反馈案例页那颗入口卡）。 -->
-
-    <!-- 反馈案例页卡片里那几行（列表与展开态）与导出那一族的三种浮层。
-         卡片尾部那一行的「未知模型」与四颗状态词原先住在 `statusDisplayName` 那种普通函数里，
-         四把尺都看不见它们，可它们在屏幕上、在读屏里；这一族全部中英两份一起进。 -->
-    <string name="feedback_card_header">【%1$s】 %2$s</string>
-    <string name="feedback_user_note">补充：%1$s</string>
-    <string name="feedback_status_pending">待分析</string>
-    <string name="feedback_better_version">期望版本：%1$s</string>
-    <string name="feedback_idea_hint">本轮想法：%1$s</string>
-    <string name="feedback_intent">意图：%1$s</string>
-    <string name="feedback_context_mode">上下文模式：%1$s</string>
-    <string name="feedback_dialogue_title">真实对话：</string>
-    <!-- 引号保住行首那两个空格：那一格的缩进就是它现在画出来的样子 -->
-    <string name="feedback_dialogue_line">"  [%1$s] %2$s"</string>
-    <string name="feedback_speaker_partner">对方</string>
-    <string name="feedback_speaker_me">我</string>
-    <string name="feedback_memory_refs">记忆引用：%1$s</string>
-    <string name="feedback_app_version">版本：%1$s (%2$s)</string>
-    <string name="feedback_token_usage">Token：prompt=%1$d, completion=%2$d</string>
-    <!-- 导出预览那一族：三扇浮层的标题、动作词与那两句说明 -->
-    <string name="feedback_close">关闭</string>
-    <string name="feedback_save_failed_no_stream">保存失败：无法打开输出流</string>
-    <string name="feedback_save_failed">保存失败：%1$s</string>
-    <string name="feedback_error_unknown">未知错误</string>
-
-    <!-- 2026-10-03「已踩案例 / 捕获 / 供应商」三页的文案接进资源：
-         ① 案例卡展开那一层只在旧数据真有内容时画那一行，所以类别与原因各要一句标签；
-         ② 导出只剩 JSON 一档，进度与就地短提示用得到的两条；
-         ③ 供应商页名接资源（与首页入口同一句话），连接测试那两句从内联中文搬进来；
-         ④ 点踩落盘的结果只有"已记录 / 记入失败，请重试"两句话，通知位与界面共用。
-         ⚠ provider_test_failed 的第二段是异常文本，上屏前已经过 redactSecrets（Key 不进提示）。 -->
-    <string name="feedback_categories">分类：%1$s</string>
-    <string name="feedback_reasons">原因：%1$s</string>
-    <string name="feedback_exporting">导出中…</string>
-    <string name="provider_page_title">模型供应商</string>
-    <!-- 供应商表单的四组分组标题（`LbFormGroup(title=…)` 的那四颗；表单里从此不许再有内联中文）。
-         这四格是"资源补齐"不是"新写文案"：分组标题原本根本没有，是把裸标签并给 `LbFormField` 时
-         才长出来的槽。 -->
-    <string name="provider_form_group_basic">基础</string>
-    <string name="provider_form_group_credential">凭据</string>
-    <string name="provider_form_group_models">模型</string>
-    <string name="provider_form_group_request">请求</string>
-    <!-- 供应商表单的字段标签与占位（换成 `LbFormGroup`/`LbFormField`/`LbFieldInput` 那一副骨架时，
-         标签从裸 `Text` 上提到组件实参，内联中文因此进了字面量预算那一栏；这一族再接回资源）。 -->
-    <string name="provider_form_name_label">供应商名称</string>
-    <string name="provider_form_name_placeholder">名称</string>
-    <string name="provider_form_base_url_label">接口地址（自动补全）</string>
-    <string name="provider_form_key_placeholder">留空保留原 Key</string>
-    <string name="provider_form_model_name_label">模型名称</string>
-    <string name="provider_test_success">✓ 连接成功，接口已自动补全</string>
-    <string name="provider_test_failed">✗ %1$s 连接失败：%2$s</string>
-    <string name="provider_test_no_detail">请检查配置</string>
-    <string name="secret_redacted">（已隐藏）</string>
-    <string name="notice_recorded">已记录</string>
-    <string name="notice_record_failed">记入失败，请重试</string>
-
-    <!-- 记忆纠正这一族的入口与动作（产品定名的短词）。
-         形状：行上只有入口那两个到四个字；点开才看见四种说法与最后一行撤销；
-         整块说明只有 memory_refs_note 那一句，菜单里不再常驻"标记为错误内容"那一类技术解释。
-         这四条动作与「撤销」调的就是已有的 MemoryCorrection 机制，不是给对方发新消息。 -->
-    <string name="memory_fix_entry">修正记忆</string>
-    <string name="memory_refs_note">调整军师本轮参考的记忆</string>
-    <!-- F06（2026-10-15 书 §7）：那一句说明必须跟着**本轮真有没有引用**走。
-         以前没有真引用、或那一轮本来就是「仅看本轮」时，也念同一句"调整军师本轮参考的记忆"，
-         用户点进去只看见"没有记录"——说的是没有的事，那就是误导。三句共用同一颗判据
-         （`ResultArea.memoryContextNoteRes`），不自建第二套 when。 -->
-    <string name="memory_note_no_refs">本轮没有引用历史记忆</string>
-    <string name="memory_note_only_this_round">这一轮只看本轮对话，没用历史记忆</string>
-    <string name="memory_refs_more">更多 %1$d 条</string>
-    <string name="memory_action_wrong">这条不对</string>
-    <string name="memory_action_mute">暂时别提</string>
-    <string name="memory_action_finished">已结束</string>
-    <string name="memory_action_wrong_person">不是她的</string>
-    <string name="memory_action_undo">撤销</string>
-    <!-- 展开区里每条前面那个短标签：只有这一处映射，英文环境也念这一份而不是中文 -->
-    <string name="memory_kind_profile">画像</string>
-    <string name="memory_kind_scene">场景</string>
-    <string name="memory_kind_ongoing">事项</string>
-    <string name="memory_kind_lesson">经验</string>
-
-    <!-- 纠正浮层那两颗标题与输入框占位：这一族文案要说得懂，而且说的和做的必须是同一件事。
-         「取消」「确认」与既有短词资源撞车，直接复用 a11y_action_cancel / a11y_action_confirm，
-         不再另造第二份 key。中文逐字照搬原内联字面量，一个字没改。 -->
-    <string name="memory_mute_sheet_title">暂停时长</string>
-    <string name="memory_mark_wrong_sheet_title">标记为错误</string>
-    <string name="memory_wrong_input_placeholder">输入正确的内容</string>
 
     <!-- 无障碍披露长文（与供应商页同源的那一族组件，含 AccessibilityDisclosureDialog）。
          标题与"同意并继续"进资源；"取消"复用上面的 a11y_action_cancel。
@@ -359,30 +29,11 @@
     <string name="capture_disclosure_writes_kb">捕获内容可在后续操作中写入 LoveBrain 本地知识库，例如聊天归档、谈心记录和画像更新所需的数据。</string>
     <string name="capture_disclosure_no_autoclick">LoveBrain 不会通过无障碍服务自动点击、自动发送消息。你可以随时关闭"消息捕获"，或在系统设置中撤销无障碍权限。</string>
 
-    <!-- 持续意图入口与编辑浮层（设置页入口 + IntentEditorSheet） -->
-    <string name="intent_entry_title">意图</string>
-    <string name="intent_label">持续意图</string>
-    <string name="intent_expiry_label">有效期</string>
-    <string name="intent_expiry_one_hour">一小时</string>
-    <string name="intent_expiry_one_day">一天</string>
-    <string name="intent_expiry_one_week">一个星期</string>
-    <string name="intent_expiry_completed">已完成</string>
-    <string name="intent_content_label">意图内容</string>
-    <string name="intent_content_placeholder">输入你的持续意图…</string>
-    <string name="intent_intro_body">告诉军师你这段时间希望怎样推进交流。开启后，会在有效期内参考你的意图；你可以随时修改或结束。</string>
-    <string name="intent_intro_acknowledge">知道了</string>
-    <string name="intent_editor_title">设置一个持续的对话目标（如\"约她周末看电影\"），军师每轮生成时都会参考。</string>
-    <string name="intent_enable_label">启用</string>
-    <string name="intent_enable_switch_label">启用持续意图</string>
-    <string name="intent_too_long_error">意图过长，请精简到 %1$d 字以内</string>
-    <string name="intent_save">保存</string>
-
-    <!-- v1.5 首页 + 7 个二级页（文案逐字对齐 LoveBrain_phase7 原型，以 home7_ 前缀成段）。
-         与旧首页的 home_* 不是同一套：旧 key 仍被其它页面引用，不动。 -->
-    <string name="home7_brand">LoveBrain.</string>
+    <!-- home7_: home page and the seven secondary pages of the v1.5 shell -->
+    <string name="home7_brand_head" translatable="false">Love</string>
+    <string name="home7_brand_tail" translatable="false">Brain.</string>
     <string name="home7_brand_caption">PRIVATE JOURNAL</string>
     <string name="home7_change_theme">更改主题</string>
-    <string name="home7_switch_person">切换人物</string>
     <string name="home7_no_person">尚未添加人物</string>
     <string name="home7_cover_subtitle">每一次相处，都值得记住</string>
     <string name="home7_launch">启动助手</string>
@@ -396,8 +47,6 @@
     <string name="home7_hint_provider">还需配置模型供应商</string>
     <string name="home7_go_authorize">去授权 ›</string>
     <string name="home7_go_configure">去配置 ›</string>
-    <string name="home7_util_providers">模型供应商</string>
-    <string name="home7_util_capture">消息捕获</string>
     <string name="home7_provider_add_config">添加模型配置</string>
     <string name="home7_provider_ready">已配置</string>
     <string name="home7_provider_pending">待配置</string>
@@ -448,7 +97,6 @@
     <string name="home7_provider_no_model_short">未选择模型</string>
     <string name="home7_provider_edit">编辑</string>
     <string name="home7_provider_test">测试连接</string>
-    <string name="home7_provider_retest">重新测试</string>
     <string name="home7_provider_set_current">设为当前</string>
     <string name="home7_provider_empty_title">还没有供应商</string>
     <string name="home7_provider_empty_body">添加接口地址、凭据和至少一个模型。</string>
@@ -468,7 +116,7 @@
     <string name="home7_form_key_pending">待配置</string>
     <string name="home7_form_key_placeholder">尚未配置</string>
     <string name="home7_form_key_keep_placeholder">已配置，留空保持不变</string>
-    <string name="home7_form_key_toggle">显示或隐藏占位密钥</string>
+    <string name="home7_form_key_toggle">显示或隐藏密钥</string>
     <string name="home7_form_group_models">模型配置</string>
     <string name="home7_form_models_count">%1$d 个模型</string>
     <string name="home7_form_model_eyebrow">MODEL / %1$02d</string>
@@ -484,7 +132,6 @@
     <string name="home7_form_group_request_en">TIMEOUT</string>
     <string name="home7_form_timeout">生成超时上限</string>
     <string name="home7_form_timeout_option">%1$d 秒</string>
-    <string name="home7_form_cancel">取消</string>
     <string name="home7_form_save">保存</string>
     <string name="home7_form_save_changes">保存修改</string>
     <string name="home7_form_delete_provider">删除供应商</string>
@@ -493,9 +140,6 @@
     <string name="home7_form_delete_confirm">确认删除</string>
     <string name="home7_form_back">返回供应商</string>
     <string name="home7_form_add_model">添加模型</string>
-    <string name="home7_form_error_name">请填写供应商名称</string>
-    <string name="home7_form_error_endpoint">请填写有效的 HTTP 或 HTTPS 接口地址</string>
-    <string name="home7_form_error_model">请填写全部模型名称</string>
 
     <string name="home7_capture_hero_title">只捕获你选择的消息</string>
     <string name="home7_capture_hero_body">长按消息捕获，不做后台自动监听。</string>

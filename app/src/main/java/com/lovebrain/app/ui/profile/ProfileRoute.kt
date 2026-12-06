@@ -39,7 +39,6 @@ import com.lovebrain.app.feature.profile.ProfileIntent
 import com.lovebrain.app.feature.profile.ProfileSheetMode
 import com.lovebrain.app.feature.profile.ProfileUiState
 import com.lovebrain.app.model.ProfileDraft
-import com.lovebrain.app.ui.shell.SHELL_CONSUMES_STATUS_BAR
 import com.lovebrain.app.viewmodel.ProfileViewModel
 
 @Composable
@@ -144,7 +143,6 @@ internal fun ProfileScreen(state: ProfileUiState, onIntent: (ProfileIntent) -> U
     }
 }
 
-// 壳层交还安全区后，壁纸与遮罩继续全出血，只有前景控件避开状态栏。
+// 壁纸与遮罩全出血，只有前景控件避开状态栏。
 @Composable
-internal fun profileTopInset(): Dp =
-    if (SHELL_CONSUMES_STATUS_BAR) 0.dp else WindowInsets.statusBars.asPaddingValues().calculateTopPadding()
+internal fun profileTopInset(): Dp = WindowInsets.statusBars.asPaddingValues().calculateTopPadding()

@@ -21,6 +21,8 @@ object OpenAiChatEndpointResolver {
     /** 确定性收敛后的完整端点；输入为空白时返回空串，由调用方的非空校验报错。 */
     fun resolve(rawInput: String): String {
         val base = rawInput.trim().trimEnd('/')
+        // 空输入不得拼出一个看似可用的相对路径：调用方靠空串触发"地址未填"的校验
+        if (base.isEmpty()) return ""
         if (base.endsWith(CHAT_COMPLETIONS, ignoreCase = true)) return base
         val path = runCatching { java.net.URI(base).path.orEmpty() }.getOrDefault("")
         return if (path.endsWith("/v1", ignoreCase = true)) {

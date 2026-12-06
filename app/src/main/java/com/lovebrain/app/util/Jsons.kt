@@ -1,7 +1,7 @@
 package com.lovebrain.app.util
 
 /**
- * 统一 JSON 提取与转义工具（DRY：消除多处正则/截取拷贝）。
+ * 统一 JSON 提取工具（DRY：消除多处正则/截取拷贝）。
  *
  * extractJsonObject 使用括号深度扫描，正确处理：
  * - 字符串内的括号（`"key": "val}ue"` 不误匹配）
@@ -74,32 +74,5 @@ object Jsons {
         }
 
         return if (end >= 0) s.substring(start, end + 1) else null
-    }
-
-    /**
-     * 旧接口兼容：等同于 extractJsonObject。
-     * @deprecated 使用 [extractJsonObject] 代替。
-     */
-    fun extractJsonBlock(raw: String): String? = extractJsonObject(raw)
-
-    /** JSON 字符串转义：顺序 反斜杠→双引号→换行（与 unescapeJsonString 严格互逆） */
-    fun escapeJsonString(s: String): String =
-        s.replace("\\", "\\\\").replace("\"", "\\\"").replace("\n", "\\n")
-
-    /** JSON 字符串反转义：单遍扫描处理 \\ \" \n 三种转义。
-     *  禁止链式 replace——顺序耦合会把字面 "\n"（如 C:\new）误还原成真换行 */
-    fun unescapeJsonString(s: String): String = buildString {
-        var i = 0
-        while (i < s.length) {
-            val c = s[i]
-            if (c == '\\' && i + 1 < s.length) {
-                when (s[i + 1]) {
-                    '\\' -> { append('\\'); i += 2 }
-                    '"'  -> { append('"');  i += 2 }
-                    'n'  -> { append('\n'); i += 2 }
-                    else -> { append(c);    i += 1 }
-                }
-            } else { append(c); i += 1 }
-        }
     }
 }

@@ -41,10 +41,4 @@ class SystemBarIconsDarkTest {
         assertFalse(iconsDark(route = AppRoute.Knowledge(), knowledgeModal = true))
         assertFalse(iconsDark(route = AppRoute.Profile, profileModal = true))
     }
-
-    @Test
-    fun `shell no longer consumes the status bar`() {
-        // 包 1 / 2 / 3 交接完成后恒为 false：封面、壁纸与抽屉遮罩由各页面自己通顶。
-        assertFalse(SHELL_CONSUMES_STATUS_BAR)
-    }
 }

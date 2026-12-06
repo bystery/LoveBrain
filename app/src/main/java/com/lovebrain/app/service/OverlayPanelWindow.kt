@@ -113,7 +113,7 @@ internal class OverlayPanelWindow(
     /** 焦点与输入框所有权的唯一持有者；本类只当它的那扇真窗口 */
     private val focus = PanelInputFocusOwner(this)
 
-    /** Overlay 文字工具栏"正在显示"探针（4c33f9c5 H2 修复：菜单/手柄显示期间 ACTION_OUTSIDE 不得释放输入） */
+    /** Overlay 文字工具栏"正在显示"探针：菜单/手柄显示期间 ACTION_OUTSIDE 不得释放输入 */
     @Volatile
     private var textToolbarShowingProbe: (() -> Boolean)? = null
 
@@ -140,7 +140,7 @@ internal class OverlayPanelWindow(
         val previousFlags = params.flags
         params.flags = flags
         val applied = host.updateLayout(cv, params)
-        // 4c33f9c5 修复：updateLayout 失败时必须连活着的 LayoutParams.flags 一起回滚，防止永久抢焦点
+        // updateLayout 失败时必须连活着的 LayoutParams.flags 一起回滚，防止永久抢焦点
         if (!applied) params.flags = previousFlags
         return applied
     }
@@ -299,7 +299,7 @@ internal class OverlayPanelWindow(
      * 同样只复位动画那一格；底色透明度不归这一格管。
      */
     fun hideInstantly() {
-        // 4c33f9c5 H5 修复：淡出途中认 isPanelHiding；隐藏前必须先释放输入，防孤儿工具栏菜单残留
+        // 淡出途中认 isPanelHiding；隐藏前必须先释放输入，防孤儿工具栏菜单残留
         if (!isShowing && !isPanelHiding) return
         isShowing = false
         focus.releaseInput("hide_instant")

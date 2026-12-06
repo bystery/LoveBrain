@@ -30,9 +30,7 @@ interface SettingsStorePort {
     var accessibilityDisclosureVersion: Int
     var captureAllowedPackages: Set<String>
 
-    // 连接验证与引导/灵感状态
-    var connectionVerified: Boolean
-    var connectionVerifiedIdentity: String
+    // 引导/灵感状态
     var inspirationCurrentId: String?
     var inspirationSavedIds: Set<String>
 

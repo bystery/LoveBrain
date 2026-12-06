@@ -33,10 +33,12 @@ import com.lovebrain.app.model.ThemeId
 import com.lovebrain.app.model.UsageEntry
 import com.lovebrain.app.model.UsageKind
 import com.lovebrain.app.model.UsageSource
+import com.lovebrain.app.util.L
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.flow.collect
 import kotlinx.coroutines.sync.Mutex
 import kotlinx.coroutines.sync.withLock
+import kotlinx.coroutines.withTimeoutOrNull
 import java.util.UUID
 import java.util.concurrent.ConcurrentHashMap
 import kotlin.math.roundToLong
@@ -45,6 +47,22 @@ private fun Double.toUsageMicros(): Long = (this * 1_000_000.0).roundToLong()
 
 private val StreamUsage?.amountMicros: Long? get() = this?.costYuan?.toUsageMicros()
 private val StreamUsage?.currency: String? get() = this?.costYuan?.let { "CNY" }
+
+/** 模型输出解析失败的脱敏元日志：只记任务名、异常类名与原文长度，正文与用户输入一律不落日志 */
+private fun logParseFailure(task: String, raw: String, e: Exception) {
+    L.w("parse failed task=$task cause=${e.javaClass.simpleName} rawLen=${raw.length}")
+}
+
+/**
+ * 一轮流式收集的完整结果。Why 非空哨兵：[withTimeoutOrNull] 用 null 表示超时，
+ * 块内必须交出一个永不为 null 的值，"超时"与"流正常结束"才分得开。
+ */
+private data class StreamOutcome(
+    val firstTokenMs: Long?,
+    val fullText: String,
+    val costYuan: Double?,
+    val streamFailure: ProviderFailure?
+)
 
 class SelectThemeUseCase(private val repository: ThemeRepository) {
     suspend operator fun invoke(theme: ThemeId): CommitResult = repository.select(theme)
@@ -104,31 +122,39 @@ class GenerateReplyUseCase(
         }
 
         val startedMs = clock.epochMs()
-        var firstTokenMs: Long? = null
-        var fullText = ""
-        var costYuan: Double? = null
-        var streamFailure: ProviderFailure? = null
 
-        try {
-            gateway.generateStream(
-                systemPrompt = payload.system,
-                userPrompt = payload.user,
-                thinkingOverride = request.selectedModel.thinkingMode,
-                config = config
-            ).collect { event ->
-                when (event) {
-                    is StreamEvent.Chunk -> {
-                        if (firstTokenMs == null) firstTokenMs = (clock.epochMs() - startedMs).coerceAtLeast(0L)
-                    }
-                    is StreamEvent.Complete -> {
-                        fullText = event.fullText
-                        costYuan = event.usage?.costYuan
-                        if (firstTokenMs == null) firstTokenMs = event.usage?.firstTokenMillis
-                    }
-                    is StreamEvent.Error -> {
-                        streamFailure = event.failure
+        // Why withTimeoutOrNull 而不是 withTimeout + catch：外部取消与整轮超时都抛
+        // TimeoutCancellationException 的近亲，靠异常类型分不开；返回 null 只对应超时这一种结果，
+        // 外部 CancellationException 原样穿透 collect，不会被误报成超时。
+        // 读超时只管断流，管不住慢滴水（每隔几十秒来一个字符的 SSE 永远不触发 OkHttp readTimeout），
+        // 整轮必须另有一次总时长封顶，否则前台槽位会被一条慢流永久占住。
+        val collected = try {
+            withTimeoutOrNull(config.generateTimeoutMs) {
+                var firstTokenMs: Long? = null
+                var fullText = ""
+                var costYuan: Double? = null
+                var streamFailure: ProviderFailure? = null
+                gateway.generateStream(
+                    systemPrompt = payload.system,
+                    userPrompt = payload.user,
+                    thinkingOverride = request.selectedModel.thinkingMode,
+                    config = config
+                ).collect { event ->
+                    when (event) {
+                        is StreamEvent.Chunk -> {
+                            if (firstTokenMs == null) firstTokenMs = (clock.epochMs() - startedMs).coerceAtLeast(0L)
+                        }
+                        is StreamEvent.Complete -> {
+                            fullText = event.fullText
+                            costYuan = event.usage?.costYuan
+                            if (firstTokenMs == null) firstTokenMs = event.usage?.firstTokenMillis
+                        }
+                        is StreamEvent.Error -> {
+                            streamFailure = event.failure
+                        }
                     }
                 }
+                StreamOutcome(firstTokenMs, fullText, costYuan, streamFailure)
             }
         } catch (e: CancellationException) {
             throw e
@@ -136,6 +162,10 @@ class GenerateReplyUseCase(
             val failure = ProviderFailure.fromThrowable(e)
             return GenerationOutcome.Failure(failure.message, failure.kind)
         }
+        if (collected == null) {
+            return GenerationOutcome.Failure(ReplyFailureKind.Timeout.userMessage, ReplyFailureKind.Timeout)
+        }
+        val (firstTokenMs, fullText, costYuan, streamFailure) = collected
 
         streamFailure?.let { return GenerationOutcome.Failure(it.message, it.kind) }
 
@@ -148,6 +178,7 @@ class GenerateReplyUseCase(
                 createdAtMillis = now
             )
         } catch (e: Exception) {
+            logParseFailure("01_reply", fullText, e)
             return GenerationOutcome.Failure(
                 ReplyFailureKind.Parse.userMessage,
                 ReplyFailureKind.Parse
@@ -229,6 +260,7 @@ class GenerateShareUseCase(
         val results = try {
             promptComposer.parseShareResults(raw.content)
         } catch (e: Exception) {
+            logParseFailure("02_share", raw.content, e)
             return ShareGenerationOutcome.Failure(ReplyFailureKind.Parse.userMessage, ReplyFailureKind.Parse)
         }
 
@@ -304,6 +336,7 @@ class RefreshGuideUseCase(
         val parsed: GuideCache = try {
             promptComposer.parseGuideCache(raw.content, personId, now)
         } catch (e: Exception) {
+            logParseFailure("03_guide", raw.content, e)
             return CommitResult.Failure(ReplyFailureKind.Parse.userMessage)
         }
 
@@ -390,6 +423,7 @@ class BackgroundKnowledgeCoordinator(
         val output = try {
             promptComposer.parseBgFacts(raw.content)
         } catch (e: Exception) {
+            logParseFailure("04_bg_facts", raw.content, e)
             return CommitResult.Failure(ReplyFailureKind.Parse.userMessage)
         }
 
@@ -463,6 +497,7 @@ class BackgroundKnowledgeCoordinator(
         val output = try {
             promptComposer.parseBgProfile(raw.content)
         } catch (e: Exception) {
+            logParseFailure("05_bg_profile", raw.content, e)
             return CommitResult.Failure(ReplyFailureKind.Parse.userMessage)
         }
 

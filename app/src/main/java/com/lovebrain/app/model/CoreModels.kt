@@ -86,13 +86,8 @@ data class ApiStats(
     val totalTokens: Long get() = totalPromptTokens + totalCompletionTokens
 }
 
+/** 计费来源：前台悬浮窗流式 / 后台非流式，只进计费日志。 */
 enum class CostScope {
     FOREGROUND,
     BACKGROUND
 }
-
-data class UsageCostEvent(
-    val yuan: Double,
-    val timestampMs: Long,
-    val scope: CostScope
-)

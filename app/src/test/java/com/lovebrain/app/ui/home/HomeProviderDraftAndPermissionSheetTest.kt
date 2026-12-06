@@ -28,6 +28,7 @@ import com.lovebrain.app.model.CaptureRuntimeDiagnostics
 import com.lovebrain.app.model.CaptureSettings
 import com.lovebrain.app.model.CommitResult
 import com.lovebrain.app.model.ConnectionTestResult
+import com.lovebrain.app.model.ConnectionVerification
 import com.lovebrain.app.model.CredentialRef
 import com.lovebrain.app.model.InspirationState
 import com.lovebrain.app.model.KnowledgeSnapshot
@@ -279,6 +280,79 @@ class HomeProviderDraftAndPermissionSheetTest {
 
         // 表单已关，回写不得把一张已关闭的表单重新撑开
         assertEquals(ProviderEditorState.Closed, viewModel.uiState.value.providerEditor)
+        assertNull(viewModel.uiState.value.verifyingModelId)
+    }
+
+    @Test
+    fun `switching to another provider while a verification is in flight never writes the old endpoint into the new draft`() {
+        drain()
+        val first = ProviderConfig(
+            id = providerId, name = "第一家", endpoint = "https://first.example.com/v1",
+            credentialRef = CredentialRef("secure:prov_1"),
+            models = listOf(ModelConfig(id = modelId, name = "gpt-4o-mini")),
+            activeModelId = modelId
+        )
+        val second = ProviderConfig(
+            id = ProviderId("prov_2"), name = "第二家", endpoint = "https://second.example.com/v1",
+            credentialRef = CredentialRef("secure:prov_2"),
+            models = listOf(ModelConfig(id = ModelId("model_2"), name = "moonshot-v1-8k")),
+            activeModelId = ModelId("model_2")
+        )
+        providerSnapshots.value = ProviderSnapshot(listOf(first, second), providerId)
+        drain()
+        viewModel.dispatch(HomeIntent.EditProvider(providerId))
+        val gate = CompletableDeferred<Unit>()
+        coEvery { providers.verify(any(), any(), any(), any()) } coAnswers {
+            gate.await()
+            ConnectionTestResult(success = true, resolvedUrl = "https://first.example.com/v1/chat/completions")
+        }
+
+        // 第一家的探测还在途，用户关掉表单、打开了第二家
+        viewModel.dispatch(HomeIntent.VerifyDraftModel(modelId))
+        drain()
+        viewModel.dispatch(HomeIntent.CancelProviderEdit)
+        viewModel.dispatch(HomeIntent.EditProvider(ProviderId("prov_2")))
+        gate.complete(Unit)
+        drain()
+
+        // 旧探测带回的是第一家的地址：不得写进第二家的表单，也不得把第二家的模型标成已验证
+        val open = editing()
+        assertEquals(ProviderId("prov_2"), open.draft.id)
+        assertEquals("https://second.example.com/v1", open.draft.endpoint)
+        assertFalse("别家测通的结果不得标到这家头上", open.draft.models.single().verified)
+    }
+
+    @Test
+    fun `a late verification result after the editor was switched leaves no stale checking badge behind`() {
+        drain()
+        val second = ProviderConfig(
+            id = ProviderId("prov_2"), name = "第二家", endpoint = "https://second.example.com/v1",
+            credentialRef = CredentialRef("secure:prov_2"),
+            models = listOf(ModelConfig(id = ModelId("model_2"), name = "moonshot-v1-8k")),
+            activeModelId = ModelId("model_2")
+        )
+        providerSnapshots.value = ProviderSnapshot(listOf(second), ProviderId("prov_2"))
+        drain()
+        viewModel.dispatch(HomeIntent.EditProvider(null))
+        val gate = CompletableDeferred<Unit>()
+        coEvery { providers.verify(any(), any(), any(), any()) } coAnswers {
+            gate.await()
+            ConnectionTestResult(success = false, message = "API Key 无效，请检查密钥")
+        }
+        viewModel.dispatch(HomeIntent.VerifyDraftModel(editing().draft.activeModelId))
+        drain()
+        assertEquals(ConnectionVerification.CHECKING, viewModel.uiState.value.verificationStatus)
+
+        // 换表单：旧探测的失败提示不得落到新表单上
+        viewModel.dispatch(HomeIntent.CancelProviderEdit)
+        viewModel.dispatch(HomeIntent.EditProvider(ProviderId("prov_2")))
+        drain()
+        assertEquals("换表单后验证态必须复位", ConnectionVerification.UNTESTED, viewModel.uiState.value.verificationStatus)
+        gate.complete(Unit)
+        drain()
+
+        assertEquals("旧探测回来后不得改写新表单的验证态",
+            ConnectionVerification.UNTESTED, viewModel.uiState.value.verificationStatus)
         assertNull(viewModel.uiState.value.verifyingModelId)
     }
 

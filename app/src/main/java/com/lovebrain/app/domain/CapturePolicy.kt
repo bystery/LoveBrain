@@ -40,13 +40,9 @@ object CapturePolicy {
     )
 
     /**
-     * 即使用户把某个 App 加进 allowlist，仍然二次拒绝的 App 类别。
-     *
-     * 覆盖"聊天 App 里内嵌浏览器打开的支付/登录页"这类越界场景：
+     * 二次拒绝关键词：即使用户把某个 App 加进 allowlist，仍然二次拒绝的 App 类别。
+     * 覆盖"聊天 App 里内嵌浏览器打开的支付/登录页"这类越界场景——
      * 包名是用户选的微信，但窗口其实是银行 H5。
-     */
-    /**
-     * 二次拒绝关键词。
      *
      * 只收"整段前缀撞上真实人名/普通词的概率足够低"的词。
      * 3~4 字母的泛化词（pay / otp / abc / cmb / boc …）刻意不放进来：
@@ -56,7 +52,7 @@ object CapturePolicy {
      */
     private val SECOND_REJECT_KEYWORDS = listOf(
         // 支付 / 银行 / 证券
-        "bank", "banking", "wallet", "finance", "securities", "securities", "trading",
+        "bank", "banking", "wallet", "finance", "securities", "trading",
         "alipay", "wechatpay", "unionpay", "paypal", "stripe", "payment", "payments",
         // 凭据
         "password", "passbook", "1password", "lastpass", "bitwarden", "keepass", "keeper",
@@ -118,7 +114,7 @@ object CapturePolicy {
     /**
      * 事件送达面：把用户勾选的 allowlist 翻成 `ServiceInfo.packageNames` 需要的数组。
      *
-     * 这是 CAP2（档位 D）里"代码层声明范围"那颗唯一真源——只吃 [allowedPackages]
+     * 这是"代码层声明范围"的唯一真源——只吃 [allowedPackages]
      * （= `SecurePrefs.captureAllowedPackages`），不读 Android、不猜样例包名、更不把微信/QQ
      * 之类写死进来。XML 里没有 `packageNames` 声明，收不收、收谁全看这一颗算出来的数组。
      *

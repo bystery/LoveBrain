@@ -59,7 +59,7 @@ internal object ClipBurstDedup {
 }
 
 /**
- * 悬浮窗宿主服务（v1.5 端口化干净重写 + 4c33f9c5 稳定性修复）。
+ * 悬浮窗宿主服务（v1.5 端口化实现）。
  *
  * 彻底消除 service <-> ui/viewmodel/data 循环依赖：
  * - 偏好读写走 [SettingsStorePort]
@@ -287,7 +287,7 @@ class FloatingService : Service(), LifecycleOwner, ViewModelStoreOwner, SavedSta
 
     private fun tempHide() {
         if (windowState == WindowState.TEMP_HIDDEN) return
-        // 4c33f9c5 修复：认 panel.isOnScreen，防淡出途中误记为球
+        // 认 panel.isOnScreen，防淡出途中误记为球
         preHiddenState = if (panel.isOnScreen) WindowState.VISIBLE_PANEL else WindowState.VISIBLE_BUBBLE
         panel.releaseInput("temp_hide")
         setWindowState(WindowState.TEMP_HIDDEN)
@@ -350,7 +350,7 @@ class FloatingService : Service(), LifecycleOwner, ViewModelStoreOwner, SavedSta
     @Composable
     private fun PanelContent() {
         val overlayToolbar = rememberOverlayTextToolbar()
-        // 4c33f9c5 H2 修复：注册工具栏显示探针，防止 ACTION_OUTSIDE 拆掉正在显示的选区菜单
+        // 注册工具栏显示探针，防止 ACTION_OUTSIDE 拆掉正在显示的选区菜单
         DisposableEffect(overlayToolbar) {
             panel.registerTextToolbarShowingProbe { overlayToolbar.isShowing }
             onDispose { panel.registerTextToolbarShowingProbe(null) }

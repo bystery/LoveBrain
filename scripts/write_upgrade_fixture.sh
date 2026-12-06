@@ -2,21 +2,21 @@
 #
 # scripts/write_upgrade_fixture.sh
 #
-# Writes the REAL upgrade fixture with the OLD published app installed
-# (the pinned fixture since F04 2026-10-15: released v1.4.0, same key as the candidate).
+# Writes the REAL upgrade fixture into the installed OLD published app
+# (the published v1.4.x APK, which shares the current signing pin).
 #
-#  2026-09-23 第3节/第4节: "没有真实'写入升级夹具'; 注释写了, 命令没有做" —
-# the old workflow only had a comment (`# Start old version, write fixture data`)
-# followed by `adb shell am start … || true`. This script writes genuine
-# user-visible knowledge-base content into the installed old app's private data
-# directory and then reads it back off the device to prove the write happened.
+# It writes genuine user-visible knowledge-base content into the installed old
+# app's private data directory and then reads it back off the device to prove
+# the write happened.
 #
 # What it produces:
-#   * markdown content appended to the KB files the app itself parses
-#     (memory/raw_chat.md, understand/me.md, moment/plan.md)
+#   * markdown content appended to the legacy KB files the v1.5
+#     LegacyV142Migrator actually reads (memory/raw_chat.md, moment/recent.md,
+#     understand/me.md, understand/warmth.md), so every fixture line has to
+#     come back as a row of the v1.5 Room database after the upgrade
 #   * a standalone memory/upgrade_fixture.txt marker file
-#   * fixtures/upgrade-fixture-manifest.txt — path|sentinel|pre-upgrade schema,
-#     consumed by scripts/assert_upgrade_state.sh after the覆盖安装
+#   * fixtures/upgrade-fixture-manifest.txt — path|sentinel|description,
+#     consumed by scripts/assert_upgrade_state.sh after the over-install
 #   * fixtures/pre-upgrade-tree.txt — the on-device data listing before upgrade
 #
 # Usage:
@@ -80,17 +80,20 @@ fi
 KB_DIR="files/knowledge/$KB_NAME"
 log "seeding knowledge base '$KB_NAME' with upgrade fixture data"
 
-# Record the pre-upgrade schema state so the post-upgrade assertion can prove a
-# the schema state really moved. Since F04 the fixture (v1.4.0) normally HAS the
-# unified .schema_version file; the "absent" fallback below stays for older inputs.
+# LegacyV142Migrator reads kb.json first and requires its "name" to equal the
+# directory name, so a readable kb.json is part of the fixture contract. It
+# also reads understand/her.md (or you.md), understand/me.md and
+# understand/warmth.md unconditionally — a missing one fails that directory's
+# migration, so the fixture makes sure each of them exists.
 PRE_SCHEMA="$(dev_capture "cat $KB_DIR/.schema_version")"
 PRE_SCHEMA="$(printf '%s' "$PRE_SCHEMA" | tr -d ' \r\n')"
 if [ -z "$PRE_SCHEMA" ]; then
   PRE_SCHEMA="absent"
 fi
-LEGACY_V2="$(device_yes_no "test -f $KB_DIR/.migrated_v2 && echo ok")"
-LEGACY_V3="$(device_yes_no "test -f $KB_DIR/.migrated_plan_v3 && echo ok")"
-log "pre-upgrade schema state: .schema_version=$PRE_SCHEMA .migrated_v2=$LEGACY_V2 .migrated_plan_v3=$LEGACY_V3"
+log "pre-upgrade .schema_version of the legacy knowledge base: $PRE_SCHEMA"
+if [ "$(device_yes_no "test -s $KB_DIR/kb.json && echo ok")" != "YES" ]; then
+  die "$KB_DIR/kb.json is missing or empty in the old app data — LegacyV142Migrator reads it first, so this knowledge base could never be migrated"
+fi
 
 # ── snapshot the data tree before upgrading ─────────────────────────────────
 dev_capture "find files -type f | sort" >"$TREE"
@@ -137,26 +140,48 @@ write_fixture_file() {
   ok "fixture written and read back: $rel ($desc)"
 }
 
+# CHAT_MARKER ends up INSIDE the migrated chat_messages.text rows (the sentinel
+# only lives in the markdown headings, which the migrator drops), so it is what
+# assert_upgrade_state.sh looks for when it proves the old chat is readable by
+# the v1.5 app.
+CHAT_MARKER="fixture-marker"
+
 cat >"$WORK/chat.md" <<EOF
 
-## $SENTINEL (written by the pre-upgrade fixture, must survive the覆盖安装)
-- [2026-09-23 21:00] 她:  fixture-marker-A1 我们上次说到哪儿了
-- [2026-09-23 21:01] 我:  fixture-marker-B2 在整理知识库里的旧对话
+## $SENTINEL (written by the pre-upgrade fixture, must survive the over-install)
+- [2026-09-23 21:00] 她:  ${CHAT_MARKER}-A1 我们上次说到哪儿了
+- [2026-09-23 21:01] 我:  ${CHAT_MARKER}-B2 在整理知识库里的旧对话
+EOF
+
+cat >"$WORK/recent.md" <<EOF
+
+## $SENTINEL (recent moments, written by the pre-upgrade fixture)
+- [2026-09-23 21:05] 她:  ${CHAT_MARKER}-E5 这家店的拿铁还不错
+EOF
+
+cat >"$WORK/her.md" <<EOF
+
+## 对方画像（$SENTINEL）
+- 称呼：小鹿
+- 城市：杭州
 EOF
 
 cat >"$WORK/me.md" <<EOF
 
-- 说话风格：直接、爱用反问（fixture-marker-C3 $SENTINEL）
+- 说话风格：直接、爱用反问（${CHAT_MARKER}-C3 $SENTINEL）
 EOF
 
-cat >"$WORK/plan.md" <<EOF
+cat >"$WORK/warmth.md" <<EOF
 
-## 持续意图（fixture-marker-D4 $SENTINEL）
-- [ongoing] 把这次谈话里关于见家长的安排确定下来
+## 关系状态（$SENTINEL）
+- 阶段标签：暧昧期
+## 关键事件
+1. 2026-09-23 一起逛了书店 / ${CHAT_MARKER}-D4 第一次线下见面
 EOF
 
 cat >"$WORK/fixture.txt" <<EOF
 sentinel=$SENTINEL
+chat_marker=$CHAT_MARKER
 written_by=scripts/write_upgrade_fixture.sh
 package=$PKG
 knowledge_base=$KB_NAME
@@ -164,23 +189,18 @@ pre_schema_version=$PRE_SCHEMA
 EOF
 
 write_fixture_file "$KB_DIR/memory/raw_chat.md" "$WORK/chat.md" "old chat archive"
+write_fixture_file "$KB_DIR/moment/recent.md" "$WORK/recent.md" "recent moments chat archive"
+write_fixture_file "$KB_DIR/understand/her.md" "$WORK/her.md" "profile of the partner"
 write_fixture_file "$KB_DIR/understand/me.md" "$WORK/me.md" "profile of the user"
-write_fixture_file "$KB_DIR/moment/plan.md" "$WORK/plan.md" "ongoing intent plan"
+write_fixture_file "$KB_DIR/understand/warmth.md" "$WORK/warmth.md" "relationship state and key events"
 write_fixture_file "$KB_DIR/memory/upgrade_fixture.txt" "$WORK/fixture.txt" "standalone fixture marker"
 
-# The plan file must be readable by the app's own parser: a non-empty kb.json
-# is part of the fixture contract.
-if [ "$(device_yes_no "test -s $KB_DIR/kb.json && echo ok")" != "YES" ]; then
-  die "$KB_DIR/kb.json is missing or empty in the old app data — the fixture KB would not load after the upgrade"
-fi
-
 printf 'pre_schema_version|%s|\n' "$PRE_SCHEMA" >>"$MANIFEST"
-printf 'legacy_marker_v2|%s|\n' "$LEGACY_V2" >>"$MANIFEST"
-printf 'legacy_marker_v3|%s|\n' "$LEGACY_V3" >>"$MANIFEST"
 printf 'kb_name|%s|\n' "$KB_NAME" >>"$MANIFEST"
+printf 'chat_marker|%s|\n' "$CHAT_MARKER" >>"$MANIFEST"
 
 FIXTURE_COUNT="$(awk -F'|' '$1 ~ /^files\// { n++ } END { print n + 0 }' "$MANIFEST")"
-[ "$FIXTURE_COUNT" -ge 4 ] || die "the fixture manifest has fewer than 4 seeded files ($FIXTURE_COUNT): $MANIFEST"
+[ "$FIXTURE_COUNT" -ge 6 ] || die "the fixture manifest has fewer than 6 seeded files ($FIXTURE_COUNT): $MANIFEST"
 
 dev_capture "find files -type f | sort" >"$OUT_DIR/post-fixture-tree.txt"
 log "fixture manifest: $MANIFEST"

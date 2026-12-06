@@ -179,7 +179,6 @@ class SettingsProviderRepositoryTest {
 
         verify(exactly = 0) { settings.setWorkerTickets(any()) }
         verify(exactly = 0) { settings.saveWorkerApiKey(any(), any()) }
-        verify(exactly = 0) { settings.connectionVerified = any() }
     }
 
     @Test

@@ -1,5 +1,6 @@
 package com.lovebrain.app.data
 
+import com.lovebrain.app.core.testing.SourceScan
 import com.lovebrain.app.model.ProviderFailure
 import com.lovebrain.app.model.ProviderRequestConfig
 import com.lovebrain.app.model.ReplyFailureKind
@@ -11,6 +12,7 @@ import org.junit.Assert.assertFalse
 import org.junit.Assert.assertNull
 import org.junit.Assert.assertTrue
 import org.junit.Test
+import java.io.File
 
 /**
  * thinking 参数族的请求体契约与降级链决策。
@@ -139,5 +141,56 @@ class ThinkingWireShapeTest {
         val failure: ProviderFailure = OpenAiChatWire.classifyApiError("Invalid value for thinking", 400)
         assertFalse(failure.thinkingParamRejected)
         assertEquals(ReplyFailureKind.ParamUnsupported, failure.kind)
+    }
+
+    // ═══════════ 降级门控：只有思考模式才换 shape 重发 ═══════════
+
+    @Test
+    fun `direct mode never resends on a 400 even when the body says unsupported`() {
+        // 直出请求体里没有任何 thinking 族字段，供应商报的 unsupported 不可能是在说它。
+        // 旧实现不检 thinking 模式，把完全相同的载荷连发 4 次。
+        listOf(
+            "Unknown parameter: 'stream_options'" to 400,
+            "unsupported value: response_format" to 400,
+            "invalid field: messages[0].content" to 400
+        ).forEach { (raw, code) ->
+            val failure = OpenAiChatWire.classifyApiError(raw, code)
+            assertTrue("夹具本身必须是会被标成参数拒绝的错误：$raw", failure.thinkingParamRejected)
+            (0..3).forEach { shape ->
+                assertNull("直出模式 shape=$shape 不得换 shape 重发（$raw）",
+                    OpenAiChatWire.shouldRetryNextShape(thinking = 0, rejected = true, currentShape = shape))
+            }
+        }
+    }
+
+    @Test
+    fun `thinking mode walks the shapes in order and stops after none`() {
+        assertEquals(1, OpenAiChatWire.shouldRetryNextShape(thinking = 1, rejected = true, currentShape = 0))
+        assertEquals(2, OpenAiChatWire.shouldRetryNextShape(thinking = 1, rejected = true, currentShape = 1))
+        assertEquals(3, OpenAiChatWire.shouldRetryNextShape(thinking = 1, rejected = true, currentShape = 2))
+        // 连「不带参数」都被拒：没有下一种，不得无限重发
+        assertNull(OpenAiChatWire.shouldRetryNextShape(thinking = 1, rejected = true, currentShape = 3))
+    }
+
+    @Test
+    fun `a failure that is not a thinking rejection never triggers a resend in either mode`() {
+        // 认证、限流、网络错误换 shape 重发毫无意义，只会把用户的 Key 再错发几次
+        listOf(0, 1).forEach { thinking ->
+            assertNull(OpenAiChatWire.shouldRetryNextShape(thinking, rejected = false, currentShape = 0))
+        }
+    }
+
+    @Test
+    fun `both repository retry loops go through the single degradation rule`() {
+        // 形状闸：流式与非流式两条循环都必须经 shouldRetryNextShape 判定。
+        // 任何一处绕过它去读裸的 thinkingParamRejected，上面三格纯函数判据照样绿，却挡不住盲目重发。
+        val file = File("src/main/java/com/lovebrain/app/data/DeepSeekRepository.kt").takeIf { it.isFile }
+            ?: File("app/src/main/java/com/lovebrain/app/data/DeepSeekRepository.kt")
+        assertTrue("尺接错了文件，找不到 $file", file.isFile)
+        val code = SourceScan.maskComments(file.readText(Charsets.UTF_8))
+        assertEquals("流式与非流式两条降级循环各调用一次唯一判据",
+            2, Regex("""OpenAiChatWire\.shouldRetryNextShape\(""").findAll(code).count())
+        assertFalse("降级循环里不许再读裸的 thinkingParamRejected 自己判",
+            Regex("""takeIf\s*\{\s*it\.thinkingParamRejected\s*\}""").containsMatchIn(code))
     }
 }

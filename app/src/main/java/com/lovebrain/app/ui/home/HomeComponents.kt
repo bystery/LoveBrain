@@ -68,7 +68,6 @@ import com.lovebrain.app.core.designsystem.LoveBrainTheme
 import com.lovebrain.app.core.designsystem.LoveBrainType
 import com.lovebrain.app.core.designsystem.MotionTokens
 import com.lovebrain.app.ui.home.HomeSpec as Spec
-import com.lovebrain.app.ui.shell.SHELL_CONSUMES_STATUS_BAR
 /** 首页字阶：封面、启动卡、金额与引语走衬线，正文与按钮走无衬线；数值一律等宽数字。 */
 object HomeText {
     private val Serif = LoveBrainType.DisplaySerif
@@ -156,15 +155,11 @@ object HomeTags {
 }
 
 /**
- * 首页自身需要补的顶部安全区。
- *
- * 壳层让出状态栏期间（[SHELL_CONSUMES_STATUS_BAR] 为 true）恒为 0——此时再补会与壳层的 `statusBarsPadding()` 叠成双重留白；
- * 包 3 把常量置 false、壳层撤掉那一步后，这里自动变成真实状态栏高度，封面品牌栏/标题与二级页面板随之下移。
+ * 首页自身需要补的顶部安全区：壳层不垫状态栏，封面品牌栏/标题与二级页面板靠它避开状态栏。
  * 概览封面本身不吃它：画报图通顶，只有封面内的文字与二级页面板需要避开状态栏。
  */
 @Composable
-internal fun homeTopInset(): Dp =
-    if (SHELL_CONSUMES_STATUS_BAR) 0.dp else WindowInsets.statusBars.asPaddingValues().calculateTopPadding()
+internal fun homeTopInset(): Dp = WindowInsets.statusBars.asPaddingValues().calculateTopPadding()
 
 /**
  * 二级页容器（原型 `.dpage.d5.polish`）：盖满内容区的自绘纸色面板，上沿让出 [HomeSpec.SUBPAGE_TOP] 露出下层封面，

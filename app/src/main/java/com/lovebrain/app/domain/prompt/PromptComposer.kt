@@ -18,6 +18,7 @@ import com.lovebrain.app.model.ReplyCandidate
 import com.lovebrain.app.model.ReplyPromptOutput
 import com.lovebrain.app.model.SharePromptOutput
 import com.lovebrain.app.model.ShareResult
+import com.lovebrain.app.util.Jsons
 import kotlinx.serialization.json.Json
 import kotlinx.serialization.json.JsonObject
 import kotlinx.serialization.json.JsonPrimitive
@@ -27,8 +28,7 @@ import kotlinx.serialization.json.put
 data class ComposedPromptPayload(
     val task: PromptTask,
     val system: String,
-    val user: String,
-    val schemaJson: String
+    val user: String
 )
 
 /**
@@ -100,8 +100,7 @@ class PromptComposer(
         return ComposedPromptPayload(
             task = PromptTask.REPLY,
             system = loadSystemPrompt(PromptTask.REPLY),
-            user = userMsg,
-            schemaJson = loadSchemaJson(PromptTask.REPLY)
+            user = userMsg
         )
     }
 
@@ -142,8 +141,7 @@ class PromptComposer(
         return ComposedPromptPayload(
             task = PromptTask.SHARE,
             system = loadSystemPrompt(PromptTask.SHARE),
-            user = userMsg,
-            schemaJson = loadSchemaJson(PromptTask.SHARE)
+            user = userMsg
         )
     }
 
@@ -165,8 +163,7 @@ class PromptComposer(
         return ComposedPromptPayload(
             task = PromptTask.GUIDE,
             system = loadSystemPrompt(PromptTask.GUIDE),
-            user = userMsg,
-            schemaJson = loadSchemaJson(PromptTask.GUIDE)
+            user = userMsg
         )
     }
 
@@ -191,8 +188,7 @@ class PromptComposer(
         return ComposedPromptPayload(
             task = PromptTask.BG_FACTS,
             system = loadSystemPrompt(PromptTask.BG_FACTS),
-            user = userMsg,
-            schemaJson = loadSchemaJson(PromptTask.BG_FACTS)
+            user = userMsg
         )
     }
 
@@ -214,8 +210,7 @@ class PromptComposer(
         return ComposedPromptPayload(
             task = PromptTask.BG_PROFILE,
             system = loadSystemPrompt(PromptTask.BG_PROFILE),
-            user = userMsg,
-            schemaJson = loadSchemaJson(PromptTask.BG_PROFILE)
+            user = userMsg
         )
     }
 
@@ -228,7 +223,7 @@ class PromptComposer(
         personId: PersonId,
         createdAtMillis: Long
     ): List<ReplyCandidate> {
-        val cleaned = stripMarkdownCodeFence(rawJson)
+        val cleaned = Jsons.extractJsonObject(rawJson) ?: rawJson.trim()
         val parsed = strictJson.decodeFromString<ReplyPromptOutput>(cleaned)
         val orderedPairs = listOf(
             "recommended" to parsed.recommended,
@@ -263,7 +258,7 @@ class PromptComposer(
     }
 
     fun parseShareResults(rawJson: String): List<ShareResult> {
-        val cleaned = stripMarkdownCodeFence(rawJson)
+        val cleaned = Jsons.extractJsonObject(rawJson) ?: rawJson.trim()
         val parsed = strictJson.decodeFromString<SharePromptOutput>(cleaned)
         require(parsed.results.size >= MIN_SHARE_RESULTS) {
             "02_share 返回条数不足：期望 >=$MIN_SHARE_RESULTS，实际 ${parsed.results.size}"
@@ -278,7 +273,7 @@ class PromptComposer(
     }
 
     fun parseGuideCache(rawJson: String, personId: PersonId?, updatedAtMillis: Long): GuideCache {
-        val cleaned = stripMarkdownCodeFence(rawJson)
+        val cleaned = Jsons.extractJsonObject(rawJson) ?: rawJson.trim()
         val parsed = strictJson.decodeFromString<GuidePromptOutput>(cleaned)
         require(parsed.defaultAdvice.title.isNotBlank() && parsed.defaultAdvice.text.isNotBlank()) {
             "03_guide defaultAdvice 不能为空"
@@ -308,10 +303,10 @@ class PromptComposer(
     }
 
     fun parseBgFacts(rawJson: String): BgFactsPromptOutput =
-        lenientJson.decodeFromString(stripMarkdownCodeFence(rawJson))
+        lenientJson.decodeFromString(Jsons.extractJsonObject(rawJson) ?: rawJson.trim())
 
     fun parseBgProfile(rawJson: String): BgProfilePromptOutput =
-        lenientJson.decodeFromString(stripMarkdownCodeFence(rawJson))
+        lenientJson.decodeFromString(Jsons.extractJsonObject(rawJson) ?: rawJson.trim())
 
     // ═══════════ 人物详情摘要辅助 ═══════════
 
@@ -374,16 +369,6 @@ class PromptComposer(
 
     private fun sanitizeBlock(raw: String): String =
         raw.replace("</", "<\\/").trim()
-
-    private fun stripMarkdownCodeFence(raw: String): String {
-        val trimmed = raw.trim()
-        if (!trimmed.startsWith("```")) return trimmed
-        val firstNewline = trimmed.indexOf('\n')
-        if (firstNewline < 0) return trimmed
-        val body = trimmed.substring(firstNewline + 1)
-        val lastFence = body.lastIndexOf("```")
-        return (if (lastFence >= 0) body.substring(0, lastFence) else body).trim()
-    }
 
     companion object {
         const val BG_FACTS_INTERVAL_ROUNDS = 10

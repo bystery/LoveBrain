@@ -154,15 +154,34 @@ if [ "$EXPECT_RELEASE" -eq 1 ]; then
     DEBUGGABLE="absent"
   fi
   ok "release build verified: android:debuggable is $DEBUGGABLE in $APK"
-  # 语音模式已整体删除（连 android.permission.RECORD_AUDIO 一起撤掉）。这一格钉的是
-  # **装进 APK 的最终事实**而不是源码：改 gradle 合并、换依赖带进权限、手滑加回 uses-permission，
-  # 都会在这里红——而不是等用户在系统设置里看见一个不存在的功能在要麦克风。
-  # 判据只认精确符号名，不认「voice / 语音」这个词：无障碍读屏（TalkBack）语境里的 voice 与本功能无关。
-  if printf '%s\n' "$XMLTREE" | grep -q "android\.permission\.RECORD_AUDIO"; then
-    printf '%s\n' "$(first_match 'android.permission.RECORD_AUDIO[^$]*' "$XMLTREE")" >&2
-    die "$APK declares android.permission.RECORD_AUDIO — this app has no audio-input feature any more, so the microphone permission must not come back via the manifest, a merged library manifest or a gradle change."
+  # Every uses-permission in the SHIPPED manifest must be one the app's own
+  # source manifest asks for. A new library manifest, a gradle change or a stray
+  # uses-permission can otherwise put a dangerous permission into the release
+  # without anyone reviewing it. The source manifest is the only authority, so
+  # the allowed set is read from it instead of being typed into this script.
+  # Only uses-permission counts: an android:permission= guard on a component
+  # (the accessibility service, androidx profileinstaller's DUMP-guarded
+  # receiver) restricts who may call that component, it grants this app nothing.
+  MANIFEST_SRC="$SCRIPT_DIR/../app/src/main/AndroidManifest.xml"
+  require_file "$MANIFEST_SRC" "source AndroidManifest.xml"
+  DECLARED_PERMS="$(grep -o '<uses-permission[^>]*android:name="android\.permission\.[A-Z0-9_]*"' "$MANIFEST_SRC" |
+    grep -o 'android\.permission\.[A-Z0-9_]*' | sort -u)"
+  [ -n "$DECLARED_PERMS" ] || die "could not read any uses-permission from $MANIFEST_SRC — the permission check would be a guess"
+  # aapt2 prints each uses-permission as an "E: uses-permission" line followed by its name attribute.
+  APK_PERMS="$(printf '%s\n' "$XMLTREE" | awk '
+    /E: uses-permission / { grab = 1; next }
+    grab && /A: .*name\(0x01010003\)="android\.permission\./ {
+      if (match($0, /android\.permission\.[A-Z0-9_]*/)) print substr($0, RSTART, RLENGTH)
+      grab = 0; next
+    }
+    grab && /E: / { grab = 0 }
+  ' | sort -u)"
+  UNEXPECTED_PERMS="$(comm -13 <(printf '%s\n' "$DECLARED_PERMS") <(printf '%s\n' "$APK_PERMS"))"
+  if [ -n "$UNEXPECTED_PERMS" ]; then
+    printf '%s\n' "$UNEXPECTED_PERMS" >&2
+    die "$APK declares uses-permissions that the source AndroidManifest.xml never asks for (listed above) — a merged library manifest or a gradle change brought them in. Add them to the source manifest on purpose, or remove their source."
   fi
-  ok "microphone permission absent: RECORD_AUDIO is not in the merged manifest"
+  ok "every declared uses-permission is requested by the source manifest: $(printf '%s ' $APK_PERMS)"
   if [ -n "$R8_MAPPING" ]; then
     require_file "$R8_MAPPING" "R8 mapping.txt"
     # 两件事都要成立，缺一就是伪门禁：

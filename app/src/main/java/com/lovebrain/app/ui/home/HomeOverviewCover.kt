@@ -152,12 +152,10 @@ private fun CoverBrandRow(onIntent: (HomeIntent) -> Unit, modifier: Modifier = M
     ) {
         // `.phone .scene .brandname,.brandcap{color:#fffaf6!important;text-shadow:0 1px 4px #30233350}`
         Column {
-            // 字标分两段（原型 `Love<i>Brain.</i>`：首词粗斜、`Brain.` 细正）。
-            // Why 暂为字面量：资源表只有无分隔的紧凑名 `home7_brand`（"LoveBrain."），切不出这两段；
-            // 分段资源需要动 `res/strings.xml`，不在首页重制包的写域内——待资源补齐后改为取资源。
+            // 字标分两段（原型 `Love<i>Brain.</i>`：首词粗斜、`Brain.` 细正），故拆成两颗资源。
             Row(verticalAlignment = Alignment.Bottom) {
-                Text("Love", style = HomeText.BrandName.copy(shadow = LoveBrainShadows.CoverText), color = Spec.COVER_INK, modifier = Modifier.offset(y = (-1).dp))
-                Text("Brain.", style = HomeText.BrandNameLight.copy(shadow = LoveBrainShadows.CoverText), color = Spec.COVER_INK)
+                Text(stringResource(R.string.home7_brand_head), style = HomeText.BrandName.copy(shadow = LoveBrainShadows.CoverText), color = Spec.COVER_INK, modifier = Modifier.offset(y = (-1).dp))
+                Text(stringResource(R.string.home7_brand_tail), style = HomeText.BrandNameLight.copy(shadow = LoveBrainShadows.CoverText), color = Spec.COVER_INK)
             }
             Spacer(Modifier.height(Spec.BRAND_CAPTION_TOP))
             Text(
@@ -240,7 +238,7 @@ private fun PersonPill(person: PersonSummary?, onIntent: (HomeIntent) -> Unit) {
 
 /**
  * 期号是版面装饰字（杂志刊号），不是文案：卷号沿用原型 `Vol. 01`，月份取当前系统月份的英文缩写
- * （原型 `.issue-no` 是静态字面量 `DEC.`，指导书要求随日期变动）。固定英文 Locale——月份缩写是版面设计的一部分，
+ * （原型 `.issue-no` 是静态字面量 `DEC.`，这里改为随日期变动）。固定英文 Locale——月份缩写是版面设计的一部分，
  * 不随系统语言切换，否则中文系统下会变成「十二月」。
  */
 @Composable

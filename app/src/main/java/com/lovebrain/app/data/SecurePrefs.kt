@@ -155,14 +155,6 @@ class SecurePrefs(context: Context) : SettingsStorePort {
         get() = prefs.getStringSet(KEY_CAPTURE_ALLOWED_PACKAGES, emptySet())?.toSet() ?: emptySet()
         set(value) = prefs.edit().putStringSet(KEY_CAPTURE_ALLOWED_PACKAGES, value.toSet()).apply()
 
-    override var connectionVerified: Boolean
-        get() = prefs.getBoolean(KEY_CONNECTION_VERIFIED, false)
-        set(value) = prefs.edit().putBoolean(KEY_CONNECTION_VERIFIED, value).apply()
-
-    override var connectionVerifiedIdentity: String
-        get() = prefs.getString(KEY_CONNECTION_VERIFIED_IDENTITY, "") ?: ""
-        set(value) = prefs.edit().putString(KEY_CONNECTION_VERIFIED_IDENTITY, value).apply()
-
     override var inspirationCurrentId: String?
         get() = prefs.getString(KEY_INSPIRATION_CURRENT_ID, null)
         set(value) = prefs.edit().putString(KEY_INSPIRATION_CURRENT_ID, value).apply()
@@ -295,8 +287,6 @@ class SecurePrefs(context: Context) : SettingsStorePort {
         private const val KEY_CAPTURE_ENABLED = "capture_enabled"
         private const val KEY_ACCESSIBILITY_DISCLOSURE_VERSION = "accessibility_disclosure_version"
         private const val KEY_CAPTURE_ALLOWED_PACKAGES = "capture_allowed_packages"
-        private const val KEY_CONNECTION_VERIFIED = "connection_verified"
-        private const val KEY_CONNECTION_VERIFIED_IDENTITY = "connection_verified_identity"
         private const val KEY_INSPIRATION_CURRENT_ID = "v15_inspiration_current_id"
         private const val KEY_INSPIRATION_SAVED_IDS = "v15_inspiration_saved_ids"
         private const val KEY_V15_MIGRATION_COMPLETED = "v15_legacy_migration_done"

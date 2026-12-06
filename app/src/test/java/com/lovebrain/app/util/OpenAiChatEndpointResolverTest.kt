@@ -107,9 +107,11 @@ class OpenAiChatEndpointResolverTest {
     // ═══ 空输入 ═══
 
     @Test
-    fun blank_input_yields_only_the_path_suffix_and_is_rejected_upstream() {
-        // 规则本身不做非空校验（那是仓库的职责），但空输入绝不能被收敛成一个看似可用的地址
-        assertEquals("/v1/chat/completions", OpenAiChatEndpointResolver.resolve(""))
-        assertEquals("/v1/chat/completions", OpenAiChatEndpointResolver.resolve("   "))
+    fun blank_input_yields_an_empty_string_instead_of_a_usable_looking_path() {
+        // 空输入绝不能被收敛成一个看似可用的相对路径：调用方靠空串触发"地址未填"的校验
+        assertEquals("", OpenAiChatEndpointResolver.resolve(""))
+        assertEquals("", OpenAiChatEndpointResolver.resolve("   "))
+        assertEquals("", OpenAiChatEndpointResolver.resolve("  ///  "))
+        assertEquals("", OpenAiChatEndpointResolver.resolve("\n\t"))
     }
 }

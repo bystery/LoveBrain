@@ -21,7 +21,7 @@ import org.junit.Test
 import java.io.File
 
 /**
- * 新版 5 套 Prompt + 5 份 Schema + 81 张 Phase 7.8 图片真实资产验收与 PromptComposer 单元测试。
+ * 新版 5 套 Prompt + 5 份 Schema + 66 张 Phase 7.8 图片真实资产验收与 PromptComposer 单元测试。
  */
 class PromptComposerTest {
 
@@ -34,11 +34,11 @@ class PromptComposerTest {
     private val composer = PromptComposer(realAssetsSource)
 
     @Test
-    fun `all 5 prompts, 5 schemas, and 81 phase78 images exist on disk`() {
+    fun `all 5 prompts, 5 schemas, and 66 phase78 images exist on disk`() {
         assertEquals(5, AssetRegistry.PROMPT_PATHS.size)
         assertEquals(5, AssetRegistry.SCHEMA_PATHS.size)
-        assertEquals(81, AssetRegistry.IMAGE_PATHS.size)
-        assertEquals(91, AssetRegistry.ALL_REQUIRED.size)
+        assertEquals(66, AssetRegistry.IMAGE_PATHS.size)
+        assertEquals(76, AssetRegistry.ALL_REQUIRED.size)
 
         val assetsDir = File("src/main/assets")
             .takeIf { it.isDirectory }

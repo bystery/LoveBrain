@@ -10,7 +10,7 @@ import com.lovebrain.app.model.ProviderTicket
  * 变化理由只有这一条：凭据与模型来自哪里、什么样的工单算配置完整、
  * 用户填的地址什么形态才允许发出去。请求怎么发、回来怎么算钱都不在这里。
  *
- * 关键约束（原样搬自仓库，逐字未改语义）：开头一次性读取 `securePrefs.activeTicketId`，
+ * 关键约束：开头一次性读取 `securePrefs.activeTicketId`，
  * 后续全部围绕这个固定 ID 取值；ticket 和 apiKey 必须来自同一个 ticketId，
  * 禁止分两次读取 activeTicketId。
  */
@@ -19,38 +19,25 @@ internal class ProviderConfigResolver(private val securePrefs: SecurePrefs) {
     /** 所有工单列表 */
     fun allTickets(): List<ProviderTicket> = securePrefs.getWorkerTickets()
 
-    /** 激活工单 */
+    /** 激活工单：供调用方在配置不完整时区分到底缺了什么 */
     fun activeTicket(): ProviderTicket? {
         val ticketId = securePrefs.activeTicketId ?: return null
         return allTickets().find { it.id == ticketId }
     }
 
-    /** 激活工单的 API Key */
-    fun activeApiKey(): String? {
-        val ticketId = securePrefs.activeTicketId ?: return null
-        return securePrefs.getWorkerApiKey(ticketId)
-    }
-
-    /** 激活工单绑定的模型名（一工单 = 一模型） */
-    fun activeModel(): String? = activeTicket()?.model
-
     /**
-     * 设置激活工单
-     * @param ticketId 工单 ID
-     */
-    fun activateTicket(ticketId: String) {
-        securePrefs.activeTicketId = ticketId
-    }
-
-    /**
-     * 标准化 Base URL（脏数据拦截；多模型批主人原话：不补全任何路径——填什么用什么）
+     * 标准化 Base URL（脏数据拦截；不补全任何路径——填什么用什么）。
+     *
+     * "Key 误填进地址栏"只拦两种形态：整串不以 http(s):// 开头（Key 被粘在最前面），
+     * 或者串里夹着空白（Key 被粘在地址后面）。合法 URL 内部出现 `sk-` 子串不算——
+     * `https://ask-ai.example.com/v1` 这类域名按子串匹配会被误杀。
      */
     fun normalizeBaseUrl(raw: String): String {
         val trimmed = raw.trim().trimEnd('/')
         // 脏数据拦截
         if (!trimmed.startsWith("http://") && !trimmed.startsWith("https://"))
             throw IllegalArgumentException("地址必须以 http:// 或 https:// 开头")
-        if (trimmed.contains("sk-") || trimmed.contains(" "))
+        if (trimmed.any { it.isWhitespace() })
             throw IllegalArgumentException("检测到 API Key 误填入地址栏，请检查")
         // http:// 仅放行 loopback 主机，对外强制 https（扼制点：生成/测试连接两出口唯一必经）
         HttpsTrustGuard.enforce(trimmed)

@@ -1,42 +1,39 @@
 # 人工发布辅助工作流（Release assistant）
 #
-# 发布模型（2026-09-29 用户书面改需求；2026-09-30 复核   /  第 3 条把本文件对齐到它）：
+# 发布模型：
 #   · GitHub Actions 只做**构建与测试** —— 全部在 .github/workflows/ci.yml
-#     （CI 精简后 push/PR 只有 `verify` 一个必过 job；模拟器 ui-test、视觉基线、
-#      R8 打包、覆盖安装都在 .github/workflows/manual.yml，只在 workflow_dispatch 跑，
+#     （push/PR 只有 `verify` 一个必过 job；模拟器 ui-test、R8 打包、覆盖安装都在
+#      .github/workflows/manual.yml，只在 workflow_dispatch 跑，
 #      因此**不在**本文件的门禁里——见下面 "Resolve the CI run" 那一步）。
 #   · R8 签名 APK、覆盖安装验证、签名连续性核对 **全部本地手动**：
 #     命令按各支脚本自己的用法头注释跑（scripts/verify_signing_continuity.sh、
 #     run_upgrade_test.sh、emit_release_evidence.sh），产物交回仓库
 #     `docs/release-evidence/<tag>/`（只交文本证据，APK 二进制不进仓库）。
-#     （旧 docs/RELEASE_CHECKLIST.md 已随 docs/ 整体退役进 _archive/2026-10-05-docs/，
-#      不再指它；本文件下方各步与脚本头注释就是现行清单。）
+#     本文件下方各步与脚本头注释就是现行清单。
 #   · 发布是**一条人工命令**：APK 与证据由人一起 `gh release create` 上传。
 #
-# ⚠ 签名与覆盖安装**不在 CI 内**。本文件因此不再做下面三件事
-#   （这三件正是复核   点名"无法同时成立"的三处）：
-#   1. 不再由 `push: tags: v*` 自动触发 ⇒ 改成 workflow_dispatch：人不点就不跑；
+# ⚠ 签名与覆盖安装**不在 CI 内**。本文件因此不做下面三件事：
+#   1. 不由 `push: tags: v*` 自动触发 ⇒ 只用 workflow_dispatch：人不点就不跑；
 #      跑完也**不碰 Release 页**（permissions 只有 contents: read，没有 publish 动作）。
-#   2. 不再在 CI 里 assembleRelease 造签名 APK、不再引用任何签名 secret：
-#      `grep -c 'secrets\.' .github/workflows/release.yml` 现在读 **2**，
+#   2. 不在 CI 里 assembleRelease 造签名 APK、不引用任何签名 secret：
+#      `grep -c 'secrets\.' .github/workflows/release.yml` 读 **2**，
 #      两处都是只读取证用的 `secrets.GITHUB_TOKEN`；KEYSTORE_* / KEY_* 一个都不引用
 #      （本段注释里出现的那几个名字是名字，不是引用）。
-#   3. 不再等待 `upgrade-test` check，也不再需要 lewagon/wait-on-check-action：
-#      自 2026-09-29 起 push 事件里那个 job 的结论就是 `skipped`（run 36730225255 实测），
-#      等它 = 永远等不到；签名/覆盖安装的证据改由清单第 4-7 步在**本地**产出并交回仓库。
+#   3. 不等待 `ui-test` / `upgrade-test` check，也不需要 lewagon/wait-on-check-action：
+#      那两个 job 只在 manual.yml 的手动那一发里跑，等它们 = 永远等不到；
+#      签名/覆盖安装的证据由人在**本地**产出并交回仓库。
 #
-# 取证命令修正（  后半）：
-#   旧代码 `gh run download "$GITHUB_SHA" --name ...` 把 commit SHA 当位置参数，而
-#   `gh run download` 要的是 workflow run **database ID** ⇒ 即使 CI 全绿也取不到证据。
-#   现在唯一实现在 scripts/resolve_ci_run.sh：按 (repo, ci.yml, head_sha[, event/branch])
+# 取证命令：
+#   `gh run download` 的位置参数是 workflow run **database ID**，不是 commit SHA。
+#   唯一实现在 scripts/resolve_ci_run.sh：按 (repo, ci.yml, head_sha[, event/branch])
 #   解析出**恰好一个**已完成的 run id，再拿那个 id 去下 artifact。
 #   解析判据与失败出口（都不静默回退，也不"替人挑最新一发"）：
 #     命中 0 发 → exit 1，并列出 API 对该 commit 实际看到的所有 run；
 #     命中 >1 发 → exit 1，列出每个候选 id，要求人显式填下面的 `ci_run` 输入；
 #     显式给了 ci_run → 仍校验它属于 ci.yml、head_sha == commit、且已完成，否则 exit 1；
 #     之后再按 job 名要求 verify 结论为 success（那个 job 名**不存在**也算失败）。
-#     CI 精简后这里只传一个 --require-job verify：ui-test 已不在 ci.yml 这一发里，
-#     拿它当门禁 = resolve_ci_run.sh 永远 "job not found" → 发布永远找不到任务（§13.2 L342）。
+#     这里只传一个 --require-job verify：ui-test 不在 ci.yml 这一发里，
+#     拿它当门禁 = resolve_ci_run.sh 永远 "job not found" → 发布永远找不到任务。
 #
 # 本文件能独立核对的（机器判据，红得起）：
 #   · tag == v${versionName}@那个 build commit，且证据提交在这之后（祖先关系实测）；
@@ -150,9 +147,9 @@ jobs:
 
       - name: Resolve the CI run of the build commit and require build+tests green
         # 唯一实现就是脚本，checklist 里人跑的是同一条命令（不写第二份解析逻辑）。
-        # 只要求 verify：`ui-test` 现在住在 manual.yml（workflow_dispatch），它是**另一个
-        # workflow run** 的 job，写进 --require-job 就等于让发布永远找不到任务（§13.2 L342）；
-        # `upgrade-test` 同理——2026-09-29 起签名与覆盖安装是本地动作，push 那一发里它天然 skipped。
+        # 只要求 verify：`ui-test` 住在 manual.yml（workflow_dispatch），它是**另一个
+        # workflow run** 的 job，写进 --require-job 就等于让发布永远找不到任务；
+        # `upgrade-test` 同理——签名与覆盖安装是本地动作。
         env:
           GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
           CI_RUN: ${{ github.event.inputs.ci_run }}
@@ -168,17 +165,15 @@ jobs:
           printf 'CI_RUN_ID=%s\n' "$(cat dist/ci-run-id.txt)" >> "$GITHUB_ENV"
 
       - name: Download this run's CI evidence artifacts by resolved run id
-        # `gh run download` 的位置参数是 run database id，不是 commit SHA（本文件以前写错过）。
+        # `gh run download` 的位置参数是 run database id，不是 commit SHA。
         env:
           GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
         run: |
           set -euo pipefail
           mkdir -p evidence/ci
-          #  CI 精简（/.md ）：ci.yml 已把 license_scan/SBOM
-          # 移出 push，不再产出 sbom-and-licenses 产物；留着它本步每发必 "artifact not on run → red"。
-          # 只洗这一依赖，其余必需产物与 --require-job 语义一字未动。
-          # CI 精简：ui-test 从 push 移到 manual，push 那一发不再产 test-xml-report /
-          # instrumentation-test-report。只下载 push CI 仍产出的产物。
+          # push CI 不产出 sbom-and-licenses，也不产出 ui-test 的 test-xml-report /
+          # instrumentation-test-report（两者都只在 manual.yml 那一发里）。
+          # 这里只下载 push CI 仍产出的产物。
           for a in unit-test-report lint-report; do
             if ! gh run download "$CI_RUN_ID" --repo "$GITHUB_REPOSITORY" \
                  --name "$a" --dir "evidence/ci/$a"; then

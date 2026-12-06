@@ -1,7 +1,6 @@
 package com.lovebrain.app.data
 import com.lovebrain.app.model.CostScope
 import com.lovebrain.app.model.ProviderRequestConfig
-import com.lovebrain.app.model.UsageCostEvent
 
 import android.util.Log
 import com.lovebrain.app.model.ProviderTicket
@@ -33,8 +32,8 @@ import org.junit.Test
  * Test 3: thinking 也必须固定（override 优先）
  * Test 4: retry 不切 Provider（snapshot 一次冻结）
  * Test 5: usage 必须按原 config 计价
- * Test 6: BACKGROUND_RAW 不更新 lastCost
- * Test 7: generateRaw cancel 不增加 failCount（CancellationException rethrow）
+ * Test 6: CostScope 区分
+ * Test 7: 非流式生成在配置不完整时返回空 content（不 crash）
  * Test 8: 真实 API 异常仍增加 failCount
  */
 @OptIn(ExperimentalCoroutinesApi::class)
@@ -255,50 +254,43 @@ class DeepSeekRepositoryProviderSnapshotTest {
 
     @Test
     fun costScope_enum_distinguishes_foreground_and_background() {
-        // FOREGROUND 和 BACKGROUND 是不同的枚举值
+        // FOREGROUND 和 BACKGROUND 是不同的枚举值：计费日志靠它区分前台流式与后台非流式
         assertFalse(CostScope.FOREGROUND == CostScope.BACKGROUND)
-
-        // UsageCostEvent 携带 scope
-        val fgEvent = UsageCostEvent(0.01, 1000L, CostScope.FOREGROUND)
-        val bgEvent = UsageCostEvent(0.02, 2000L, CostScope.BACKGROUND)
-
-        assertEquals(CostScope.FOREGROUND, fgEvent.scope)
-        assertEquals(CostScope.BACKGROUND, bgEvent.scope)
+        assertEquals(2, CostScope.entries.size)
     }
 
-    // ═══════════ Test 7: generateRaw cancel 不增加 failCount ═══════════
-    // 由于 generateRaw 内部调用 executeRequest（suspendCancellableCoroutine + OkHttp），
-    // 在纯 JVM 单测中无法真正发网络请求，但可以验证 CancellationException 被 rethrow 的契约。
-    // 这里通过构造一个 null config 场景间接验证 generateRaw 在无配置时返回空字符串而非 crash。
+    // ═══════════ Test 7: 非流式生成，配置不完整时返回空 content ═══════════
+    // 非流式生成内部走 suspendCancellableCoroutine + OkHttp，纯 JVM 单测发不了网络请求；
+    // 这里用"配置不完整 ⇒ 不发请求、返回空 content"的路径验证它不 crash。
 
     @Test
-    fun generateRaw_returns_empty_when_no_config() = kotlinx.coroutines.test.runTest {
+    fun generateRawWithMetadata_returns_empty_when_no_config() = kotlinx.coroutines.test.runTest {
         // 无 active ticket
         every { prefs.activeTicketId } returns null
-        val result = repo.generateRaw("sys", "usr")
-        assertEquals("", result)
+        val result = repo.generateRawWithMetadata("sys", "usr")
+        assertEquals("", result.content)
     }
 
     @Test
-    fun generateRaw_returns_empty_when_blank_ticketId() = kotlinx.coroutines.test.runTest {
+    fun generateRawWithMetadata_returns_empty_when_blank_ticketId() = kotlinx.coroutines.test.runTest {
         every { prefs.activeTicketId } returns ""
-        val result = repo.generateRaw("sys", "usr")
-        assertEquals("", result)
+        val result = repo.generateRawWithMetadata("sys", "usr")
+        assertEquals("", result.content)
     }
 
     @Test
-    fun generateRaw_returns_empty_when_no_apiKey() = kotlinx.coroutines.test.runTest {
+    fun generateRawWithMetadata_returns_empty_when_no_apiKey() = kotlinx.coroutines.test.runTest {
         every { prefs.getWorkerApiKey("A") } returns null
-        val result = repo.generateRaw("sys", "usr")
-        assertEquals("", result)
+        val result = repo.generateRawWithMetadata("sys", "usr")
+        assertEquals("", result.content)
     }
 
     @Test
-    fun generateRaw_returns_empty_when_blank_model() = kotlinx.coroutines.test.runTest {
+    fun generateRawWithMetadata_returns_empty_when_blank_model() = kotlinx.coroutines.test.runTest {
         val ticketNoModel = ticketA.copy(model = "")
         every { prefs.getWorkerTickets() } returns listOf(ticketNoModel, ticketB)
-        val result = repo.generateRaw("sys", "usr")
-        assertEquals("", result)
+        val result = repo.generateRawWithMetadata("sys", "usr")
+        assertEquals("", result.content)
     }
 
     // ═══════════ Test 8: snapshot 返回 null 的场景 ═══════════

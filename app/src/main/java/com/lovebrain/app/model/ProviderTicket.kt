@@ -20,7 +20,7 @@ import java.util.UUID
  * **设计决策**：
  * - **Key 不在结构内**——配置与凭据分离，API Key 通过 SecurePrefs 的加密分条存储
  * - `model` 与 `models` 双字段：`models` 是列表真源，`model` 是"设为当前"的选中值，
- *   全部既有消费面（getActiveModel/providerReady/testConnection）零改动
+ *   生成、计费与就绪判定读的都是这一个字段
  * - 超时档位与 `thinkingMode` 同形（可空 Int + 消费侧兜底），**不再另开一份全局状态**：
  *   它就是"每张工单一份配置"这张表里的一个字段
  */

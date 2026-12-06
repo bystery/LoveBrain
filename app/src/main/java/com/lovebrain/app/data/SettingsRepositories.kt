@@ -121,7 +121,6 @@ class SettingsProviderRepository(
 
     /**
      * 只探测、不落盘：草稿还没保存，把探测结果写进工单等于替用户做了保存决定。
-     * 「已验证」标记同样不动——它属于已落盘的那份配置，草稿测通了不代表落盘的那份是好的。
      */
     override suspend fun verify(endpoint: String, apiKey: String, modelName: String, providerId: ProviderId): ConnectionTestResult {
         if (endpoint.isBlank()) return ConnectionTestResult(success = false, message = "接口地址不能为空")
@@ -135,7 +134,6 @@ class SettingsProviderRepository(
 
     private fun readSnapshot(): ProviderSnapshot {
         val tickets = settings.getWorkerTickets()
-        val verifiedIdentity = if (settings.connectionVerified) settings.connectionVerifiedIdentity else ""
         val configs = tickets.map { t ->
             val hasKey = !settings.getWorkerApiKey(t.id).isNullOrBlank()
             val modelList = (if (t.models.isNotEmpty()) t.models else listOfNotNull(t.model.takeIf { it.isNotBlank() }))
@@ -143,8 +141,7 @@ class SettingsProviderRepository(
                 ModelConfig(
                     id = ModelId(mName),
                     name = mName,
-                    thinking = (t.thinkingMode ?: settings.thinkingMode) == 1,
-                    verified = verifiedIdentity == "${t.id}|$mName"
+                    thinking = (t.thinkingMode ?: settings.thinkingMode) == 1
                 )
             }
             val activeModelId = ModelId(t.model.ifBlank { modelList.firstOrNull().orEmpty() })
