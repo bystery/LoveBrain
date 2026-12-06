@@ -62,6 +62,11 @@ internal object OpenAiChatWire {
     /**
      * 用冻结的 [config] 构建请求体，禁止再读取实时工单/模型/thinkingMode。
      * model 来自 config.model，thinkingMode 来自 config.thinkingMode（thinkingOverride 优先）。
+     *
+     * thinking 两态：
+     * - 0（未开启）：**不发送任何 thinking 族字段**。`thinking.type=disabled` 是厂商私有参数，
+     *   通用 OpenAI 兼容供应商会直接 400 拒收，直出本来就不需要它；
+     * - 1（用户显式开启）：按 [thinkingShapeIndex] 取一种 wire shape，被拒收由调用方换下一种重发。
      */
     fun buildRequestBody(
         config: ProviderRequestConfig,
@@ -90,30 +95,21 @@ internal object OpenAiChatWire {
             if (thinkingOverride != null && thinkingOverride != config.thinkingMode) {
                 L.w("⚡ 超时降级：thinkingMode ${config.thinkingMode} → $tMode")
             }
-            // 两态：0=直出（disabled） 1=思考（enabled + reasoning_effort low）
-            when (tMode) {
-                // 直出模式也走降级链——前 3 个候选才发 disabled；
-                // thinkingShapeIndex == 3 时不发送任何 thinking 族参数
-                0 -> if (thinkingShapeIndex < 3) {
-                    putJsonObject("thinking") { put("type", "disabled") }
-                }
-                1 -> {
-                    // thinking 两态候选 wire shape
-                    when (THINKING_WIRE_SHAPES.getOrNull(thinkingShapeIndex)) {
-                        "thinking.type" -> {
-                            putJsonObject("thinking") {
-                                put("type", "enabled")
-                                put("reasoning_effort", "low")
-                            }
-                        }
-                        "reasoning_effort" -> {
+            if (tMode == 1) {
+                when (THINKING_WIRE_SHAPES.getOrNull(thinkingShapeIndex)) {
+                    "thinking.type" -> {
+                        putJsonObject("thinking") {
+                            put("type", "enabled")
                             put("reasoning_effort", "low")
                         }
-                        "enable_thinking" -> {
-                            put("enable_thinking", true)
-                        }
-                        "none" -> { /* 不发送任何 thinking 族参数 */ }
                     }
+                    "reasoning_effort" -> {
+                        put("reasoning_effort", "low")
+                    }
+                    "enable_thinking" -> {
+                        put("enable_thinking", true)
+                    }
+                    // "none"：不发送任何 thinking 族参数
                 }
             }
             putJsonObject("response_format") { put("type", "text") }
@@ -130,6 +126,13 @@ internal object OpenAiChatWire {
         }
         return body.toString()
     }
+
+    /**
+     * 当前 wire shape 被供应商拒收后的下一种；已没有下一种则返回 null——
+     * 连「不带参数」都被拒，说明问题不在 thinking 参数上，降级链到此为止。
+     */
+    fun nextThinkingShape(current: Int): Int? =
+        (current + 1).takeIf { it < THINKING_WIRE_SHAPES.size }
 
     /**
      * 使用冻结的 [config] 构建请求，禁止再读取实时工单。
@@ -152,16 +155,12 @@ internal object OpenAiChatWire {
 
     /**
      * 连通性探测用的极小请求体：一句 "hi"、8 个 token 上限。
-     * [thinkingDisabled] 决定是否带上 thinking.type=disabled——
-     * 供应商不支持这个参数时要能去掉它再试一次。
+     * 永不带 thinking 族参数——测连不该被厂商私有字段误杀，正式请求降不降级由生成链路自己负责。
      */
-    fun minimalProbeBody(model: String, thinkingDisabled: Boolean): String = buildJsonObject {
+    fun minimalProbeBody(model: String): String = buildJsonObject {
         put("model", model)
         put("temperature", 0.0)
         put("max_tokens", 8)
-        if (thinkingDisabled) {
-            putJsonObject("thinking") { put("type", "disabled") }
-        }
         put("messages", buildJsonArray {
             add(buildJsonObject {
                 put("role", "user")

@@ -14,6 +14,7 @@ import com.lovebrain.app.domain.port.ProviderRepository
 import com.lovebrain.app.domain.port.ReplyCandidateRepository
 import com.lovebrain.app.domain.port.SettingsStorePort
 import com.lovebrain.app.domain.port.ThemeRepository
+import com.lovebrain.app.domain.port.UsageRepository
 import com.lovebrain.app.domain.prompt.PromptComposer
 import com.lovebrain.app.domain.usecase.BackgroundKnowledgeCoordinator
 import com.lovebrain.app.domain.usecase.GenerateReplyUseCase
@@ -33,6 +34,7 @@ import com.lovebrain.app.model.ProviderRequestConfig
 import com.lovebrain.app.model.ProviderSnapshot
 import com.lovebrain.app.model.StreamEvent
 import com.lovebrain.app.model.ThemeId
+import com.lovebrain.app.model.UsageSummary
 import com.lovebrain.app.model.UserProfile
 import com.lovebrain.app.viewmodel.FloatingWindowViewModel
 import io.mockk.coEvery
@@ -100,7 +102,7 @@ class FloatingServiceChainUsabilityTest {
         """.trimIndent()
 
         var calls = 0
-        every { aiGateway.generateStream(any(), any(), any(), any(), any()) } answers {
+        every { aiGateway.generateStream(any(), any(), any(), any()) } answers {
             calls++
             if (calls == 1) {
                 flow {
@@ -172,6 +174,7 @@ class FloatingServiceChainUsabilityTest {
             providerRepository = providers,
             guideCacheRepository = guideRepo,
             candidateRepository = candRepo,
+            usageRepository = mockk<UsageRepository> { every { usage } returns flowOf(UsageSummary()) },
             settingsStore = settings,
             assistantService = mockk<AssistantServicePort>(relaxed = true),
             promptComposer = promptComposer,

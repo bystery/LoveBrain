@@ -40,6 +40,7 @@ import androidx.compose.ui.graphics.CompositingStrategy
 import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.platform.LocalFocusManager
 import androidx.compose.ui.platform.testTag
+import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.semantics.LiveRegionMode
 import androidx.compose.ui.semantics.contentDescription
 import androidx.compose.ui.semantics.liveRegion
@@ -47,6 +48,7 @@ import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
 import com.lovebrain.app.PanelBackdropOpacity
+import com.lovebrain.app.R
 import com.lovebrain.app.core.designsystem.LbIcons
 import com.lovebrain.app.core.designsystem.LoveBrainElevation
 import com.lovebrain.app.core.designsystem.LoveBrainGlass
@@ -246,7 +248,17 @@ private fun PanelMetrics(state: FloatingUiState) {
         horizontalArrangement = Arrangement.spacedBy(5.dp),
         verticalAlignment = Alignment.CenterVertically
     ) {
-        MetricChip("费用及用量暂不可用")
+        // 未加载或未计费一律「—」：null 是未知，绝不能画成 ¥0.00
+        val usage = state.usage
+        val amount = usage?.measuredAmountYuan
+        MetricChip(
+            if (amount == null) stringResource(R.string.cost_unknown)
+            else AMOUNT_FORMAT.format(amount)
+        )
+        if (usage != null) {
+            MetricChip(stringResource(R.string.floating_metric_replies, usage.replyCount))
+            MetricChip(stringResource(R.string.floating_metric_memory, usage.memoryCount))
+        }
         val rounds = state.archivedRoundCount
         when {
             rounds != null -> MetricChip("已归档 ${rounds} 轮")
@@ -258,6 +270,9 @@ private fun PanelMetrics(state: FloatingUiState) {
         }
     }
 }
+
+// U+00A5（货币符号）是标点而非文案，资源表没有带占位符的金额格式串；写码位转义，免得被编码链路改写
+private const val AMOUNT_FORMAT = "\u00A5%.2f"
 
 @Composable
 private fun MetricChip(label: String) {

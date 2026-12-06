@@ -22,6 +22,7 @@ import com.lovebrain.app.model.AssistantBlocker
 import com.lovebrain.app.model.AssistantState
 import com.lovebrain.app.model.AssistantWindowState
 import com.lovebrain.app.model.CommitResult
+import com.lovebrain.app.model.ConnectionTestResult
 import com.lovebrain.app.model.ConnectionVerification
 import com.lovebrain.app.model.HomePage
 import com.lovebrain.app.model.InspirationTab
@@ -95,7 +96,18 @@ class HomeViewModel(
                     diagnostics = captureRuntime.diagnostics()
                 )
             }.collect { captureUi ->
-                _uiState.update { it.copy(capture = captureUi) }
+                _uiState.update { state ->
+                    // 授权后返回本页：引导抽屉自己收起，「等待授权」的临时态复位回空闲——
+                    // 弹层文案承诺「去授权后返回本页会自动刷新状态」，状态与真实权限必须一致
+                    val permissionResolved = captureUi.permissions.overlayGranted &&
+                        state.showOverlayPermissionSheet &&
+                        state.assistant == AssistantState.Blocked(AssistantBlocker.OVERLAY_PERMISSION)
+                    state.copy(
+                        capture = captureUi,
+                        showOverlayPermissionSheet = state.showOverlayPermissionSheet && !captureUi.permissions.overlayGranted,
+                        assistant = if (permissionResolved) AssistantState.Idle else state.assistant
+                    )
+                }
             }
         }
         viewModelScope.launch {
@@ -180,7 +192,8 @@ class HomeViewModel(
                     _uiState.update { it.copy(providerEditor = ProviderEditorState.Closed) }
                 }
             }
-            is HomeIntent.VerifyModel -> verifyModel(intent.providerId, intent.modelId)
+            is HomeIntent.VerifyDraftModel -> verifyDraftModel(intent.modelId)
+            is HomeIntent.VerifyProviderModel -> verifyProviderModel(intent.providerId, intent.modelId)
             HomeIntent.ToggleCapture -> toggleCapture()
             is HomeIntent.AcceptCaptureConsent -> viewModelScope.launch {
                 val cur = _uiState.value.capture.settings
@@ -237,7 +250,7 @@ class HomeViewModel(
             _effects.tryEmit(HomeEffect.RequestOverlayPermission)
             return
         }
-        _uiState.update { it.copy(assistant = AssistantState.Checking) }
+        _uiState.update { it.copy(assistant = AssistantState.Checking, showOverlayPermissionSheet = false) }
         val started = assistantService.start()
         if (!started) {
             _uiState.update { it.copy(assistant = AssistantState.Blocked(AssistantBlocker.SERVICE_FAILURE)) }
@@ -261,7 +274,8 @@ class HomeViewModel(
         val draft = existing ?: ProviderConfig(
             id = ProviderId(UUID.randomUUID().toString()),
             name = "",
-            endpoint = "https://api.deepseek.com/v1",
+            // 完整端点而非 `/v1` 短地址：正式生成直接 POST 这个地址、不补路径，短地址会整条链路 404
+            endpoint = "https://api.deepseek.com/v1/chat/completions",
             credentialRef = null,
             models = listOf(ModelConfig(ModelId("deepseek-chat"), "deepseek-chat", thinking = false)),
             activeModelId = ModelId("deepseek-chat"),
@@ -284,7 +298,64 @@ class HomeViewModel(
         }
     }
 
-    private fun verifyModel(providerId: ProviderId, modelId: ModelId) {
+    /**
+     * 测的就是表单上这份草稿，不是已落盘的那份——新建未保存、或改了地址/Key/模型名还没保存时，
+     * 读库去测要么「供应商不存在」，要么测的是旧配置。
+     * 测通后把收敛出的完整端点回写进草稿：用户看得见地址被补全成了什么，保存时落盘的也就是它。
+     */
+    private fun verifyDraftModel(modelId: ModelId) {
+        val editing = _uiState.value.providerEditor as? ProviderEditorState.Editing ?: return
+        val model = editing.draft.models.firstOrNull { it.id == modelId } ?: return
+        runVerification(model.id, {
+            providers.verify(
+                endpoint = editing.draft.endpoint,
+                apiKey = editing.apiKeyDraft,
+                modelName = model.name,
+                providerId = editing.draft.id
+            )
+        }) { resolvedUrl ->
+            _uiState.update { state ->
+                val open = state.providerEditor as? ProviderEditorState.Editing ?: return@update state
+                state.copy(
+                    providerEditor = open.copy(
+                        draft = open.draft.copy(
+                            endpoint = resolvedUrl,
+                            models = open.draft.models.map {
+                                if (it.id == model.id) it.copy(verified = true) else it
+                            }
+                        ),
+                        error = null
+                    )
+                )
+            }
+        }
+    }
+
+    /** 列表卡的「测试连接」：已落盘的配置就是事实源，不经过任何草稿。 */
+    private fun verifyProviderModel(providerId: ProviderId, modelId: ModelId) {
+        val provider = _uiState.value.providers.providers.firstOrNull { it.id == providerId } ?: return
+        val model = provider.models.firstOrNull { it.id == modelId } ?: return
+        runVerification(model.id, {
+            providers.verify(
+                endpoint = provider.endpoint,
+                apiKey = "",
+                modelName = model.name,
+                providerId = provider.id
+            )
+        }, null)
+    }
+
+    /**
+     * 连接验证的唯一执行器：置 CHECKING → 探测 → 按 requestId 复核后落结果。
+     * Why 复核：探测期间用户可能关掉表单或点了另一家，旧结果回来不得盖到新的验证状态上。
+     *
+     * @param onResolved 仅测通时调用，参数是收敛后的完整端点；列表入口传 null（不回写任何东西）。
+     */
+    private fun runVerification(
+        modelId: ModelId,
+        probe: suspend () -> ConnectionTestResult,
+        onResolved: ((String) -> Unit)?
+    ) {
         val reqId = UUID.randomUUID().toString()
         verifyRequestId = reqId
         _uiState.update {
@@ -292,8 +363,13 @@ class HomeViewModel(
         }
         viewModelScope.launch {
             try {
-                val result = providers.verifyModel(providerId, modelId)
+                val result = probe()
                 if (verifyRequestId != reqId) return@launch
+                // 测通必然带回收敛后的完整端点；失败时 resolvedUrl 为空属正常，不进回写
+                if (result.success) {
+                    val resolvedUrl = checkNotNull(result.resolvedUrl) { "连接探测成功但未携带 resolvedUrl" }
+                    onResolved?.invoke(resolvedUrl)
+                }
                 _uiState.update {
                     it.copy(
                         verifyingModelId = null,

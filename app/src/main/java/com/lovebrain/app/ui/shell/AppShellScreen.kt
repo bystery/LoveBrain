@@ -73,10 +73,12 @@ fun AppShellScreen(
     profileVm: ProfileViewModel
 ) {
     val palette = LoveBrainTheme.colors
+    val homeState by homeVm.uiState.collectAsState()
     val knowledgeState by knowledgeVm.uiState.collectAsState()
     val profileState by profileVm.uiState.collectAsState()
 
-    val modalOpen = knowledgeState.hasOpenModal || profileState.hasOpenModal
+    // 三个页面的模态同一把尺：任何一页有抽屉/弹层打开，底栏一律锁定
+    val modalOpen = homeState.hasOpenModal || knowledgeState.hasOpenModal || profileState.hasOpenModal
     LaunchedEffect(modalOpen) {
         onShellIntent(AppIntent.SetNavigationBlocked(modalOpen))
     }

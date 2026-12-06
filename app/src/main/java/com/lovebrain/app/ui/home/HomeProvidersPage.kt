@@ -182,7 +182,7 @@ private fun ProviderCard(provider: ProviderConfig, isCurrent: Boolean, onIntent:
             if (isCurrent) {
                 SecondaryButton(
                     text = stringResource(R.string.home7_provider_test),
-                    onClick = { onIntent(HomeIntent.VerifyModel(provider.id, provider.activeModelId)) },
+                    onClick = { onIntent(HomeIntent.VerifyProviderModel(provider.id, provider.activeModelId)) },
                     icon = LbIcons.Refresh,
                     small = true
                 )

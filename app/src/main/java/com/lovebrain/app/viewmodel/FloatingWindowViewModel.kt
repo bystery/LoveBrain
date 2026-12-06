@@ -12,6 +12,7 @@ import com.lovebrain.app.domain.port.ProviderRepository
 import com.lovebrain.app.domain.port.ReplyCandidateRepository
 import com.lovebrain.app.domain.port.SettingsStorePort
 import com.lovebrain.app.domain.port.ThemeRepository
+import com.lovebrain.app.domain.port.UsageRepository
 import com.lovebrain.app.domain.prompt.PromptComposer
 import com.lovebrain.app.domain.usecase.BackgroundKnowledgeCoordinator
 import com.lovebrain.app.domain.usecase.GenerateReplyUseCase
@@ -72,6 +73,7 @@ class FloatingWindowViewModel(
     private val providerRepository: ProviderRepository,
     private val guideCacheRepository: GuideCacheRepository,
     private val candidateRepository: ReplyCandidateRepository,
+    private val usageRepository: UsageRepository,
     private val settingsStore: SettingsStorePort,
     private val assistantService: AssistantServicePort,
     private val promptComposer: PromptComposer,
@@ -128,6 +130,9 @@ class FloatingWindowViewModel(
                     )
                 }
                 if (resolved?.id != prevId) {
+                    // 换人 = 旧人物身上的一切在途生成都作废：不取消的话回包仍是「当前租约」，
+                    // 会把旧人物的候选/分享建议盖到新人物脸上
+                    stopForegroundOperations()
                     observePersonArtifacts(resolved?.id)
                 }
             }
@@ -137,6 +142,19 @@ class FloatingWindowViewModel(
                 _uiState.update { it.copy(generating = coordinator.isForegroundBusy) }
             }
         }
+        // 用量账本是全局的，不随人物切换重置：与首页同一真源
+        scope.launch {
+            usageRepository.usage.collect { summary ->
+                _uiState.update { it.copy(usage = summary) }
+            }
+        }
+    }
+
+    /** 取消在途的 REPLY / SHARE 并清掉分享态——人物的在途上下文已不再可信。 */
+    private fun stopForegroundOperations() {
+        coordinator.stopCurrent(ForegroundOperationCoordinator.OperationType.REPLY)
+        coordinator.stopCurrent(ForegroundOperationCoordinator.OperationType.SHARE)
+        _uiState.update { it.copy(sharePhase = SharePhase.IDLE, shareResults = emptyList()) }
     }
 
     private fun observePersonArtifacts(personId: PersonId?) {
@@ -238,27 +256,35 @@ class FloatingWindowViewModel(
             }
             is FloatingIntent.ToggleCandidateFeedback -> toggleCandidateFeedback(intent.id, intent.feedback)
             FloatingIntent.NextRound -> commitNextRound()
-            FloatingIntent.DiscardRound -> _uiState.update {
-                it.copy(
-                    round = RoundState.Empty,
-                    screen = PanelScreen.INITIAL,
-                    advisorNoteDraft = "",
-                    editingAdvisorNote = false,
-                    lastError = null
-                )
+            FloatingIntent.DiscardRound -> {
+                // 放弃本轮：在途的回复生成一并作废，否则回包会把已放弃的轮次重新立起来
+                coordinator.stopCurrent(ForegroundOperationCoordinator.OperationType.REPLY)
+                _uiState.update {
+                    it.copy(
+                        round = RoundState.Empty,
+                        screen = PanelScreen.INITIAL,
+                        advisorNoteDraft = "",
+                        editingAdvisorNote = false,
+                        lastError = null
+                    )
+                }
             }
             FloatingIntent.OpenShareTags -> _uiState.update {
                 it.copy(screen = PanelScreen.INITIAL, sharePhase = SharePhase.TAGS, lastError = null)
             }
-            FloatingIntent.ExitShare -> _uiState.update {
-                it.copy(
-                    sharePhase = SharePhase.IDLE,
-                    shareMaterial = "",
-                    selectedShareTypes = emptySet(),
-                    selectedShareStyles = emptySet(),
-                    selectedShareGoals = emptySet(),
-                    shareResults = emptyList()
-                )
+            FloatingIntent.ExitShare -> {
+                // 退出分享：在途的分享生成一并作废，否则回包会把界面强切回分享结果页
+                coordinator.stopCurrent(ForegroundOperationCoordinator.OperationType.SHARE)
+                _uiState.update {
+                    it.copy(
+                        sharePhase = SharePhase.IDLE,
+                        shareMaterial = "",
+                        selectedShareTypes = emptySet(),
+                        selectedShareStyles = emptySet(),
+                        selectedShareGoals = emptySet(),
+                        shareResults = emptyList()
+                    )
+                }
             }
             is FloatingIntent.UpdateShareMaterial -> _uiState.update { it.copy(shareMaterial = intent.text) }
             is FloatingIntent.ToggleShareType -> _uiState.update {
@@ -419,11 +445,13 @@ class FloatingWindowViewModel(
                 )
 
                 val outcome = generateReply(request)
-                if (!coordinator.isCurrent(lease)) return@start
+                // 租约有效 ≠ 人物没换：取消是异步的，回包与切换可能同拍到达，必须再核一次人物
+                if (!coordinator.isCurrent(lease) || _uiState.value.activePerson?.id != context.personId) return@start
 
                 when (outcome) {
                     is GenerationOutcome.Completed -> {
                         _uiState.update { cur ->
+                            if (cur.activePerson?.id != context.personId) return@update cur
                             cur.copy(
                                 round = RoundState.Results(
                                     context = context,
@@ -475,12 +503,14 @@ class FloatingWindowViewModel(
                     historyLines = personId?.let { knowledge.getRecentHistoryLines(it, maxRounds = 3) }.orEmpty()
                 )
                 val outcome = generateShare(request)
-                if (!coordinator.isCurrent(lease)) return@start
+                // 与回复生成同一道复核：租约有效之外，人物也必须还是发起时的那一个
+                if (!coordinator.isCurrent(lease) || _uiState.value.activePerson?.id != personId) return@start
 
                 when (outcome) {
                     is ShareGenerationOutcome.Completed -> {
-                        _uiState.update {
-                            it.copy(
+                        _uiState.update { cur ->
+                            if (cur.activePerson?.id != personId) return@update cur
+                            cur.copy(
                                 shareResults = outcome.result.results,
                                 sharePhase = SharePhase.RESULTS,
                                 lastError = null

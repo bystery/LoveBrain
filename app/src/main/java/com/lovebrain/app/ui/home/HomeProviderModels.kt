@@ -214,7 +214,7 @@ private fun ModelUnit(
         Row(verticalAlignment = Alignment.CenterVertically) {
             SecondaryButton(
                 text = stringResource(if (model.verified) R.string.home7_form_connection_retest else R.string.home7_form_connection_test),
-                onClick = { onIntent(HomeIntent.VerifyModel(draft.id, model.id)) },
+                onClick = { onIntent(HomeIntent.VerifyDraftModel(model.id)) },
                 enabled = !checking,
                 small = true
             )

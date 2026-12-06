@@ -14,6 +14,7 @@ import com.lovebrain.app.model.ReplyCandidate
 import com.lovebrain.app.model.RoundContext
 import com.lovebrain.app.model.ShareResult
 import com.lovebrain.app.model.ThemeId
+import com.lovebrain.app.model.UsageSummary
 
 /** 悬浮窗 4 个核心屏幕 */
 enum class PanelScreen {
@@ -67,7 +68,9 @@ sealed interface RoundState {
  * 悬浮窗状态（1:1 对齐 Phase 7.8 + 拍板决议）：
  * - 决策 3：彻底删除回复卡改写（无本地编辑框、无 AI 改写状态）；
  * - 决策 4B：SETTINGS 屏包含独立「持续意图（persistentIntention）」输入并透传至 01_reply INTENTION；
- * - 01_reply 15 条本地每批 3 条零费翻页，耗尽后调用 Regenerate 才重调模型。
+ * - 01_reply 15 条本地每批 3 条零费翻页，耗尽后调用 Regenerate 才重调模型；
+ * - 顶栏费用与用量来自同进程 UsageRepository 真源：[usage] 为 null 表示账本尚未加载，
+ *   非 null 但未计费同样显示「—」——两种情况都不是 ¥0.00，绝不伪造金额。
  */
 data class FloatingUiState(
     val theme: ThemeId = ThemeId.DEFAULT,
@@ -90,6 +93,7 @@ data class FloatingUiState(
     val settings: FloatingSettings = FloatingSettings(),
     val archivedCandidateCount: Int = 0,
     val archivedRoundCount: Int? = null,
+    val usage: UsageSummary? = null,
     val lastError: String? = null
 ) {
     val activeAdvice: GuideAdvice

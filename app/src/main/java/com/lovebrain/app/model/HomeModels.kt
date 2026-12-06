@@ -127,7 +127,18 @@ data class UsageSummary(
     val measuredAmountMicros: Long? = null,
     val currency: String? = null,
     val unpricedCount: Int = 0
-)
+) {
+    /**
+     * 已计费金额换算成元；未计费/未知返回 null，由展示侧画占位符。
+     * Why 不在 null 时返回 0：null 是「不知道」，画成 ¥0.00 等于向用户谎报「没花钱」。
+     */
+    val measuredAmountYuan: Double?
+        get() = measuredAmountMicros?.div(MICROS_PER_YUAN)
+
+    private companion object {
+        const val MICROS_PER_YUAN = 1_000_000.0
+    }
+}
 
 data class WeeklyDayPoint(
     val dayKey: String,

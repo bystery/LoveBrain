@@ -22,7 +22,6 @@ interface AiGateway {
         systemPrompt: String,
         userPrompt: String,
         thinkingOverride: Int? = null,
-        thinkingShapeIndex: Int = 0,
         config: ProviderRequestConfig? = null
     ): Flow<StreamEvent>
 
@@ -34,7 +33,11 @@ interface AiGateway {
         config: ProviderRequestConfig? = null
     ): RawGenerationResult
 
-    suspend fun testConnectionWithProbe(
+    /**
+     * 用一组草稿凭据对 [baseUrl] 做最小探测。地址不补路径、不猜候选：
+     * [baseUrl] 必须已是收敛后的完整端点，成功时 [ConnectionTestResult.resolvedUrl] 即它。
+     */
+    suspend fun testConnection(
         apiKey: String,
         model: String,
         baseUrl: String

@@ -1,0 +1,384 @@
+package com.lovebrain.app.ui.home
+
+import android.content.Context
+import androidx.compose.runtime.collectAsState
+import androidx.compose.runtime.getValue
+import androidx.compose.ui.test.assertIsDisplayed
+import androidx.compose.ui.test.junit4.createComposeRule
+import androidx.compose.ui.test.onNodeWithTag
+import androidx.test.core.app.ApplicationProvider
+import com.lovebrain.app.core.designsystem.LoveBrainTheme
+import com.lovebrain.app.core.testing.UiProbeApplication
+import com.lovebrain.app.domain.port.AssistantServicePort
+import com.lovebrain.app.domain.port.CaptureRepository
+import com.lovebrain.app.domain.port.CaptureRuntimePort
+import com.lovebrain.app.domain.port.InspirationRepository
+import com.lovebrain.app.domain.port.KnowledgeRepository
+import com.lovebrain.app.domain.port.PersonContextRepository
+import com.lovebrain.app.domain.port.ProviderRepository
+import com.lovebrain.app.domain.port.ThemeRepository
+import com.lovebrain.app.domain.port.UsageRepository
+import com.lovebrain.app.domain.usecase.SelectThemeUseCase
+import com.lovebrain.app.feature.home.HomeIntent
+import com.lovebrain.app.feature.home.ProviderEditorState
+import com.lovebrain.app.model.AssistantBlocker
+import com.lovebrain.app.model.AssistantState
+import com.lovebrain.app.model.AssistantWindowState
+import com.lovebrain.app.model.CaptureRuntimeDiagnostics
+import com.lovebrain.app.model.CaptureSettings
+import com.lovebrain.app.model.CommitResult
+import com.lovebrain.app.model.ConnectionTestResult
+import com.lovebrain.app.model.CredentialRef
+import com.lovebrain.app.model.InspirationState
+import com.lovebrain.app.model.KnowledgeSnapshot
+import com.lovebrain.app.model.ModelConfig
+import com.lovebrain.app.model.ModelId
+import com.lovebrain.app.model.PermissionSnapshot
+import com.lovebrain.app.model.ProviderConfig
+import com.lovebrain.app.model.ProviderId
+import com.lovebrain.app.model.ProviderSnapshot
+import com.lovebrain.app.model.ThemeId
+import com.lovebrain.app.model.UsageSummary
+import com.lovebrain.app.model.WeeklySummary
+import com.lovebrain.app.viewmodel.HomeViewModel
+import io.mockk.coEvery
+import io.mockk.coVerify
+import io.mockk.every
+import io.mockk.mockk
+import kotlinx.coroutines.CompletableDeferred
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.ExperimentalCoroutinesApi
+import kotlinx.coroutines.flow.MutableStateFlow
+import kotlinx.coroutines.flow.flowOf
+import kotlinx.coroutines.test.StandardTestDispatcher
+import kotlinx.coroutines.test.TestDispatcher
+import kotlinx.coroutines.test.resetMain
+import kotlinx.coroutines.test.setMain
+import org.junit.After
+import org.junit.Assert.assertEquals
+import org.junit.Assert.assertFalse
+import org.junit.Assert.assertNull
+import org.junit.Assert.assertTrue
+import org.junit.Before
+import org.junit.Rule
+import org.junit.Test
+import org.junit.runner.RunWith
+import org.robolectric.RobolectricTestRunner
+import org.robolectric.annotation.Config
+
+/**
+ * 供应商表单测连（审计问题 1）与悬浮窗权限引导抽屉（审计问题 4）经真实 `HomeViewModel` 验证。
+ */
+@OptIn(ExperimentalCoroutinesApi::class)
+@RunWith(RobolectricTestRunner::class)
+@Config(
+    application = UiProbeApplication::class,
+    sdk = [35],
+    qualifiers = "zh-rCN-w360dp-h800dp-normal-long-notround-any-xhdpi"
+)
+class HomeProviderDraftAndPermissionSheetTest {
+
+    @get:Rule
+    val rule = createComposeRule()
+
+    private val app: Context get() = ApplicationProvider.getApplicationContext()
+
+    private lateinit var mainDispatcher: TestDispatcher
+
+    private val providers: ProviderRepository = mockk()
+    /** 供应商快照的可变真源：VM 在 init 里就订阅了 configurations，用例改这个流的值，走真实的「快照变更 → 状态更新」路径。 */
+    private val providerSnapshots: MutableStateFlow<ProviderSnapshot> = MutableStateFlow(ProviderSnapshot())
+    private val permissions: MutableStateFlow<PermissionSnapshot> = MutableStateFlow(PermissionSnapshot())
+    private val windowState: MutableStateFlow<AssistantWindowState> = MutableStateFlow(AssistantWindowState.STOPPED)
+    private var starts = 0
+    private val assistantService: AssistantServicePort = mockk()
+    private lateinit var viewModel: HomeViewModel
+
+    private val providerId = ProviderId("prov_1")
+    private val modelId = ModelId("model_internal_uuid")
+
+    @Before
+    fun setUp() {
+        mainDispatcher = StandardTestDispatcher()
+        Dispatchers.setMain(mainDispatcher)
+        every { providers.configurations } returns providerSnapshots
+        every { assistantService.permissions } returns permissions
+        every { assistantService.windowState } returns windowState
+        // 权限由用例直接写 permissions 流模拟「去系统设置授权后返回」；refreshPermissions 本身是同步非挂起调用
+        every { assistantService.refreshPermissions() } returns Unit
+        every { assistantService.start() } answers { starts++; true }
+        viewModel = HomeViewModel(
+            knowledge = mockk<KnowledgeRepository> { every { observeSnapshot() } returns flowOf(KnowledgeSnapshot()) },
+            personContext = mockk<PersonContextRepository> { every { selectedPerson } returns MutableStateFlow(null) },
+            providers = providers,
+            capture = mockk<CaptureRepository> { every { settings } returns flowOf(CaptureSettings()) },
+            inspiration = mockk<InspirationRepository> { every { state } returns flowOf(InspirationState()) },
+            usage = mockk<UsageRepository> {
+                every { usage } returns flowOf(UsageSummary())
+                every { weeklySummary() } returns flowOf(WeeklySummary())
+                every { entries(any()) } returns flowOf(emptyList())
+            },
+            themeRepository = mockk<ThemeRepository> { every { selectedTheme } returns MutableStateFlow(ThemeId.ROSE) },
+            selectTheme = mockk<SelectThemeUseCase>(),
+            assistantService = assistantService,
+            captureRuntime = mockk<CaptureRuntimePort> { every { diagnostics() } returns CaptureRuntimeDiagnostics() }
+        )
+    }
+
+    @After
+    fun tearDown() {
+        Dispatchers.resetMain()
+    }
+
+    private fun drain() {
+        mainDispatcher.scheduler.advanceUntilIdle()
+        rule.waitForIdle()
+    }
+
+    private fun editing(): ProviderEditorState.Editing =
+        viewModel.uiState.value.providerEditor as ProviderEditorState.Editing
+
+    /** 让快照里出现一家已保存的供应商，再经真实的 EditProvider 打开它的表单。 */
+    private fun openEditorWithDraft(draft: ProviderConfig) {
+        providerSnapshots.value = ProviderSnapshot(listOf(draft), providerId)
+        drain()
+        viewModel.dispatch(HomeIntent.EditProvider(providerId))
+    }
+
+    // ═══════════ 问题 1：表单草稿测连 ═══════════
+
+    @Test
+    fun `a new provider starts with a complete chat completions endpoint as the default`() {
+        drain()
+        viewModel.dispatch(HomeIntent.EditProvider(null))
+        // 过去默认值是 https://api.deepseek.com/v1：直接保存后生成 POST 过去必 404
+        assertEquals("https://api.deepseek.com/v1/chat/completions", editing().draft.endpoint)
+    }
+
+    @Test
+    fun `testing a never-saved draft verifies the draft itself instead of reading storage`() {
+        drain()
+        viewModel.dispatch(HomeIntent.EditProvider(null))
+        viewModel.dispatch(HomeIntent.UpdateProviderDraft(editing().draft.copy(name = "我的中转")))
+        coEvery { providers.verify(any(), any(), any(), any()) } returns
+            ConnectionTestResult(success = true, resolvedUrl = "https://api.openai.com/v1/chat/completions")
+
+        viewModel.dispatch(HomeIntent.VerifyDraftModel(editing().draft.activeModelId))
+        drain()
+
+        // 仓库收到的是草稿上的地址、Key、真实模型名与这家供应商的 id——不是去库里查
+        coVerify {
+            providers.verify(
+                endpoint = "https://api.deepseek.com/v1/chat/completions",
+                apiKey = "",
+                modelName = "deepseek-chat",
+                providerId = editing().draft.id
+            )
+        }
+    }
+
+    @Test
+    fun `the model sent for verification is the real model name not the internal model id`() {
+        drain()
+        // 模型 id 是仓库内部身份（改名也不换 id），发给服务端的必须是 name
+        val draft = ProviderConfig(
+            id = providerId, name = "我的中转", endpoint = "https://api.openai.com/v1",
+            credentialRef = CredentialRef("secure:prov_1"),
+            models = listOf(ModelConfig(id = modelId, name = "moonshot-v1-8k")),
+            activeModelId = modelId
+        )
+        openEditorWithDraft(draft)
+        coEvery { providers.verify(any(), any(), any(), any()) } returns
+            ConnectionTestResult(success = true, resolvedUrl = "https://api.openai.com/v1/chat/completions")
+
+        viewModel.dispatch(HomeIntent.VerifyDraftModel(modelId))
+        drain()
+
+        coVerify { providers.verify(any(), any(), modelName = "moonshot-v1-8k", providerId = providerId) }
+    }
+
+    @Test
+    fun `a successful verification writes the resolved endpoint back into the draft`() {
+        drain()
+        val draft = ProviderConfig(
+            id = providerId, name = "我的中转", endpoint = "https://api.openai.com/v1",
+            credentialRef = CredentialRef("secure:prov_1"),
+            models = listOf(ModelConfig(id = modelId, name = "gpt-4o-mini")),
+            activeModelId = modelId
+        )
+        openEditorWithDraft(draft)
+        coEvery { providers.verify(any(), any(), any(), any()) } returns
+            ConnectionTestResult(success = true, resolvedUrl = "https://api.openai.com/v1/chat/completions")
+
+        viewModel.dispatch(HomeIntent.VerifyDraftModel(modelId))
+        drain()
+
+        // 用户看得见地址被补全成了什么，随后保存落盘的也就是它
+        assertEquals("https://api.openai.com/v1/chat/completions", editing().draft.endpoint)
+        assertTrue("测通的模型应标记为已验证", editing().draft.models.single().verified)
+    }
+
+    @Test
+    fun `a failed verification leaves the draft untouched and reports the failure`() {
+        drain()
+        val draft = ProviderConfig(
+            id = providerId, name = "我的中转", endpoint = "https://api.openai.com/v1",
+            credentialRef = CredentialRef("secure:prov_1"),
+            models = listOf(ModelConfig(id = modelId, name = "gpt-4o-mini")),
+            activeModelId = modelId
+        )
+        openEditorWithDraft(draft)
+        coEvery { providers.verify(any(), any(), any(), any()) } returns
+            ConnectionTestResult(success = false, message = "API Key 无效，请检查密钥")
+
+        viewModel.dispatch(HomeIntent.VerifyDraftModel(modelId))
+        drain()
+
+        assertEquals("https://api.openai.com/v1", editing().draft.endpoint)
+        assertFalse(editing().draft.models.single().verified)
+        assertNull("验证进行中不得残留", viewModel.uiState.value.verifyingModelId)
+    }
+
+    @Test
+    fun `the verification badge tracks the model being checked and clears afterwards`() {
+        drain()
+        viewModel.dispatch(HomeIntent.EditProvider(null))
+        val gate = CompletableDeferred<Unit>()
+        coEvery { providers.verify(any(), any(), any(), any()) } coAnswers {
+            gate.await()
+            ConnectionTestResult(success = true, resolvedUrl = "https://api.deepseek.com/v1/chat/completions")
+        }
+
+        viewModel.dispatch(HomeIntent.VerifyDraftModel(editing().draft.activeModelId))
+        drain()
+        assertEquals(modelIdOfNewProvider(), viewModel.uiState.value.verifyingModelId)
+
+        gate.complete(Unit)
+        drain()
+        assertNull(viewModel.uiState.value.verifyingModelId)
+    }
+
+    @Test
+    fun `closing the editor makes a late verification result a no-op`() {
+        drain()
+        viewModel.dispatch(HomeIntent.EditProvider(null))
+        val target = editing().draft.activeModelId
+        val gate = CompletableDeferred<Unit>()
+        coEvery { providers.verify(any(), any(), any(), any()) } coAnswers {
+            gate.await()
+            ConnectionTestResult(success = true, resolvedUrl = "https://api.deepseek.com/v1/chat/completions")
+        }
+
+        viewModel.dispatch(HomeIntent.VerifyDraftModel(target))
+        drain()
+        // 探测期间用户关掉表单
+        viewModel.dispatch(HomeIntent.CancelProviderEdit)
+        drain()
+        gate.complete(Unit)
+        drain()
+
+        // 表单已关，回写不得把一张已关闭的表单重新撑开
+        assertEquals(ProviderEditorState.Closed, viewModel.uiState.value.providerEditor)
+        assertNull(viewModel.uiState.value.verifyingModelId)
+    }
+
+    @Test
+    fun `testing from the provider list verifies the stored provider and never touches a draft`() {
+        val stored = ProviderConfig(
+            id = providerId, name = "已保存", endpoint = "https://api.openai.com/v1/chat/completions",
+            credentialRef = CredentialRef("secure:prov_1"),
+            models = listOf(ModelConfig(id = modelId, name = "gpt-4o-mini")),
+            activeModelId = modelId
+        )
+        providerSnapshots.value = ProviderSnapshot(listOf(stored), providerId)
+        drain()
+        coEvery { providers.verify(any(), any(), any(), any()) } returns
+            ConnectionTestResult(success = true, resolvedUrl = "https://api.openai.com/v1/chat/completions")
+
+        viewModel.dispatch(HomeIntent.VerifyProviderModel(providerId, modelId))
+        drain()
+
+        coVerify { providers.verify("https://api.openai.com/v1/chat/completions", "", "gpt-4o-mini", providerId) }
+        assertEquals("列表测连不得凭空打开表单", ProviderEditorState.Closed, viewModel.uiState.value.providerEditor)
+    }
+
+    private fun modelIdOfNewProvider(): ModelId = editing().draft.activeModelId
+
+    // ═══════════ 问题 4：权限引导抽屉自消 ═══════════
+
+    private fun blockOnOverlayPermission() {
+        drain()
+        viewModel.dispatch(HomeIntent.ToggleAssistant)
+        drain()
+        val state = viewModel.uiState.value
+        assertEquals(AssistantState.Blocked(AssistantBlocker.OVERLAY_PERMISSION), state.assistant)
+        assertTrue(state.showOverlayPermissionSheet)
+    }
+
+    @Test
+    fun `granting the overlay permission dismisses the guide sheet and resets the blocked state`() {
+        blockOnOverlayPermission()
+        assertTrue("弹层打开时首页处于模态锁", viewModel.uiState.value.hasOpenModal)
+
+        // 用户去系统设置授权后返回本页：onResume → RefreshPermissions → 权限流变 true
+        permissions.value = PermissionSnapshot(overlayGranted = true)
+        drain()
+
+        val state = viewModel.uiState.value
+        assertFalse("授权后引导抽屉必须自己收起", state.showOverlayPermissionSheet)
+        assertFalse(state.hasOpenModal)
+        assertEquals("等待授权的临时态复位", AssistantState.Idle, state.assistant)
+    }
+
+    @Test
+    fun `revoking the permission later does not resurrect the sheet`() {
+        blockOnOverlayPermission()
+        permissions.value = PermissionSnapshot(overlayGranted = true)
+        drain()
+        assertFalse(viewModel.uiState.value.showOverlayPermissionSheet)
+
+        // 权限被再次收回：引导抽屉只在用户点「启动」时才弹，不因权限流自发弹回
+        permissions.value = PermissionSnapshot(overlayGranted = false)
+        drain()
+        assertFalse(viewModel.uiState.value.showOverlayPermissionSheet)
+    }
+
+    @Test
+    fun `starting the assistant from the sheet closes it`() {
+        blockOnOverlayPermission()
+        // 用户没去系统设置、权限仍缺，但直接又点弹层里的「去系统设置开启」：
+        // 此时权限已给的话走启动分支，弹层不得继续盖在运行中的首页上
+        permissions.value = PermissionSnapshot(overlayGranted = true)
+        drain()
+        assertFalse(viewModel.uiState.value.showOverlayPermissionSheet)
+
+        viewModel.dispatch(HomeIntent.ToggleAssistant)
+        drain()
+        assertEquals(1, starts)
+        assertFalse(viewModel.uiState.value.showOverlayPermissionSheet)
+        assertFalse(viewModel.uiState.value.hasOpenModal)
+    }
+
+    @Test
+    fun `dismissing the sheet by hand clears the modal flag`() {
+        blockOnOverlayPermission()
+        viewModel.dispatch(HomeIntent.DismissPermissionSheet)
+        drain()
+        assertFalse(viewModel.uiState.value.showOverlayPermissionSheet)
+        assertFalse(viewModel.uiState.value.hasOpenModal)
+    }
+
+    @Test
+    fun `the permission sheet is gone from the overview once the permission is granted`() {
+        rule.setContent {
+            val state by viewModel.uiState.collectAsState()
+            LoveBrainTheme { HomeOverviewScreen(state, viewModel::dispatch) }
+        }
+        blockOnOverlayPermission()
+        rule.onNodeWithTag(HomeTags.PERMISSION_SHEET).assertIsDisplayed()
+
+        permissions.value = PermissionSnapshot(overlayGranted = true)
+        drain()
+        rule.onNodeWithTag(HomeTags.PERMISSION_SHEET).assertDoesNotExist()
+    }
+}

@@ -71,7 +71,7 @@ class MainActivity : ComponentActivity() {
             val view = LocalView.current
             val iconsDark = systemBarIconsDark(
                 route = shellState.route,
-                homeModal = homeState.showOverlayPermissionSheet,
+                homeModal = homeState.hasOpenModal,
                 knowledgeModal = knowledgeState.hasOpenModal,
                 profileModal = profileState.hasOpenModal
             )

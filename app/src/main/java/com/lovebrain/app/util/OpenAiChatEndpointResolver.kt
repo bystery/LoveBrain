@@ -1,52 +1,32 @@
 package com.lovebrain.app.util
 
 /**
- * OpenAI Chat Completions endpoint 候选生成器（纯函数，无 Android 依赖）。
+ * 「用户填的接口地址」到「实际 POST 的 chat/completions 端点」的唯一收敛规则。
  *
- * 用户可能填入：
- * - 根地址：https://api.deepseek.com
- * - /v1 地址：https://api.openai.com/v1
- * - /api/v1 地址：https://openrouter.ai/api/v1
- * - 完整 endpoint：https://xxx.com/v1/chat/completions
+ * 变化理由只有这一条：主流 OpenAI 兼容供应商的路径约定变了，才动这里。
  *
- * 本工具根据输入生成有序候选列表，供 [com.lovebrain.app.data.DeepSeekRepository] 逐个探测。
- * 探测规则（在 DeepSeekRepository.testConnectionWithProbe 中实现）：
- * - 404 / 405 → 继续下一个候选
- * - 401 / 403 / 400 / 429 / 5xx / DNS / 超时 → 立即停止
+ * 根因背景：v1.5 重构时「测连成功把 resolvedUrl 写回工单」是地址被修好的唯一时机，
+ * 直接保存的 `/v1` 地址原样落盘，正式生成只做 trim 不补路径，于是整条生成链路 404。
+ * 现在保存、测连、新建默认值三处走同一条规则：测通的那个地址，就是保存后生成要 POST 的地址。
  *
- * 候选规则：
- * 1. 已含 /chat/completions → 唯一候选
- * 2. 结尾是 /v1 / /api/v1 / /xxx/v1 → 只补 /chat/completions
- * 3. 其他普通地址 → 三个候选：{base}/chat/completions、{base}/v1/chat/completions、{base}/api/v1/chat/completions
+ * 规则（输入应为已 trim 的合法 http(s) 地址）：
+ * 1. 已以 /chat/completions 结尾 → 原样；
+ * 2. 路径以 /v1 结尾（/v1、/api/v1、/xxx/v1）→ 只补 /chat/completions；
+ * 3. 根地址或其它路径 → 补 /v1/chat/completions。
  */
 object OpenAiChatEndpointResolver {
 
     private const val CHAT_COMPLETIONS = "/chat/completions"
 
-    /**
-     * 根据用户输入生成有序候选 endpoint 列表。
-     * 输入应为已经 trim + 去尾 / 的合法 http(s) URL。
-     */
-    fun candidates(rawInput: String): List<String> {
+    /** 确定性收敛后的完整端点；输入为空白时返回空串，由调用方的非空校验报错。 */
+    fun resolve(rawInput: String): String {
         val base = rawInput.trim().trimEnd('/')
-        if (base.isBlank()) return emptyList()
-
-        // 1. 已含 /chat/completions → 唯一候选
-        if (base.endsWith(CHAT_COMPLETIONS, ignoreCase = true)) {
-            return listOf(base)
-        }
-
-        // 2. 结尾是 /v1 或 /api/v1 或 /xxx/v1 → 只补 /chat/completions
+        if (base.endsWith(CHAT_COMPLETIONS, ignoreCase = true)) return base
         val path = runCatching { java.net.URI(base).path.orEmpty() }.getOrDefault("")
-        if (path.isNotEmpty() && path.endsWith("/v1", ignoreCase = true)) {
-            return listOf(base + CHAT_COMPLETIONS)
+        return if (path.endsWith("/v1", ignoreCase = true)) {
+            base + CHAT_COMPLETIONS
+        } else {
+            base + "/v1" + CHAT_COMPLETIONS
         }
-
-        // 3. 普通地址 → 三个候选
-        return listOf(
-            base + CHAT_COMPLETIONS,
-            base + "/v1" + CHAT_COMPLETIONS,
-            base + "/api/v1" + CHAT_COMPLETIONS
-        )
     }
 }

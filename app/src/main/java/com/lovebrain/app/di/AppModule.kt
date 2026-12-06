@@ -158,6 +158,7 @@ val appModule = module {
             providerRepository = get(),
             guideCacheRepository = get(),
             candidateRepository = get(),
+            usageRepository = get(),
             settingsStore = get(),
             assistantService = get(),
             promptComposer = get(),

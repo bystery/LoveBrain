@@ -8,7 +8,8 @@ import java.util.UUID
  *
  * @property id 唯一标识（UUID）
  * @property name 供应商名称（用户可读）
- * @property baseUrl 接口地址（用户填什么用什么，不做任何路径补全）
+ * @property baseUrl 完整的 chat/completions 端点。保存时由 `OpenAiChatEndpointResolver.resolve` 收敛，
+ *   正式生成与连接探测直接 POST 这个地址、不再补路径；升级前存下的根地址/`/v1` 短地址在下次保存该供应商时收敛
  * @property model 当前生效模型（生成/计费/就绪判定等全部既有消费面读这个字段）
  * @property models 模型列表（一供应商多模型；老数据只有 model 时由存储层读取时迁移 models = [model]）
  * @property thinkingMode 思考模式开关（0=关 1=开；null=升级前老数据未写值，消费时兜底回全局设置）

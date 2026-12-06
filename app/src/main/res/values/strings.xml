@@ -84,6 +84,9 @@
     <string name="cost_stated_row">已统计费用：%1$s</string>
     <string name="cost_unknown">—</string>
     <string name="cost_below_cent">不足 %1$s0.01</string>
+    <!-- 悬浮窗顶栏用量胶囊：口径与首页用量页一致（回复 / 记忆更新），数据来自同进程 UsageRepository -->
+    <string name="floating_metric_replies">回复 %1$d 次</string>
+    <string name="floating_metric_memory">记忆 %1$d 次</string>
     <!-- 页级弱化文字动作（LbTextAction）的文案：原来写成内联中文，量出来 38x25dp -->
     <string name="onboarding_skip">跳过</string>
     <!-- 首页覆盖式引导每格的两条出口与被指那一格的名字。
@@ -459,7 +462,7 @@
     <string name="home7_form_name">供应商名称</string>
     <string name="home7_form_name_hint">例如 DeepSeek</string>
     <string name="home7_form_endpoint">接口地址</string>
-    <string name="home7_form_endpoint_hint">https://api.example.com/v1</string>
+    <string name="home7_form_endpoint_hint">https://api.example.com/v1/chat/completions</string>
     <string name="home7_form_group_key">API Key</string>
     <string name="home7_form_key_configured">已配置</string>
     <string name="home7_form_key_pending">待配置</string>

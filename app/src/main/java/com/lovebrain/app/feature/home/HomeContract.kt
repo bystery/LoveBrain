@@ -76,7 +76,10 @@ data class HomeUiState(
     val usageEntries: List<UsageEntry> = emptyList(),
     val themeId: ThemeId = ThemeId.DEFAULT,
     val showOverlayPermissionSheet: Boolean = false
-)
+) {
+    /** 与知识库、我的页同一口径的模态锁：首页的模态只有悬浮窗权限引导抽屉这一个。 */
+    val hasOpenModal: Boolean get() = showOverlayPermissionSheet
+}
 
 sealed interface HomeIntent {
     data class Open(val page: HomePage) : HomeIntent
@@ -91,7 +94,10 @@ sealed interface HomeIntent {
     data object CancelProviderEdit : HomeIntent
     data class ActivateProvider(val id: ProviderId) : HomeIntent
     data class DeleteProvider(val id: ProviderId) : HomeIntent
-    data class VerifyModel(val providerId: ProviderId, val modelId: ModelId) : HomeIntent
+    /** 编辑表单内的「连接测试」：测当前草稿，测通后把收敛出的完整端点回写进这份草稿。 */
+    data class VerifyDraftModel(val modelId: ModelId) : HomeIntent
+    /** 供应商列表卡上的「测试连接」：测已落盘的那份配置，不碰任何草稿。 */
+    data class VerifyProviderModel(val providerId: ProviderId, val modelId: ModelId) : HomeIntent
     data object ToggleCapture : HomeIntent
     data class AcceptCaptureConsent(val version: Int) : HomeIntent
     data class SetCaptureScope(val packageName: String, val allowed: Boolean) : HomeIntent

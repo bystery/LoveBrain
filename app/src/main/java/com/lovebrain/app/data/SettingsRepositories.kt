@@ -22,6 +22,7 @@ import com.lovebrain.app.model.ProviderId
 import com.lovebrain.app.model.ProviderSnapshot
 import com.lovebrain.app.model.ProviderTicket
 import com.lovebrain.app.model.ThemeId
+import com.lovebrain.app.util.OpenAiChatEndpointResolver
 import kotlinx.coroutines.flow.Flow
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
@@ -77,7 +78,8 @@ class SettingsProviderRepository(
         val updatedTicket = ProviderTicket(
             id = config.id.value,
             name = config.name.trim(),
-            baseUrl = config.endpoint.trim(),
+            // Why 落盘前收敛成完整端点：正式生成只做准入校验、不补路径，`/v1` 原样存下去整条生成链路都会 404
+            baseUrl = OpenAiChatEndpointResolver.resolve(config.endpoint),
             model = activeModel,
             models = modelNames,
             thinkingMode = if (thinking) 1 else 0,
@@ -117,25 +119,18 @@ class SettingsProviderRepository(
         return CommitResult.Success
     }
 
-    override suspend fun verifyModel(providerId: ProviderId, modelId: ModelId): ConnectionTestResult {
-        val ticket = settings.getWorkerTickets().firstOrNull { it.id == providerId.value }
-            ?: return ConnectionTestResult(success = false, message = "供应商不存在")
-        val apiKey = settings.getWorkerApiKey(ticket.id).orEmpty()
-        val modelName = modelId.value.ifBlank { ticket.model }
-        val result = aiGateway.testConnectionWithProbe(apiKey, modelName, ticket.baseUrl)
-        if (result.success) {
-            val resolvedUrl = result.resolvedUrl ?: ticket.baseUrl
-            if (resolvedUrl != ticket.baseUrl) {
-                val updated = settings.getWorkerTickets().map {
-                    if (it.id == ticket.id) it.copy(baseUrl = resolvedUrl) else it
-                }
-                settings.setWorkerTickets(updated)
-            }
-            settings.connectionVerified = true
-            settings.connectionVerifiedIdentity = "${ticket.id}|$modelName"
-            _configurations.value = readSnapshot()
-        }
-        return result
+    /**
+     * 只探测、不落盘：草稿还没保存，把探测结果写进工单等于替用户做了保存决定。
+     * 「已验证」标记同样不动——它属于已落盘的那份配置，草稿测通了不代表落盘的那份是好的。
+     */
+    override suspend fun verify(endpoint: String, apiKey: String, modelName: String, providerId: ProviderId): ConnectionTestResult {
+        if (endpoint.isBlank()) return ConnectionTestResult(success = false, message = "接口地址不能为空")
+        if (modelName.isBlank()) return ConnectionTestResult(success = false, message = "请先填写模型名称")
+        // Key 草稿留空 = 保持不变，回读这家供应商已存的那把
+        val effectiveKey = apiKey.trim().ifBlank { settings.getWorkerApiKey(providerId.value).orEmpty() }
+        // 与 save() 同一条收敛规则：测通的那个地址，就是保存后生成要 POST 的地址
+        val resolvedEndpoint = OpenAiChatEndpointResolver.resolve(endpoint)
+        return aiGateway.testConnection(effectiveKey, modelName.trim(), resolvedEndpoint)
     }
 
     private fun readSnapshot(): ProviderSnapshot {

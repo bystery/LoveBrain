@@ -44,6 +44,7 @@ import com.lovebrain.app.model.ReplyCandidate
 import com.lovebrain.app.model.RoundContext
 import com.lovebrain.app.model.RoundId
 import com.lovebrain.app.model.ShareResult
+import com.lovebrain.app.model.UsageSummary
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertTrue
 import org.junit.Rule
@@ -258,6 +259,60 @@ class FloatingPanelTest {
             assertEquals(1, navigations)
             assertEquals(0, inputRequests)
         }
+    }
+
+    @Test
+    fun `the header shows the real billed amount and usage instead of a hardcoded unavailable placeholder`() {
+        var state by mutableStateOf(
+            FloatingUiState(
+                activePerson = person,
+                archivedRoundCount = 12,
+                archivedCandidateCount = 36,
+                usage = UsageSummary(replyCount = 7, memoryCount = 3, measuredAmountMicros = 1_234_567L)
+            )
+        )
+        mount { state }
+
+        rule.onNodeWithText("¥1.23").assertIsDisplayed()
+        rule.onNodeWithText("回复 7 次").assertIsDisplayed()
+        rule.onNodeWithText("记忆 3 次").assertIsDisplayed()
+        rule.onNodeWithText("已归档 12 轮").assertIsDisplayed()
+        rule.onNodeWithText("已归档 36 条候选").assertIsDisplayed()
+        // 修复前顶栏第一枚胶囊永远静态显示这句，哪怕账本里刚落了真实调用
+        rule.onNodeWithText("费用及用量暂不可用").assertDoesNotExist()
+
+        // 真源变了顶栏必须跟着变：它不是一次性快照
+        rule.runOnIdle { state = state.copy(usage = UsageSummary(replyCount = 8, memoryCount = 3, measuredAmountMicros = 2_000_000L)) }
+        rule.onNodeWithText("¥2.00").assertIsDisplayed()
+        rule.onNodeWithText("回复 8 次").assertIsDisplayed()
+    }
+
+    @Test
+    fun `an unbilled ledger shows a dash and never a fake zero amount`() {
+        mount(
+            FloatingUiState(
+                activePerson = person,
+                usage = UsageSummary(replyCount = 4, memoryCount = 1, measuredAmountMicros = null)
+            )
+        )
+
+        // 未计费是「不知道花了多少」，不是「没花钱」：绝不能画成 ¥0.00
+        rule.onNodeWithText("—").assertIsDisplayed()
+        rule.onNodeWithText("¥0.00").assertDoesNotExist()
+        // 次数是真实读数，未计费也照常显示
+        rule.onNodeWithText("回复 4 次").assertIsDisplayed()
+        rule.onNodeWithText("记忆 1 次").assertIsDisplayed()
+    }
+
+    @Test
+    fun `before the ledger has loaded the header shows a dash and no usage counts`() {
+        mount(FloatingUiState(activePerson = person, usage = null))
+
+        rule.onNodeWithText("—").assertIsDisplayed()
+        rule.onNodeWithText("¥0.00").assertDoesNotExist()
+        // 账本还没到就显示「回复 0 次」是把「未知」谎报成「零」
+        rule.onNodeWithText("回复 0 次", substring = true).assertDoesNotExist()
+        rule.onNodeWithText("记忆 0 次", substring = true).assertDoesNotExist()
     }
 
     private fun mount(state: FloatingUiState) = mount { state }

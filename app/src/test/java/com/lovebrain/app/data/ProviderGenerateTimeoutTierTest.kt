@@ -121,7 +121,9 @@ class ProviderGenerateTimeoutTierTest {
             ?: File("app/src/main/java/com/lovebrain/app/data/DeepSeekRepository.kt")
         assertTrue(file.isFile)
         val code = SourceScan.maskComments(file.readText(Charsets.UTF_8))
-        assertTrue(code.contains("streamClient(resolvedConfig.streamReadTimeoutSec)"))
+        // 锚定的是契约本身：流式客户端按冻结快照（ProviderRequestConfig）的读超时档位取，而非全局固定值。
+        // 快照在 streamOnce 的参数名叫 config，streamReadTimeoutSec 只可能来自 ProviderRequestConfig
+        assertTrue(code.contains("streamClient(config.streamReadTimeoutSec)"))
         assertFalse(code.contains("private val streamClient"))
     }
 }

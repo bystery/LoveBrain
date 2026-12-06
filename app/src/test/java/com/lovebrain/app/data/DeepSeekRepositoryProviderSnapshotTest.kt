@@ -171,9 +171,11 @@ class DeepSeekRepositoryProviderSnapshotTest {
             thinkingOverride = 0
         )
         val bodyJson = Json.parseToJsonElement(body).jsonObject
-        // override=0 → thinking.type = disabled
-        assertNotNull("override=0 时应有 thinking disabled 对象", bodyJson["thinking"])
-        assertEquals("disabled", bodyJson["thinking"]!!.jsonObject["type"]!!.jsonPrimitive.content)
+        // override=0 = 未开启思考：直出不发任何 thinking 族字段。
+        // 旧断言要求这里出现 thinking.type=disabled——那是厂商私有参数，通用 OpenAI 兼容供应商会直接 400 拒收
+        assertFalse("直出模式不得向通用 OpenAI 协议注入非标准 thinking 字段", bodyJson.containsKey("thinking"))
+        assertFalse(bodyJson.containsKey("reasoning_effort"))
+        assertFalse(bodyJson.containsKey("enable_thinking"))
     }
 
     // ═══════════ Test 4: retry 不切 Provider ═══════════

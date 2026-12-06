@@ -6,7 +6,6 @@ import com.lovebrain.app.model.CaptureSettings
 import com.lovebrain.app.model.CommitResult
 import com.lovebrain.app.model.ConnectionTestResult
 import com.lovebrain.app.model.InspirationState
-import com.lovebrain.app.model.ModelId
 import com.lovebrain.app.model.PermissionSnapshot
 import com.lovebrain.app.model.PersonId
 import com.lovebrain.app.model.ProviderConfig
@@ -41,13 +40,26 @@ interface ProfileRepository {
     suspend fun saveProfile(profile: UserProfile): CommitResult
 }
 
-/** 模型供应商配置仓库（凭据由安全存储托管，UiState 仅持 CredentialRef） */
+/**
+ * 模型供应商配置仓库（凭据由安全存储托管，UiState 仅持 CredentialRef）。
+ * [save] 与 [verify] 都以「用户此刻看到的那份草稿」为准：地址在这里收敛成完整的
+ * chat/completions 端点，模型标识一律用真实模型名，不用仓库内部的模型 id。
+ */
 interface ProviderRepository {
     val configurations: Flow<ProviderSnapshot>
     suspend fun save(config: ProviderConfig, apiKeyUpdate: String? = null): CommitResult
     suspend fun activate(id: ProviderId): CommitResult
     suspend fun remove(id: ProviderId): CommitResult
-    suspend fun verifyModel(providerId: ProviderId, modelId: ModelId): ConnectionTestResult
+
+    /**
+     * 用表单草稿探测连接——不读已落盘的工单，新建未保存、或改了地址/Key/模型名还没保存时测的就是草稿本身。
+     *
+     * @param endpoint 草稿里的接口地址，收敛规则与 [save] 同一条
+     * @param apiKey 草稿里本次输入的 Key；空白表示「保持不变」，回读这家供应商已存的 Key
+     * @param modelName 真实模型名（发给服务端的就是它），不是仓库内部的模型 id
+     * @return 成功时 [ConnectionTestResult.resolvedUrl] 恒为收敛后的完整端点，调用方回写进草稿
+     */
+    suspend fun verify(endpoint: String, apiKey: String, modelName: String, providerId: ProviderId): ConnectionTestResult
 }
 
 /** 无障碍捕获配置仓库 */
