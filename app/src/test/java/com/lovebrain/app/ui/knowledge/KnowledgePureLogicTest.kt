@@ -20,6 +20,7 @@ import com.lovebrain.app.model.PersonId
 import com.lovebrain.app.model.RoundId
 import com.lovebrain.app.model.SupplementItem
 import com.lovebrain.app.model.SupplementKind
+import com.lovebrain.app.model.TrendPoint
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
 import org.junit.Assert.assertNotNull
@@ -344,5 +345,81 @@ class KnowledgePureLogicTest {
             SupplementItem("a", PersonId("p"), "2026-01-01", SupplementKind.GIFT, "")
         )
         assertEquals(listOf("c", "b", "a"), sortedSupplements(items).map { it.id })
+    }
+
+    // ———————————————— 能量环 ————————————————
+
+    @Test
+    fun `ring arc keeps the colour boundary centred on top for any ratio`() {
+        // 起点 = 270 − r×1.8，弧长 = r×3.6（原型 conic-gradient）
+        assertEquals(270f to 0f, ringArc(0))
+        assertEquals(180f to 180f, ringArc(50))
+        assertEquals(90f to 360f, ringArc(100))
+        assertEquals(167.4f to 205.2f, ringArc(57))
+    }
+
+    @Test
+    fun `ring arc clamps out of range ratios instead of drawing a broken arc`() {
+        assertEquals(ringArc(0), ringArc(-5))
+        assertEquals(ringArc(100), ringArc(150))
+    }
+
+    @Test
+    fun `ring value and note never fake a zero for a missing ratio`() {
+        assertEquals("—", ringValue(null))
+        assertEquals("待积累", ringNote(null))
+        assertEquals("57:43", ringValue(57))
+        assertEquals("你更主动", ringNote(57))
+        assertEquals("0:100", ringValue(0))
+        assertEquals("对方更主动", ringNote(0))
+    }
+
+    // ———————————————— 趋势图窗口 ————————————————
+
+    private val tenPoints = (1..10).map { TrendPoint(date = "2026-01-%02d".format(it), score = it * 10) }
+
+    @Test
+    fun `trend window shows seven points spaced across the viewport`() {
+        // step = (视口 − 2×19) / 6
+        assertEquals(47f, TrendLayout.step(320f, 19f), 0.001f)
+        // 视口放不下时不除零
+        assertEquals(1f, TrendLayout.step(10f, 19f), 0.001f)
+    }
+
+    @Test
+    fun `trend visible range starts at the oldest point and steps by whole windows`() {
+        val step = TrendLayout.step(320f, 19f)
+        assertEquals(0..6, TrendLayout.visibleRange(0f, step, 10))
+        // 滚过两个步距 → 从第 3 个点开始
+        assertEquals(2..8, TrendLayout.visibleRange(step * 2f, step, 10))
+        // 滚过头也不会越过最后一个点：起点钳到最后一个点，区间收成单点
+        assertEquals(9..9, TrendLayout.visibleRange(step * 9f, step, 10))
+        assertEquals(IntRange.EMPTY, TrendLayout.visibleRange(0f, step, 0))
+    }
+
+    @Test
+    fun `trend max scroll is the overflow beyond one viewport`() {
+        val step = TrendLayout.step(320f, 19f)
+        // 总宽 = 19 + 9×47 + 19 = 461；可滚动 = 461 − 320 = 141
+        assertEquals(141f, TrendLayout.maxScroll(320f, 19f, 10, step), 0.001f)
+        // 点数少到不满一屏时不可滚动
+        assertEquals(0f, TrendLayout.maxScroll(320f, 19f, 5, step), 0.001f)
+    }
+
+    @Test
+    fun `trend range label names the first and last visible dates`() {
+        val step = TrendLayout.step(320f, 19f)
+        assertEquals("01.01 – 01.07", TrendLayout.rangeLabel(tenPoints, 0f, step))
+        assertEquals("01.04 – 01.10", TrendLayout.rangeLabel(tenPoints, TrendLayout.maxScroll(320f, 19f, 10, step), step))
+    }
+
+    @Test
+    fun `trend y axis scales the prototype viewBox to the canvas height`() {
+        // y = (112 − v×0.91) × (画布高 / 138)
+        assertEquals(112f, TrendLayout.yOf(0, 138f), 0.001f)
+        assertEquals(21f, TrendLayout.yOf(100, 138f), 0.001f)
+        assertEquals(56f, TrendLayout.yOf(0, 69f), 0.001f)
+        // 越界分值钳在 0..100
+        assertEquals(TrendLayout.yOf(100, 138f), TrendLayout.yOf(150, 138f), 0.001f)
     }
 }

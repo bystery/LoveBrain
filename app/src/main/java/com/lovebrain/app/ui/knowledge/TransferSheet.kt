@@ -3,45 +3,45 @@ package com.lovebrain.app.ui.knowledge
 import android.widget.Toast
 import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.result.contract.ActivityResultContracts
-import androidx.compose.foundation.background
-import androidx.compose.foundation.layout.Column
-import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.padding
-import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
-import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.mutableIntStateOf
+import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.setValue
-import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
-import androidx.compose.ui.draw.clip
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.testTag
-import androidx.compose.ui.unit.dp
+import com.lovebrain.app.core.designsystem.LbIcons
 import com.lovebrain.app.core.designsystem.LoveBrainTheme
-import com.lovebrain.app.core.designsystem.Spacing
 import com.lovebrain.app.model.CommitResult
 import com.lovebrain.app.model.KnowledgeExportEnvelope
 import com.lovebrain.app.model.PersonId
+import com.lovebrain.app.viewmodel.KnowledgeViewModel
 import kotlinx.coroutines.launch
 import java.io.IOException
 import java.time.LocalDate
-import com.lovebrain.app.viewmodel.KnowledgeViewModel
 
 fun exportFileName(personOnly: Boolean, today: String): String =
     "persona-album-${if (personOnly) "person" else "all"}-$today.zip"
 
 private data class BackupPreview(val source: String, val envelope: KnowledgeExportEnvelope)
 
+/**
+ * 导入与导出抽屉（原型 `openTransfer`）：默认态两行动作（导入 / 导出）+ 柔色提示；
+ * 选中备份后切到「确认导入」预览（人数 + 姓名/阶段名单），确认后才派发导入。
+ *
+ * [importRequestId] 是导入的代次号：用户关掉抽屉又重开时它自增，上一次还没跑完的读取结果
+ * 因为对不上号而被丢弃，不会把旧预览塞进新一轮。
+ */
 @Composable
 fun TransferSheet(
     viewModel: KnowledgeViewModel,
@@ -102,7 +102,11 @@ fun TransferSheet(
     }
 
     KnowledgeSheet(
-        title = if (onlyPersonId != null) "导出人物" else "导入与导出",
+        title = when {
+            onlyPersonId != null -> "导出人物"
+            preview != null -> "确认导入"
+            else -> "导入与导出"
+        },
         subtitle = null,
         closeLabel = "关闭",
         onDismiss = { if (!applying) onDismiss() },
@@ -111,30 +115,24 @@ fun TransferSheet(
         val current = preview
         if (current != null) {
             // —— 导入预览：人数 + 姓名/阶段列表，确认后才派发 ——
-            Text("已识别 ${current.envelope.records.size} 位人物", style = KnowledgeText.PageTitle, color = palette.dark)
-            Spacer(Modifier.height(Spacing.sm))
-            Column(
+            Text(
+                text = "已识别 ${current.envelope.records.size} 位人物",
+                style = KnowledgeText.TransferIntro,
+                color = KnowledgeInk.ink(palette, KnowledgeInk.MUTED),
+                modifier = Modifier.padding(top = KnowledgeSpec.TRANSFER_INTRO_TOP, bottom = KnowledgeSpec.TRANSFER_INTRO_BOTTOM)
+            )
+            PreviewList(
                 modifier = Modifier
-                    .fillMaxWidth()
-                    .clip(RoundedCornerShape(13.dp))
-                    .background(palette.card)
-                    .padding(Spacing.md)
                     .testTag(KnowledgeTags.IMPORT_PREVIEW)
+                    .padding(bottom = KnowledgeSpec.TRANSFER_PREVIEW_BOTTOM)
             ) {
                 current.envelope.records.forEach { record ->
-                    Row(modifier = Modifier.padding(vertical = Spacing.xs)) {
-                        Text(record.name, style = KnowledgeText.Body, color = palette.dark, modifier = Modifier.weight(1f))
-                        Text(record.phase, style = KnowledgeText.Caption, color = palette.textSecondary)
-                    }
+                    PreviewRow(name = record.name, phase = record.phase)
                 }
             }
-            Spacer(Modifier.height(Spacing.sm))
-            Text(
-                "作为新人物加入收藏，不覆盖现有档案。同名人物也会独立保留。",
-                style = KnowledgeText.Caption,
-                color = palette.textSecondary
-            )
-            Spacer(Modifier.height(Spacing.md))
+            NoteBox(modifier = Modifier.padding(bottom = KnowledgeSpec.TRANSFER_ACTIONS_TOP)) {
+                Text("作为新人物加入收藏，不覆盖现有档案。同名人物也会独立保留。", style = KnowledgeText.TransferNote, color = palette.dark)
+            }
             PrimaryButton(
                 text = "导入 ${current.envelope.records.size} 位人物",
                 enabled = !applying,
@@ -161,14 +159,14 @@ fun TransferSheet(
                     .fillMaxWidth()
                     .testTag(KnowledgeTags.CONFIRM_IMPORT)
             )
-            Spacer(Modifier.height(Spacing.sm))
             TransferError(error)
             SecondaryButton(text = "取消", enabled = !applying, onClick = { preview = null }, modifier = Modifier.fillMaxWidth())
             return@KnowledgeSheet
         }
 
-        // —— 默认态 ——
-        TransferAction(
+        // —— 默认态：两行动作 + 提示 ——
+        ActionRow(
+            icon = LbIcons.Import,
             title = "导入知识库",
             note = "选择备份文件",
             enabled = !importing && !exporting,
@@ -181,7 +179,8 @@ fun TransferSheet(
                 importLauncher.launch(arrayOf("application/zip", "application/json", "text/plain", "application/octet-stream"))
             }
         )
-        TransferAction(
+        ActionRow(
+            icon = LbIcons.Export,
             title = if (onlyPersonId != null) "导出这位人物" else "导出全部人物",
             note = if (onlyPersonId != null) null else "$peopleCount 位人物",
             enabled = (onlyPersonId != null || peopleCount > 0) && !exporting && !importing,
@@ -192,56 +191,30 @@ fun TransferSheet(
                 exportLauncher.launch(exportFileName(onlyPersonId != null, LocalDate.now().toString()))
             }
         )
-        Spacer(Modifier.height(Spacing.sm))
-        Text(
-            "导入将新增人物，不覆盖现有档案。备份可能含私人信息，请妥善保管。",
-            style = KnowledgeText.Caption,
-            color = palette.textSecondary
-        )
-
+        Spacer(modifier = Modifier.height(KnowledgeSpec.TRANSFER_ACTIONS_TOP))
+        NoteBox {
+            Text(
+                text = "导入将新增人物，不覆盖现有档案。备份可能含私人信息，请妥善保管。",
+                style = KnowledgeText.TransferNote,
+                color = palette.dark
+            )
+        }
         TransferError(error)
-        Spacer(Modifier.height(Spacing.sm))
+        Spacer(modifier = Modifier.height(KnowledgeSpec.TRANSFER_ACTIONS_GAP))
         SecondaryButton(text = "取消", onClick = onDismiss, modifier = Modifier.fillMaxWidth())
     }
 }
 
+/** 迁移抽屉的错误行（原型 `.transfer-error{color:#a64e58}`）：空错误不占位。 */
 @Composable
 private fun TransferError(error: String?) {
     if (error == null) return
-    Spacer(Modifier.height(Spacing.sm))
     Text(
-        error,
-        style = KnowledgeText.Small,
+        text = error,
+        style = KnowledgeText.TransferError,
         color = LoveBrainTheme.colors.error,
-        modifier = Modifier.testTag(KnowledgeTags.TRANSFER_ERROR)
-    )
-}
-
-@Composable
-private fun TransferAction(
-    title: String,
-    note: String?,
-    enabled: Boolean,
-    tag: String,
-    onClick: () -> Unit
-) {
-    val palette = LoveBrainTheme.colors
-    PressScaleBox(
-        onClick = onClick,
-        enabled = enabled,
         modifier = Modifier
-            .fillMaxWidth()
-            .padding(bottom = Spacing.sm)
-            .clip(RoundedCornerShape(13.dp))
-            .background(palette.card)
-            .padding(horizontal = Spacing.lg, vertical = Spacing.md)
-            .testTag(tag),
-        contentAlignment = Alignment.CenterStart,
-        centerContent = {
-            Column {
-                Text(title, style = KnowledgeText.Body, color = if (enabled) palette.dark else palette.textHint)
-                note?.let { Text(it, style = KnowledgeText.Caption, color = palette.textSecondary) }
-            }
-        }
+            .padding(vertical = KnowledgeSpec.TRANSFER_ERROR_VERTICAL)
+            .testTag(KnowledgeTags.TRANSFER_ERROR)
     )
 }

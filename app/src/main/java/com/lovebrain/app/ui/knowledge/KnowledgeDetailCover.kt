@@ -1,186 +1,216 @@
 package com.lovebrain.app.ui.knowledge
 
-import androidx.compose.foundation.Canvas
 import androidx.compose.foundation.background
+import androidx.compose.foundation.border
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
-import androidx.compose.foundation.layout.Spacer
+import androidx.compose.foundation.layout.fillMaxHeight
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
-import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.shape.RoundedCornerShape
-import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
-import androidx.compose.ui.geometry.Offset
-import androidx.compose.ui.graphics.Brush
-import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.draw.clipToBounds
+import androidx.compose.ui.layout.ContentScale
+import androidx.compose.ui.platform.LocalConfiguration
 import androidx.compose.ui.platform.testTag
-import androidx.compose.ui.semantics.contentDescription
-import androidx.compose.ui.semantics.semantics
+import androidx.compose.material3.Text
+import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.text.style.TextOverflow
+import androidx.compose.ui.semantics.contentDescription
+import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.dp
 import com.lovebrain.app.core.designsystem.LoveBrainDesignTokens
+import com.lovebrain.app.core.designsystem.LoveBrainTheme
 import com.lovebrain.app.core.designsystem.PersonPalette
-import com.lovebrain.app.core.designsystem.Spacing
 import com.lovebrain.app.feature.knowledge.CatalogKind
 import com.lovebrain.app.model.PersonSummary
 
-/** 沉浸封面：立绘或照片铺底 + 渐变 + 阶段胶囊 + 姓名与摘要 + 能量环 + 双展牌。 */
+/**
+ * 人物详情封面（原型 `cover()`，终态见 `05-cover-alignment.css`）：一张 177dp、圆角 14 的卡——
+ * 主题房间图打底，左半压一层深色渐变；立绘只占右侧 65%，左缘羽化融进深色；再叠花枝线稿、右上阶段标、
+ * 左上名字块（名字 + 签名 + 能量环）、左下两枚图鉴。
+ *
+ * 封面上**没有雷达**：原型把五维雷达只放在列表卡里，详情页用能量环表达关系数据。
+ */
 @Composable
-internal fun DetailCover(
-    summary: PersonSummary?,
-    trait: String?,
-    ratio: Int?,
-    callbacks: DetailCallbacks
-) {
+internal fun DetailCover(summary: PersonSummary?, trait: String?, ratio: Int?, callbacks: DetailCallbacks) {
+    val palette = LoveBrainTheme.colors
     val tone: PersonPalette = LoveBrainDesignTokens.personPalette(summary?.paletteIndex ?: 0)
-
     Box(
         modifier = Modifier
             .fillMaxWidth()
-            .height(300.dp)
-            .background(tone.bg)
+            .padding(top = KnowledgeSpec.COVER_TOP, start = KnowledgeSpec.COVER_HORIZONTAL, end = KnowledgeSpec.COVER_HORIZONTAL)
+            .height(KnowledgeSpec.COVER_HEIGHT)
+            .clip(RoundedCornerShape(KnowledgeSpec.COVER_RADIUS))
             .testTag(KnowledgeTags.COVER)
     ) {
-        if (summary != null) {
-            PersonPortrait(
-                avatarIndex = summary.avatarIndex,
-                photoFileName = summary.photoPath,
-                modifier = Modifier.fillMaxSize(),
-                maxEdgePx = 1080
-            )
-        }
-        // 自下而上的暗渐变，保证白字在任何立绘上都可读
+        CoverBackdrop()
+        CoverPortrait(summary, modifier = Modifier.align(Alignment.CenterEnd))
         Box(
             modifier = Modifier
                 .fillMaxSize()
-                .background(
-                    Brush.verticalGradient(
-                        0f to Color.Black.copy(alpha = 0.18f),
-                        0.45f to Color.Transparent,
-                        1f to Color.Black.copy(alpha = 0.55f)
-                    )
-                )
+                .background(KnowledgeSpec.coverSideShade(palette))
+                .background(KnowledgeSpec.coverBottomShade())
         )
-
-        Row(
-            modifier = Modifier
-                .fillMaxWidth()
-                .padding(horizontal = Spacing.sm, vertical = Spacing.xs),
-            verticalAlignment = Alignment.CenterVertically
-        ) {
-            IconButton(label = "返回知识库", onClick = callbacks.onBack) { BackGlyph(color = Color.White) }
-            Spacer(Modifier.weight(1f))
-            Text("人物志", style = KnowledgeText.Small, color = Color.White.copy(alpha = 0.9f))
-            Spacer(Modifier.weight(1f))
-            IconButton(label = "人物管理", onClick = callbacks.onManage) { MoreGlyph() }
-        }
-
-        Column(
-            modifier = Modifier
-                .align(Alignment.BottomStart)
-                .fillMaxWidth()
-                .padding(horizontal = Spacing.lg, vertical = Spacing.md)
-        ) {
-            Row(
-                verticalAlignment = Alignment.CenterVertically,
-                modifier = Modifier.fillMaxWidth()
-            ) {
-                Column(modifier = Modifier.weight(1f)) {
-                    Text(
-                        summary?.name ?: "人物详情",
-                        style = KnowledgeText.HeroName,
-                        color = Color.White,
-                        maxLines = 1,
-                        overflow = TextOverflow.Ellipsis
-                    )
-                    Text(
-                        trait?.takeIf { it.isNotBlank() } ?: "慢慢认识 TA",
-                        style = KnowledgeText.Caption,
-                        color = Color.White.copy(alpha = 0.88f),
-                        maxLines = 1,
-                        overflow = TextOverflow.Ellipsis
-                    )
-                }
-                // ratio 为 null 时环内自己显「待积累」，页面层不重复判断
-                EnergyRing(ratio = ratio, tint = tone.light)
-            }
-
-            Row(
-                modifier = Modifier
-                    .fillMaxWidth()
-                    .padding(top = Spacing.md),
-                horizontalArrangement = Arrangement.spacedBy(Spacing.md),
-                verticalAlignment = Alignment.CenterVertically
-            ) {
-                Column(modifier = Modifier.weight(1f)) {
-                    Text(
-                        summary?.phase?.wireValue ?: "待了解",
-                        style = KnowledgeText.Caption,
-                        color = Color.White,
-                        modifier = Modifier
-                            .clip(RoundedCornerShape(20.dp))
-                            .background(Color.White.copy(alpha = 0.2f))
-                            .padding(horizontal = Spacing.md, vertical = Spacing.xs)
-                    )
-                    Spacer(Modifier.height(Spacing.sm))
-                    // scores 为 null 时雷达自己显「待分析」，不用 0 假装有值
-                    RadarChart(
-                        scores = summary?.scores,
-                        tint = tone.light,
-                        modifier = Modifier.size(116.dp),
-                        showLabels = true,
-                        labelColor = Color.White
-                    )
-                }
-                AssetBadge(kindText = "MBTI", value = summary?.mbti, detailText = summary?.mbti?.let { KnowledgeCatalog.find(CatalogKind.MBTI, it)?.title }, onClick = callbacks.onPickMbti, tag = KnowledgeTags.MBTI_BADGE)
-                AssetBadge(kindText = "星座", value = summary?.zodiac, detailText = summary?.zodiac?.let { KnowledgeCatalog.find(CatalogKind.ZODIAC, it)?.note }, onClick = callbacks.onPickZodiac, tag = KnowledgeTags.ZODIAC_BADGE)
-            }
+        CoverDecor(modifier = Modifier.fillMaxSize())
+        PhaseBadge(
+            text = summary?.phase?.wireValue ?: "待了解",
+            ink = palette.accent,
+            plate = KnowledgeSpec.COVER_PHASE_BACKGROUND,
+            style = KnowledgeSpec.COVER_PHASE,
+            modifier = Modifier.align(Alignment.TopEnd).padding(KnowledgeSpec.COVER_PHASE_OFFSET)
+        )
+        if (summary != null) {
+            CoverNameBlock(summary = summary, trait = trait, ratio = ratio, tone = tone, modifier = Modifier.align(Alignment.TopStart))
+            CoverExhibits(summary, callbacks, modifier = Modifier.align(Alignment.BottomStart))
         }
     }
 }
 
-/** MBTI / 星座展牌：图 + 值 + 一行小注，点击打开图鉴选择器。 */
+/** 房间图打底，上面盖一层自左向右渐隐的主题深色（原型 `.cover-art` 的双层 background，第一层在上）。 */
 @Composable
-private fun AssetBadge(kindText: String, value: String?, detailText: String?, onClick: () -> Unit, tag: String) {
+private fun CoverBackdrop() {
+    val theme = LoveBrainTheme.themeId
+    Box(modifier = Modifier.fillMaxSize()) {
+        KnowledgeAssetImage(
+            assetPath = "images/themes-${theme.wireValue}-room.webp",
+            modifier = Modifier.fillMaxSize(),
+            contentScale = ContentScale.Crop
+        )
+        // 渐变必须画在图片之上：CSS 多重背景里先声明的一层盖住后声明的
+        Box(modifier = Modifier.fillMaxSize().background(KnowledgeSpec.coverBase(LoveBrainTheme.colors)))
+    }
+}
+
+/**
+ * 立绘：贴右边缘、占 65% 宽、全高，左缘羽化（原型 `.artimg{inset:0 0 0 35%; mask:linear-gradient(90deg,transparent 0,#000 36%)}`）。
+ * [modifier] 由父 `Box` 用 `Modifier.align(...)` 给出对齐——`align` 是 `BoxScope` 的成员，只能在那个作用域里调。
+ */
+@Composable
+private fun CoverPortrait(summary: PersonSummary?, modifier: Modifier = Modifier) {
+    if (summary == null) return
+    Box(
+        modifier = modifier
+            .fillMaxHeight()
+            .fillMaxWidth(1f - KnowledgeSpec.COVER_ART_START)
+            .clipToBounds()
+            .feather { KnowledgeSpec.coverArtMask() }
+    ) {
+        PersonPortrait(
+            avatarIndex = summary.avatarIndex,
+            photoFileName = summary.photoPath,
+            // 原型 `object-position:center 25%`：立绘偏上取景，脸不会被裁掉
+            modifier = Modifier.fillMaxSize(),
+            contentScale = ContentScale.Crop,
+            maxEdgePx = 1080
+        )
+    }
+}
+
+/** 左上名字块（原型 `.kb-name-with-ring`）：名字与签名一列，能量环在其右侧 16dp。 */
+@Composable
+private fun CoverNameBlock(summary: PersonSummary, trait: String?, ratio: Int?, tone: PersonPalette, modifier: Modifier = Modifier) {
+    Row(
+        modifier = modifier
+            .padding(start = KnowledgeSpec.NAMEBLOCK_START, top = KnowledgeSpec.NAMEBLOCK_TOP)
+            .fillMaxWidth(KnowledgeSpec.NAMEBLOCK_MAX_FRACTION),
+        horizontalArrangement = Arrangement.spacedBy(KnowledgeSpec.NAME_RING_GAP),
+        verticalAlignment = Alignment.Top
+    ) {
+        Column(modifier = Modifier.weight(1f, fill = false)) {
+            Text(
+                text = summary.name,
+                style = KnowledgeText.CoverName,
+                color = KnowledgeSpec.COVER_INK,
+                maxLines = 1,
+                overflow = TextOverflow.Ellipsis
+            )
+            Text(
+                text = trait?.takeIf { it.isNotBlank() } ?: "慢慢认识 TA",
+                style = KnowledgeText.CoverTrait,
+                color = KnowledgeSpec.COVER_INK.copy(alpha = KnowledgeSpec.COVER_TRAIT_ALPHA),
+                maxLines = 1,
+                overflow = TextOverflow.Ellipsis,
+                modifier = Modifier.padding(top = KnowledgeSpec.NAMEBLOCK_TRAIT_TOP)
+            )
+        }
+        EnergyRing(ratio = ratio, tone = tone, side = KnowledgeSpec.RING_SIZE)
+    }
+}
+
+/** 左下两枚图鉴：MBTI 与星座，各占屏宽 18%（50~68dp），纯图 + 金边，点击打开选择器。 */
+@Composable
+private fun CoverExhibits(summary: PersonSummary, callbacks: DetailCallbacks, modifier: Modifier = Modifier) {
+    val side = exhibitSide()
+    Row(
+        modifier = modifier
+            .padding(start = KnowledgeSpec.EXHIBIT_START, bottom = KnowledgeSpec.EXHIBIT_BOTTOM),
+        horizontalArrangement = Arrangement.spacedBy(KnowledgeSpec.EXHIBIT_GAP)
+    ) {
+        Exhibit(
+            kind = CatalogKind.MBTI,
+            value = summary.mbti,
+            side = side,
+            tag = KnowledgeTags.MBTI_BADGE,
+            onClick = callbacks.onPickMbti
+        )
+        Exhibit(
+            kind = CatalogKind.ZODIAC,
+            value = summary.zodiac,
+            side = side,
+            tag = KnowledgeTags.ZODIAC_BADGE,
+            onClick = callbacks.onPickZodiac
+        )
+    }
+}
+
+/** 图鉴边长：原型 `clamp(50px, 18vw, 68px)`，按当前屏宽取。 */
+@Composable
+private fun exhibitSide(): Dp {
+    val width = LocalConfiguration.current.screenWidthDp
+    return (width * KnowledgeSpec.EXHIBIT_SIZE_WIDTH_FRACTION).coerceIn(
+        KnowledgeSpec.EXHIBIT_SIZE_MIN.value,
+        KnowledgeSpec.EXHIBIT_SIZE_MAX.value
+    ).dp
+}
+
+/** 单枚图鉴：22% 圆角、1dp 金边；未选时画问号占位，但同样可点。 */
+@Composable
+private fun Exhibit(kind: CatalogKind, value: String?, side: Dp, tag: String, onClick: () -> Unit) {
+    val label = if (kind == CatalogKind.MBTI) "MBTI" else "星座"
     PressScaleBox(
         onClick = onClick,
-        modifier = Modifier
-            .width(96.dp)
-            .clip(RoundedCornerShape(13.dp))
-            .background(Color.White.copy(alpha = 0.16f))
-            .padding(Spacing.sm)
-            .testTag(tag)
-            .semantics { contentDescription = "选择$kindText" }
+        role = Role.Button,
+        contentDescription = "选择$label",
+        modifier = Modifier.size(side).testTag(tag)
     ) {
-        Column(horizontalAlignment = Alignment.CenterHorizontally) {
-            val entry = if (value == null) null else KnowledgeCatalog.entries(
-                if (kindText == "MBTI") CatalogKind.MBTI else CatalogKind.ZODIAC
-            ).firstOrNull { it.value == value }
+        val shape = RoundedCornerShape(side * KnowledgeSpec.EXHIBIT_CORNER_FRACTION)
+        Box(
+            modifier = Modifier
+                .size(side)
+                .clip(shape)
+                .border(KnowledgeSpec.EXHIBIT_BORDER_WIDTH, KnowledgeSpec.EXHIBIT_BORDER, shape),
+            contentAlignment = Alignment.Center
+        ) {
+            val entry = value?.let { KnowledgeCatalog.find(kind, it) }
             if (entry != null) {
-                KnowledgeAssetImage(assetPath = entry.assetPath, modifier = Modifier.size(44.dp))
+                KnowledgeAssetImage(
+                    assetPath = entry.assetPath,
+                    // 原型 MBTI 图 `object-position:left center`、星座图 `center top`：这里统一等比填满方格
+                    modifier = Modifier.fillMaxSize(),
+                    contentScale = ContentScale.FillBounds
+                )
+            } else {
+                UnknownExhibitArt(size = side)
             }
-            Text(value ?: kindText, style = KnowledgeText.CardTitle, color = Color.White, maxLines = 1)
-            Text(detailText ?: "待填写", style = KnowledgeText.Tiny, color = Color.White.copy(alpha = 0.85f), maxLines = 1, overflow = TextOverflow.Ellipsis)
-        }
-    }
-}
-
-/** 右上角「⋯」字形。 */
-@Composable
-private fun MoreGlyph() {
-    Canvas(Modifier.size(16.dp)) {
-        val c = Color.White
-        listOf(0.2f, 0.5f, 0.8f).forEach { fraction ->
-            drawCircle(c, radius = 1.6f, center = Offset(size.width * fraction, size.height / 2f))
         }
     }
 }

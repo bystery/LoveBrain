@@ -2,6 +2,7 @@ package com.lovebrain.app.ui.knowledge
 
 import androidx.activity.compose.BackHandler
 import androidx.compose.foundation.background
+import androidx.compose.foundation.border
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
@@ -9,6 +10,7 @@ import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.padding
+import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.verticalScroll
@@ -22,13 +24,12 @@ import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
-import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.platform.testTag
-import androidx.compose.ui.text.font.FontWeight
-import androidx.compose.ui.unit.dp
+import androidx.compose.ui.semantics.Role
+import androidx.compose.ui.text.style.TextOverflow
+import com.lovebrain.app.core.designsystem.LbIcons
 import com.lovebrain.app.core.designsystem.LoveBrainDesignTokens
 import com.lovebrain.app.core.designsystem.LoveBrainTheme
-import com.lovebrain.app.core.designsystem.Spacing
 import com.lovebrain.app.feature.knowledge.KnowledgeTab
 import com.lovebrain.app.model.PersonDetail
 import com.lovebrain.app.model.ReplyCandidate
@@ -54,9 +55,9 @@ class DetailCallbacks(
 )
 
 /**
- * 人物详情（对齐原型 `renderDetail`）：沉浸封面 → Tab 轨道 → 面板 → 悬浮「补充互动」按钮。
+ * 人物详情（原型 `renderDetail`）：纸色顶栏 → 滚动区（封面 → Tab 轨道 → 面板）→ 底部通栏「补充互动」条。
  *
- * [detail] 为 null（仓库还没吐出第一帧）时整页只画封面占位，不画任何数据——绝不拿空对象冒充「还没有数据」。
+ * [detail] 为 null（仓库还没吐出第一帧）时只画封面骨架，不画任何数据——绝不拿空对象冒充「还没有数据」。
  *
  * @param backEnabled 有抽屉打开时为 false：返回键先关抽屉，不退回列表。
  */
@@ -77,140 +78,156 @@ fun KnowledgeDetailScreen(
     LaunchedEffect(tab) {
         if (tab != KnowledgeTab.RECORD) focusedSupplementId = null
     }
+    val edits = DetailEditCallbacks(
+        onEditObservation = callbacks.onEditObservation,
+        onEditLife = callbacks.onEditLife,
+        onEditMemories = callbacks.onEditMemories,
+        onEditRecent = callbacks.onEditRecent,
+        onEditInsight = callbacks.onEditInsight,
+        onEditSupplement = callbacks.onEditSupplement,
+        onOpenSupplement = { item ->
+            focusedSupplementId = item.id
+            callbacks.onSelectTab(KnowledgeTab.RECORD)
+        }
+    )
 
-    Box(modifier = Modifier.fillMaxSize().background(palette.paper)) {
+    // 纵向三段：顶栏固定、中间滚动（`weight(1f)`）、底部补充条固定——不需要叠放，底部条也就遮不住最后一张卡
+    Column(modifier = Modifier.fillMaxSize().background(palette.paper)) {
+        DetailTopBar(onBack = callbacks.onBack, onManage = callbacks.onManage)
         Column(
             modifier = Modifier
-                .fillMaxSize()
+                .fillMaxWidth()
+                .weight(1f)
                 .verticalScroll(rememberScrollState())
                 .testTag(KnowledgeTags.DETAIL)
         ) {
             DetailCover(summary = detail?.summary, trait = detail?.trait, ratio = detail?.ratio, callbacks = callbacks)
-
-            TabRail(selected = tab, onSelect = { next ->
-                focusedSupplementId = null
-                callbacks.onSelectTab(next)
-            })
-
-            // 让底部悬浮按钮不遮住最后一张卡
-            Column(
-                modifier = Modifier
-                    .fillMaxWidth()
-                    .padding(horizontal = Spacing.md, vertical = Spacing.sm)
-                    .padding(bottom = 96.dp)
-            ) {
-                if (detail == null) {
-                    Text(
-                        "正在读取人物档案…",
-                        style = KnowledgeText.Body,
-                        color = palette.textSecondary,
-                        modifier = Modifier.padding(Spacing.lg)
-                    )
-                } else {
-                    val tone = LoveBrainDesignTokens.personPalette(detail.summary.paletteIndex)
-                    val edits = DetailEditCallbacks(
-                        onEditObservation = callbacks.onEditObservation,
-                        onEditLife = callbacks.onEditLife,
-                        onEditMemories = callbacks.onEditMemories,
-                        onEditRecent = callbacks.onEditRecent,
-                        onEditInsight = callbacks.onEditInsight,
-                        onEditSupplement = callbacks.onEditSupplement,
-                        onOpenSupplement = { item ->
-                            focusedSupplementId = item.id
-                            callbacks.onSelectTab(KnowledgeTab.RECORD)
-                        }
-                    )
-                    when (tab) {
-                        KnowledgeTab.PERSON -> PersonTab(detail = detail, tone = tone, edits = edits)
-                        KnowledgeTab.RELATE -> RelateTab(detail = detail, tone = tone, edits = edits)
-                        KnowledgeTab.RECORD -> RecordTab(
-                            detail = detail,
-                            tone = tone,
-                            query = chatSearchQuery,
-                            selectedDay = selectedChatDay,
-                            archivedCandidates = archivedCandidates,
-                            focusedSupplementId = focusedSupplementId,
-                            audio = audio,
-                            callbacks = RecordCallbacks(
-                                onSearch = callbacks.onSearch,
-                                onSelectDay = callbacks.onSelectDay,
-                                onEditSupplement = callbacks.onEditSupplement,
-                                onDeleteSupplement = callbacks.onDeleteSupplement,
-                                onAddSupplement = callbacks.onAddSupplement
-                            )
-                        )
-                    }
+            DetailTabRail(
+                selected = tab,
+                onSelect = { next ->
+                    focusedSupplementId = null
+                    callbacks.onSelectTab(next)
                 }
+            )
+            if (detail == null) {
+                Text(
+                    text = "正在读取人物档案…",
+                    style = KnowledgeText.Body,
+                    color = KnowledgeInk.ink(palette, KnowledgeInk.MUTED),
+                    modifier = Modifier.padding(KnowledgeSpec.CONTENT_TOP)
+                )
+            } else {
+                DetailPanel(
+                    detail = detail,
+                    tab = tab,
+                    chatSearchQuery = chatSearchQuery,
+                    selectedChatDay = selectedChatDay,
+                    archivedCandidates = archivedCandidates,
+                    focusedSupplementId = focusedSupplementId,
+                    audio = audio,
+                    callbacks = callbacks,
+                    edits = edits
+                )
             }
         }
-
-        SupplementFloatingButton(
-            enabled = detail != null,
-            onClick = callbacks.onAddSupplement,
-            modifier = Modifier
-                .align(Alignment.BottomCenter)
-                .padding(bottom = Spacing.lg)
-        )
+        SupplementBar(enabled = detail != null, onClick = callbacks.onAddSupplement)
     }
 }
 
-/** 三个 Tab 的胶囊轨道（原型 `.chipTabs`）。 */
+/** 当前 Tab 的面板：三张面板都收同一组编辑回调；纪事另收筛选状态与定位目标。 */
 @Composable
-private fun TabRail(selected: KnowledgeTab, onSelect: (KnowledgeTab) -> Unit) {
-    val palette = LoveBrainTheme.colors
-    Row(
+private fun DetailPanel(
+    detail: PersonDetail,
+    tab: KnowledgeTab,
+    chatSearchQuery: String,
+    selectedChatDay: String?,
+    archivedCandidates: List<ReplyCandidate>,
+    focusedSupplementId: String?,
+    audio: @Composable (String, String?) -> Unit,
+    callbacks: DetailCallbacks,
+    edits: DetailEditCallbacks
+) {
+    val tone = LoveBrainDesignTokens.personPalette(detail.summary.paletteIndex)
+    Column(
         modifier = Modifier
             .fillMaxWidth()
-            .padding(horizontal = Spacing.md, vertical = Spacing.sm)
-            .clip(RoundedCornerShape(12.dp))
-            .background(palette.soft)
-            .padding(3.dp)
-            .testTag(KnowledgeTags.TAB_RAIL),
-        horizontalArrangement = Arrangement.spacedBy(3.dp)
+            .padding(start = KnowledgeSpec.PAGE_HORIZONTAL, end = KnowledgeSpec.PAGE_HORIZONTAL, top = KnowledgeSpec.CONTENT_TOP)
     ) {
-        listOf(
-            KnowledgeTab.PERSON to "人物",
-            KnowledgeTab.RELATE to "相处",
-            KnowledgeTab.RECORD to "纪事"
-        ).forEach { (tab, label) ->
-            val isSelected = tab == selected
-            PressScaleBox(
-                onClick = { onSelect(tab) },
-                modifier = Modifier
-                    .weight(1f)
-                    .padding(vertical = 2.dp)
-                    .clip(RoundedCornerShape(8.dp))
-                    .background(if (isSelected) palette.card else Color.Transparent)
-                    .testTag("${KnowledgeTags.TAB_CHIP}${tab.name}"),
-                centerContent = {
-                    Text(
-                        label,
-                        style = KnowledgeText.Small.copy(fontWeight = FontWeight.Medium),
-                        color = if (isSelected) palette.dark else palette.textSecondary
-                    )
-                }
+        when (tab) {
+            KnowledgeTab.PERSON -> PersonTab(detail = detail, tone = tone, edits = edits)
+            KnowledgeTab.RELATE -> RelateTab(detail = detail, edits = edits)
+            KnowledgeTab.RECORD -> RecordTab(
+                detail = detail,
+                tone = tone,
+                query = chatSearchQuery,
+                selectedDay = selectedChatDay,
+                archivedCandidates = archivedCandidates,
+                focusedSupplementId = focusedSupplementId,
+                audio = audio,
+                callbacks = RecordCallbacks(
+                    onSearch = callbacks.onSearch,
+                    onSelectDay = callbacks.onSelectDay,
+                    onEditSupplement = callbacks.onEditSupplement,
+                    onDeleteSupplement = callbacks.onDeleteSupplement,
+                    onAddSupplement = callbacks.onAddSupplement
+                )
             )
         }
     }
 }
 
-/** 悬浮「补充互动」按钮（原型 `suppButton`）。 */
+/**
+ * 底部通栏「补充互动」条（原型 `.suppbar` / `#supp-open`）：白卡底 + 细顶线，按钮里是
+ * 27dp 图标框 + 标题副标 + 麦克风 + 右箭头。整条固定在底部，不随内容滚动。
+ */
 @Composable
-private fun SupplementFloatingButton(enabled: Boolean, onClick: () -> Unit, modifier: Modifier = Modifier) {
+private fun SupplementBar(enabled: Boolean, onClick: () -> Unit, modifier: Modifier = Modifier) {
     val palette = LoveBrainTheme.colors
-    PressScaleBox(
-        onClick = onClick,
-        enabled = enabled,
+    val shape = RoundedCornerShape(KnowledgeSpec.SUPP_BUTTON_RADIUS)
+    val iconBox = RoundedCornerShape(KnowledgeSpec.SUPP_ICON_BOX_RADIUS)
+    Column(
         modifier = modifier
-            .clip(RoundedCornerShape(26.dp))
-            .background(if (enabled) palette.accent else palette.disabledBg)
-            .padding(horizontal = Spacing.xl, vertical = Spacing.md)
-            .testTag(KnowledgeTags.SUPPLEMENT_OPEN)
+            .fillMaxWidth()
+            .background(palette.card)
+            .padding(top = KnowledgeSpec.SUPP_BAR_TOP, bottom = KnowledgeSpec.SUPP_BAR_BOTTOM, start = KnowledgeSpec.SUPP_BAR_HORIZONTAL, end = KnowledgeSpec.SUPP_BAR_HORIZONTAL)
     ) {
-        Row(verticalAlignment = Alignment.CenterVertically) {
-            Column {
-                Text("补充互动", style = KnowledgeText.Small.copy(fontWeight = FontWeight.SemiBold), color = Color.White)
-                Text("见面、电话、聊天之外的故事", style = KnowledgeText.Tiny, color = Color.White.copy(alpha = 0.85f))
+        PressScaleBox(
+            onClick = onClick,
+            enabled = enabled,
+            role = Role.Button,
+            contentDescription = "补充互动",
+            contentAlignment = Alignment.CenterStart,
+            modifier = Modifier
+                .fillMaxWidth()
+                .clip(shape)
+                .background(palette.card)
+                .border(KnowledgeSpec.CARD_BORDER_WIDTH, palette.line, shape)
+                .padding(horizontal = KnowledgeSpec.SUPP_BUTTON_PADDING_H, vertical = KnowledgeSpec.SUPP_BUTTON_PADDING_V)
+                .testTag(KnowledgeTags.SUPPLEMENT_OPEN)
+        ) {
+            Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(KnowledgeSpec.SUPP_BUTTON_GAP)) {
+                Box(
+                    modifier = Modifier
+                        .size(KnowledgeSpec.SUPP_ICON_BOX)
+                        .clip(iconBox)
+                        .background(palette.paper),
+                    contentAlignment = Alignment.Center
+                ) {
+                    KnowledgeIcon(imageVector = LbIcons.Plus, tint = palette.accent, modifier = Modifier.size(KnowledgeSpec.SUPP_ICON))
+                }
+                Column(modifier = Modifier.weight(1f)) {
+                    Text("补充互动", style = KnowledgeText.SuppTitle, color = palette.dark, maxLines = 1)
+                    Text(
+                        text = "见面、电话、聊天之外的故事",
+                        style = KnowledgeText.SuppNote,
+                        color = KnowledgeInk.ink(palette, KnowledgeInk.SUB),
+                        maxLines = 1,
+                        overflow = TextOverflow.Ellipsis,
+                        modifier = Modifier.padding(top = KnowledgeSpec.SUPP_NOTE_TOP)
+                    )
+                }
+                KnowledgeIcon(imageVector = LbIcons.Mic, tint = palette.accent, modifier = Modifier.size(KnowledgeSpec.SUPP_TRAILING_ICON))
+                KnowledgeIcon(imageVector = LbIcons.ChevronRight, tint = palette.accent, modifier = Modifier.size(KnowledgeSpec.SUPP_TRAILING_ICON))
             }
         }
     }

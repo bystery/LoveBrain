@@ -4,12 +4,12 @@ import android.Manifest
 import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.result.contract.ActivityResultContracts
 import androidx.compose.foundation.layout.Arrangement
+import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Row
-import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.fillMaxWidth
-import androidx.compose.material3.Text
-import androidx.compose.foundation.layout.height
+import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.padding
+import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.DisposableEffect
 import androidx.compose.runtime.LaunchedEffect
@@ -24,19 +24,19 @@ import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.testTag
+import com.lovebrain.app.core.designsystem.LbIcons
 import com.lovebrain.app.core.designsystem.LbFieldInput
 import com.lovebrain.app.core.designsystem.LoveBrainTheme
-import com.lovebrain.app.core.designsystem.Spacing
+import com.lovebrain.app.domain.port.PrivateMediaKey
 import com.lovebrain.app.model.PersonId
 import com.lovebrain.app.model.SupplementItem
 import com.lovebrain.app.model.SupplementKind
-import java.time.LocalDate
-import com.lovebrain.app.domain.port.PrivateMediaKey
 import com.lovebrain.app.ui.media.LocalPrivateMediaStore
-import java.io.IOException
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.launch
+import java.io.IOException
+import java.time.LocalDate
 
 /** 补充互动抽屉对外的事件；路由层转成 `KnowledgeIntent` 或台账登记。 */
 class SupplementCallbacks(
@@ -204,7 +204,7 @@ fun SupplementSheet(
 
     KnowledgeSheet(
         title = if (existing != null) "编辑互动" else "补充互动",
-        subtitle = "记下微信聊天之外发生的事。",
+        subtitle = null,
         closeLabel = "关闭补充互动",
         onDismiss = callbacks.onDismiss,
         tag = KnowledgeTags.SUPPLEMENT_SHEET,
@@ -242,115 +242,119 @@ fun SupplementSheet(
                     text = "删除这条互动",
                     onClick = { callbacks.onDelete(existing) },
                     enabled = !recording,
-                    modifier = Modifier.fillMaxWidth()
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .padding(top = KnowledgeSpec.FIELD_GAP)
                 )
             }
         }
     ) {
-        FieldLabel("发生日期")
+        // 原型把引言放在标题下方（`.introline`），与通用抽屉的副标不是同一行样式
+        Text(
+            text = "记下微信聊天之外发生的事。",
+            style = KnowledgeSpec.INTRO_LINE,
+            color = KnowledgeInk.ink(palette, KnowledgeInk.MUTED),
+            modifier = Modifier.padding(bottom = KnowledgeSpec.INTRO_LINE_BOTTOM)
+        )
+
+        PersonEditorFieldLabel(text = "发生日期")
         LbFieldInput(
             value = date,
             onValueChange = { date = it.take(10) },
             placeholder = "YYYY-MM-DD",
-            enabled = !recording
+            enabled = !recording,
+            textStyle = KnowledgeText.FieldInput
         )
-        Spacer(Modifier.height(Spacing.sm))
 
-        FieldLabel("活动类型")
-        Row(
-            modifier = Modifier
-                .fillMaxWidth()
-                .testTag(KnowledgeTags.SUPPLEMENT_KINDS),
-            horizontalArrangement = Arrangement.spacedBy(Spacing.sm)
-        ) {
-            SupplementKind.entries.forEach { option ->
-                Chip(
-                    text = option.label,
-                    selected = option == kind,
-                    onClick = {
-                        kind = option
-                        // 切到非语音类时音频仍然保留：语音是补充说明，不是类别约束
-                    },
-                    enabled = !recording
-                )
-            }
-        }
-        Spacer(Modifier.height(Spacing.sm))
+        PersonEditorFieldLabel(text = "活动类型")
+        KindGrid(
+            selected = kind,
+            enabled = !recording,
+            // 切到非语音类时音频仍然保留：语音是补充说明，不是类别约束
+            onSelect = { kind = it }
+        )
 
-        FieldLabel("发生了什么？")
+        PersonEditorFieldLabel(text = "发生了什么？")
         LbFieldInput(
             value = text,
             onValueChange = { if (it.length <= 5000) text = it },
             placeholder = "比如：昨天一起吃了晚饭，聊了旅行计划……",
             maxLines = 5,
-            enabled = !recording
-        )
-        Spacer(Modifier.height(Spacing.md))
-
-        // 录音区
-        Row(horizontalArrangement = Arrangement.spacedBy(Spacing.sm)) {
-            PrimaryButton(
-                text = if (recording) "结束录音 %02d:%02d".format(elapsedSeconds / 60, elapsedSeconds % 60) else "开始录音",
-                onClick = {
-                    error = null
-                    toggleRecording()
-                },
-                modifier = Modifier.weight(1f).testTag(KnowledgeTags.RECORD_TOGGLE)
-            )
-            SecondaryButton(
-                text = "选择录音",
-                onClick = {
-                    error = null
-                    audioEpoch++
-                    uploadLauncher.launch(arrayOf("audio/*"))
-                },
-                enabled = !recording,
-                modifier = Modifier.weight(1f).testTag(KnowledgeTags.RECORD_UPLOAD)
-            )
-        }
-        Spacer(Modifier.height(Spacing.sm))
-        Text(
-            text = status,
-            style = KnowledgeText.Caption,
-            color = palette.textSecondary,
-            modifier = Modifier.testTag(KnowledgeTags.RECORD_STATUS)
+            enabled = !recording,
+            textStyle = KnowledgeText.FieldInput,
+            modifier = Modifier.heightIn(min = KnowledgeSpec.TEXTAREA_MIN_HEIGHT)
         )
 
-        val currentAudio = audioPath
-        if (currentAudio != null) {
-            Spacer(Modifier.height(Spacing.sm))
-            Row(verticalAlignment = Alignment.CenterVertically) {
-                AudioBar(audioPath = currentAudio)
-                Spacer(Modifier.weight(1f))
-                PressScaleBox(onClick = {
-                    // 只清草稿引用；库里已保存的那份不在这里删
-                    audioPath = null
-                    audioMime = null
-                    status = "录音已移除。"
-                }) {
-                    Text("移除录音", style = KnowledgeText.Small, color = palette.error)
+        VoicePanel {
+            Row(
+                horizontalArrangement = Arrangement.spacedBy(KnowledgeSpec.VOICE_ACTION_GAP),
+                verticalAlignment = Alignment.CenterVertically
+            ) {
+                VoiceAction(
+                    icon = LbIcons.Mic,
+                    text = if (recording) "结束录音 %02d:%02d".format(elapsedSeconds / 60, elapsedSeconds % 60) else "开始录音",
+                    recording = recording,
+                    enabled = true,
+                    onClick = {
+                        error = null
+                        toggleRecording()
+                    },
+                    modifier = Modifier.testTag(KnowledgeTags.RECORD_TOGGLE)
+                )
+                VoiceAction(
+                    icon = LbIcons.Import,
+                    text = "选择录音",
+                    recording = false,
+                    enabled = !recording,
+                    onClick = {
+                        error = null
+                        audioEpoch++
+                        uploadLauncher.launch(arrayOf("audio/*"))
+                    },
+                    modifier = Modifier.testTag(KnowledgeTags.RECORD_UPLOAD)
+                )
+            }
+            Text(
+                text = status,
+                style = KnowledgeSpec.VOICE_STATUS,
+                color = KnowledgeInk.ink(palette, KnowledgeInk.SUB),
+                modifier = Modifier
+                    .padding(top = KnowledgeSpec.VOICE_STATUS_TOP)
+                    .testTag(KnowledgeTags.RECORD_STATUS)
+            )
+
+            val currentAudio = audioPath
+            if (currentAudio != null) {
+                Row(
+                    modifier = Modifier.padding(top = KnowledgeSpec.SUPP_AUDIO_TOP),
+                    verticalAlignment = Alignment.CenterVertically
+                ) {
+                    Box(modifier = Modifier.weight(1f)) {
+                        AudioBar(audioPath = currentAudio)
+                    }
+                    PlainDangerButton(
+                        text = "移除录音",
+                        onClick = {
+                            // 只清草稿引用；库里已保存的那份不在这里删
+                            audioPath = null
+                            audioMime = null
+                            status = "录音已移除。"
+                        },
+                        modifier = Modifier.padding(start = KnowledgeSpec.VOICE_ACTION_GAP)
+                    )
                 }
             }
         }
 
         error?.let {
-            Spacer(Modifier.height(Spacing.sm))
             Text(
                 text = it,
-                style = KnowledgeText.Small,
+                style = KnowledgeText.Error,
                 color = palette.error,
-                modifier = Modifier.testTag(KnowledgeTags.SUPPLEMENT_ERROR)
+                modifier = Modifier
+                    .padding(top = KnowledgeSpec.ERROR_TOP)
+                    .testTag(KnowledgeTags.SUPPLEMENT_ERROR)
             )
         }
     }
-}
-
-@Composable
-private fun FieldLabel(text: String) {
-    Text(
-        text = text,
-        style = KnowledgeText.Small,
-        color = LoveBrainTheme.colors.textSecondary,
-        modifier = Modifier.padding(vertical = Spacing.xs)
-    )
 }

@@ -2,18 +2,15 @@ package com.lovebrain.app.ui.knowledge
 
 import androidx.activity.compose.BackHandler
 import androidx.compose.foundation.background
-import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.interaction.MutableInteractionSource
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.ColumnScope
 import androidx.compose.foundation.layout.Row
-import androidx.compose.foundation.layout.Spacer
+import androidx.compose.foundation.layout.fillMaxHeight
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
-import androidx.compose.foundation.layout.height
-import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.navigationBarsPadding
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
@@ -26,19 +23,19 @@ import androidx.compose.runtime.remember
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
-import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.platform.testTag
+import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.text.style.TextOverflow
-import androidx.compose.ui.unit.dp
+import com.lovebrain.app.core.designsystem.LbIcons
 import com.lovebrain.app.core.designsystem.LoveBrainTheme
-import com.lovebrain.app.core.designsystem.Spacing
 
 /**
- * 知识库底部抽屉的唯一脚手架。
+ * 知识库底部抽屉的唯一脚手架（原型 `.scrim` + `.sheet`）。
  *
- * 不借用 AppShell 的弹窗通道（AppShellScreen 在锁定清单内），也不用 AlertDialog——它需要 Activity token，
- * 且与设计系统不符。遮罩自己接住触摸：没有这一层，抽屉之外的区域在命中测试里是「透明」的，
- * 点上去会穿透到下层列表。
+ * 不借用 AppShell 的弹窗通道，也不用 AlertDialog——它需要 Activity token，且与设计系统不符。
+ * 遮罩自己接住触摸：没有这一层，抽屉之外的区域在命中测试里是「透明」的，点上去会穿透到下层列表。
+ * 遮罩从状态栏一直铺到屏幕底——任务书要求的「暗遮罩通顶」就落在这一个 `fillMaxSize` 上。
+ * 原型遮罩另带 2px 背景模糊（`backdrop-filter`）；Compose 没有等价的跨 API 低成本做法，落为纯色遮罩。
  *
  * @param onDismiss 点遮罩、按返回键、点关闭钮的统一出口；调用方自行决定是直接关还是走脏检查。
  * @param footer 固定在底部的动作区，不随正文滚动。
@@ -57,13 +54,13 @@ fun KnowledgeSheet(
 ) {
     BackHandler(enabled = true, onBack = onDismiss)
     val palette = LoveBrainTheme.colors
-    val shape = RoundedCornerShape(topStart = 25.dp, topEnd = 25.dp)
+    val shape = RoundedCornerShape(topStart = KnowledgeSpec.SHEET_RADIUS, topEnd = KnowledgeSpec.SHEET_RADIUS)
 
     Box(
         modifier = modifier
             .fillMaxSize()
             .testTag(KnowledgeTags.SCRIM)
-            .background(Color.Black.copy(alpha = 0.32f))
+            .background(KnowledgeSpec.SCRIM)
             .clickable(
                 interactionSource = remember { MutableInteractionSource() },
                 indication = null,
@@ -75,12 +72,13 @@ fun KnowledgeSheet(
             modifier = Modifier
                 .align(Alignment.BottomCenter)
                 .fillMaxWidth()
+                .fillMaxHeight(KnowledgeSpec.SHEET_MAX_FRACTION)
                 .clip(shape)
                 .background(palette.paper)
-                .border(1.dp, palette.card, shape)
                 // Why 吞掉落在抽屉自身的点击：不加这一层，点抽屉留白处会下传到遮罩触发关闭
                 .clickable(interactionSource = remember { MutableInteractionSource() }, indication = null, onClick = {})
                 .testTag(tag)
+                .padding(top = KnowledgeSpec.SHEET_PADDING_TOP, start = KnowledgeSpec.SHEET_PADDING_H, end = KnowledgeSpec.SHEET_PADDING_H)
                 .navigationBarsPadding()
         ) {
             SheetHeader(title = title, subtitle = subtitle, closeLabel = closeLabel, onDismiss = onDismiss)
@@ -88,17 +86,14 @@ fun KnowledgeSheet(
                 modifier = Modifier
                     .fillMaxWidth()
                     .weight(1f, fill = false)
-                    .heightIn(max = 560.dp)
                     .verticalScroll(rememberScrollState())
-                    .padding(horizontal = Spacing.lg, vertical = Spacing.sm)
             ) {
                 content()
-                Spacer(Modifier.height(Spacing.md))
             }
             Column(
                 modifier = Modifier
                     .fillMaxWidth()
-                    .padding(horizontal = Spacing.lg, vertical = Spacing.sm)
+                    .padding(top = KnowledgeSpec.FOOTER_TOP, bottom = KnowledgeSpec.SHEET_PADDING_BOTTOM)
             ) {
                 footer()
             }
@@ -106,42 +101,53 @@ fun KnowledgeSheet(
     }
 }
 
+/** 握手条 + 标题行（原型 `.grip` / `.sheet-head`）：衬线大标题、可选副标、右侧关闭钮。 */
 @Composable
-private fun SheetHeader(
-    title: String,
-    subtitle: String?,
-    closeLabel: String,
-    onDismiss: () -> Unit
-) {
+private fun SheetHeader(title: String, subtitle: String?, closeLabel: String, onDismiss: () -> Unit) {
     val palette = LoveBrainTheme.colors
-    Column {
+    Column(modifier = Modifier.fillMaxWidth()) {
         Box(
             modifier = Modifier
                 .align(Alignment.CenterHorizontally)
-                .padding(top = 6.dp)
-                .size(width = 34.dp, height = 3.dp)
-                .clip(RoundedCornerShape(2.dp))
+                .size(width = KnowledgeSpec.GRIP_WIDTH, height = KnowledgeSpec.GRIP_HEIGHT)
+                .clip(RoundedCornerShape(KnowledgeSpec.GRIP_RADIUS))
                 .background(palette.line)
         )
         Row(
             modifier = Modifier
                 .fillMaxWidth()
-                .padding(top = Spacing.sm, bottom = Spacing.xs),
+                .padding(top = KnowledgeSpec.GRIP_BOTTOM, bottom = KnowledgeSpec.SHEET_HEAD_BOTTOM),
             verticalAlignment = Alignment.CenterVertically
         ) {
             Column(modifier = Modifier.weight(1f)) {
                 Text(
                     text = title,
-                    style = KnowledgeText.PageTitle,
+                    style = KnowledgeText.SheetTitle,
                     color = palette.dark,
                     maxLines = 1,
                     overflow = TextOverflow.Ellipsis
                 )
                 if (subtitle != null) {
-                    Text(text = subtitle, style = KnowledgeText.Caption, color = palette.textSecondary)
+                    Text(
+                        text = subtitle,
+                        style = KnowledgeText.SheetNote,
+                        color = KnowledgeInk.ink(palette, KnowledgeInk.MUTED),
+                        modifier = Modifier.padding(top = KnowledgeSpec.SHEET_NOTE_TOP)
+                    )
                 }
             }
-            IconButton(label = closeLabel, onClick = onDismiss) { CloseGlyph() }
+            PressScaleBox(
+                onClick = onDismiss,
+                role = Role.Button,
+                contentDescription = closeLabel,
+                modifier = Modifier.size(KnowledgeSpec.SHEET_CLOSE_SIZE)
+            ) {
+                KnowledgeIcon(
+                    imageVector = LbIcons.Close,
+                    tint = KnowledgeInk.ink(palette, KnowledgeInk.MUTED),
+                    modifier = Modifier.size(KnowledgeSpec.SHEET_CLOSE_ICON)
+                )
+            }
         }
     }
 }

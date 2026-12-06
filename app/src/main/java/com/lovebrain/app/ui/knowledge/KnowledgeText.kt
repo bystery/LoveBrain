@@ -1,28 +1,100 @@
 package com.lovebrain.app.ui.knowledge
 
 import androidx.compose.ui.text.TextStyle
-import androidx.compose.ui.text.font.FontFamily
-import androidx.compose.ui.text.font.FontWeight
-import androidx.compose.ui.unit.sp
 
 /**
- * 知识库字阶：与首页同一套原型设计（标题走衬线/Georgia，正文沿用 sans），尺寸逐项对齐 `HomeText`。
- * 不直接复用 `ui/home` 的那份：跨任务包 import 会制造 home ↔ knowledge 横向耦合，破坏写域隔离矩阵。
+ * 知识库字阶的唯一入口：每个样式都是 [KnowledgeSpec] 里逐值转录的原型规格，这里只负责按**用途**命名。
+ *
+ * Why 再包一层而不让各处直接写 `KnowledgeSpec.X`：规格表按「属于哪个原型选择器」命名（`CARD_BIO`、`LIFE_VALUE`），
+ * 页面按「这段文字是什么」取用。原型改版时只动规格表，页面的取用名不跟着改。
+ *
+ * 不复用 `ui/home` 的 `HomeText`：跨任务包 import 会制造 home ↔ knowledge 的横向耦合。
  */
 object KnowledgeText {
-    private val Serif = FontFamily.Serif
+    // —— 列表页 ——
+    val Eyebrow: TextStyle = KnowledgeSpec.EYEBROW
+    val Heading: TextStyle = KnowledgeSpec.HEADING
+    val SectionTitle: TextStyle = KnowledgeSpec.SECTION
+    val SectionCount: TextStyle = KnowledgeSpec.SECTION_COUNT
+    val CardName: TextStyle = KnowledgeSpec.CARD_NAME
+    val HeroName: TextStyle = KnowledgeSpec.HERO_NAME
+    val CardBio: TextStyle = KnowledgeSpec.CARD_BIO
+    val HeroBio: TextStyle = KnowledgeSpec.HERO_BIO
+    val Phase: TextStyle = KnowledgeSpec.PHASE
+    val Tag: TextStyle = KnowledgeSpec.TAG
+    val HeroTag: TextStyle = KnowledgeSpec.HERO_TAG
+    val Pinned: TextStyle = KnowledgeSpec.PINNED_STYLE
+    val Pending: TextStyle = KnowledgeSpec.RADAR_PENDING_STYLE
+    val EmptyTitle: TextStyle = KnowledgeSpec.EMPTY_TITLE
+    val EmptyBody: TextStyle = KnowledgeSpec.EMPTY_BODY
 
-    val PageTitle = TextStyle(fontFamily = Serif, fontSize = 16.sp, lineHeight = 22.sp, fontWeight = FontWeight.Medium)
-    val Heading = TextStyle(fontFamily = Serif, fontSize = 22.sp, lineHeight = 30.sp, fontWeight = FontWeight.SemiBold)
-    val CardTitle = TextStyle(fontSize = 12.sp, lineHeight = 16.sp, fontWeight = FontWeight.SemiBold)
-    val StatNumber = TextStyle(fontFamily = Serif, fontSize = 27.sp, lineHeight = 32.sp, fontWeight = FontWeight.Medium)
-    val Eyebrow = TextStyle(fontFamily = Serif, fontSize = 9.sp, lineHeight = 12.sp, letterSpacing = 1.4.sp)
-    val SectionTitle = TextStyle(fontFamily = Serif, fontSize = 15.sp, lineHeight = 20.sp, fontWeight = FontWeight.Medium)
-    val Body = TextStyle(fontSize = 12.sp, lineHeight = 17.sp)
-    val Small = TextStyle(fontSize = 11.sp, lineHeight = 15.sp)
-    val Caption = TextStyle(fontSize = 10.sp, lineHeight = 14.sp)
-    val Tiny = TextStyle(fontSize = 9.sp, lineHeight = 12.sp)
-    val HeroName = TextStyle(fontFamily = Serif, fontSize = 22.sp, lineHeight = 28.sp, fontWeight = FontWeight.SemiBold)
+    // —— 详情页 ——
+    val TopBarTitle: TextStyle = KnowledgeSpec.TOP_BAR_TITLE
+    val CoverName: TextStyle = KnowledgeSpec.COVER_NAME
+    val CoverTrait: TextStyle = KnowledgeSpec.COVER_TRAIT
+    val CoverPhase: TextStyle = KnowledgeSpec.COVER_PHASE
+    val RingValue: TextStyle = KnowledgeSpec.RING_VALUE
+    val RingNote: TextStyle = KnowledgeSpec.RING_NOTE
+    val TabLabel: TextStyle = KnowledgeSpec.TAB_LABEL
+    val CardTitle: TextStyle = KnowledgeSpec.CARD_TITLE
+    val CardNote: TextStyle = KnowledgeSpec.CARD_NOTE
+    val Body: TextStyle = KnowledgeSpec.BODY
+    val InlineMore: TextStyle = KnowledgeSpec.INLINE_MORE
+    val EmptyBlockBody: TextStyle = KnowledgeSpec.EMPTY_BLOCK_BODY
+    val PersonaTitle: TextStyle = KnowledgeSpec.PERSONA_TITLE
+    val PersonaInline: TextStyle = KnowledgeSpec.PERSONA_INLINE
+    val TraitLabel: TextStyle = KnowledgeSpec.TRAIT_LABEL
+    val TraitValue: TextStyle = KnowledgeSpec.TRAIT_VALUE
+    val GuideTitle: TextStyle = KnowledgeSpec.GUIDE_TITLE
+    val LifeKey: TextStyle = KnowledgeSpec.LIFE_KEY
+    val LifeValue: TextStyle = KnowledgeSpec.LIFE_VALUE
+    val MemoryDate: TextStyle = KnowledgeSpec.MEMORY_DATE
+    val MemoryTitle: TextStyle = KnowledgeSpec.MEMORY_TITLE
+    val MemoryBody: TextStyle = KnowledgeSpec.MEMORY_BODY
+    val TrendTitle: TextStyle = KnowledgeSpec.TREND_TITLE
+    val TrendInsightTitle: TextStyle = KnowledgeSpec.TREND_INSIGHT_TITLE
+    val TrendDate: TextStyle = KnowledgeSpec.TREND_DATE
+    val TrendFocus: TextStyle = KnowledgeSpec.TREND_FOCUS
+    val TrendEmpty: TextStyle = KnowledgeSpec.TREND_EMPTY
+    val StateSummary: TextStyle = KnowledgeSpec.STATE_SUMMARY
+    val StateChip: TextStyle = KnowledgeSpec.STATE_CHIP
+    val ChatField: TextStyle = KnowledgeSpec.CHAT_FIELD_TEXT
+    val ChatDay: TextStyle = KnowledgeSpec.CHAT_DAY
+    val ChatDayChip: TextStyle = KnowledgeSpec.CHAT_DAY_CHIP
+    val ChatBubble: TextStyle = KnowledgeSpec.CHAT_BUBBLE
+    val ChatTime: TextStyle = KnowledgeSpec.CHAT_TIME
+    val ChatFoot: TextStyle = KnowledgeSpec.CHAT_FOOT
+    val MeBox: TextStyle = KnowledgeSpec.ME_BOX
+    val SuppTitle: TextStyle = KnowledgeSpec.SUPP_TITLE
+    val SuppNote: TextStyle = KnowledgeSpec.SUPP_NOTE
+    val SuppItemTop: TextStyle = KnowledgeSpec.SUPP_ITEM_TOP
+    val SuppKind: TextStyle = KnowledgeSpec.SUPP_KIND
+    val SuppBody: TextStyle = KnowledgeSpec.SUPP_ITEM_BODY
+    val SuppSource: TextStyle = KnowledgeSpec.SUPP_SOURCE
+    val SuppEdit: TextStyle = KnowledgeSpec.SUPP_EDIT
+
+    // —— 抽屉 ——
+    val SheetTitle: TextStyle = KnowledgeSpec.SHEET_TITLE
+    val SheetNote: TextStyle = KnowledgeSpec.SHEET_NOTE
+    val FieldLabel: TextStyle = KnowledgeSpec.FIELD_LABEL
+    val FieldHint: TextStyle = KnowledgeSpec.FIELD_HINT
+    val FieldInput: TextStyle = KnowledgeSpec.FIELD_INPUT_TEXT
+    val SectionLabel: TextStyle = KnowledgeSpec.SECTION_LABEL
+    val Button: TextStyle = KnowledgeSpec.BUTTON_TEXT
+    val FooterNote: TextStyle = KnowledgeSpec.FOOTER_NOTE
+    val Error: TextStyle = KnowledgeSpec.ERROR
+    val ActionRow: TextStyle = KnowledgeSpec.ACTION_ROW_TEXT
+    val ActionNote: TextStyle = KnowledgeSpec.ACTION_ROW_NOTE
+    val ManageName: TextStyle = KnowledgeSpec.MANAGE_NAME
+    val ManageNote: TextStyle = KnowledgeSpec.MANAGE_NOTE
+    val TransferIntro: TextStyle = KnowledgeSpec.TRANSFER_INTRO
+    val TransferNote: TextStyle = KnowledgeSpec.TRANSFER_NOTE
+    val TransferRow: TextStyle = KnowledgeSpec.TRANSFER_PREVIEW_ROW
+    val TransferPhase: TextStyle = KnowledgeSpec.TRANSFER_PREVIEW_PHASE
+    val TransferError: TextStyle = KnowledgeSpec.TRANSFER_ERROR
+    val AssetCaption: TextStyle = KnowledgeSpec.ASSET_CAPTION
+    val ConfirmTitle: TextStyle = KnowledgeSpec.CONFIRM_TITLE
+    val ConfirmBody: TextStyle = KnowledgeSpec.CONFIRM_BODY
 }
 
 /** 自动化锚点：结构判据靠 tag 而非文案，改一句文案不会把结构守卫弄红。 */

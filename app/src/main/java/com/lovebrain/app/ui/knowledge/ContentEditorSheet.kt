@@ -1,10 +1,7 @@
 package com.lovebrain.app.ui.knowledge
 
-import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.fillMaxWidth
-import androidx.compose.foundation.layout.height
-import androidx.compose.foundation.layout.padding
-import androidx.compose.material3.Text
+import androidx.compose.foundation.layout.heightIn
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
@@ -14,8 +11,6 @@ import androidx.compose.runtime.setValue
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.platform.testTag
 import com.lovebrain.app.core.designsystem.LbFieldInput
-import com.lovebrain.app.core.designsystem.LoveBrainTheme
-import com.lovebrain.app.core.designsystem.Spacing
 import com.lovebrain.app.model.PersonDetail
 import com.lovebrain.app.model.RecentStatus
 import com.lovebrain.app.model.RelationshipInsight
@@ -71,28 +66,20 @@ fun ContentEditorSheet(
         }
     ) {
         fields.forEachIndexed { index, field ->
-            FieldLabel(text = field.label)
+            PersonEditorFieldLabel(text = field.label)
             LbFieldInput(
                 value = values[index],
                 onValueChange = { text ->
                     values = values.toMutableList().also { it[index] = text }
                 },
                 placeholder = if (field.maxLines > 1) "每行一条" else "",
-                maxLines = field.maxLines
+                maxLines = field.maxLines,
+                textStyle = KnowledgeText.FieldInput,
+                // 原型 `.sheet textarea.field-input{min-height:62px}`：多行文本域比单行输入框更高
+                modifier = if (field.maxLines > 1) Modifier.heightIn(min = KnowledgeSpec.TEXTAREA_MIN_HEIGHT) else Modifier
             )
-            Spacer(Modifier.height(Spacing.sm))
         }
     }
-}
-
-@Composable
-private fun FieldLabel(text: String) {
-    Text(
-        text = text,
-        style = KnowledgeText.Small,
-        color = LoveBrainTheme.colors.textSecondary,
-        modifier = Modifier.padding(vertical = Spacing.xs)
-    )
 }
 
 /** 每种编辑的字段定义与初值，全部取自现有 [detail]。 */

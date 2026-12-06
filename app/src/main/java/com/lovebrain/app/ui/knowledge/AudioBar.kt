@@ -1,9 +1,16 @@
 package com.lovebrain.app.ui.knowledge
 
 import android.media.MediaPlayer
+import androidx.compose.foundation.background
+import androidx.compose.foundation.border
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
+import androidx.compose.foundation.layout.fillMaxWidth
+import androidx.compose.foundation.layout.height
+import androidx.compose.foundation.layout.padding
+import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
+import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.DisposableEffect
@@ -13,9 +20,12 @@ import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.draw.clip
 import androidx.compose.ui.platform.testTag
+import androidx.compose.ui.semantics.Role
+import androidx.compose.ui.text.style.TextOverflow
+import com.lovebrain.app.core.designsystem.LbIcons
 import com.lovebrain.app.core.designsystem.LoveBrainTheme
-import com.lovebrain.app.core.designsystem.Spacing
 import com.lovebrain.app.domain.port.PrivateMediaStorePort
 import com.lovebrain.app.ui.media.LocalPrivateMediaStore
 import java.io.IOException
@@ -81,7 +91,10 @@ class AudioPlayback(private val media: PrivateMediaStorePort) {
     }
 }
 
-/** 音频播放条：播放/停止。 */
+/**
+ * 音频播放条（原型是浏览器原生 `<audio controls>`，34px 高整宽；Android 无等价控件，落为同高的自绘条）：
+ * 左侧播放/停止图标钮，右侧是「播放中 / 播放录音」或错误原因。整条可点，切播放与停止。
+ */
 @Composable
 fun AudioBar(audioPath: String, modifier: Modifier = Modifier) {
     val media = LocalPrivateMediaStore.current
@@ -92,21 +105,36 @@ fun AudioBar(audioPath: String, modifier: Modifier = Modifier) {
     }
     val playing = playback.playingPath == audioPath
     val palette = LoveBrainTheme.colors
+    val shape = RoundedCornerShape(KnowledgeSpec.SUPP_AUDIO_RADIUS)
 
     PressScaleBox(
         onClick = { playback.toggle(audioPath) },
-        modifier = modifier.testTag(KnowledgeTags.AUDIO_BAR),
+        role = Role.Button,
+        contentDescription = if (playing) "停止播放" else "播放录音",
         contentAlignment = Alignment.CenterStart,
-        centerContent = {
-            Row(verticalAlignment = Alignment.CenterVertically) {
-                Text(
-                    if (playing) "■ 停止" else "▶ 播放",
-                    style = KnowledgeText.Small,
-                    color = palette.accent
-                )
-                Spacer(Modifier.width(Spacing.sm))
-                Text(playback.error ?: "语音", style = KnowledgeText.Caption, color = palette.textSecondary)
-            }
+        modifier = modifier
+            .fillMaxWidth()
+            .height(KnowledgeSpec.SUPP_AUDIO_HEIGHT)
+            .clip(shape)
+            .background(palette.card)
+            .border(KnowledgeSpec.CARD_BORDER_WIDTH, palette.line, shape)
+            .padding(horizontal = KnowledgeSpec.SUPP_AUDIO_PADDING_H)
+            .testTag(KnowledgeTags.AUDIO_BAR)
+    ) {
+        Row(verticalAlignment = Alignment.CenterVertically) {
+            KnowledgeIcon(
+                imageVector = if (playing) LbIcons.Stop else LbIcons.Play,
+                tint = palette.accent,
+                modifier = Modifier.size(KnowledgeSpec.SUPP_AUDIO_ICON)
+            )
+            Spacer(modifier = Modifier.width(KnowledgeSpec.SUPP_AUDIO_GAP))
+            Text(
+                text = playback.error ?: if (playing) "播放中" else "播放录音",
+                style = KnowledgeSpec.SUPP_AUDIO,
+                color = palette.accent,
+                maxLines = 1,
+                overflow = TextOverflow.Ellipsis
+            )
         }
-    )
+    }
 }

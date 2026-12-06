@@ -14,6 +14,8 @@ import androidx.compose.ui.test.assert
 import androidx.compose.ui.test.click
 import androidx.compose.ui.test.junit4.StateRestorationTester
 import androidx.compose.ui.test.junit4.createAndroidComposeRule
+import androidx.compose.ui.test.onAllNodesWithTag
+import androidx.compose.ui.test.onFirst
 import androidx.compose.ui.test.onNodeWithContentDescription
 import androidx.compose.ui.test.onNodeWithTag
 import androidx.compose.ui.test.onNodeWithText
@@ -303,11 +305,11 @@ class KnowledgeRouteFlowTest {
         mount()
         openDetail()
 
-        // 没有五维分数、没有互动比例：必须显「待分析」「待积累」，绝不拿 0 假装有值
+        // 没有互动比例：封面必须显「—」「待积累」，绝不拿 0 假装有值。
+        // 雷达（「待分析」）不在这个用例里：原型终态的封面没有雷达，它在列表卡片上——见下面一条。
         rule.onNodeWithTag(KnowledgeTags.RING).assertIsDisplayed()
         rule.onNodeWithText("—").assertIsDisplayed()
         rule.onNodeWithText("待积累").assertIsDisplayed()
-        rule.onNodeWithText("待分析").assertIsDisplayed()
         // 真值的写法是「我:对方」加一句结论：无值时这两样都不能出现
         rule.onNodeWithText("0:100").assertDoesNotExist()
         rule.onNodeWithText("彼此呼应").assertDoesNotExist()
@@ -315,15 +317,31 @@ class KnowledgeRouteFlowTest {
     }
 
     @Test
-    fun `cover renders the real ring ratio and radar when scores exist`() {
+    fun `list cards show a pending radar when scores are missing`() {
+        // 无分数：雷达位显「待分析」，绝不把缺失画成 0
+        mount()
+        rule.onAllNodesWithTag(KnowledgeTags.RADAR).onFirst().assertIsDisplayed()
+        rule.onNodeWithText("待分析").assertIsDisplayed()
+    }
+
+    @Test
+    fun `list cards draw the real radar when scores exist`() {
+        // 有分数：对照组，证明「待分析」不是永远显示的占位
+        val scored = person("p1").copy(scores = RadarScores(70, 60, 50, 40, 30))
+        mount(PersonDetail(summary = scored))
+        rule.onAllNodesWithTag(KnowledgeTags.RADAR).onFirst().assertIsDisplayed()
+        rule.onNodeWithText("待分析").assertDoesNotExist()
+    }
+
+    @Test
+    fun `cover renders the real ring ratio when it exists`() {
         val scored = person("p1").copy(scores = RadarScores(70, 60, 50, 40, 30))
         mount(PersonDetail(summary = scored, ratio = 57))
         openDetail()
 
-        // 有值就必须显示真值：对照组，证明上一条不是「永远显示占位」
+        // 有值就必须显示真值：对照组，证明「—」「待积累」不是永远显示的占位
         rule.onNodeWithText("57:43").assertIsDisplayed()
         rule.onNodeWithText("你更主动").assertIsDisplayed()
-        rule.onNodeWithText("待分析").assertDoesNotExist()
         rule.onNodeWithText("待积累").assertDoesNotExist()
     }
 

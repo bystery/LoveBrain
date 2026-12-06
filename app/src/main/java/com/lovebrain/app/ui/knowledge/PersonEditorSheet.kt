@@ -6,11 +6,9 @@ import androidx.activity.result.contract.ActivityResultContracts
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Row
-import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.fillMaxWidth
-import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.padding
-import androidx.compose.foundation.layout.size
+import androidx.compose.foundation.layout.width
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.DisposableEffect
@@ -21,12 +19,12 @@ import androidx.compose.runtime.remember
 import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.runtime.rememberUpdatedState
 import androidx.compose.runtime.setValue
+import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.platform.testTag
-import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.text.style.TextAlign
 import com.lovebrain.app.core.designsystem.LbFieldInput
 import com.lovebrain.app.core.designsystem.LoveBrainTheme
-import com.lovebrain.app.core.designsystem.Spacing
 import com.lovebrain.app.feature.knowledge.EditorState
 import com.lovebrain.app.feature.knowledge.KnowledgeIntent
 import com.lovebrain.app.feature.knowledge.SaveStatus
@@ -34,11 +32,11 @@ import com.lovebrain.app.model.PersonDraft
 import com.lovebrain.app.model.PersonId
 import com.lovebrain.app.model.PersonSummary
 import com.lovebrain.app.ui.media.LocalPrivateMediaStore
-import java.io.IOException
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.NonCancellable
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
+import java.io.IOException
 
 /** 编辑抽屉对外的事件；全部由路由层转成 `KnowledgeIntent` 或暂存台账操作。 */
 class EditorCallbacks(
@@ -142,14 +140,17 @@ fun PersonEditorSheet(
             )
             Text(
                 text = if (editor is EditorState.Editing) "仅修改人物展示信息，不会改变已有聊天记录。" else "创建后可随时编辑，关系分析将随聊天积累更新。",
-                style = KnowledgeText.Caption,
-                color = LoveBrainTheme.colors.textSecondary
+                style = KnowledgeText.FooterNote,
+                color = KnowledgeInk.ink(LoveBrainTheme.colors, KnowledgeInk.MUTED),
+                textAlign = TextAlign.Center,
+                modifier = Modifier.fillMaxWidth().padding(top = KnowledgeSpec.FOOTER_NOTE_TOP)
             )
         }
     ) {
-        // 实时预览：直接复用人物卡片，所见即所得
-        PersonCard(summary = draft.toPreviewSummary(), size = PersonCardSize.GRID, preview = true, modifier = Modifier.fillMaxWidth())
-        Spacer(Modifier.height(Spacing.md))
+        // 实时预览：直接复用人物卡片的预览规格（143×158，居中），所见即所得
+        Box(modifier = Modifier.fillMaxWidth().padding(bottom = KnowledgeSpec.PREVIEW_BOTTOM), contentAlignment = Alignment.Center) {
+            PersonCard(summary = draft.toPreviewSummary(), size = PersonCardSize.PREVIEW)
+        }
 
         PersonEditorFieldLabel(text = "人物昵称", hint = "必填")
         LbFieldInput(
@@ -157,10 +158,11 @@ fun PersonEditorSheet(
             onValueChange = { update(draft.copy(name = it.take(20))) },
             placeholder = "给 TA 起个名字",
             modifier = Modifier.testTag(KnowledgeTags.EDITOR_NAME),
-            enabled = !savingNow
+            enabled = !savingNow,
+            textStyle = KnowledgeText.FieldInput
         )
 
-        PersonEditorFieldLabel(text = "人物头像", hint = "左右滑动 · 12 张")
+        PersonEditorSectionLabel(text = "人物头像", hint = "左右滑动 · 12 张")
         AvatarRail(
             selected = draft.avatarIndex,
             photoSet = !draft.photoPath.isNullOrBlank(),
@@ -179,36 +181,47 @@ fun PersonEditorSheet(
             }
         )
 
-        PersonEditorFieldLabel(text = "主题色")
+        PersonEditorSectionLabel(text = "主题色")
         PaletteSwatches(selected = draft.paletteIndex, enabled = !savingNow, onSelect = { update(draft.copy(paletteIndex = it)) })
 
-        PersonEditorFieldLabel(text = "补充基本资料（选填）")
+        // 「补充基本资料（选填）」：原型是可折叠分区，这里始终展开——字段不多，折叠只多一次点击
+        HorizontalRule(modifier = Modifier.padding(top = KnowledgeSpec.MORE_TOP))
+        Text(
+            text = "补充基本资料（选填）",
+            style = KnowledgeSpec.MORE,
+            color = KnowledgeInk.ink(LoveBrainTheme.colors, KnowledgeInk.MUTED),
+            modifier = Modifier.padding(top = KnowledgeSpec.MORE_PADDING_TOP)
+        )
+        PersonEditorFieldLabel(text = "年龄")
         LbFieldInput(
             value = draft.ageText,
             onValueChange = { raw -> update(draft.copy(ageText = raw.filter { it.isDigit() }.take(3))) },
             placeholder = "年龄，例如 24",
-            enabled = !savingNow
+            enabled = !savingNow,
+            textStyle = KnowledgeText.FieldInput
         )
-        Spacer(Modifier.height(Spacing.sm))
-        Row(horizontalArrangement = Arrangement.spacedBy(Spacing.sm)) {
-            Box(Modifier.weight(1f)) {
+        Row(modifier = Modifier.padding(top = KnowledgeSpec.FIELD_GAP), horizontalArrangement = Arrangement.spacedBy(KnowledgeSpec.INPUTS_GAP)) {
+            Box(modifier = Modifier.weight(1f)) {
+                PersonEditorFieldLabel(text = "城市")
                 LbFieldInput(
                     value = draft.city,
                     onValueChange = { update(draft.copy(city = it.take(20))) },
                     placeholder = "城市，例如 杭州",
-                    enabled = !savingNow
+                    enabled = !savingNow,
+                    textStyle = KnowledgeText.FieldInput
                 )
             }
-            Box(Modifier.weight(1f)) {
+            Box(modifier = Modifier.weight(1f)) {
+                PersonEditorFieldLabel(text = "职业")
                 LbFieldInput(
                     value = draft.job,
                     onValueChange = { update(draft.copy(job = it.take(24))) },
                     placeholder = "职业，例如 设计师",
-                    enabled = !savingNow
+                    enabled = !savingNow,
+                    textStyle = KnowledgeText.FieldInput
                 )
-                }
             }
-        Spacer(Modifier.height(Spacing.sm))
+        }
         CatalogPicker(
             title = "MBTI",
             entries = KnowledgeCatalog.mbti,
@@ -216,7 +229,6 @@ fun PersonEditorSheet(
             enabled = !savingNow,
             onSelect = { update(draft.copy(mbti = it)) }
         )
-        Spacer(Modifier.height(Spacing.sm))
         CatalogPicker(
             title = "星座",
             entries = KnowledgeCatalog.zodiac,
@@ -228,21 +240,28 @@ fun PersonEditorSheet(
         val saveError = (save as? SaveStatus.Failed)?.message
         val shownError = saveError ?: photoError
         if (shownError != null) {
-            Spacer(Modifier.height(Spacing.sm))
             Text(
                 text = shownError,
-                style = KnowledgeText.Small,
+                style = KnowledgeText.Error,
                 color = LoveBrainTheme.colors.error,
-                modifier = Modifier.testTag(KnowledgeTags.EDITOR_ERROR)
+                modifier = Modifier
+                    .padding(top = KnowledgeSpec.ERROR_TOP)
+                    .testTag(KnowledgeTags.EDITOR_ERROR)
             )
         }
     }
 
     // 脏检查确认浮层：盖在抽屉之上，用 Compose 内嵌层而不是 AlertDialog
     if (showDiscardConfirm) {
-        DiscardConfirmLayer(
-            onKeepEditing = { callbacks.dispatch(KnowledgeIntent.DismissDiscardConfirm) },
-            onConfirmDiscard = { callbacks.dispatch(KnowledgeIntent.ConfirmDiscard) }
+        ConfirmLayer(
+            title = "放弃本次修改？",
+            body = "尚未保存的内容将丢失。",
+            cancelText = "继续编辑",
+            confirmText = "放弃修改",
+            danger = true,
+            confirmTag = KnowledgeTags.DISCARD_CONFIRM,
+            onCancel = { callbacks.dispatch(KnowledgeIntent.DismissDiscardConfirm) },
+            onConfirm = { callbacks.dispatch(KnowledgeIntent.ConfirmDiscard) }
         )
     }
 }
@@ -263,16 +282,47 @@ private fun PersonDraft.toPreviewSummary(): PersonSummary = PersonSummary(
     photoPath = photoPath
 )
 
+/** 输入框上方的字段名 + 右侧提示（原型 `.field` / `label small`）。 */
 @Composable
 internal fun PersonEditorFieldLabel(text: String, hint: String? = null) {
     val palette = LoveBrainTheme.colors
     Row(
         modifier = Modifier
             .fillMaxWidth()
-            .padding(top = Spacing.sm, bottom = Spacing.xs),
+            .padding(top = KnowledgeSpec.FIELD_LABEL_TOP, bottom = KnowledgeSpec.FIELD_LABEL_BOTTOM),
         horizontalArrangement = Arrangement.SpaceBetween
     ) {
-        Text(text, style = KnowledgeText.Small.copy(fontWeight = FontWeight.Medium), color = palette.dark)
-        hint?.let { Text(it, style = KnowledgeText.Caption, color = palette.textSecondary) }
+        Text(text, style = KnowledgeText.FieldLabel, color = palette.dark)
+        hint?.let {
+            Text(
+                text = it,
+                style = KnowledgeText.FieldHint,
+                color = KnowledgeInk.ink(palette, KnowledgeInk.MUTED),
+                modifier = Modifier.padding(start = KnowledgeSpec.FIELD_GAP)
+            )
+        }
+    }
+}
+
+/** 分区名（原型 `.sectionlabel`）：头像、主题色这类非输入项的标题。 */
+@Composable
+private fun PersonEditorSectionLabel(text: String, hint: String? = null) {
+    val palette = LoveBrainTheme.colors
+    Row(
+        modifier = Modifier
+            .fillMaxWidth()
+            .padding(top = KnowledgeSpec.SECTION_LABEL_TOP, bottom = KnowledgeSpec.SECTION_LABEL_BOTTOM),
+        horizontalArrangement = Arrangement.SpaceBetween,
+        verticalAlignment = Alignment.CenterVertically
+    ) {
+        Text(text, style = KnowledgeText.SectionLabel, color = palette.dark)
+        hint?.let {
+            Text(
+                text = it,
+                style = KnowledgeText.FieldHint,
+                color = KnowledgeInk.ink(palette, KnowledgeInk.ACTION),
+                modifier = Modifier.padding(start = KnowledgeSpec.FIELD_GAP)
+            )
+        }
     }
 }
