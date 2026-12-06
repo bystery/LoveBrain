@@ -12,7 +12,8 @@ import androidx.compose.foundation.layout.WindowInsets
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
-import androidx.compose.foundation.layout.navigationBarsPadding
+import androidx.compose.foundation.layout.asPaddingValues
+import androidx.compose.foundation.layout.navigationBars
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.statusBarsPadding
@@ -34,10 +35,8 @@ import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.vector.ImageVector
 import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.text.style.TextOverflow
-import androidx.compose.ui.unit.dp
 import com.lovebrain.app.core.designsystem.LbIcons
 import com.lovebrain.app.core.designsystem.LoveBrainGlass
-import com.lovebrain.app.core.designsystem.LoveBrainShadows
 import com.lovebrain.app.core.designsystem.LoveBrainTheme
 import com.lovebrain.app.core.designsystem.LoveBrainType
 import com.lovebrain.app.core.designsystem.ShellNavTokens
@@ -52,6 +51,16 @@ import com.lovebrain.app.ui.profile.ProfileRoute
 import com.lovebrain.app.viewmodel.HomeViewModel
 import com.lovebrain.app.viewmodel.KnowledgeViewModel
 import com.lovebrain.app.viewmodel.ProfileViewModel
+
+/**
+ * 壳层是否统一让出状态栏。`true` 表示状态栏下方恒为浅色 `palette.bg`，状态栏图标固定深色
+ * （MainActivity 据此判定，避免「浅底白字」撕裂）。
+ *
+ * 交接条件（重制包 1 / 3）：把 `statusBarsPadding()` 下放到首页概览、我的页壁纸与各抽屉遮罩自身
+ * （令封面 / 遮罩通顶）时，须在同一提交内将其置为 `false` 并移除 [AppShellScreen] 内容区的
+ * `statusBarsPadding()`；MainActivity 会自动切回按页判定的 `systemBarIconsDark()`。
+ */
+const val SHELL_CONSUMES_STATUS_BAR = true
 
 /**
  * 统一三 Tab 主壳（对齐 Phase 7.8 shell-navigation-tokens.json）：
@@ -105,8 +114,9 @@ fun AppShellScreen(
             modifier = Modifier
                 .fillMaxSize()
                 .padding(innerPadding)
-                // Why: 沉浸式下内容需自己让开状态栏；三个路由页面不在本轮改动范围，由壳层统一留出。
-                .statusBarsPadding()
+                // Why: SHELL_CONSUMES_STATUS_BAR 为 true 时由壳层统一让开状态栏——三个路由页面的顶部布局
+                //      不在包 0 写域。包 1/3 将其下放到页面自身（封面/遮罩通顶）后置 false，此修饰符即失效。
+                .then(if (SHELL_CONSUMES_STATUS_BAR) Modifier.statusBarsPadding() else Modifier)
         ) {
             when (shellState.route) {
                 AppRoute.Home -> HomeRoute(viewModel = homeVm)
@@ -142,6 +152,10 @@ private fun BottomNavigationBar(
     onSelect: (MainDestination) -> Unit
 ) {
     val palette = LoveBrainTheme.colors
+    // Why: 底部占位取 max(系统导航栏 inset, 原型手势条区 13dp)——手势/三键机型用系统 inset、不与 13dp 叠加；
+    //      无导航栏或预览环境下以 13dp 保底。外层不再用 navigationBarsPadding()，避免双重留白。
+    val bottomInset = WindowInsets.navigationBars.asPaddingValues().calculateBottomPadding()
+    val bottomSpace = if (bottomInset > ShellNavTokens.INDICATOR_AREA_HEIGHT) bottomInset else ShellNavTokens.INDICATOR_AREA_HEIGHT
     Column(
         modifier = Modifier
             .fillMaxWidth()
@@ -152,7 +166,6 @@ private fun BottomNavigationBar(
                     1f to palette.paper
                 )
             )
-            .navigationBarsPadding()
             .padding(horizontal = ShellNavTokens.STRIP_HORIZONTAL_PADDING),
         horizontalAlignment = Alignment.CenterHorizontally
     ) {
@@ -173,7 +186,7 @@ private fun BottomNavigationBar(
                 .background(palette.navBarSurface)
                 .border(
                     width = ShellNavTokens.BAR_BORDER_WIDTH,
-                    color = LoveBrainGlass.BorderStrong,
+                    color = LoveBrainGlass.BorderNav,
                     shape = RoundedCornerShape(ShellNavTokens.BAR_RADIUS)
                 )
                 .padding(horizontal = ShellNavTokens.BAR_PADDING_HORIZONTAL),
@@ -191,11 +204,11 @@ private fun BottomNavigationBar(
                 )
             }
         }
-        // 手势条留白区（原型 `.app-indicator`，系统手势条画在这里，不再自绘）。
+        // 手势条留白区（原型 `.app-indicator`）：系统手势条画在这里，不再自绘；高度取 max(导航栏 inset, 13dp)。
         Box(
             modifier = Modifier
                 .fillMaxWidth()
-                .height(ShellNavTokens.INDICATOR_AREA_HEIGHT)
+                .height(bottomSpace)
         )
     }
 }

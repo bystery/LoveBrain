@@ -11,7 +11,8 @@ import androidx.compose.ui.unit.dp
 
 /**
  * Phase 7.8 线框图标集（24 网格、圆头圆角）。path data 逐字取自原型 SVG 图标表：
- * shell 底栏、home 的 I 表、knowledge 的 icons / di 表、profile 的 SvgIcons、floating 的 Assets.icons。
+ * shell 底栏、home 的 I 表（含 01-demo-catalog.js 第 9–10 行以 I.xxx 追加的 10 项）、
+ * knowledge 的 icons / di 表、profile 的 SvgIcons、floating 的 Assets.icons。
  * 颜色一律由调用方 tint，这里只定义几何与笔触。
  */
 object LbIcons {
@@ -1120,6 +1121,274 @@ object LbIcons {
         ).apply {
             addPath(
                 pathData = addPathNodes("m5 12 4 4L19 6"),
+                fill = null,
+                stroke = SolidColor(Color.Black),
+                strokeLineWidth = LB_ICON_STROKE_F,
+                strokeLineCap = StrokeCap.Round,
+                strokeLineJoin = StrokeJoin.Round
+            )
+        }.build()
+    }
+
+    // ---- home 变体：原型 src/home/01-demo-catalog.js 第 9–10 行以 I.xxx='…' 追加的 10 项 ----
+    // Why: 与上方同语义图标（Back/Plus/Edit/Trash/Shield/Clock）来自 knowledge 表，几何不同，故以 Home 前缀区分、不合并。
+
+    val HomeBack: ImageVector by lazy {
+        ImageVector.Builder(
+            name = "LbIcons.HomeBack",
+            defaultWidth = 24.dp,
+            defaultHeight = 24.dp,
+            viewportWidth = 24f,
+            viewportHeight = 24f,
+        ).apply {
+            addPath(
+                pathData = addPathNodes("m14 5-7 7 7 7"),
+                fill = null,
+                stroke = SolidColor(Color.Black),
+                strokeLineWidth = LB_ICON_STROKE_F,
+                strokeLineCap = StrokeCap.Round,
+                strokeLineJoin = StrokeJoin.Round
+            )
+        }.build()
+    }
+
+    val HomePlus: ImageVector by lazy {
+        ImageVector.Builder(
+            name = "LbIcons.HomePlus",
+            defaultWidth = 24.dp,
+            defaultHeight = 24.dp,
+            viewportWidth = 24f,
+            viewportHeight = 24f,
+        ).apply {
+            addPath(
+                pathData = addPathNodes("M12 5v14M5 12h14"),
+                fill = null,
+                stroke = SolidColor(Color.Black),
+                strokeLineWidth = LB_ICON_STROKE_F,
+                strokeLineCap = StrokeCap.Round,
+                strokeLineJoin = StrokeJoin.Round
+            )
+        }.build()
+    }
+
+    val HomeEdit: ImageVector by lazy {
+        ImageVector.Builder(
+            name = "LbIcons.HomeEdit",
+            defaultWidth = 24.dp,
+            defaultHeight = 24.dp,
+            viewportWidth = 24f,
+            viewportHeight = 24f,
+        ).apply {
+            addPath(
+                pathData = addPathNodes("m4 15 12-12 5 5L9 20H4zM13 6l5 5"),
+                fill = null,
+                stroke = SolidColor(Color.Black),
+                strokeLineWidth = LB_ICON_STROKE_F,
+                strokeLineCap = StrokeCap.Round,
+                strokeLineJoin = StrokeJoin.Round
+            )
+        }.build()
+    }
+
+    val HomeTrash: ImageVector by lazy {
+        ImageVector.Builder(
+            name = "LbIcons.HomeTrash",
+            defaultWidth = 24.dp,
+            defaultHeight = 24.dp,
+            viewportWidth = 24f,
+            viewportHeight = 24f,
+        ).apply {
+            addPath(
+                pathData = addPathNodes("M4 6h16M9 6V3h6v3M6 6l1 15h10l1-15M10 10v7m4-7v7"),
+                fill = null,
+                stroke = SolidColor(Color.Black),
+                strokeLineWidth = LB_ICON_STROKE_F,
+                strokeLineCap = StrokeCap.Round,
+                strokeLineJoin = StrokeJoin.Round
+            )
+        }.build()
+    }
+
+    /** 带勾盾牌（区别于上方无勾的 [Shield]）。 */
+    val ShieldCheck: ImageVector by lazy {
+        ImageVector.Builder(
+            name = "LbIcons.ShieldCheck",
+            defaultWidth = 24.dp,
+            defaultHeight = 24.dp,
+            viewportWidth = 24f,
+            viewportHeight = 24f,
+        ).apply {
+            addPath(
+                pathData = addPathNodes("m12 3 8 3v6c0 4-8 9-8 9s-8-5-8-9V6zM8 12l3 3 5-6"),
+                fill = null,
+                stroke = SolidColor(Color.Black),
+                strokeLineWidth = LB_ICON_STROKE_F,
+                strokeLineCap = StrokeCap.Round,
+                strokeLineJoin = StrokeJoin.Round
+            )
+        }.build()
+    }
+
+    /** 首页表 r=9 的时钟（区别于上方 knowledge 表 r=8 的 [Clock]）。 */
+    val HomeClock: ImageVector by lazy {
+        ImageVector.Builder(
+            name = "LbIcons.HomeClock",
+            defaultWidth = 24.dp,
+            defaultHeight = 24.dp,
+            viewportWidth = 24f,
+            viewportHeight = 24f,
+        ).apply {
+            addPath(
+                pathData = addPathNodes("M21 12C21 16.9706 16.9706 21 12 21C7.0294 21 3 16.9706 3 12C3 7.0294 7.0294 3 12 3C16.9706 3 21 7.0294 21 12Z"),
+                fill = null,
+                stroke = SolidColor(Color.Black),
+                strokeLineWidth = LB_ICON_STROKE_F,
+                strokeLineCap = StrokeCap.Round,
+                strokeLineJoin = StrokeJoin.Round
+            )
+            addPath(
+                pathData = addPathNodes("M12 7v5l3 2"),
+                fill = null,
+                stroke = SolidColor(Color.Black),
+                strokeLineWidth = LB_ICON_STROKE_F,
+                strokeLineCap = StrokeCap.Round,
+                strokeLineJoin = StrokeJoin.Round
+            )
+        }.build()
+    }
+
+    /** 五角星（原型 `I.star`，灵感页「收藏」用）。 */
+    val Star: ImageVector by lazy {
+        ImageVector.Builder(
+            name = "LbIcons.Star",
+            defaultWidth = 24.dp,
+            defaultHeight = 24.dp,
+            viewportWidth = 24f,
+            viewportHeight = 24f,
+        ).apply {
+            addPath(
+                pathData = addPathNodes("m12 3 2.8 5.7 6.2.9-4.5 4.4 1.1 6.2-5.6-3-5.6 3 1.1-6.2L3 9.6l6.2-.9z"),
+                fill = null,
+                stroke = SolidColor(Color.Black),
+                strokeLineWidth = LB_ICON_STROKE_F,
+                strokeLineCap = StrokeCap.Round,
+                strokeLineJoin = StrokeJoin.Round
+            )
+        }.build()
+    }
+
+    val Refresh: ImageVector by lazy {
+        ImageVector.Builder(
+            name = "LbIcons.Refresh",
+            defaultWidth = 24.dp,
+            defaultHeight = 24.dp,
+            viewportWidth = 24f,
+            viewportHeight = 24f,
+        ).apply {
+            addPath(
+                pathData = addPathNodes("M20 11a8 8 0 1 0-2 6M20 4v7h-7"),
+                fill = null,
+                stroke = SolidColor(Color.Black),
+                strokeLineWidth = LB_ICON_STROKE_F,
+                strokeLineCap = StrokeCap.Round,
+                strokeLineJoin = StrokeJoin.Round
+            )
+        }.build()
+    }
+
+    /** 密钥可见性（原型 `I.eye`，供应商配置「显示/隐藏密钥」用）。 */
+    val Eye: ImageVector by lazy {
+        ImageVector.Builder(
+            name = "LbIcons.Eye",
+            defaultWidth = 24.dp,
+            defaultHeight = 24.dp,
+            viewportWidth = 24f,
+            viewportHeight = 24f,
+        ).apply {
+            addPath(
+                pathData = addPathNodes("M2 12s4-7 10-7 10 7 10 7-4 7-10 7S2 12 2 12Z"),
+                fill = null,
+                stroke = SolidColor(Color.Black),
+                strokeLineWidth = LB_ICON_STROKE_F,
+                strokeLineCap = StrokeCap.Round,
+                strokeLineJoin = StrokeJoin.Round
+            )
+            addPath(
+                pathData = addPathNodes("M15 12C15 13.6569 13.6569 15 12 15C10.3431 15 9 13.6569 9 12C9 10.3431 10.3431 9 12 9C13.6569 9 15 10.3431 15 12Z"),
+                fill = null,
+                stroke = SolidColor(Color.Black),
+                strokeLineWidth = LB_ICON_STROKE_F,
+                strokeLineCap = StrokeCap.Round,
+                strokeLineJoin = StrokeJoin.Round
+            )
+        }.build()
+    }
+
+    /** 调色盘（原型 `I.palette`，首页主题按钮与「主题风格」卡用）。 */
+    val Palette: ImageVector by lazy {
+        ImageVector.Builder(
+            name = "LbIcons.Palette",
+            defaultWidth = 24.dp,
+            defaultHeight = 24.dp,
+            viewportWidth = 24f,
+            viewportHeight = 24f,
+        ).apply {
+            addPath(
+                pathData = addPathNodes("M12 3a9 9 0 1 0 0 18h1.3a1.8 1.8 0 0 0 1-3.3 1.7 1.7 0 0 1 1-3.1H18a3 3 0 0 0 3-3C21 6.8 17 3 12 3Z"),
+                fill = null,
+                stroke = SolidColor(Color.Black),
+                strokeLineWidth = LB_ICON_STROKE_F,
+                strokeLineCap = StrokeCap.Round,
+                strokeLineJoin = StrokeJoin.Round
+            )
+            addPath(
+                pathData = addPathNodes("M8.3 10C8.3 10.4418 7.9418 10.8 7.5 10.8C7.0582 10.8 6.7 10.4418 6.7 10C6.7 9.5582 7.0582 9.2 7.5 9.2C7.9418 9.2 8.3 9.5582 8.3 10Z"),
+                fill = null,
+                stroke = SolidColor(Color.Black),
+                strokeLineWidth = LB_ICON_STROKE_F,
+                strokeLineCap = StrokeCap.Round,
+                strokeLineJoin = StrokeJoin.Round
+            )
+            addPath(
+                pathData = addPathNodes("M11.8 7C11.8 7.4418 11.4418 7.8 11 7.8C10.5582 7.8 10.2 7.4418 10.2 7C10.2 6.5582 10.5582 6.2 11 6.2C11.4418 6.2 11.8 6.5582 11.8 7Z"),
+                fill = null,
+                stroke = SolidColor(Color.Black),
+                strokeLineWidth = LB_ICON_STROKE_F,
+                strokeLineCap = StrokeCap.Round,
+                strokeLineJoin = StrokeJoin.Round
+            )
+            addPath(
+                pathData = addPathNodes("M15.8 7.5C15.8 7.9418 15.4418 8.3 15 8.3C14.5582 8.3 14.2 7.9418 14.2 7.5C14.2 7.0582 14.5582 6.7 15 6.7C15.4418 6.7 15.8 7.0582 15.8 7.5Z"),
+                fill = null,
+                stroke = SolidColor(Color.Black),
+                strokeLineWidth = LB_ICON_STROKE_F,
+                strokeLineCap = StrokeCap.Round,
+                strokeLineJoin = StrokeJoin.Round
+            )
+        }.build()
+    }
+
+    // ---- knowledge 详情表变体 ----
+
+    /** 定位针（原型 `di.pin`，区别于上方图钉形的 [PushPin]）。 */
+    val LocationPin: ImageVector by lazy {
+        ImageVector.Builder(
+            name = "LbIcons.LocationPin",
+            defaultWidth = 24.dp,
+            defaultHeight = 24.dp,
+            viewportWidth = 24f,
+            viewportHeight = 24f,
+        ).apply {
+            addPath(
+                pathData = addPathNodes("M19 10c0 5-7 11-7 11S5 15 5 10a7 7 0 1 1 14 0Z"),
+                fill = null,
+                stroke = SolidColor(Color.Black),
+                strokeLineWidth = LB_ICON_STROKE_F,
+                strokeLineCap = StrokeCap.Round,
+                strokeLineJoin = StrokeJoin.Round
+            )
+            addPath(
+                pathData = addPathNodes("M14 10C14 11.1046 13.1046 12 12 12C10.8954 12 10 11.1046 10 10C10 8.8954 10.8954 8 12 8C13.1046 8 14 8.8954 14 10Z"),
                 fill = null,
                 stroke = SolidColor(Color.Black),
                 strokeLineWidth = LB_ICON_STROKE_F,

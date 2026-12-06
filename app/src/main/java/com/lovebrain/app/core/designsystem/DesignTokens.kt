@@ -40,10 +40,14 @@ data class LoveBrainPalette(
 
     /** 悬浮窗派生色（原型 floating-window/styles.css :root 的 color-mix 定义，随主题计算）。 */
     val accentDeep: Color get() = lerp(accent, dark, 0.22f)
+    val action: Color get() = lerp(accent, dark, 0.18f)
     val accentSoft: Color get() = lerp(soft, accent, 0.15f)
     val selected: Color get() = lerp(soft, accent, 0.20f)
     val ringTrack: Color get() = lerp(line, accent, 0.25f)
     val muted: Color get() = lerp(dark, paper, 0.24f)
+
+    /** 我的页暮色深底：原型 profile `--dusk`，即主题 dark（`profile/styles/03-lb-v32.css` 覆写为 `var(--ink)`）。 */
+    val dusk: Color get() = dark
 
     /** 底栏胶囊底色：原型 `.app-nav` 的 color-mix(card 77%, soft)。 */
     val navBarSurface: Color get() = lerp(card, soft, 0.23f)
@@ -275,44 +279,62 @@ object LoveBrainType {
         lineHeight = 16.sp
     )
 
-    /** 底栏标签：原型 `.app-nav button` 10px，选中 650。 */
+    /** 底栏标签：原型 `.app-nav button` 10px，选中态字重 650（shell-navigation-tokens.json 的 activeFontWeight）。 */
     val NavLabel = TextStyle(
         fontFamily = BodySans,
         fontSize = 10.sp,
         lineHeight = 13.sp
     )
-    val NavLabelActive = NavLabel.copy(fontWeight = FontWeight.SemiBold)
+    val NavLabelActive = NavLabel.copy(fontWeight = FontWeight(650))
 }
 
-/** 原型 box-shadow / text-shadow 的杂志质感落点（单位换算：1 CSS px ≈ 1 dp）。 */
+/** 文字投影（原型 text-shadow；Compose 的 `Shadow` 仅可用于 TextStyle，容器投影见 [LoveBrainElevation]）。 */
 object LoveBrainShadows {
-    /** `.app-nav`：0 3px 12px accent 12%。 */
-    val Nav = Shadow(color = Color.Black.copy(alpha = 0.12f), offset = Offset(0f, 3f), blurRadius = 12f)
-
-    /** `.maggrid .feature`：0 2px 6px #30233306，与 `.card` 0 3px 9px #4f344915 之间的轻量档。 */
-    val Card = Shadow(color = Color.Black.copy(alpha = 0.05f), offset = Offset(0f, 2f), blurRadius = 6f)
-
-    /** `.float-panel`：0 8px 26px ink 15%。 */
-    val Floating = Shadow(color = Color.Black.copy(alpha = 0.15f), offset = Offset(0f, 8f), blurRadius = 26f)
-
-    /** 封面白字：`.scene .headcopy h2` 0 1px 6px #0005。 */
+    /** 封面主标题：`.scene .headcopy h2` 0 1px 6px #0005。 */
     val CoverText = Shadow(color = Color.Black.copy(alpha = 0.33f), offset = Offset(0f, 1f), blurRadius = 6f)
+
+    /** 封面眉标 / 副文：`.scene .headcopy p`、`.brandcap`、`.issue-no` 0 1px 4px #0007。 */
     val CoverTextSoft = Shadow(color = Color.Black.copy(alpha = 0.47f), offset = Offset(0f, 1f), blurRadius = 4f)
 }
 
-/** 玻璃拟态：原型 `backdrop-filter` 边框与内高光。 */
-object LoveBrainGlass {
-    /** `.app-nav` 1px solid #fff9。 */
-    val BorderStrong = Color.White.copy(alpha = 0.60f)
+/** 容器投影档位（原型 box-shadow 的 y 偏移落为 Compose elevation；Compose 无独立模糊半径，偏移即档位）。 */
+object LoveBrainElevation {
+    /** `.app-nav`：0 3px 12px accent 12%。 */
+    val Nav = 3.dp
 
-    /** `.edit-profile` / `.iconbtn` 1px solid #fffc。 */
-    val BorderSoft = Color.White.copy(alpha = 0.80f)
+    /** `.maggrid .feature`：0 4px 16px #2c23330a 与 `.card` 0 3px 9px #4f344915 之间的轻量档。 */
+    val Card = 3.dp
+
+    /** 悬浮胶囊按钮 / 毛玻璃钮：`.collapsed-bubble` 0 5px 14px、`.edit-profile` 0 5px 16px。 */
+    val FloatingButton = 5.dp
+
+    /** `.float-panel`：0 8px 26px ink 15%。 */
+    val FloatingPanel = 8.dp
+
+    /** 底部抽屉上抛：`.sheet` 0 -8px 30px #30233322（向上投影，elevation 取绝对值、方向由调用方按需处理）。 */
+    val SheetUpward = 8.dp
+
+    /** 模态确认框 / Toast：`.confirmbox` 0 10px 40px、`.toast` 0 4px 14px。 */
+    val Modal = 10.dp
+}
+
+/** 玻璃拟态：原型 `backdrop-filter` 元素的白边与内高光。 */
+object LoveBrainGlass {
+    /** `.app-nav` 1px solid #fff9（白 60%）。 */
+    val BorderNav = Color.White.copy(alpha = 0.60f)
+
+    /** `.edit-profile` / `.iconbtn` / `.phase` 1px solid #fffc ~ #fff9（白 80–90%），比 [BorderNav] 更实。 */
+    val BorderGlass = Color.White.copy(alpha = 0.80f)
 
     /** `.maggrid .feature.glass`：inset 0 1px 1px #fffdf9dd。 */
     val InnerHighlight = Color.White.copy(alpha = 0.87f)
 
-    /** 悬浮窗玻璃底：原型 `--glass` = card 58% + transparent。 */
-    fun surface(palette: LoveBrainPalette): Color = palette.card.copy(alpha = 0.58f)
+    /** 首页玻璃卡底色：`src/core/home-legacy-base.css` 的 `--glass` = card 58% + transparent（非悬浮窗）。 */
+    fun homeGlass(palette: LoveBrainPalette): Color = palette.card.copy(alpha = 0.58f)
+
+    /** 悬浮窗底色：`floating-window/styles.css` 的 `.float-panel` = paper × 面板透明度（默认 0.96）。 */
+    fun floatingSurface(palette: LoveBrainPalette, opacity: Float = 0.96f): Color =
+        palette.paper.copy(alpha = opacity)
 }
 
 /** 悬浮窗语义色（原型 `--outgoing*` / `--success-*`，与主题无关的全局字面量）。 */
