@@ -51,9 +51,12 @@ data class KnowledgeListCallbacks(
 
 /**
  * 人物列表（对齐原型 `02-list-view.js` 的 `render`）：
- * 置顶「特别关注（01）」沉浸大卡（无置顶自动隐藏）→「人物收藏」双列网格；空态给引导卡。
+ * 顶栏恒在 → 置顶「特别关注（01）」沉浸大卡（无置顶自动隐藏）→「人物收藏」双列网格；空态给引导卡。
  *
  * 长按 500ms 出人物管理，短按进详情。手势作用域由 [gestureScope] 传入（见 [longPressCard] 的说明）。
+ *
+ * Why 顶栏放在网格之外：空态下「导入与导出」是唯一入口——首次装机、或人物全删之后的用户只能靠它恢复备份。
+ * 顶栏若跟着网格一起不渲染，这批用户就没有任何办法导入。
  */
 @Composable
 fun KnowledgeListScreen(
@@ -65,35 +68,39 @@ fun KnowledgeListScreen(
     val hero = snapshot.people.firstOrNull { it.id == snapshot.pinnedId }
     val others = snapshot.people.filterNot { it.id == snapshot.pinnedId }
 
-    if (snapshot.people.isEmpty()) {
-        EmptyLibrary(onAddPerson = callbacks.onAddPerson)
-        return
-    }
-
-    LazyVerticalGrid(
-        columns = GridCells.Fixed(2),
+    Column(
         modifier = Modifier
             .fillMaxSize()
             .background(palette.paper)
-            .testTag(KnowledgeTags.LIST),
-        contentPadding = PaddingValues(
-            start = Spacing.md, end = Spacing.md, top = Spacing.sm, bottom = Spacing.xl
-        ),
-        horizontalArrangement = Arrangement.spacedBy(Spacing.md),
-        verticalArrangement = Arrangement.spacedBy(Spacing.md)
+            .testTag(KnowledgeTags.ROOT)
+            .padding(horizontal = Spacing.md)
     ) {
-        item(span = { GridItemSpan(2) }, key = "header") { LibraryHeader(onAddPerson = callbacks.onAddPerson, onOpenTransfer = callbacks.onOpenTransfer) }
-
-        if (hero != null) {
-            item(span = { GridItemSpan(2) }, key = "hero-section") { SectionLabel(title = "特别关注", count = "01") }
-            item(span = { GridItemSpan(2) }, key = "hero") {
-                PersonCardSlot(summary = hero, size = PersonCardSize.HERO, pinned = true, gestureScope = gestureScope, callbacks = callbacks)
-            }
+        LibraryHeader(onAddPerson = callbacks.onAddPerson, onOpenTransfer = callbacks.onOpenTransfer)
+        if (snapshot.people.isEmpty()) {
+            EmptyLibrary(modifier = Modifier.weight(1f), onAddPerson = callbacks.onAddPerson)
+            return
         }
-        if (others.isNotEmpty()) {
-            item(span = { GridItemSpan(2) }, key = "others-section") { SectionLabel(title = "人物收藏", count = others.size.toString().padStart(2, '0')) }
-            items(others, key = { "person-${it.id.value}" }) { person ->
-                PersonCardSlot(summary = person, size = PersonCardSize.GRID, pinned = false, gestureScope = gestureScope, callbacks = callbacks)
+
+        LazyVerticalGrid(
+            columns = GridCells.Fixed(2),
+            modifier = Modifier
+                .fillMaxWidth()
+                .testTag(KnowledgeTags.LIST),
+            contentPadding = PaddingValues(top = Spacing.sm, bottom = Spacing.xl),
+            horizontalArrangement = Arrangement.spacedBy(Spacing.md),
+            verticalArrangement = Arrangement.spacedBy(Spacing.md)
+        ) {
+            if (hero != null) {
+                item(span = { GridItemSpan(2) }, key = "hero-section") { SectionLabel(title = "特别关注", count = "01") }
+                item(span = { GridItemSpan(2) }, key = "hero") {
+                    PersonCardSlot(summary = hero, size = PersonCardSize.HERO, pinned = true, gestureScope = gestureScope, callbacks = callbacks)
+                }
+            }
+            if (others.isNotEmpty()) {
+                item(span = { GridItemSpan(2) }, key = "others-section") { SectionLabel(title = "人物收藏", count = others.size.toString().padStart(2, '0')) }
+                items(others, key = { "person-${it.id.value}" }) { person ->
+                    PersonCardSlot(summary = person, size = PersonCardSize.GRID, pinned = false, gestureScope = gestureScope, callbacks = callbacks)
+                }
             }
         }
     }
@@ -174,12 +181,11 @@ private fun SectionLabel(title: String, count: String) {
 
 /** 空态引导卡（原型 `.empty-state`）。 */
 @Composable
-private fun EmptyLibrary(onAddPerson: () -> Unit) {
+private fun EmptyLibrary(modifier: Modifier = Modifier, onAddPerson: () -> Unit) {
     val palette = LoveBrainTheme.colors
     Column(
-        modifier = Modifier
-            .fillMaxSize()
-            .background(palette.paper)
+        modifier = modifier
+            .fillMaxWidth()
             .testTag(KnowledgeTags.EMPTY_STATE)
             .padding(Spacing.xl),
         horizontalAlignment = Alignment.CenterHorizontally,
@@ -201,7 +207,11 @@ private fun EmptyLibrary(onAddPerson: () -> Unit) {
             color = palette.textSecondary
         )
         Spacer(Modifier.height(Spacing.xl))
-        PrimaryButton(text = "添加第一个人物", onClick = onAddPerson, modifier = Modifier.testTag(KnowledgeTags.ADD_PERSON))
+        PrimaryButton(
+            text = "添加第一个人物",
+            onClick = onAddPerson,
+            modifier = Modifier.testTag(KnowledgeTags.EMPTY_ADD_PERSON)
+        )
     }
 }
 

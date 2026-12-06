@@ -47,6 +47,7 @@ fun PressScaleBox(
     modifier: Modifier = Modifier,
     enabled: Boolean = true,
     role: Role? = null,
+    contentAlignment: Alignment = Alignment.Center,
     centerContent: @Composable () -> Unit
 ) {
     val interaction = remember { MutableInteractionSource() }
@@ -64,7 +65,7 @@ fun PressScaleBox(
                 alpha = if (enabled) 1f else 0.45f
             }
             .clickable(interactionSource = interaction, indication = null, enabled = enabled, role = role, onClick = onClick),
-        contentAlignment = Alignment.Center
+        contentAlignment = contentAlignment
     ) {
         centerContent()
     }

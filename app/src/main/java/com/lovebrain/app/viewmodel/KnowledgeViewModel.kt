@@ -181,6 +181,7 @@ class KnowledgeViewModel(
                     is CommitResult.Failure -> _effects.tryEmit(KnowledgeEffect.ShowMessage(res.message))
                 }
             }
+            is KnowledgeIntent.SetLocalModalOpen -> _uiState.update { it.copy(localModalOpen = intent.open) }
         }
     }
 

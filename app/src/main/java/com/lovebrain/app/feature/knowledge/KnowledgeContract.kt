@@ -43,10 +43,12 @@ data class KnowledgeUiState(
     val catalog: CatalogKind = CatalogKind.MBTI,
     val chatSearchQuery: String = "",
     val selectedChatDay: String? = null,
-    val save: SaveStatus = SaveStatus.Idle
+    val save: SaveStatus = SaveStatus.Idle,
+    /** 人物编辑器之外的本地抽屉（管理 / 图鉴 / 补充 / 导入导出 / 内容编辑）是否有打开的。 */
+    val localModalOpen: Boolean = false
 ) {
     val hasOpenModal: Boolean
-        get() = editor != EditorState.Closed || showDiscardConfirm
+        get() = editor != EditorState.Closed || showDiscardConfirm || localModalOpen
 }
 
 sealed interface KnowledgeIntent {
@@ -72,6 +74,8 @@ sealed interface KnowledgeIntent {
     data class UpdateRecentStatus(val personId: PersonId, val recent: RecentStatus?) : KnowledgeIntent
     data class UpdateInsight(val personId: PersonId, val insight: RelationshipInsight?) : KnowledgeIntent
     data class ImportPortable(val envelope: KnowledgeExportEnvelope) : KnowledgeIntent
+    /** 本地抽屉开关：唯一目的是让 `hasOpenModal` 跟上，从而锁住底栏。 */
+    data class SetLocalModalOpen(val open: Boolean) : KnowledgeIntent
 }
 
 sealed interface KnowledgeEffect {

@@ -12,20 +12,22 @@ data class CatalogEntry(
     val assetPath: String
 )
 
-/** MBTI 中文名，与 [AssetRegistry.MBTI_TYPES] 逐项对齐。 */
-private val MBTI_TITLES = listOf(
-    "建筑师", "逻辑学家", "指挥官", "辩论家",
-    "提倡者", "调停者", "主人公", "竞选者",
-    "物流师", "守卫者", "总经理", "执政官",
-    "鉴赏家", "探险家", "企业家", "表演家"
-)
-
-/** MBTI 四大分组，与 [AssetRegistry.MBTI_TYPES] 逐项对齐。 */
-private val MBTI_GROUPS = listOf(
-    "分析家", "分析家", "分析家", "分析家",
-    "外交家", "外交家", "外交家", "外交家",
-    "守护者", "守护者", "守护者", "守护者",
-    "探险家", "探险家", "探险家", "探险家"
+/**
+ * MBTI 的中文名与四大分组，**按类型显式映射**。
+ *
+ * Why 不按下标与 [AssetRegistry.MBTI_TYPES] 对齐：注册表是字母序分组排列（ENFJ 开头），
+ * 而这份名单若按认知习惯（INTJ 开头）书写，16 个中文名会整体错位——INTJ 会显示成「总经理」。
+ * 显式映射没有对齐风险，新增类型也只需加一行。
+ */
+private val MBTI_INFO: Map<String, Pair<String, String>> = mapOf(
+    "INTJ" to ("建筑师" to "分析家"), "INTP" to ("逻辑学家" to "分析家"),
+    "ENTJ" to ("指挥官" to "分析家"), "ENTP" to ("辩论家" to "分析家"),
+    "INFJ" to ("提倡者" to "外交家"), "INFP" to ("调停者" to "外交家"),
+    "ENFJ" to ("主人公" to "外交家"), "ENFP" to ("竞选者" to "外交家"),
+    "ISTJ" to ("物流师" to "守护者"), "ISFJ" to ("守卫者" to "守护者"),
+    "ESTJ" to ("总经理" to "守护者"), "ESFJ" to ("执政官" to "守护者"),
+    "ISTP" to ("鉴赏家" to "探险家"), "ISFP" to ("探险家" to "探险家"),
+    "ESTP" to ("企业家" to "探险家"), "ESFP" to ("表演家" to "探险家")
 )
 
 /**
@@ -60,11 +62,12 @@ private val ZODIAC_ELEMENTS = listOf(
 object KnowledgeCatalog {
 
     val mbti: List<CatalogEntry> = AssetRegistry.MBTI_TYPES.mapIndexed { index, type ->
+        val (title, group) = MBTI_INFO.getValue(type)
         CatalogEntry(
             value = type,
-            title = MBTI_TITLES[index],
-            note = "${MBTI_GROUPS[index]} · ${type.take(2)}",
-            group = MBTI_GROUPS[index],
+            title = title,
+            note = "$group · ${type.take(2)}",
+            group = group,
             assetPath = AssetRegistry.MBTI_IMAGE_PATHS[index]
         )
     }

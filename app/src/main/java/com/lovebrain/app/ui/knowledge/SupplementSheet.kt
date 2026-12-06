@@ -1,0 +1,354 @@
+package com.lovebrain.app.ui.knowledge
+
+import android.Manifest
+import androidx.activity.compose.rememberLauncherForActivityResult
+import androidx.activity.result.contract.ActivityResultContracts
+import androidx.compose.foundation.layout.Arrangement
+import androidx.compose.foundation.layout.Row
+import androidx.compose.foundation.layout.Spacer
+import androidx.compose.foundation.layout.fillMaxWidth
+import androidx.compose.material3.Text
+import androidx.compose.foundation.layout.height
+import androidx.compose.foundation.layout.padding
+import androidx.compose.runtime.Composable
+import androidx.compose.runtime.DisposableEffect
+import androidx.compose.runtime.LaunchedEffect
+import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableIntStateOf
+import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.remember
+import androidx.compose.runtime.rememberCoroutineScope
+import androidx.compose.runtime.saveable.rememberSaveable
+import androidx.compose.runtime.setValue
+import androidx.compose.ui.Alignment
+import androidx.compose.ui.Modifier
+import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.platform.testTag
+import com.lovebrain.app.core.designsystem.LbFieldInput
+import com.lovebrain.app.core.designsystem.LoveBrainTheme
+import com.lovebrain.app.core.designsystem.Spacing
+import com.lovebrain.app.model.PersonId
+import com.lovebrain.app.model.SupplementItem
+import com.lovebrain.app.model.SupplementKind
+import java.time.LocalDate
+import kotlinx.coroutines.CancellationException
+import kotlinx.coroutines.delay
+import kotlinx.coroutines.launch
+
+/** 补充互动抽屉对外的事件；路由层转成 `KnowledgeIntent` 或台账登记。 */
+class SupplementCallbacks(
+    val onSave: (SupplementItem) -> Unit,
+    val onDelete: (SupplementItem) -> Unit,
+    val onDismiss: () -> Unit,
+    /** 抽屉每写出一个音频文件就登记一次；文件的去留由路由层在结算时按引用关系决定。 */
+    val onAudioWritten: (String) -> Unit
+)
+
+/** 今天，`YYYY-MM-DD`。 */
+fun todayIso(): String = LocalDate.now().toString()
+
+/** 用户输入是否是合法日期。 */
+fun isValidSupplementDate(raw: String): Boolean =
+    runCatching { LocalDate.parse(raw.trim()) }.isSuccess
+
+/**
+ * 补充互动抽屉（对齐原型 `openSupplement`）：日期 + 5 类 + 文本 + 60 秒录音 / 上传音频。
+ *
+ * 生命周期不变量：**离开组合必停录**。录音会话由本抽屉独占，[DisposableEffect] 的 `onDispose` 调
+ * [RecordingSession.abort]——释放麦克风、删掉半成品、不回调。
+ *
+ * 音频文件每次写入都是唯一名：编辑已有互动时重录，不会覆盖库里正被引用的那份。
+ *
+ * 无 RECORD_AUDIO 权限时：内联提示、不崩溃，仍可纯文本保存。
+ *
+ * @param supplementId 这条互动的 id，只用于组装保存的 [SupplementItem]；文件名与它无关。
+ * @param existing 编辑已有的互动；null 表示新建
+ */
+@Composable
+fun SupplementSheet(
+    personId: PersonId,
+    supplementId: String,
+    existing: SupplementItem?,
+    callbacks: SupplementCallbacks
+) {
+    val context = LocalContext.current
+    val palette = LoveBrainTheme.colors
+    val scope = rememberCoroutineScope()
+
+    var date by rememberSaveable { mutableStateOf(existing?.date ?: todayIso()) }
+    var kind: SupplementKind by rememberSaveable { mutableStateOf(existing?.kind ?: SupplementKind.MEET) }
+    var text by rememberSaveable { mutableStateOf(existing?.text.orEmpty()) }
+    var audioPath by rememberSaveable { mutableStateOf(existing?.audioPath) }
+    var audioMime by rememberSaveable { mutableStateOf(existing?.audioMime) }
+    var error by rememberSaveable { mutableStateOf<String?>(null) }
+    var status by rememberSaveable { mutableStateOf("可以文字记录，也可以录下自己的补充说明。") }
+    var recording by rememberSaveable { mutableStateOf(false) }
+    var elapsedSeconds by remember { mutableIntStateOf(0) }
+    /** 上传请求代次：旧回调晚到不得覆盖之后的选择。 */
+    var audioEpoch by remember { mutableIntStateOf(0) }
+
+    /** 正在写入的录音文件；停录后清空。 */
+    var recordingFile by rememberSaveable { mutableStateOf<String?>(null) }
+
+    /** 稳定的录音会话：文件名在每次开录前由 [beginRecording] 指定，所以这里不绑定具体文件。 */
+    val session = remember(context.applicationContext) {
+        RecordingSession(
+            context = context.applicationContext,
+            onFinished = { outcome ->
+                recording = false
+                val finished = recordingFile
+                recordingFile = null
+                when (outcome) {
+                    RecordingOutcome.Saved -> {
+                        // 停录时组合可能已经离开（如按了返回键）：没地方回写草稿，文件交给路由层按引用关系清理
+                        audioPath = finished
+                        audioMime = RECORDED_AUDIO_MIME
+                        status = "录音已就绪，可以试听后保存。"
+                    }
+                    is RecordingOutcome.Failed -> {
+                        error = outcome.reason.message
+                        status = "录音失败，可以重试，或选择已有录音。"
+                    }
+                }
+            }
+        )
+    }
+
+    /** 换掉草稿里当前的音频。上一份若是本次抽屉新写出的（不是库里已保存的那份），立刻删除。 */
+    fun replaceDraftAudio(next: String?) {
+        val previous = audioPath
+        if (previous != null && previous != existing?.audioPath && previous != next) {
+            deleteOwnedPrivateFile(context, previous)
+        }
+        audioPath = next
+    }
+
+    /** 开录：先生成唯一文件名并登记进台账，再让会话写这个文件。 */
+    fun beginRecording() {
+        val name = SupplementAudioFiles.newRecordedName()
+        callbacks.onAudioWritten(name)
+        recordingFile = name
+        session.target(name)
+        startRecording(
+            session = session,
+            onStarted = { recording = true; status = "录音中 00:00" },
+            onFailed = {
+                recordingFile = null
+                error = it.message
+                status = "录音失败，请重试，或选择已有录音。"
+            }
+        )
+    }
+
+    // 离开组合必停录（释放麦克风与半成品）。这里只 abort、不删已录好的草稿文件：
+    // 旋转重建同样会走 onDispose，那时用户并没有取消；未保存文件的清理由路由层在结算时做。
+    DisposableEffect(session) {
+        onDispose { session.abort() }
+    }
+
+    // 60 秒倒计时只是给用户看的进度；真正截止录音的是 MediaRecorder.setMaxDuration
+    LaunchedEffect(recording) {
+        if (!recording) return@LaunchedEffect
+        elapsedSeconds = 0
+        while (recording && elapsedSeconds < 60) {
+            delay(1_000)
+            elapsedSeconds += 1
+        }
+    }
+
+    val permissionLauncher = rememberLauncherForActivityResult(ActivityResultContracts.RequestPermission()) { granted ->
+        if (!granted) {
+            error = AudioFailure.PermissionDenied.message
+            status = "未获得麦克风权限，可以继续用文字记录，或选择已有录音。"
+            return@rememberLauncherForActivityResult
+        }
+        error = null
+        beginRecording()
+    }
+
+    val uploadLauncher = rememberLauncherForActivityResult(ActivityResultContracts.OpenDocument()) { uri ->
+        if (uri == null) return@rememberLauncherForActivityResult
+        val epochAtPick = audioEpoch
+        scope.launch {
+            try {
+                val (name, mime) = importPickedAudio(context, uri)
+                if (epochAtPick != audioEpoch) {
+                    deleteOwnedPrivateFile(context, name)
+                    return@launch
+                }
+                callbacks.onAudioWritten(name)
+                replaceDraftAudio(name)
+                audioMime = mime
+                error = null
+                status = "录音已就绪，可以试听后保存。"
+            } catch (e: CancellationException) {
+                throw e
+            } catch (e: AudioFailure) {
+                if (epochAtPick == audioEpoch) error = e.message
+            }
+        }
+    }
+
+    /** 录音钮：录着就停；没录就开始，没权限先申请。 */
+    fun toggleRecording() {
+        if (recording) {
+            session.stop()
+        } else if (hasRecordAudioPermission(context)) {
+            beginRecording()
+        } else {
+            permissionLauncher.launch(Manifest.permission.RECORD_AUDIO)
+        }
+    }
+
+    KnowledgeSheet(
+        title = if (existing != null) "编辑互动" else "补充互动",
+        subtitle = "记下微信聊天之外发生的事。",
+        closeLabel = "关闭补充互动",
+        onDismiss = callbacks.onDismiss,
+        tag = KnowledgeTags.SUPPLEMENT_SHEET,
+        footer = {
+            PrimaryButton(
+                text = "保存互动",
+                onClick = {
+                    val trimmedDate = date.trim()
+                    val cleanedDate = isValidSupplementDate(trimmedDate).let { if (it) trimmedDate else "" }
+                    when {
+                        cleanedDate.isEmpty() -> error = "请选择发生日期。"
+                        text.isBlank() && audioPath == null -> error = "请输入内容或添加录音。"
+                        else -> callbacks.onSave(
+                            SupplementItem(
+                                id = supplementId,
+                                personId = personId,
+                                date = cleanedDate,
+                                kind = kind,
+                                text = text.trim(),
+                                audioPath = audioPath,
+                                audioMime = audioMime,
+                                // 编辑已有互动时保住原创建时间，否则仓库会用 now 覆盖
+                                createdAtMillis = existing?.createdAtMillis ?: 0L
+                            )
+                        )
+                    }
+                },
+                enabled = !recording,
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .testTag(KnowledgeTags.SUPPLEMENT_SAVE)
+            )
+            if (existing != null) {
+                SecondaryButton(
+                    text = "删除这条互动",
+                    onClick = { callbacks.onDelete(existing) },
+                    enabled = !recording,
+                    modifier = Modifier.fillMaxWidth()
+                )
+            }
+        }
+    ) {
+        FieldLabel("发生日期")
+        LbFieldInput(
+            value = date,
+            onValueChange = { date = it.take(10) },
+            placeholder = "YYYY-MM-DD",
+            enabled = !recording
+        )
+        Spacer(Modifier.height(Spacing.sm))
+
+        FieldLabel("活动类型")
+        Row(
+            modifier = Modifier
+                .fillMaxWidth()
+                .testTag(KnowledgeTags.SUPPLEMENT_KINDS),
+            horizontalArrangement = Arrangement.spacedBy(Spacing.sm)
+        ) {
+            SupplementKind.entries.forEach { option ->
+                Chip(
+                    text = option.label,
+                    selected = option == kind,
+                    onClick = {
+                        kind = option
+                        // 切到非语音类时音频仍然保留：语音是补充说明，不是类别约束
+                    },
+                    enabled = !recording
+                )
+            }
+        }
+        Spacer(Modifier.height(Spacing.sm))
+
+        FieldLabel("发生了什么？")
+        LbFieldInput(
+            value = text,
+            onValueChange = { if (it.length <= 5000) text = it },
+            placeholder = "比如：昨天一起吃了晚饭，聊了旅行计划……",
+            maxLines = 5,
+            enabled = !recording
+        )
+        Spacer(Modifier.height(Spacing.md))
+
+        // 录音区
+        Row(horizontalArrangement = Arrangement.spacedBy(Spacing.sm)) {
+            PrimaryButton(
+                text = if (recording) "结束录音 %02d:%02d".format(elapsedSeconds / 60, elapsedSeconds % 60) else "开始录音",
+                onClick = {
+                    error = null
+                    toggleRecording()
+                },
+                modifier = Modifier.weight(1f).testTag(KnowledgeTags.RECORD_TOGGLE)
+            )
+            SecondaryButton(
+                text = "选择录音",
+                onClick = {
+                    error = null
+                    audioEpoch++
+                    uploadLauncher.launch(arrayOf("audio/*"))
+                },
+                enabled = !recording,
+                modifier = Modifier.weight(1f).testTag(KnowledgeTags.RECORD_UPLOAD)
+            )
+        }
+        Spacer(Modifier.height(Spacing.sm))
+        Text(
+            text = status,
+            style = KnowledgeText.Caption,
+            color = palette.textSecondary,
+            modifier = Modifier.testTag(KnowledgeTags.RECORD_STATUS)
+        )
+
+        val currentAudio = audioPath
+        if (currentAudio != null) {
+            Spacer(Modifier.height(Spacing.sm))
+            Row(verticalAlignment = Alignment.CenterVertically) {
+                AudioBar(audioPath = currentAudio)
+                Spacer(Modifier.weight(1f))
+                PressScaleBox(onClick = {
+                    // 只清草稿引用；库里已保存的那份不在这里删
+                    replaceDraftAudio(null)
+                    audioMime = null
+                    status = "录音已移除。"
+                }) {
+                    Text("移除录音", style = KnowledgeText.Small, color = palette.error)
+                }
+            }
+        }
+
+        error?.let {
+            Spacer(Modifier.height(Spacing.sm))
+            Text(
+                text = it,
+                style = KnowledgeText.Small,
+                color = palette.error,
+                modifier = Modifier.testTag(KnowledgeTags.SUPPLEMENT_ERROR)
+            )
+        }
+    }
+}
+
+@Composable
+private fun FieldLabel(text: String) {
+    Text(
+        text = text,
+        style = KnowledgeText.Small,
+        color = LoveBrainTheme.colors.textSecondary,
+        modifier = Modifier.padding(vertical = Spacing.xs)
+    )
+}
