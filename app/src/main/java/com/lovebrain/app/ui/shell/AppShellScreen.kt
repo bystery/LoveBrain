@@ -16,7 +16,6 @@ import androidx.compose.foundation.layout.asPaddingValues
 import androidx.compose.foundation.layout.navigationBars
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
-import androidx.compose.foundation.layout.statusBarsPadding
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material3.Icon
 import androidx.compose.material3.Scaffold
@@ -53,14 +52,13 @@ import com.lovebrain.app.viewmodel.KnowledgeViewModel
 import com.lovebrain.app.viewmodel.ProfileViewModel
 
 /**
- * 壳层是否统一让出状态栏。`true` 表示状态栏下方恒为浅色 `palette.bg`，状态栏图标固定深色
- * （MainActivity 据此判定，避免「浅底白字」撕裂）。
+ * 壳层是否统一让出状态栏。`false`：壳层不再垫状态栏，封面与抽屉遮罩由各页面自己通顶，
+ * 状态栏图标明暗由 MainActivity 的 `systemBarIconsDark()` 按页判定。
  *
- * 交接条件（重制包 1 / 3）：把 `statusBarsPadding()` 下放到首页概览、我的页壁纸与各抽屉遮罩自身
- * （令封面 / 遮罩通顶）时，须在同一提交内将其置为 `false` 并移除 [AppShellScreen] 内容区的
- * `statusBarsPadding()`；MainActivity 会自动切回按页判定的 `systemBarIconsDark()`。
+ * 包 1 / 3 已把 `statusBarsPadding()` 下放到首页概览、我的页壁纸与各抽屉遮罩自身，
+ * 知识库（重制包 2）的列表顶栏与详情导航栏也已自带安全区，所以交接完成、恒为 `false`。
  */
-const val SHELL_CONSUMES_STATUS_BAR = true
+const val SHELL_CONSUMES_STATUS_BAR = false
 
 /**
  * 统一三 Tab 主壳（对齐 Phase 7.8 shell-navigation-tokens.json）：
@@ -114,9 +112,7 @@ fun AppShellScreen(
             modifier = Modifier
                 .fillMaxSize()
                 .padding(innerPadding)
-                // Why: SHELL_CONSUMES_STATUS_BAR 为 true 时由壳层统一让开状态栏——三个路由页面的顶部布局
-                //      不在包 0 写域。包 1/3 将其下放到页面自身（封面/遮罩通顶）后置 false，此修饰符即失效。
-                .then(if (SHELL_CONSUMES_STATUS_BAR) Modifier.statusBarsPadding() else Modifier)
+                // 状态栏安全区不由壳层垫：首页封面、我的页壁纸、抽屉遮罩都要通顶，各页面自己让位
         ) {
             when (shellState.route) {
                 AppRoute.Home -> HomeRoute(viewModel = homeVm)

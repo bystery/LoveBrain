@@ -28,7 +28,6 @@ import com.lovebrain.app.feature.shell.AppIntent
 import com.lovebrain.app.feature.shell.AppRoute
 import com.lovebrain.app.model.HomePage
 import com.lovebrain.app.ui.shell.AppShellScreen
-import com.lovebrain.app.ui.shell.SHELL_CONSUMES_STATUS_BAR
 import com.lovebrain.app.ui.media.LocalPrivateMediaStore
 import com.lovebrain.app.viewmodel.AppShellViewModel
 import com.lovebrain.app.viewmodel.HomeViewModel
@@ -53,8 +52,8 @@ class MainActivity : ComponentActivity() {
 
     override fun onCreate(savedInstanceState: Bundle?) {
         // Why: 必须在 super.onCreate 前启用，首帧即沉浸，避免状态栏/导航栏先黑后透的跳变。
-        //      首屏为知识库（纸色顶），故初始取浅色外观；之后图标明暗见下方 DisposableEffect 与
-        //      SHELL_CONSUMES_STATUS_BAR 的交接条件。导航栏始终浅色系（纸色底栏），三键机型用浅色 scrim。
+        //      首屏为知识库（纸色顶），故初始取深色外观；之后图标明暗见下方 DisposableEffect 与
+        //      systemBarIconsDark()。导航栏始终浅色系（纸色底栏），三键机型用浅色 scrim。
         enableEdgeToEdge(
             statusBarStyle = SystemBarStyle.light(Color.Transparent.toArgb(), Color.Transparent.toArgb()),
             navigationBarStyle = SystemBarStyle.light(Color.Transparent.toArgb(), EDGE_NAV_SCRIM)
@@ -72,23 +71,15 @@ class MainActivity : ComponentActivity() {
             val view = LocalView.current
             val iconsDark = systemBarIconsDark(
                 route = shellState.route,
-                homePage = homeState.page,
                 homeModal = homeState.showOverlayPermissionSheet,
                 knowledgeModal = knowledgeState.hasOpenModal,
                 profileModal = profileState.hasOpenModal
             )
-            // Why: SHELL_CONSUMES_STATUS_BAR 为 true 时壳层统一让出状态栏，状态栏下方恒为浅色 palette.bg，
-            //      此时必须固定深色图标，否则首页封面/详情/我的页/抽屉会出现「浅底白字」撕裂。
-            //
-            // 交接条件（重制包 1 / 3）：把 statusBarsPadding() 从 AppShellScreen 下放到首页概览、我的页壁纸
-            // 与各抽屉遮罩自身（令封面/遮罩通顶）时，须在同一提交内把 SHELL_CONSUMES_STATUS_BAR 置为 false，
-            // 本处即自动切回按页判定的 systemBarIconsDark()，无需再改 MainActivity。
-            val lightStatusBars = if (SHELL_CONSUMES_STATUS_BAR) true else iconsDark
             // Why: 抽屉/二级页会整体改变窗口顶色，每次状态变化后重设一次，不依赖单次 enableEdgeToEdge。
             //      底部恒为纸色底栏 + 浅色条，导航栏图标固定深色，不随状态栏联动。
-            DisposableEffect(view, lightStatusBars) {
+            DisposableEffect(view, iconsDark) {
                 val controller = WindowCompat.getInsetsController(window, view)
-                controller.isAppearanceLightStatusBars = lightStatusBars
+                controller.isAppearanceLightStatusBars = iconsDark
                 controller.isAppearanceLightNavigationBars = true
                 onDispose { }
             }
@@ -179,18 +170,18 @@ class MainActivity : ComponentActivity() {
 
 /**
  * 状态栏图标是否用深色（= 当前页顶色为浅色）。返回 false 表示顶色偏暗、图标应为浅色。
- * Why: 沉浸式下状态栏透明，图标明暗必须随当前页顶色逐屏判定，否则封面白字区会出现白图标不可见。
+ * Why: 沉浸式下状态栏透明、壳层不再垫安全区，图标明暗必须随当前页顶色逐屏判定，
+ *      否则封面或遮罩上方会出现白图标不可见。
  *
- * 顶色偏亮（深图标）：知识库列表与详情（最终原型 05-cover-alignment.css 把 `.status` 与 `.topline`
- * 覆写为 paper 底 + dark 字，即洁净纸色顶栏）、首页二级页（纸色实底浮层）。
- * 顶色偏暗（浅图标）：首页概览封面（左侧 85% 深色遮罩 + 白字）、我的页壁纸（原型 `.status` 为白字 + 投影）、
- * 以及任意抽屉打开时的半透黑遮罩。
- *
- * 仅在 [SHELL_CONSUMES_STATUS_BAR] 为 false 时生效；为 true 时壳层让出状态栏，图标固定深色。
+ * 顶色偏亮（深图标）：知识库列表与详情（洁净纸色顶栏 / 导航栏，各自让开状态栏）。
+ * 顶色偏暗（浅图标）：
+ * - 首页：概览是通顶的深色封面；二级页的面板自 `状态栏 + 14dp` 才开始，状态栏下方正对着
+ *   「深色封面 + 19% 暗遮罩」。所以无论概览还是二级页一律浅色图标。
+ * - 我的页：壁纸通顶、白字带投影。
+ * - 任意抽屉打开时：通顶的半透黑遮罩盖住下层页面，优先级高于页面本身的顶色。
  */
 internal fun systemBarIconsDark(
     route: AppRoute,
-    homePage: HomePage,
     homeModal: Boolean,
     knowledgeModal: Boolean,
     profileModal: Boolean
@@ -198,7 +189,7 @@ internal fun systemBarIconsDark(
     // Why: 抽屉的半透黑遮罩盖住整个内容区（含状态栏区域），优先级高于下层页面本身的顶色。
     if (homeModal || knowledgeModal || profileModal) return false
     return when (route) {
-        AppRoute.Home -> homePage != HomePage.OVERVIEW
+        AppRoute.Home -> false
         // Why: 知识库列表与详情均为纸色顶栏，一律深图标；详情封面卡是内嵌在纸色顶栏之下的。
         is AppRoute.Knowledge -> true
         AppRoute.Profile -> false

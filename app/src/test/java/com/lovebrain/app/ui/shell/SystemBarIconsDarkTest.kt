@@ -1,7 +1,6 @@
 package com.lovebrain.app.ui.shell
 
 import com.lovebrain.app.feature.shell.AppRoute
-import com.lovebrain.app.model.HomePage
 import com.lovebrain.app.model.PersonId
 import com.lovebrain.app.ui.systemBarIconsDark
 import org.junit.Assert.assertFalse
@@ -13,11 +12,10 @@ class SystemBarIconsDarkTest {
 
     private fun iconsDark(
         route: AppRoute = AppRoute.Home,
-        homePage: HomePage = HomePage.OVERVIEW,
         homeModal: Boolean = false,
         knowledgeModal: Boolean = false,
         profileModal: Boolean = false
-    ) = systemBarIconsDark(route, homePage, homeModal, knowledgeModal, profileModal)
+    ) = systemBarIconsDark(route, homeModal, knowledgeModal, profileModal)
 
     @Test
     fun `knowledge list and detail both use dark icons on the paper top bar`() {
@@ -26,10 +24,10 @@ class SystemBarIconsDarkTest {
     }
 
     @Test
-    fun `home overview cover uses light icons while secondary pages use dark icons`() {
-        assertFalse(iconsDark(homePage = HomePage.OVERVIEW))
-        assertTrue(iconsDark(homePage = HomePage.PROVIDERS))
-        assertTrue(iconsDark(homePage = HomePage.THEME))
+    fun `home uses light icons on the overview cover and on every sub page`() {
+        // Why: 二级页的面板自「状态栏 + 14dp」才开始，状态栏下方正对着深色封面 + 19% 暗遮罩，
+        //      深色图标会变成深底黑字；所以首页不分子页一律浅色图标。
+        assertFalse(iconsDark(route = AppRoute.Home))
     }
 
     @Test
@@ -39,15 +37,14 @@ class SystemBarIconsDarkTest {
 
     @Test
     fun `any open modal forces light icons regardless of the page underneath`() {
-        assertFalse(iconsDark(homePage = HomePage.PROVIDERS, homeModal = true))
+        assertFalse(iconsDark(route = AppRoute.Home, homeModal = true))
         assertFalse(iconsDark(route = AppRoute.Knowledge(), knowledgeModal = true))
         assertFalse(iconsDark(route = AppRoute.Profile, profileModal = true))
     }
 
     @Test
-    fun `shell consumes the status bar until packages 1 and 3 hand it over`() {
-        // Why: 包 0 阶段壳层统一让出状态栏，状态栏下方恒为浅色，图标必须固定深色。
-        //      包 1/3 下放 statusBarsPadding() 时须在同一提交把此常量置为 false。
-        assertTrue(SHELL_CONSUMES_STATUS_BAR)
+    fun `shell no longer consumes the status bar`() {
+        // 包 1 / 2 / 3 交接完成后恒为 false：封面、壁纸与抽屉遮罩由各页面自己通顶。
+        assertFalse(SHELL_CONSUMES_STATUS_BAR)
     }
 }
