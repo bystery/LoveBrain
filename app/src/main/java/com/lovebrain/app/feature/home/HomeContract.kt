@@ -1,5 +1,6 @@
 package com.lovebrain.app.feature.home
 
+import com.lovebrain.app.AppConfig
 import com.lovebrain.app.model.AssistantState
 import com.lovebrain.app.model.CaptureRuntimeDiagnostics
 import com.lovebrain.app.model.CaptureSettings
@@ -28,9 +29,16 @@ data class CaptureUiState(
     val permissions: PermissionSnapshot = PermissionSnapshot(),
     val diagnostics: CaptureRuntimeDiagnostics = CaptureRuntimeDiagnostics()
 ) {
+    /**
+     * 披露同意与服务侧拦截同一把尺。Why 不能只判「非空」：披露版本升级后老用户底层已被全量拦截，
+     * 开关却继续显示已开启，等于虚报生效。
+     */
+    val consentAgreed: Boolean
+        get() = (settings.consentVersion ?: 0) >= AppConfig.CAPTURE_DISCLOSURE_VERSION
+
     val effectiveEnabled: Boolean
         get() = settings.requestedEnabled &&
-            settings.consentVersion != null &&
+            consentAgreed &&
             permissions.accessibilityGranted &&
             settings.allowedPackageNames.isNotEmpty()
 }
@@ -91,6 +99,8 @@ sealed interface HomeIntent {
     data class SelectPerson(val id: PersonId) : HomeIntent
     data class SelectTheme(val themeId: ThemeId) : HomeIntent
     data object NextInspiration : HomeIntent
+    /** 收藏夹点选某条：设为当前条目并回到今日页（原型 choose-quote）。 */
+    data class SelectInspiration(val id: String) : HomeIntent
     data class ToggleInspirationFavorite(val id: String? = null) : HomeIntent
     data class SelectProviderTab(val tab: ProviderTab) : HomeIntent
     data class SelectCaptureTab(val tab: CaptureTab) : HomeIntent

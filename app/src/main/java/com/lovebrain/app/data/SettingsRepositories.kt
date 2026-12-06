@@ -213,6 +213,13 @@ class LocalInspirationRepository(
         _state.value = readState()
     }
 
+    // 只有内置语录可被选中。Why 不依赖 readState 的回退：那样坏 id 会先被写进持久化再在读取时被吞掉
+    override suspend fun select(id: String) {
+        require(builtInItems.any { it.id == id }) { "未知的灵感条目 id：$id" }
+        settings.inspirationCurrentId = id
+        _state.value = readState()
+    }
+
     override suspend fun toggleFavorite(id: String) {
         val cur = settings.inspirationSavedIds.toMutableSet()
         if (!cur.add(id)) cur.remove(id)

@@ -11,12 +11,14 @@ import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.padding
+import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
+import androidx.compose.ui.draw.scale
 import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.text.TextStyle
@@ -185,17 +187,19 @@ private fun SavedInspirationList(saved: List<InspirationItem>, onIntent: (HomeIn
         saved.forEach { item ->
             SavedQuoteCard(
                 quote = item.quote,
-                onClick = { onIntent(HomeIntent.SelectInspirationTab(InspirationTab.TODAY)) }
+                // 原型 choose-quote：选中这一条并回到今日页，说明与取消收藏都在那一页
+                onClick = { onIntent(HomeIntent.SelectInspiration(item.id)) }
             )
         }
     }
 }
 
+/** 收藏夹里的一行（原型 `.drow`）：引语在左、进入箭头在右，整行都是热区。 */
 @Composable
 private fun SavedQuoteCard(quote: String, onClick: () -> Unit) {
     val palette = LoveBrainTheme.colors
     val shape = RoundedCornerShape(15.dp)
-    // 内边距放在文字列上而不是可点链上：整张卡连同边距都是热区
+    // 内边距放在内容上而不是可点链上：整张卡连同边距都是热区
     PressScaleBox(
         onClick = onClick,
         role = Role.Button,
@@ -205,12 +209,16 @@ private fun SavedQuoteCard(quote: String, onClick: () -> Unit) {
             .background(palette.card)
             .border(1.dp, palette.line, shape),
         centerContent = {
-            Column(
+            Row(
                 modifier = Modifier
                     .fillMaxWidth()
-                    .padding(13.dp)
+                    .padding(horizontal = 13.dp, vertical = 13.dp),
+                verticalAlignment = Alignment.CenterVertically
             ) {
-                Text(quote, style = HomeText.SectionTitle, color = palette.dark)
+                Text(quote, style = HomeText.SectionTitle, color = palette.dark, modifier = Modifier.weight(1f))
+                Spacer(Modifier.width(Spacing.sm))
+                // BackGlyph 画的是「‹」；水平镜像即「›」，不另写一份字形
+                BackGlyph(modifier = Modifier.scale(scaleX = -1f, scaleY = 1f))
             }
         }
     )

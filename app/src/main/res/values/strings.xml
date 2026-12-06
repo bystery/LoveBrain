@@ -464,8 +464,8 @@
     <string name="home7_form_key_configured">已配置</string>
     <string name="home7_form_key_pending">待配置</string>
     <string name="home7_form_key_placeholder">尚未配置</string>
+    <string name="home7_form_key_keep_placeholder">已配置，留空保持不变</string>
     <string name="home7_form_key_toggle">显示或隐藏占位密钥</string>
-    <string name="home7_form_key_filled">已填写 API Key</string>
     <string name="home7_form_group_models">模型配置</string>
     <string name="home7_form_models_count">%1$d 个模型</string>
     <string name="home7_form_model_eyebrow">MODEL / %1$02d</string>
@@ -521,6 +521,12 @@
     <string name="home7_perm_a11y_pending">需在系统中授权</string>
     <string name="home7_perm_a11y_badge_granted">已授权</string>
     <string name="home7_perm_a11y_badge_go">去授权</string>
+    <string name="home7_capture_diag_service">服务存活</string>
+    <string name="home7_capture_diag_declared">声明包数</string>
+    <string name="home7_capture_diag_reject">最近拒因</string>
+    <string name="home7_capture_diag_dropped">悬浮窗未启动丢弃</string>
+    <string name="home7_capture_diag_yes">是</string>
+    <string name="home7_capture_diag_no">否</string>
 
     <string name="home7_inspiration_tab_today">今日灵感</string>
     <string name="home7_inspiration_tab_saved">收藏夹</string>

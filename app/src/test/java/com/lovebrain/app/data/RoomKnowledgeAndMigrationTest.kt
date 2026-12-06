@@ -5,11 +5,18 @@ import androidx.room.Room
 import androidx.test.core.app.ApplicationProvider
 import com.lovebrain.app.core.testing.UiProbeApplication
 import com.lovebrain.app.data.db.LoveBrainDatabase
+import com.lovebrain.app.domain.port.AiGateway
 import com.lovebrain.app.domain.port.Clock
+import com.lovebrain.app.domain.port.PromptAssetMissingException
+import com.lovebrain.app.domain.port.PromptSourcePort
 import com.lovebrain.app.domain.port.SettingsStorePort
+import com.lovebrain.app.domain.prompt.PromptComposer
+import com.lovebrain.app.domain.usecase.BackgroundKnowledgeCoordinator
+import com.lovebrain.app.domain.usecase.RefreshGuideUseCase
 import com.lovebrain.app.model.BgFactsPromptOutput
 import com.lovebrain.app.model.BgIdentityPatch
 import com.lovebrain.app.model.BgLifeOp
+import com.lovebrain.app.model.BgMemoryOp
 import com.lovebrain.app.model.BgProfilePromptOutput
 import com.lovebrain.app.model.BgScoresOutput
 import com.lovebrain.app.model.CandidateId
@@ -20,10 +27,14 @@ import com.lovebrain.app.model.GenerationId
 import com.lovebrain.app.model.GenerationRequest
 import com.lovebrain.app.model.GenerationResult
 import com.lovebrain.app.model.MessageRole
+import com.lovebrain.app.model.MemoryItem
+import com.lovebrain.app.model.MemoryStatus
 import com.lovebrain.app.model.ModelId
 import com.lovebrain.app.model.PersonDraft
 import com.lovebrain.app.model.PersonId
 import com.lovebrain.app.model.ProviderId
+import com.lovebrain.app.model.ProviderRequestConfig
+import com.lovebrain.app.model.RawGenerationResult
 import com.lovebrain.app.model.RelationPhase
 import com.lovebrain.app.model.ReplyCandidate
 import com.lovebrain.app.model.RoundContext
@@ -33,11 +44,14 @@ import com.lovebrain.app.model.UsageEntry
 import com.lovebrain.app.model.UsageFilter
 import com.lovebrain.app.model.UsageKind
 import com.lovebrain.app.model.UsageSource
+import io.mockk.coEvery
+import io.mockk.every
 import io.mockk.mockk
 import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.runBlocking
 import org.junit.After
 import org.junit.Assert.assertEquals
+import org.junit.Assert.assertFalse
 import org.junit.Assert.assertNull
 import org.junit.Assert.assertTrue
 import org.junit.Before
@@ -237,5 +251,199 @@ class RoomKnowledgeAndMigrationTest {
 
         val selfProfile = genUsageRepo.getProfile()
         assertTrue(selfProfile.intro.contains("产品经理"))
+    }
+
+    // ═══════════ 长程记忆闭环：04_bg_facts → Room → Prompt ═══════════
+
+    private fun realComposer(): PromptComposer = PromptComposer(PromptSourcePort { path ->
+        val stream = javaClass.classLoader?.getResourceAsStream(path)
+            ?: throw PromptAssetMissingException(path)
+        stream.bufferedReader(Charsets.UTF_8).use { it.readText() }
+    })
+
+    private fun bgUsage(id: String, personId: PersonId) = UsageEntry(
+        id = id, personId = personId, providerId = null, modelName = "m",
+        kind = UsageKind.MEMORY, source = UsageSource.MODEL_RESPONSE,
+        epochMillis = fixedClock.epochMs(), amountMicros = null, currency = null, firstTokenMillis = null
+    )
+
+    /** 取 <profile> 里以「- 」开头的记忆行；同时校验记忆段标题在，免得空集合被误读成「全被过滤」。 */
+    private fun memoryLinesOf(profile: String): List<String> {
+        assertTrue("记忆段标题必须在：$profile", profile.contains("共同记忆（日期 | 状态 | 标题 | 内容）："))
+        return profile.lines().filter { it.startsWith("- ") && " | " in it }
+    }
+
+    @Test
+    fun `memories written by bg_facts reach the partner profile with status and cancelled ones drop out`() = runBlocking {
+        val pid = PersonId("p_mem")
+        knowledgeRepo.savePerson(PersonDraft(id = pid, name = "林小鹿", city = "杭州"), markManual = true)
+
+        // 04_bg_facts 第一轮：新增一条计划中的约定
+        knowledgeRepo.applyBgFactsResult(
+            personId = pid,
+            output = BgFactsPromptOutput(
+                memories = listOf(BgMemoryOp(op = "add", date = "2026-12-12", title = "周六看展", content = "她说想去新美术馆", status = "planned"))
+            ),
+            newFactsCursorRoundId = "r_1",
+            usage = bgUsage("u_m1", pid)
+        )
+        val planned = memoryLinesOf(realComposer().formatPartnerProfile(knowledgeRepo.getDetail(pid)!!))
+        assertEquals(listOf("- 2026-12-12 | 计划中 | 周六看展 | 她说想去新美术馆"), planned)
+
+        // 第二轮：约定兑现，另加一条已取消的约定
+        knowledgeRepo.applyBgFactsResult(
+            personId = pid,
+            output = BgFactsPromptOutput(
+                memories = listOf(
+                    BgMemoryOp(op = "update", targetId = "M1", status = "occurred", content = "看完了整场展"),
+                    BgMemoryOp(op = "add", date = "2026-12-13", title = "周日温泉", content = "临时有事没去成", status = "cancelled")
+                )
+            ),
+            newFactsCursorRoundId = "r_2",
+            usage = bgUsage("u_m2", pid)
+        )
+        val stored = knowledgeRepo.getDetail(pid)!!.memories
+        assertEquals("取消状态必须随记录落库，不能退化成 null", 2, stored.size)
+        assertEquals("cancelled", stored[1].status?.wireValue)
+
+        val profile = realComposer().formatPartnerProfile(knowledgeRepo.getDetail(pid)!!)
+        assertEquals(
+            listOf("- 2026-12-12 | 已发生 | 周六看展 | 看完了整场展"),
+            memoryLinesOf(profile)
+        )
+        assertFalse("已取消的约定不得以任何形态进入前台 <profile>", profile.contains("周日温泉") || profile.contains("温泉"))
+
+        // 对照：把同一条记忆改成「已发生」后它必须回到 profile，证明上面「没出现」是因为状态而不是别的原因
+        knowledgeRepo.replaceMemories(pid, stored.map { if (it.id == "M2") it.copy(status = MemoryStatus.OCCURRED) else it })
+        val revived = memoryLinesOf(realComposer().formatPartnerProfile(knowledgeRepo.getDetail(pid)!!))
+        assertTrue("对照组：非取消状态的同一条记忆必须可见", revived.any { "周日温泉" in it })
+    }
+
+    @Test
+    fun `portable export drops cancelled memories so an import never revives them as occurred`() = runBlocking {
+        val pid = PersonId("p_portable")
+        knowledgeRepo.savePerson(PersonDraft(id = pid, name = "林小鹿", city = "杭州"), markManual = true)
+        knowledgeRepo.replaceMemories(
+            pid,
+            listOf(
+                MemoryItem("M1", "2026-12-01", "一起爬山", "爬到了山顶"),
+                MemoryItem("M2", "2026-12-02", "周末旅行", "没去成", MemoryStatus.CANCELLED),
+                MemoryItem("M3", "2026-12-03", "看电影", "她选的悬疑片", MemoryStatus.PLANNED)
+            )
+        )
+
+        val envelope = knowledgeRepo.exportPortable(listOf(pid))
+        // 导出格式不变：仍是 knowledge-v1 的无状态三元组
+        assertEquals("persona-album-preview", envelope.format)
+        assertEquals(1, envelope.version)
+        assertEquals(
+            listOf(
+                listOf("2026-12-01", "一起爬山", "爬到了山顶"),
+                listOf("2026-12-03", "看电影", "她选的悬疑片")
+            ),
+            envelope.records.single().memories
+        )
+
+        // 换一个全新的库模拟「导入到另一台设备」
+        val otherDb = Room.inMemoryDatabaseBuilder(
+            ApplicationProvider.getApplicationContext<Context>(),
+            LoveBrainDatabase::class.java
+        ).allowMainThreadQueries().build()
+        try {
+            val imported = RoomKnowledgeRepository(otherDb, fixedClock)
+            assertEquals(CommitResult.Success, imported.importPortable(envelope))
+            val importedMemories = imported.getDetail(pid)!!.memories
+            assertEquals(listOf("一起爬山", "看电影"), importedMemories.map { it.title })
+            val profile = realComposer().formatPartnerProfile(imported.getDetail(pid)!!)
+            assertFalse("已取消的约定不得以「已发生」复活", profile.contains("周末旅行") || profile.contains("没去成"))
+            // 三元组不带状态，导回的记忆一律按「已发生」读——未取消的记忆原样可见
+            assertEquals(
+                listOf("- 2026-12-01 | 已发生 | 一起爬山 | 爬到了山顶", "- 2026-12-03 | 已发生 | 看电影 | 她选的悬疑片"),
+                memoryLinesOf(profile)
+            )
+        } finally {
+            otherDb.close()
+        }
+    }
+
+    /** 把 [count] 轮真实对话归档，推进 archivedRoundCount；不选候选，只落对方消息。 */
+    private suspend fun archiveRounds(pid: PersonId, count: Int) {
+        repeat(count) { index ->
+            assertEquals(
+                CommitResult.Success,
+                knowledgeRepo.commitRoundAndArchive(
+                    round = RoundContext(RoundId("r_$index"), pid),
+                    capturedMessages = listOf(CapturedMessage("m_$index", MessageRole.OTHER, "第 ${index + 1} 轮对话")),
+                    selectedCandidateIds = emptyList()
+                )
+            )
+        }
+    }
+
+    @Test
+    fun `bg_profile is fed the same active memories as the foreground profile - newest ones, with status, no cancelled`() = runBlocking {
+        val pid = PersonId("p_bgprofile")
+        knowledgeRepo.savePerson(PersonDraft(id = pid, name = "林小鹿", city = "杭州"), markManual = true)
+        // 25 条有效 + 2 条已取消：超过 05_bg_profile 的 20 条上限，才能分清「最新 20」与「最早 20」
+        val active = (1..25).map { n -> MemoryItem("M$n", "2026-11-%02d".format(n), "约定$n", "内容$n") }
+        val cancelled = listOf(
+            MemoryItem("M26", "2026-12-01", "已取消的旅行", "没去成", MemoryStatus.CANCELLED),
+            MemoryItem("M27", "2026-12-02", "已取消的晚餐", "临时有事", MemoryStatus.CANCELLED)
+        )
+        knowledgeRepo.replaceMemories(pid, active + cancelled)
+        // 05_bg_profile 每 20 轮归档触发一次；这一步同时让 04_bg_facts 触发（每 10 轮）
+        archiveRounds(pid, PromptComposer.BG_PROFILE_INTERVAL_ROUNDS)
+        assertEquals(20, knowledgeRepo.getDetail(pid)!!.archivedRoundCount)
+
+        val sentPrompts = mutableListOf<String>()
+        val gateway = mockk<AiGateway>()
+        every { gateway.snapshotProviderConfig() } returns ProviderRequestConfig(
+            ticketId = "prov_1", apiKey = "test-key-not-real", baseUrl = "https://api.example.test/v1", model = "m", thinkingMode = 0
+        )
+        coEvery { gateway.generateRawWithMetadata(any(), any(), any()) } answers {
+            val user = secondArg<String>()
+            sentPrompts += user
+            // 04_bg_facts 回空操作：不让它的写回改掉本用例摆好的记忆；05_bg_profile 回一份带阶段的真实输出，证明它真的跑完并落库
+            if ("<partner_facts>" in user) {
+                RawGenerationResult(content = """{"phase":"暧昧期"}""", finishReason = "stop")
+            } else {
+                RawGenerationResult(content = "{}", finishReason = "stop")
+            }
+        }
+        val coordinator = BackgroundKnowledgeCoordinator(
+            gateway = gateway,
+            promptComposer = realComposer(),
+            knowledge = knowledgeRepo,
+            // 两条链路都成功后协调器会刷新 03_guide；它不是本用例的对象，但必须是「成功」，否则等于吞掉一次真实失败
+            refreshGuide = mockk<RefreshGuideUseCase>().also { guide -> coEvery { guide(pid) } returns CommitResult.Success },
+            clock = fixedClock
+        )
+        coordinator.onRoundArchivedOrSupplementAdded(pid)
+
+        // 第 20 轮两条链路都跑；按各自独有的 XML 块名取那一次的 prompt
+        val factsPrompt = sentPrompts.single { "<new_events>" in it }
+        val profilePrompt = sentPrompts.single { "<partner_facts>" in it }
+        assertEquals("两条链路各调用模型一次", 2, sentPrompts.size)
+        // 协调器入口不返回结果，「05 真的跑完」只能由写回库的副作用证明
+        assertEquals(RelationPhase.AMBIGUOUS, knowledgeRepo.getDetail(pid)!!.summary.phase)
+
+        val facts = profilePrompt.substringAfter("<partner_facts>").substringBefore("</partner_facts>")
+        val sentMemories = facts.lines().filter { it.startsWith("- ") && " | " in it }
+        assertEquals(
+            "05_bg_profile 取最新的 ${PromptComposer.BG_PROFILE_MEMORY_LIMIT} 条，保持旧→新",
+            (6..25).map { "- 2026-11-%02d | 已发生 | 约定$it | 内容$it".format(it) },
+            sentMemories
+        )
+        assertFalse("已取消的约定不得喂给 05_bg_profile", facts.contains("已取消的") || facts.contains("没去成") || facts.contains("临时有事"))
+        assertFalse("最早的 5 条不在最新 20 条之内", sentMemories.any { it.contains("约定1 |") || it.contains("约定5 |") })
+
+        // 04_bg_facts 负责维护记忆，必须看到全量现状（含已取消的）才能正确发出 remove / update，这里不过滤
+        val existingMemories = factsPrompt.substringAfter("<existing_memories>").substringBefore("</existing_memories>")
+        assertEquals(27, existingMemories.lines().count { it.startsWith("[M") })
+        assertTrue("[M26] 2026-12-01 | cancelled | 已取消的旅行 | 没去成" in existingMemories)
+
+        // 对照：前台 <profile> 与 05 同源，只是上限不同
+        val foreground = memoryLinesOf(realComposer().formatPartnerProfile(knowledgeRepo.getDetail(pid)!!))
+        assertEquals((14..25).map { "- 2026-11-%02d | 已发生 | 约定$it | 内容$it".format(it) }, foreground)
     }
 }

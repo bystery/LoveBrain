@@ -9,6 +9,7 @@ import com.lovebrain.app.model.GenerationId
 import com.lovebrain.app.model.GuideCache
 import com.lovebrain.app.model.GuidePromptOutput
 import com.lovebrain.app.model.GuideTopic
+import com.lovebrain.app.model.MemoryItem
 import com.lovebrain.app.model.MemoryStatus
 import com.lovebrain.app.model.PersonDetail
 import com.lovebrain.app.model.PersonId
@@ -332,19 +333,10 @@ class PromptComposer(
         if (detail.life.isNotEmpty()) {
             lines.add("生活切片：" + detail.life.take(8).joinToString("；") { "${it.category}:${it.content}" })
         }
-        val memories = detail.memories
-            // 已取消的约定不再是有效的计划或事实，喂给模型会诱导它沿用失效信息
-            .filter { it.status != MemoryStatus.CANCELLED }
-            // 存储序为旧→新；Prompt 最需要的是较新的约定与事件，故取最新 N 条并保持时间顺序
-            .takeLast(PARTNER_PROFILE_MEMORY_LIMIT)
+        val memories = activeMemories(detail.memories, PARTNER_PROFILE_MEMORY_LIMIT)
         if (memories.isNotEmpty()) {
             lines.add("共同记忆（日期 | 状态 | 标题 | 内容）：")
-            memories.forEach { memory ->
-                lines.add(
-                    "- ${singleLine(memory.fullDate)} | ${PARTNER_PROFILE_MEMORY_STATUS[memory.status]} | " +
-                        "${singleLine(memory.title)} | ${singleLine(memory.content)}"
-                )
-            }
+            memories.forEach { memory -> lines.add(memoryLine(memory)) }
         }
         detail.observation?.let { obs ->
             lines.add("人格观察：${obs.title}（${obs.advice}）")
@@ -380,10 +372,6 @@ class PromptComposer(
     private fun sanitizeLine(raw: String): String =
         singleLine(raw).replace("</", "<\\/").trim()
 
-    /** sanitizeBlock 不折叠换行，而 profile 内一条记忆必须独占一行，否则会被拆成多行 */
-    private fun singleLine(raw: String): String =
-        raw.replace('\r', ' ').replace('\n', ' ')
-
     private fun sanitizeBlock(raw: String): String =
         raw.replace("</", "<\\/").trim()
 
@@ -404,6 +392,24 @@ class PromptComposer(
         const val REPLY_CANDIDATE_COUNT = 15
         const val REPLY_BATCH_SIZE = 3
         const val PARTNER_PROFILE_MEMORY_LIMIT = 12
+        /** 05_bg_profile 评估关系阶段时参考的共同记忆条数上限 */
+        const val BG_PROFILE_MEMORY_LIMIT = 20
+
+        /**
+         * 喂给模型的「有效记忆」唯一口径，前台 <profile> 与 05_bg_profile 的 <partner_facts> 必须同源。
+         * 已取消的约定不再是有效的计划或事实，喂给模型会诱导它沿用失效信息；存储序为旧→新，
+         * Prompt 最需要的是较新的约定与事件，故取最新 N 条并保持时间顺序。
+         */
+        fun activeMemories(all: List<MemoryItem>, limit: Int): List<MemoryItem> =
+            all.filter { it.status != MemoryStatus.CANCELLED }.takeLast(limit)
+
+        /** sanitizeBlock 不折叠换行，而 profile 内一条记忆必须独占一行，否则会被拆成多条 */
+        private fun singleLine(raw: String): String =
+            raw.replace('\r', ' ').replace('\n', ' ')
+
+        fun memoryLine(memory: MemoryItem): String =
+            "- ${singleLine(memory.fullDate)} | ${PARTNER_PROFILE_MEMORY_STATUS[memory.status]} | " +
+                "${singleLine(memory.title)} | ${singleLine(memory.content)}"
 
         /** System Prompt 不解释 profile 结构，故记忆状态必须用自描述的中文词；未标注状态视为已发生的事实（与 04 口径一致） */
         val PARTNER_PROFILE_MEMORY_STATUS: Map<MemoryStatus?, String> = mapOf(

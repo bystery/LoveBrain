@@ -371,7 +371,9 @@ private fun BasicGroup(draft: ProviderConfig, onIntent: (HomeIntent) -> Unit) {
 
 /**
  * 只展示用户本次输入的内容（默认遮罩），绝不回显任何已存明文 Key：`credentialRef` 不进 UI。
- * 占位串 " " 让 VM 的 `isNotBlank()` 判定为已填，保存时由仓库 `trim()` 落成原密钥。
+ * 组头状态与输入框占位由「已存过 Key，或本次刚输入」唯一推导。
+ * Why 没有原型里那颗「已填写 API Key」复选框：Key 是输入出来的不是勾出来的，原型那颗在静态页里
+ * 没有行为；搬过来后勾选永远点不中，还会往输入框塞一个看不见的空格、或把刚输入的真 Key 清空。
  */
 @Composable
 private fun KeyGroup(
@@ -381,17 +383,20 @@ private fun KeyGroup(
     onToggleKeyVisible: () -> Unit,
     onIntent: (HomeIntent) -> Unit
 ) {
-    val palette = LoveBrainTheme.colors
-    val keyFilled = apiKeyDraft.isNotBlank()
+    val hasStoredKey = draft.credentialRef != null
+    val hasKey = hasStoredKey || apiKeyDraft.isNotBlank()
     FormGroup(
         title = stringResource(R.string.home7_form_group_key),
-        note = stringResource(if (keyFilled) R.string.home7_form_key_configured else R.string.home7_form_key_pending)
+        note = stringResource(if (hasKey) R.string.home7_form_key_configured else R.string.home7_form_key_pending)
     ) {
         Spacer(Modifier.height(Spacing.sm))
         LbFieldInput(
             value = apiKeyDraft,
             onValueChange = { onIntent(HomeIntent.UpdateProviderDraft(draft, it)) },
-            placeholder = stringResource(R.string.home7_form_key_placeholder),
+            // 已存过 Key 时输入框留空就是「保持不变」，占位必须把这一点说清楚
+            placeholder = stringResource(
+                if (hasStoredKey) R.string.home7_form_key_keep_placeholder else R.string.home7_form_key_placeholder
+            ),
             passwordVisible = keyVisible,
             trailingAction = {
                 IconButton(
@@ -401,22 +406,6 @@ private fun KeyGroup(
                 )
             }
         )
-        Spacer(Modifier.height(Spacing.xs))
-        // 标签与复选框合并成整行可点：控件自身不带 onClick，避免出现两个可点目标
-        Row(
-            modifier = Modifier.fillMaxWidth().toggleable(
-                interactionSource = remember { MutableInteractionSource() },
-                indication = null,
-                value = keyFilled,
-                role = Role.Checkbox,
-                onValueChange = { onIntent(HomeIntent.UpdateProviderDraft(draft, if (it) " " else "")) }
-            ),
-            verticalAlignment = Alignment.CenterVertically
-        ) {
-            Checkbox(checked = keyFilled, onCheckedChange = null)
-            Spacer(Modifier.width(Spacing.xs))
-            Text(stringResource(R.string.home7_form_key_filled), style = HomeText.Small, color = palette.textSecondary)
-        }
     }
 }
 

@@ -24,6 +24,7 @@ import com.lovebrain.app.model.AssistantWindowState
 import com.lovebrain.app.model.CommitResult
 import com.lovebrain.app.model.ConnectionVerification
 import com.lovebrain.app.model.HomePage
+import com.lovebrain.app.model.InspirationTab
 import com.lovebrain.app.model.ModelConfig
 import com.lovebrain.app.model.ModelId
 import com.lovebrain.app.model.ProviderConfig
@@ -201,6 +202,11 @@ class HomeViewModel(
                 if (res is CommitResult.Failure) _effects.tryEmit(HomeEffect.ShowMessage(res.message))
             }
             HomeIntent.NextInspiration -> viewModelScope.launch { inspiration.next() }
+            is HomeIntent.SelectInspiration -> {
+                // 原型 choose-quote：选中并回到今日页，说明与取消收藏都在那一页
+                viewModelScope.launch { inspiration.select(intent.id) }
+                _uiState.update { it.copy(inspirationTab = InspirationTab.TODAY) }
+            }
             is HomeIntent.ToggleInspirationFavorite -> viewModelScope.launch {
                 val id = intent.id ?: _uiState.value.inspiration.currentId ?: return@launch
                 inspiration.toggleFavorite(id)

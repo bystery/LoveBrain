@@ -60,6 +60,8 @@ interface CaptureRepository {
 interface InspirationRepository {
     val state: Flow<InspirationState>
     suspend fun next()
+    /** 把指定条目设为当前条目（收藏夹点选某条后回今日页查看）。 */
+    suspend fun select(id: String)
     suspend fun toggleFavorite(id: String)
 }
 

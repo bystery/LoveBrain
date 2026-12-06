@@ -629,7 +629,10 @@ class RoomKnowledgeRepository(
                     ratio = e.ratio,
                     observation = decodeObservation(e.observationJson),
                     life = decodeLife(e.lifeJson).map { listOf(it.category, it.content) },
-                    memories = decodeMemories(e.memoriesJson).map { listOf(it.fullDate, it.title, it.content) },
+                    // knowledge-v1 三元组不带状态，已取消的约定导出再导回会被当成「已发生」复活，故不导出
+                    memories = decodeMemories(e.memoriesJson)
+                        .filter { it.status != MemoryStatus.CANCELLED }
+                        .map { listOf(it.fullDate, it.title, it.content) },
                     recent = decodeRecent(e.recentJson)?.copy(validUntil = null),
                     insight = decodeInsight(e.insightJson),
                     trend = decodeTrend(e.trendJson)

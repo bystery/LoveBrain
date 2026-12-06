@@ -417,14 +417,16 @@ class BackgroundKnowledgeCoordinator(
         )
         if (windowEvents.isEmpty() || latestRoundId == null) return CommitResult.Success
 
+        // 与前台 <profile> 同源：过滤已取消、取最新 N 条并带状态词，否则已取消的约定会被当成既成事实去评估信任维
+        val memories = PromptComposer.activeMemories(detail.memories, PromptComposer.BG_PROFILE_MEMORY_LIMIT)
         val factsText = buildString {
             if (detail.life.isNotEmpty()) {
                 appendLine("生活切片：")
                 detail.life.forEach { appendLine("- ${it.category}：${it.content}") }
             }
-            if (detail.memories.isNotEmpty()) {
-                appendLine("共同记忆：")
-                detail.memories.take(20).forEach { appendLine("- ${it.fullDate} ${it.title}：${it.content}") }
+            if (memories.isNotEmpty()) {
+                appendLine("共同记忆（日期 | 状态 | 标题 | 内容）：")
+                memories.forEach { appendLine(PromptComposer.memoryLine(it)) }
             }
         }
         val oldProfile = buildString {

@@ -1,6 +1,10 @@
 package com.lovebrain.app.ui.home
 
 import android.content.Context
+import androidx.compose.runtime.MutableState
+import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.setValue
 import androidx.compose.ui.semantics.SemanticsProperties
 import androidx.compose.ui.test.SemanticsMatcher
 import androidx.compose.ui.test.assertCountEquals
@@ -10,12 +14,12 @@ import androidx.compose.ui.test.junit4.createComposeRule
 import androidx.compose.ui.test.hasAnyAncestor
 import androidx.compose.ui.test.hasTestTag
 import androidx.compose.ui.test.hasText
-import androidx.compose.ui.test.onAllNodesWithText
 import androidx.compose.ui.test.onNodeWithContentDescription
 import androidx.compose.ui.test.onNodeWithTag
 import androidx.compose.ui.test.onNodeWithText
 import androidx.compose.ui.test.performClick
 import androidx.compose.ui.test.performScrollTo
+import androidx.compose.ui.test.performTextInput
 import androidx.test.core.app.ApplicationProvider
 import com.lovebrain.app.GenerationTimeoutTier
 import com.lovebrain.app.R
@@ -24,6 +28,7 @@ import com.lovebrain.app.core.testing.UiProbeApplication
 import com.lovebrain.app.feature.home.HomeIntent
 import com.lovebrain.app.feature.home.HomeUiState
 import com.lovebrain.app.feature.home.ProviderEditorState
+import com.lovebrain.app.model.CredentialRef
 import com.lovebrain.app.model.ModelConfig
 import com.lovebrain.app.model.ModelId
 import com.lovebrain.app.model.ProviderConfig
@@ -59,6 +64,9 @@ class HomeProvidersFormTest {
 
     private val providerId = ProviderId("prov_1")
 
+    /** 需要「意图回流成状态」的用例用它持有编辑器；纯断言意图的用例不碰。 */
+    private val editorHolder: MutableState<ProviderEditorState.Editing?> = mutableStateOf(null)
+
     private fun draft(timeoutSeconds: Int = 120) = ProviderConfig(
         id = providerId,
         name = "DeepSeek",
@@ -74,6 +82,32 @@ class HomeProvidersFormTest {
         rule.setContent {
             LoveBrainTheme {
                 HomeProvidersPage(state = HomeUiState(providerEditor = editor), onIntent = { intents += it })
+            }
+        }
+        rule.waitForIdle()
+    }
+
+    /**
+     * 挂一个会把 [HomeIntent.UpdateProviderDraft] 真正应用回状态的编辑器——与 HomeViewModel 的同一分支同语义。
+     * Why 需要它：打字后「已配置 / 待配置」取决于回流后的草稿，只收集意图的夹具里草稿永远是空串。
+     */
+    private fun mountReactive(editor: ProviderEditorState.Editing) {
+        editorHolder.value = editor
+        rule.setContent {
+            LoveBrainTheme {
+                HomeProvidersPage(
+                    state = HomeUiState(providerEditor = editorHolder.value ?: editor),
+                    onIntent = { intent ->
+                        intents += intent
+                        val current = editorHolder.value
+                        if (intent is HomeIntent.UpdateProviderDraft && current != null) {
+                            editorHolder.value = current.copy(
+                                draft = intent.draft,
+                                apiKeyDraft = intent.apiKeyDraft ?: current.apiKeyDraft
+                            )
+                        }
+                    }
+                )
             }
         }
         rule.waitForIdle()
@@ -138,6 +172,55 @@ class HomeProvidersFormTest {
     fun `creating a new provider offers no delete entry`() {
         mount(originalId = null)
         rule.onNodeWithText(text(R.string.home7_form_delete_provider)).assertDoesNotExist()
+    }
+
+    @Test
+    fun `a stored key reads as configured even though the draft is empty and nothing is echoed`() {
+        // 编辑已有供应商时草稿恒为空串（明文 Key 不进 UI）；状态必须看 credentialRef，不能只看草稿
+        val stored = draft().copy(credentialRef = CredentialRef("secure:prov_1"))
+        rule.setContent {
+            LoveBrainTheme {
+                HomeProvidersPage(
+                    state = HomeUiState(providerEditor = ProviderEditorState.Editing(providerId, stored, apiKeyDraft = "")),
+                    onIntent = { intents += it }
+                )
+            }
+        }
+        rule.waitForIdle()
+        rule.onNodeWithText(text(R.string.home7_form_key_configured)).assertIsDisplayed()
+        rule.onNodeWithText(text(R.string.home7_form_key_pending)).assertDoesNotExist()
+        // 输入框留空 = 保持不变，占位要把这一点说清楚；占位走 contentDescription（LbFieldInput 约定）
+        rule.onNodeWithContentDescription(text(R.string.home7_form_key_keep_placeholder)).assertIsDisplayed()
+        rule.onNodeWithContentDescription(text(R.string.home7_form_key_placeholder)).assertDoesNotExist()
+    }
+
+    @Test
+    fun `a provider without any key stays pending`() {
+        // 对照：只把 credentialRef 去掉，状态必须回到「待配置」，否则上一条的「已配置」与存没存过 Key 无关
+        mount(originalId = providerId)
+        rule.onNodeWithText(text(R.string.home7_form_key_pending)).assertIsDisplayed()
+        rule.onNodeWithText(text(R.string.home7_form_key_configured)).assertDoesNotExist()
+        rule.onNodeWithContentDescription(text(R.string.home7_form_key_placeholder)).assertIsDisplayed()
+    }
+
+    @Test
+    fun `the key group has no checkbox and typing is the only way to fill the key`() {
+        mountReactive(ProviderEditorState.Editing(originalId = providerId, draft = draft(), apiKeyDraft = ""))
+        rule.onNodeWithText(text(R.string.home7_form_key_pending)).performScrollTo().assertIsDisplayed()
+        // Key 是输入出来的不是勾出来的：原型那颗复选框在本页没有合法行为——勾不中、还会往草稿塞空格或清空真 Key
+        rule.onNodeWithText("已填写 API Key").assertDoesNotExist()
+        assertTrue("只打开表单不得凭空改动 Key 草稿", intents.isEmpty())
+
+        // 往 Key 输入框打字：派发的草稿必须就是输入的文本，不掺占位空格、也不会被清空
+        rule.onNodeWithContentDescription(text(R.string.home7_form_key_placeholder)).performScrollTo().performTextInput("sk-typed-by-user")
+        rule.waitForIdle()
+        val keyDrafts = intents.filterIsInstance<HomeIntent.UpdateProviderDraft>().mapNotNull { it.apiKeyDraft }
+        assertTrue("打字必须产生 Key 草稿更新", keyDrafts.isNotEmpty())
+        assertEquals("sk-typed-by-user", keyDrafts.last())
+        assertTrue("草稿里不得出现纯空白（原型的 \" \" 占位）或空串", keyDrafts.all { it.isNotBlank() })
+        // 草稿回流后组头必须翻成「已配置」
+        rule.onNodeWithText(text(R.string.home7_form_key_configured)).performScrollTo().assertIsDisplayed()
+        rule.onNodeWithText(text(R.string.home7_form_key_pending)).assertDoesNotExist()
     }
 
     @Test

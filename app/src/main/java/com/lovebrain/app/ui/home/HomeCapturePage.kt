@@ -17,6 +17,7 @@ import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
+import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.selection.toggleable
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material3.Checkbox
@@ -98,7 +99,6 @@ fun HomeCapturePage(state: HomeUiState, onIntent: (HomeIntent) -> Unit) {
         }
     }
 
-    val consentAgreed = (state.capture.settings.consentVersion ?: 0) >= AppConfig.CAPTURE_DISCLOSURE_VERSION
     HomeSubPage(
         title = stringResource(R.string.home7_page_capture),
         backLabel = stringResource(R.string.home7_page_close),
@@ -115,7 +115,11 @@ fun HomeCapturePage(state: HomeUiState, onIntent: (HomeIntent) -> Unit) {
         CardRow {
             TitleSubtitle(
                 title = stringResource(R.string.home7_capture_allow),
-                subtitle = stringResource(R.string.home7_capture_scope_count, captureStateWord(state.capture, consentAgreed), state.capture.settings.allowedPackageNames.size),
+                subtitle = stringResource(
+                    R.string.home7_capture_scope_count,
+                    captureStateWord(state.capture),
+                    state.capture.settings.allowedPackageNames.size
+                ),
                 titleStyle = CardTitleStyle,
                 subtitleStyle = HomeText.Caption
             )
@@ -136,17 +140,17 @@ fun HomeCapturePage(state: HomeUiState, onIntent: (HomeIntent) -> Unit) {
         Gap()
         when (state.captureTab) {
             CaptureTab.SCOPE -> ScopeTab(state = state, scan = scan, onRetry = { retryTick++ }, onIntent = onIntent)
-            CaptureTab.PERMISSIONS -> PermissionsTab(capture = state.capture, consentAgreed = consentAgreed, onIntent = onIntent)
+            CaptureTab.PERMISSIONS -> PermissionsTab(capture = state.capture, onIntent = onIntent)
         }
     }
 }
 
 /** 只报「离可用还差的第一件」；有效开启优先于任何缺口，否则开着时还会显示「待授权」。 */
 @Composable
-private fun captureStateWord(capture: CaptureUiState, consentAgreed: Boolean): String = stringResource(
+private fun captureStateWord(capture: CaptureUiState): String = stringResource(
     when {
         capture.effectiveEnabled -> R.string.home7_capture_state_on
-        !consentAgreed -> R.string.home7_capture_state_consent
+        !capture.consentAgreed -> R.string.home7_capture_state_consent
         !capture.permissions.accessibilityGranted -> R.string.home7_capture_state_a11y
         capture.settings.allowedPackageNames.isEmpty() -> R.string.home7_capture_state_scope
         else -> R.string.home7_capture_state_off
@@ -279,9 +283,10 @@ private fun ScopeAppRow(row: CaptureAppRow, allowed: Boolean, onToggle: () -> Un
 }
 
 @Composable
-private fun PermissionsTab(capture: CaptureUiState, consentAgreed: Boolean, onIntent: (HomeIntent) -> Unit) {
+private fun PermissionsTab(capture: CaptureUiState, onIntent: (HomeIntent) -> Unit) {
     var showConsent by remember { mutableStateOf(false) }
     val a11yGranted = capture.permissions.accessibilityGranted
+    val consentAgreed = capture.consentAgreed
     val toggleConsent: () -> Unit = { showConsent = !showConsent }
     val requestA11y: () -> Unit = { onIntent(HomeIntent.RequestAccessibilityPermission) }
     Column(verticalArrangement = Arrangement.spacedBy(Spacing.sm)) {
@@ -354,21 +359,29 @@ private fun ConsentPanel(onCancel: () -> Unit, onAgree: () -> Unit) {
 private fun DiagnosticsPanel(diagnostics: CaptureRuntimeDiagnostics) {
     val palette = LoveBrainTheme.colors
     val unknown = stringResource(R.string.cost_unknown)
+    val yes = stringResource(R.string.home7_capture_diag_yes)
+    val no = stringResource(R.string.home7_capture_diag_no)
     val readings = listOf(
-        "服务存活" to if (diagnostics.isServiceRunning) "是" else "否",
-        "声明包数" to if (diagnostics.declaredPackageNameCount == -1) unknown else diagnostics.declaredPackageNameCount.toString(),
-        "最近拒因" to (diagnostics.lastRejectReason ?: unknown),
-        "服务未运行丢弃" to diagnostics.serviceDownDropCount.toString()
+        // 最后一行是「无障碍服务在跑、也确认了长按复制，但悬浮窗助手没启动而当场不记」的次数。
+        // Why 措辞必须点明悬浮窗：写成「服务未运行」会与上一行「服务存活：是」自相矛盾，把排障引向重启无障碍
+        stringResource(R.string.home7_capture_diag_service) to if (diagnostics.isServiceRunning) yes else no,
+        stringResource(R.string.home7_capture_diag_declared) to
+            if (diagnostics.declaredPackageNameCount == -1) unknown else diagnostics.declaredPackageNameCount.toString(),
+        stringResource(R.string.home7_capture_diag_reject) to (diagnostics.lastRejectReason ?: unknown),
+        stringResource(R.string.home7_capture_diag_dropped) to diagnostics.serviceDownDropCount.toString()
     )
     SoftPanel {
         readings.forEach { (label, value) ->
             Row(
                 modifier = Modifier.fillMaxWidth().padding(vertical = 2.dp),
-                horizontalArrangement = Arrangement.SpaceBetween,
                 verticalAlignment = Alignment.Bottom
             ) {
-                Text(label, style = HomeText.Small, color = palette.dark)
-                Text(value, style = HomeText.Caption, color = palette.textSecondary, textAlign = TextAlign.End, modifier = Modifier.weight(1f))
+                // Why 弹性权重给标签而不是值：带 weight 的子项会先量满剩余宽度，无权重的一侧只剩最小宽度。
+                // 之前权重在值那边，四个标签被压成几像素，真机上只能看到右边的数值、看不到标签名
+                Text(label, style = HomeText.Small, color = palette.dark, modifier = Modifier.weight(1f))
+                Spacer(Modifier.width(Spacing.md))
+                // 拒因是英文标识（allowlist_empty / consent_pending …），不许它被折行或截断
+                Text(value, style = HomeText.Caption, color = palette.textSecondary, maxLines = 1, softWrap = false)
             }
         }
     }
