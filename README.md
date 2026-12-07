@@ -8,7 +8,7 @@ Android 悬浮窗 AI 聊天助手，内置本地关系记忆库，认真对待�
 
 <p>
   <a href="https://github.com/bystery/LoveBrain/releases/latest">
-    <img src="https://img.shields.io/github/v/release/bystery/LoveBrain?label=下载最新版%20APK&style=for-the-badge&color=4e7454" alt="下载最新版 APK" />
+    <img src="https://img.shields.io/github/v/release/bystery/LoveBrain?label=下载%20Android%20APK&style=for-the-badge&color=4f7754" alt="下载 Android APK" />
   </a>
   <img src="https://img.shields.io/badge/Android-8.0%2B-3DDC84?style=for-the-badge&logo=android&logoColor=white" alt="Android 8.0+" />
   <a href="LICENSE">
@@ -16,78 +16,66 @@ Android 悬浮窗 AI 聊天助手，内置本地关系记忆库，认真对待�
   </a>
 </p>
 
-<br />
-
-<img src="images/01_home.jpg" width="23%" alt="首页与花费统计" />&nbsp;&nbsp;
-<img src="images/02_knowledge_list.jpg" width="23%" alt="我的人物志" />&nbsp;&nbsp;
-<img src="images/03_knowledge_detail.jpg" width="23%" alt="人物详情与相处指南" />&nbsp;&nbsp;
-<img src="images/04_profile.jpg" width="23%" alt="我的个人资料" />
-
-<br />
-<sub>首页与 API 累计花费 · 我的人物志 · 人物详情与相处指南 · 我的个人资料（界面人物为演示示例）</sub>
-
 </div>
 
 ---
 
-## 为什么做这个 App？
+### 场景一：晚上 23:15，她突然发来一句「好无聊啊」
 
-聊天卡壳的时候，最难受的不是没话说，而是不知道怎么接才显得自然。把聊天记录一遍遍截图发给网页 AI，切来切去既打断节奏，AI 也根本不记得你们上周聊过什么、对方最近在忙什么、有哪些在意的小事。
+回一句“早点睡”太直男，发个表情包又接不下去，想顺势约点什么又怕显得刻意。
 
-所以我做了 **LoveBrain**：它安静地浮在你的聊天界面旁边，结合你和 TA 的人物档案与真实上下文，一次给你多种不同语气的回复思路和开场灵感——同时把你真正发出去的互动沉淀下来，越聊越懂你们的相处节奏。
+点开浮在聊天窗旁的 **LoveBrain**——它记得她慢热、喜欢悬疑片，也了解你平时的说话习惯，一次按**不同方向、语气、风格、维度和长短**展开 15 条候选回复：有顺手接话的短句、有轻松逗趣的推拉、也有走心回应和自然邀约，挑一句最贴合当下气氛的直接复制发出去。
 
----
-
-## 它能帮你做什么
-
-* **浮在聊天窗旁，一次给足 15 种不同维度的表达**
-  不用切出微信或其他聊天软件。单次生成的 15 条候选特意按**不同方向、语气、风格、维度和长短**展开——从综合推荐、推拉/逗趣/走心/高冷等不同语气，到礼貌接话、顺手分享、自然邀约与适度留白，短句长句全都有，方便你直接挑到最贴合当下气氛的一句。
-* **「有事分享」，把日常变成自然开场**
-  想找 TA 聊又不想干巴巴发一句“在干嘛”？随手填一件刚发生的小事或挑几个标签，一次给出 8 条不同角度的开场白，每条还附带 3 个可以继续接下去的话题方向。
-* **越聊越懂 TA 的「我的人物志」**
-  按人物独立建档，自动整理基础信息、生活切片、共同记忆和短期近况，沉淀出人格观察、相处指南和五维关系雷达。见面、通话、语音、礼物这些聊天窗之外的故事，也能随时补充进去。
-* **懂 TA，也懂你**
-  支持建立「我的资料」（性格、经历、偏好与边界），让生成的建议贴合你原本的说话习惯，而不是千篇一律的油腻话术。
-* **五套主题、花费统计与一键备份**
-  内置玫瑰收藏、香槟奶油、雾紫珍珠、海盐蓝、鼠尾草绿五套全局主题；首页直接查看本周互动回顾与累计 API 花费；人物档案、照片与补充录音支持一键 ZIP 导出与恢复。
-
----
-
-## 悬浮窗实战演示
-
-<div align="center">
-  <img src="images/demo.gif" width="280" alt="LoveBrain 悬浮窗演示" />
+<p align="center">
+  <img src="images/demo.gif" width="290" alt="LoveBrain 悬浮窗聊天演示" />
   <br />
-  <sub>早期版本交互演示，v1.5 主界面与悬浮窗已全面重绘</sub>
-</div>
+  <sub>悬浮窗聊天演示（早期版本录制，v1.5 界面已重绘）</sub>
+</p>
+
+### 场景二：三个月前她随口提过的小事，你还记得吗？
+
+聊天记录每天都在往下刷，一起吃过的店、她最近的工作压力、随口提过的小约定，光靠脑子记总会漏。
+
+**LoveBrain 的「我的人物志」**会按人物把这些细节留下来：每次聊完点一下「下一轮」，自动沉淀对方的生活切片、共同记忆、近期状态、五维关系雷达和相处指南；见面、电话、语音、礼物这些聊天窗之外的故事，也能随时记进去。
+
+<p align="center">
+  <img src="images/01_home.jpg" width="23.5%" alt="首页与花费统计" />
+  <img src="images/02_knowledge_list.jpg" width="23.5%" alt="我的人物志" />
+  <img src="images/03_knowledge_detail.jpg" width="23.5%" alt="人物详情与相处指南" />
+  <img src="images/04_profile.jpg" width="23.5%" alt="我的个人资料" />
+</p>
+
+### 场景三：今天遇到件挺好玩的事，想找 TA 聊聊但不知道怎么起头
+
+打开 **「有事分享」**，随手写下那件小事或挑几个风格标签，不用纠结第一句怎么发才自然。它会结合你们近期的聊天状态，一次给出 8 种不同切入角度的开场白，每条附带 3 个可以顺着聊下去的延伸方向。
 
 ---
 
-## 本地数据是怎么回流的？
+## 本地记忆是怎么回流的？
 
-<div align="center">
-  <img src="images/lovebrain-pipeline.svg" width="100%" alt="LoveBrain 本地回流闭环架构图" />
-</div>
+你选中并点「下一轮」确认的互动会写入本地对话流水，后台按轮次增量更新事实记录与人物画像，并刷新下一次的话题建议，直接反哺下一轮回复与开场。
 
-核心逻辑很简单：**未选中的候选只停留在草稿区，只有你点「下一轮」确认采纳的真实互动，才会进入人物对话流水。** 后台通过两条独立游标按轮次增量沉淀事实与稳定画像，更新后再静默刷新下一次的话题与建议缓存，直接反哺下一轮聊天。
+![LoveBrain 本地回流闭环架构](images/lovebrain-pipeline.svg)
 
----
+## 更多特性
 
-## 1 分钟上手
+- **懂 TA，也懂你**：建立一份「我的资料」（性格、经历、兴趣与习惯），生成的表达更贴近你本人的说话风格。
+- **五套全局主题**：玫瑰收藏、香槟奶油、雾紫珍珠、海盐蓝、鼠尾草绿，主界面与悬浮窗风格统一。
+- **本周回顾与花费统计**：首页直观展示近期互动回顾与累计 API 花费。
+- **本地存储与一键迁移**：所有档案与记录保存在本机，人物档案、照片与录音支持一键打包 ZIP 导出和恢复。
 
-1. **下载安装**：前往 [Releases 页面](https://github.com/bystery/LoveBrain/releases/latest) 下载最新的 APK 安装包（支持 Android 8.0 及以上）。
-2. **配置模型**：需要自备 API Key（填入你的 OpenAI 兼容接口地址与模型名即可）。
-3. **打开悬浮球**：按引导开启悬浮窗权限即可在聊天旁输入或粘贴使用；如果想在聊天界面里长按消息直接捕获，可按需开启「消息捕获」并勾选白名单应用。
+## 一分钟上手
 
-所有人物档案、聊天记录与图片均保存在手机本地，无账号、无云端服务器，API Key 本地加密存储。
-
----
+1. 去 **[Releases](https://github.com/bystery/LoveBrain/releases/latest)** 下载最新 APK 安装（支持 Android 8.0+）；
+2. 填入你的 **API Key**（配置 OpenAI 兼容接口地址与模型名即可）；
+3. 打开悬浮窗权限就能直接输入或粘贴使用；也可以按需开启「消息捕获」，在聊天界面长按消息直接带入上下文。
 
 <details>
 <summary><b>📊 评测数据与对比图表（整理中，即将上线）</b></summary>
+
 <br />
 
-后续将在此补充基于自建多轮对话与关系记忆评测集的实测折线图与横向对比结果，敬请期待。
+后续将在此补充基于自建多轮对话与关系记忆评测集的实测折线图与对比结果。
 
 <!-- 占位：待 /research 评测图就绪后替换为实际图片路径
 <p align="center">
@@ -96,8 +84,6 @@ Android 悬浮窗 AI 聊天助手，内置本地关系记忆库，认真对待�
 -->
 
 </details>
-
----
 
 ## 从源码构建
 
@@ -112,6 +98,6 @@ Android 悬浮窗 AI 聊天助手，内置本地关系记忆库，认真对待�
 
 ---
 
-## 开源协议
-
-基于 [AGPL-3.0](LICENSE) 协议开源。如果 LoveBrain 帮你在某次聊天里接住了一句重要的话，欢迎点个 Star ⭐；有顺手或不顺手的地方，随时在 [Issues](https://github.com/bystery/LoveBrain/issues) 里聊。
+<div align="center">
+  <sub>基于 <a href="LICENSE">AGPL-3.0</a> 开源 · 觉得好用欢迎点个 Star ⭐ · 有建议欢迎在 <a href="https://github.com/bystery/LoveBrain/issues">Issues</a> 交流</sub>
+</div>

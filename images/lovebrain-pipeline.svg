@@ -1,6 +1,6 @@
 <svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 1160 806" width="1160" height="806" role="img" aria-labelledby="lb-title lb-desc">
   <title id="lb-title">LoveBrain 本地回流闭环架构图</title>
-  <desc id="lb-desc">展示 LoveBrain 从接收消息、拼装本地上下文、按不同方向语气风格与长度生成 15 条候选、手动挑选并归档，到双轨后台沉淀事实与画像、刷新建议缓存并反哺下一轮对话的完整本地闭环。</desc>
+  <desc id="lb-desc">展示 LoveBrain 从接收消息、拼装本地上下文、按不同方向语气风格与长度生成 15 条候选、挑选归档，到双轨后台增量沉淀事实与画像、刷新建议缓存并反哺下一轮对话的本地闭环。</desc>
 
   <defs>
     <linearGradient id="bgGrad" x1="0" y1="0" x2="0" y2="1">
@@ -45,7 +45,7 @@
     <rect x="44" y="34" width="198" height="24" rx="12" fill="#E6F0E3"/>
     <text x="143" y="50" text-anchor="middle" font-size="10.5" font-weight="700" letter-spacing="1.2" fill="#466C4C">LOCAL-FIRST MEMORY LOOP</text>
     <text x="44" y="92" font-size="25" font-weight="700" fill="#1F3024">一条越聊越懂 TA 的本地回流闭环</text>
-    <text x="1116" y="90" text-anchor="end" font-size="13" fill="#627366">记忆与档案留在本地 · 只有你真正采纳的互动才会写入对话流水</text>
+    <text x="1116" y="90" text-anchor="end" font-size="13" fill="#627366">对话归档后增量沉淀人物记忆，持续反哺下一轮聊天</text>
     <line x1="44" y1="112" x2="1116" y2="112" stroke="#DCE5D8" stroke-width="1"/>
   </g>
 
@@ -67,7 +67,7 @@
     <text x="60" y="294" font-size="11.5" fill="#77887B">复制菜单确认即入队</text>
   </g>
 
-  <!-- Card 2 (Feedback Entry) -->
+  <!-- Card 2 -->
   <g font-family='-apple-system, BlinkMacSystemFont, "PingFang SC", "Hiragino Sans GB", "Noto Sans SC", "Microsoft YaHei", "Segoe UI", sans-serif' filter="url(#cardShadow)">
     <rect x="264" y="154" width="192" height="164" rx="18" fill="#FFFFFF" stroke="#85A989" stroke-width="1.8"/>
     <rect x="280" y="170" width="32" height="22" rx="11" fill="#E4EFE1"/>
@@ -80,7 +80,7 @@
     <text x="280" y="294" font-size="12" font-weight="600" fill="#456A4B">近 3 轮真实互动 + 备注</text>
   </g>
 
-  <!-- Card 3 (Updated: different directions, tones, styles, dimensions, lengths) -->
+  <!-- Card 3 -->
   <g font-family='-apple-system, BlinkMacSystemFont, "PingFang SC", "Hiragino Sans GB", "Noto Sans SC", "Microsoft YaHei", "Segoe UI", sans-serif' filter="url(#cardShadow)">
     <rect x="484" y="154" width="192" height="164" rx="18" fill="#FFFFFF" stroke="#DAE5D6" stroke-width="1.3"/>
     <rect x="500" y="170" width="32" height="22" rx="11" fill="#E9F2E6"/>
@@ -88,7 +88,7 @@
     <text x="500" y="216" font-size="15.5" font-weight="700" fill="#203125">一次生成 15 条</text>
     <text x="500" y="244" font-size="12.5" fill="#546658">拆开不同方向与语气风格</text>
     <text x="500" y="267" font-size="12.5" fill="#546658">覆盖多维度与不同长度</text>
-    <text x="500" y="294" font-size="12" font-weight="600" fill="#456A4B">短句接话到推进邀约全涵盖</text>
+    <text x="500" y="294" font-size="12" font-weight="600" fill="#456A4B">短句接话到自然邀约全涵盖</text>
   </g>
 
   <!-- Card 4 -->
@@ -96,9 +96,9 @@
     <rect x="704" y="154" width="192" height="164" rx="18" fill="#FFFFFF" stroke="#DAE5D6" stroke-width="1.3"/>
     <rect x="720" y="170" width="32" height="22" rx="11" fill="#E9F2E6"/>
     <text x="736" y="185" text-anchor="middle" font-size="11.5" font-weight="700" fill="#466C4C">04</text>
-    <text x="720" y="216" font-size="15.5" font-weight="700" fill="#203125">挑选并亲自发</text>
-    <text x="720" y="244" font-size="12.5" fill="#546658">选一句最像自己的表达</text>
-    <text x="720" y="267" font-size="12.5" fill="#546658">轻点复制，亲自发出去</text>
+    <text x="720" y="216" font-size="15.5" font-weight="700" fill="#203125">挑选并复制</text>
+    <text x="720" y="244" font-size="12.5" fill="#546658">选一句最贴合气氛的表达</text>
+    <text x="720" y="267" font-size="12.5" fill="#546658">轻点复制即可发送</text>
     <text x="720" y="294" font-size="11.5" fill="#77887B">支持赞 / 踩记录偏好</text>
   </g>
 
@@ -109,9 +109,9 @@
     <text x="956" y="185" text-anchor="middle" font-size="11.5" font-weight="700" fill="#466C4C">05</text>
     <text x="940" y="216" font-size="15.5" font-weight="700" fill="#203125">点「下一轮」归档</text>
     <text x="940" y="244" font-size="12.5" fill="#546658">本轮消息 + 选中回复</text>
-    <text x="940" y="267" font-size="12.5" fill="#546658">写入本地真实对话流水</text>
+    <text x="940" y="267" font-size="12.5" fill="#546658">写入本地对话流水</text>
     <rect x="940" y="280" width="160" height="24" rx="8" fill="#EEF5EC"/>
-    <text x="1020" y="296" text-anchor="middle" font-size="11" font-weight="600" fill="#446949">未选中候选不进入记忆</text>
+    <text x="1020" y="296" text-anchor="middle" font-size="11" font-weight="600" fill="#446949">进入后续记忆沉淀流程</text>
   </g>
 
   <!-- Horizontal Arrows Between Layer 1 Cards -->
@@ -128,8 +128,8 @@
     <rect x="54" y="372" width="4.5" height="64" rx="2.25" fill="#C68CA0"/>
     <rect x="70" y="372" width="132" height="22" rx="11" fill="#F4E3E9"/>
     <text x="136" y="387" text-anchor="middle" font-size="11" font-weight="700" fill="#9A5B72">独立开场 · 有事分享</text>
-    <rect x="210" y="372" width="154" height="22" rx="11" fill="#FFFFFF" stroke="#EAD7DF" stroke-width="1"/>
-    <text x="287" y="387" text-anchor="middle" font-size="11" fill="#8A6875">只做灵感 · 不写入对话流水</text>
+    <rect x="210" y="372" width="138" height="22" rx="11" fill="#FFFFFF" stroke="#EAD7DF" stroke-width="1"/>
+    <text x="279" y="387" text-anchor="middle" font-size="11" fill="#8A6875">快速生成多角度开场</text>
     <text x="70" y="416" font-size="13" font-weight="600" fill="#46353C">复用同一份人物档案与近 3 轮互动 + 分享素材 / 标签</text>
     <text x="70" y="437" font-size="12" fill="#7D6770">一次生成 8 条不同切入角度的开场白，每条附 3 个可延伸话题方向</text>
   </g>
@@ -140,15 +140,15 @@
     <rect x="632" y="372" width="132" height="22" rx="11" fill="#E5F0E2"/>
     <text x="698" y="387" text-anchor="middle" font-size="11" font-weight="700" fill="#3E6544">线下事件 · 补充互动</text>
     <rect x="772" y="372" width="154" height="22" rx="11" fill="#FFFFFF" stroke="#D3E2CF" stroke-width="1"/>
-    <text x="849" y="387" text-anchor="middle" font-size="11" fill="#4F7354">保存即刻触发事实检查</text>
+    <text x="849" y="387" text-anchor="middle" font-size="11" fill="#4F7354">保存即刻触发事实整理</text>
     <text x="632" y="416" font-size="13" font-weight="600" fill="#2A3D2F">随手记下见面、通话、语音、礼物与随记</text>
-    <text x="632" y="437" font-size="12" fill="#627767">补齐聊天窗外的相处细节，不用等满 10 轮即可沉淀</text>
+    <text x="632" y="437" font-size="12" fill="#627767">补齐聊天窗外的相处细节，立即沉淀到人物档案</text>
   </g>
 
   <!-- Layer 2 Label -->
   <g font-family='-apple-system, BlinkMacSystemFont, "PingFang SC", "Hiragino Sans GB", "Noto Sans SC", "Microsoft YaHei", "Segoe UI", sans-serif'>
     <circle cx="50" cy="482" r="4" fill="#4E7454"/>
-    <text x="62" y="486" font-size="12.5" font-weight="700" fill="#486B4E">后台双轨沉淀 · 双独立游标按轮次增量更新，不重复扫描全量历史</text>
+    <text x="62" y="486" font-size="12.5" font-weight="700" fill="#486B4E">后台双轨沉淀 · 双独立游标按轮次增量更新</text>
   </g>
 
   <!-- Trigger Routing Connectors -->
@@ -161,7 +161,7 @@
   </g>
   <g font-family='-apple-system, BlinkMacSystemFont, "PingFang SC", "Hiragino Sans GB", "Noto Sans SC", "Microsoft YaHei", "Segoe UI", sans-serif'>
     <rect x="612" y="466" width="112" height="20" rx="10" fill="#EBF3E8" stroke="#CBE0C7" stroke-width="1"/>
-    <text x="668" y="480" text-anchor="middle" font-size="10.5" font-weight="600" fill="#436A49">直达事实整理检查</text>
+    <text x="668" y="480" text-anchor="middle" font-size="10.5" font-weight="600" fill="#436A49">直达事实整理</text>
   </g>
 
   <!-- Layer 2 Cards -->
@@ -171,11 +171,11 @@
     <text x="72" y="556" font-size="16" font-weight="700" fill="#203125">事实与近况整理</text>
     <rect x="200" y="538" width="164" height="22" rx="11" fill="#E9F3E6"/>
     <text x="282" y="553" text-anchor="middle" font-size="11" font-weight="700" fill="#436A49">每满 10 轮 / 补充互动</text>
-    <text x="72" y="590" font-size="12.8" fill="#516355">• 身份资料：只补空缺，不覆盖手改</text>
+    <text x="72" y="590" font-size="12.8" fill="#516355">• 身份资料：自动补全空缺项</text>
     <text x="72" y="616" font-size="12.8" fill="#516355">• 生活切片与共同记忆：按事件状态演进</text>
-    <text x="72" y="642" font-size="12.8" fill="#516355">• 短期近况：带有效期，过期自动淡出</text>
+    <text x="72" y="642" font-size="12.8" fill="#516355">• 短期近况：带有效期，随时间更新</text>
     <rect x="72" y="662" width="292" height="26" rx="9" fill="#F3F8F1"/>
-    <text x="218" y="679" text-anchor="middle" font-size="11.5" font-weight="600" fill="#526C56">独立游标推进 · 仅增量处理新增互动</text>
+    <text x="218" y="679" text-anchor="middle" font-size="11.5" font-weight="600" fill="#526C56">独立游标推进 · 增量处理新增互动</text>
   </g>
 
   <g font-family='-apple-system, BlinkMacSystemFont, "PingFang SC", "Hiragino Sans GB", "Noto Sans SC", "Microsoft YaHei", "Segoe UI", sans-serif' filter="url(#cardShadow)">
@@ -188,7 +188,7 @@
     <text x="439" y="616" font-size="12.8" fill="#516355">• 提炼核心标签、人格观察与相处指南</text>
     <text x="439" y="642" font-size="12.8" fill="#516355">• 更新关系阶段、五维雷达与互动走势</text>
     <rect x="439" y="662" width="292" height="26" rx="9" fill="#FCF5F7"/>
-    <text x="585" y="679" text-anchor="middle" font-size="11.5" font-weight="600" fill="#8C5B6C">独立游标推进 · 证据不足不下结论</text>
+    <text x="585" y="679" text-anchor="middle" font-size="11.5" font-weight="600" fill="#8C5B6C">独立游标推进 · 随互动积累持续完善</text>
   </g>
 
   <g fill="none" stroke="#7A8FA6" stroke-width="2" stroke-linecap="round" marker-end="url(#arrowSoft)">
