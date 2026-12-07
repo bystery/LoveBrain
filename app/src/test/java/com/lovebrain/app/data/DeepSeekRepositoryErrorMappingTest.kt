@@ -15,12 +15,13 @@ import org.junit.Test
 class DeepSeekRepositoryErrorMappingTest {
 
     @Test
-    fun thinking_400_fallback_is_honest_guidance() {
-        // raw 含 thinking 族关键词但不命中参数不支持族（无 unknown parameter/unsupported/invalid field）
-        assertEquals(
-            "模型不支持思考模式参数，请切换直出模式后重试",
-            OpenAiChatWire.classifyApiError("Invalid value for thinking", code = 400).message
-        )
+    fun thinking_400_fallback_allows_bidirectional_retry() {
+        // raw 含 thinking 族关键词的 400：双向分别可继续降级直出或切入思考
+        val failure = OpenAiChatWire.classifyApiError("Invalid value for thinking", code = 400)
+        assertEquals(ReplyFailureKind.ParamUnsupported, failure.kind)
+        org.junit.Assert.assertTrue(failure.thinkingParamRejected)
+        org.junit.Assert.assertTrue(failure.directModeRejected)
+        assertEquals(ReplyFailureKind.ParamUnsupported.userMessage, failure.message)
     }
 
     @Test

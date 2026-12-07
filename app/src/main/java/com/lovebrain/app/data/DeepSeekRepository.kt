@@ -87,11 +87,12 @@ class DeepSeekRepository(securePrefs: SecurePrefs) : AiGateway {
     // ═══════════ 流式生成（主生成用） ═══════════
 
     /**
-     * 流式 chat completion：解析冻结配置 → 驱动 thinking 降级链 → 逐块发射事件。
+     * 流式 chat completion：解析冻结配置 → 驱动思考/直出双向自适应链路 → 逐块发射事件。
      *
-     * 降级链只在任务开启思考模式（[enableThinking] = true）时触发：
-     * 供应商拒收当前 thinking wire shape 时换下一种重发，全部形态都被拒则按参数不支持失败。
-     * 直出模式一次失败即返——请求体不含任何 thinking 族字段。
+     * - 开启思考模式（[enableThinking] = true）：按候选 thinking wire shape 依次尝试，全被拒收则
+     *   自动降级为不带 thinking 字段的直出模式重试；
+     * - 直出模式（[enableThinking] = false）：直出若被仅支持/强制思考的模型拒收，自动切入思考参数重试；
+     *   若因 stream_options/response_format 等无关字段或配置错误失败，立刻结束，不重复发包。
      *
      * @param config 请求级不可变配置快照。传 null 时内部自行 resolve。
      */
@@ -141,27 +142,39 @@ class DeepSeekRepository(securePrefs: SecurePrefs) : AiGateway {
             return@flow
         }
 
-        var shape = 0
+        var attempt = OpenAiChatWire.initialThinkingAttempt(enableThinking)
+        var firstAttempt = true
         while (true) {
-            // 降级重试是同一次生成内的续发，不是一次新的用户请求：只记一次请求
-            if (shape == 0) usageTracker.startRequest()
-            var retryShape: Int? = null
-            streamOnce(resolvedConfig, systemPrompt, userPrompt, enableThinking, shape).collect { event ->
-                val next = (event as? StreamEvent.Error)?.failure
-                    ?.let { OpenAiChatWire.shouldRetryNextShape(enableThinking, it.thinkingParamRejected, shape) }
+            // 降级/切换重试是同一次生成内的续发，不是一次新的用户请求：只记一次请求
+            if (firstAttempt) {
+                usageTracker.startRequest()
+                firstAttempt = false
+            }
+            var nextAttempt: OpenAiChatWire.ThinkingAttempt? = null
+            streamOnce(
+                resolvedConfig,
+                systemPrompt,
+                userPrompt,
+                attempt.enableThinking,
+                attempt.shapeIndex
+            ).collect { event ->
+                val next = (event as? StreamEvent.Error)
+                    ?.takeIf { it.partialText.isEmpty() }
+                    ?.failure
+                    ?.let { OpenAiChatWire.shouldRetryNextShape(enableThinking, attempt, it) }
                 if (next == null) {
                     if (event is StreamEvent.Error) {
                         usageTracker.recordFailure()
                     }
                     emit(event)
                 } else {
-                    // 这个错误不外发：换一种 wire shape 重发，对调用方而言生成仍在进行
-                    retryShape = next
+                    // 这个错误不外发：切换 thinking/直出形态重发，对调用方而言生成仍在进行
+                    nextAttempt = next
                 }
             }
-            val next = retryShape ?: return@flow
-            shape = next
-            L.w("thinking 参数被拒收，降级到 wire shape=$shape 重试")
+            val next = nextAttempt ?: return@flow
+            attempt = next
+            L.w("请求形态不兼容，自动切换重试: thinking=${attempt.enableThinking} shape=${attempt.shapeIndex}")
         }
     }.flowOn(Dispatchers.IO)
 
@@ -171,7 +184,7 @@ class DeepSeekRepository(securePrefs: SecurePrefs) : AiGateway {
      * - 逐块发射 StreamEvent.Chunk
      * - 流结束后发射 StreamEvent.Complete（含完整累积文本）
      *
-     * 拒收 thinking 参数时发射带 `thinkingParamRejected` 的 Error，是否换 shape 重发由 [generateStream] 决定。
+     * 参数或模式被拒收时发射带拒绝标记的 Error，是否切换思考/直出重发由 [generateStream] 决定。
      */
     private fun streamOnce(
         config: ProviderRequestConfig,
@@ -303,16 +316,16 @@ class DeepSeekRepository(securePrefs: SecurePrefs) : AiGateway {
         config: ProviderRequestConfig,
         enableThinking: Boolean
     ): RawGenerationResult {
-        // 降级重试是同一次生成内的续发，不是一次新的用户请求：只记一次请求
+        // 降级/切换重试是同一次生成内的续发，不是一次新的用户请求：只记一次请求
         usageTracker.countRequest()
-        var shape = 0
+        var attempt = OpenAiChatWire.initialThinkingAttempt(enableThinking)
         while (true) {
             val request = requestFor(
                 config, systemPrompt, userPrompt, AppConfig.TEMPERATURE_RAW,
-                stream = false, enableThinking, shape
+                stream = false, attempt.enableThinking, attempt.shapeIndex
             )
             // CancellationException 必须重新抛出，不计入 failCount
-            val attempt = try {
+            val attemptFailure = try {
                 val respBody = CancellableHttpTransport.execute(
                     CancellableHttpTransport.streamClient(config.streamReadTimeoutSec),
                     request
@@ -348,18 +361,18 @@ class DeepSeekRepository(securePrefs: SecurePrefs) : AiGateway {
             } catch (e: Exception) {
                 ProviderFailure.fromThrowable(e)
             }
-            val next = OpenAiChatWire.shouldRetryNextShape(enableThinking, attempt.thinkingParamRejected, shape)
-            // 降级链用尽或无需降级：记一次失败并把分类后的失败原样交给调用方
+            val next = OpenAiChatWire.shouldRetryNextShape(enableThinking, attempt, attemptFailure)
+            // 所有可切换形态均已尝试完毕或无需切换：记一次失败并把分类后的失败原样交给调用方
             if (next == null) {
                 usageTracker.recordFailure()
                 return RawGenerationResult(
                     content = "",
                     finishReason = null,
-                    error = ProviderFailureException(attempt)
+                    error = ProviderFailureException(attemptFailure)
                 )
             }
-            shape = next
-            L.w("thinking 参数被拒收，降级到 wire shape=$shape 重试")
+            attempt = next
+            L.w("请求形态不兼容，自动切换重试: thinking=${attempt.enableThinking} shape=${attempt.shapeIndex}")
         }
     }
 

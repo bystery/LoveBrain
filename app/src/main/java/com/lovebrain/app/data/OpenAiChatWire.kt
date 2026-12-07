@@ -44,14 +44,27 @@ internal object OpenAiChatWire {
     /** 流结束标记 */
     const val SSE_DONE = "[DONE]"
 
-    /** thinking 参数 wire shape 降级候选列表（高推理档位，末位兜底不传参数） */
+    /** thinking 参数 wire shape 降级候选列表（高推理档位，末位兜底直出不传参数） */
     private val THINKING_WIRE_SHAPES = listOf(
         "reasoning_effort",     // 0: OpenAI / Gemini / OpenRouter / vLLM 标准
         "thinking.type+effort", // 1: Volcano / Ark 及混合网关
         "thinking.type",        // 2: DeepSeek / Zhipu
         "enable_thinking",      // 3: Qwen / DashScope
-        "none"                  // 4: 兜底不传（兼容拒收 thinking 参数的旧模型）
+        "none"                  // 4: 兜底直出（不传任何 thinking 族参数）
     )
+
+    internal val DIRECT_SHAPE_INDEX: Int = THINKING_WIRE_SHAPES.lastIndex
+
+    /** 单次请求的思考形态：[enableThinking] 决定是否携带 thinking 族字段，[shapeIndex] 指定参数格式或 `"none"` 直出。 */
+    data class ThinkingAttempt(
+        val enableThinking: Boolean,
+        val shapeIndex: Int
+    )
+
+    /** 根据任务初始偏好返回首次请求形态：开启思考从 shape 0 起步，直出从 `"none"` 起步。 */
+    fun initialThinkingAttempt(enableThinking: Boolean): ThinkingAttempt =
+        if (enableThinking) ThinkingAttempt(enableThinking = true, shapeIndex = 0)
+        else ThinkingAttempt(enableThinking = false, shapeIndex = DIRECT_SHAPE_INDEX)
 
     /**
      * 一条帧的解析结果。
@@ -64,11 +77,11 @@ internal object OpenAiChatWire {
     /**
      * 用冻结的 [config] 构建请求体，禁止再读取实时工单。
      *
-     * 任务级思考模式控制：
-     * - [enableThinking] 为 false（01_reply / 02_share）：不发送任何 thinking 族字段（通用 OpenAI
-     *   兼容供应商对私有禁用字段会直接 400 拒收，直出场景也不需要思考推理）；
+     * 任务级思考模式控制（支持双向自动兜底）：
+     * - [enableThinking] 为 false（01_reply / 02_share）：首选不发任何 thinking 族字段的直出模式；
+     *   若模型拒收直出并要求思考/推理，调用方自动切入思考参数重试；
      * - [enableThinking] 为 true（03_guide / 04_bg_facts / 05_bg_profile）：按 [thinkingShapeIndex]
-     *   依次尝试跨厂商 HIGH 档思考参数，被拒收时由调用方降级到下一种 shape。
+     *   依次尝试跨厂商 HIGH 档思考参数，全部被拒时自动降级到 `"none"` 直出重发。
      */
     fun buildRequestBody(
         config: ProviderRequestConfig,
@@ -121,23 +134,41 @@ internal object OpenAiChatWire {
 
     /**
      * 当前 wire shape 被供应商拒收后的下一种；已没有下一种则返回 null——
-     * 连「不带参数」都被拒，说明问题不在 thinking 参数上，降级链到此为止。
+     * 0..3 为 thinking 参数候选，4("none") 为不带参数直出。
      */
     fun nextThinkingShape(current: Int): Int? =
         (current + 1).takeIf { it in 0 until THINKING_WIRE_SHAPES.size }
 
     /**
-     * 一次失败之后该不该换 wire shape 重发——流式与非流式两条链共用的唯一判据。
+     * 一次失败之后该不该切换思考/直出形态重发——流式与非流式两条链共用的唯一判据。
      *
-     * 只有开启思考模式（[enableThinking] == true）才存在换一种 thinking 参数重试的语义；
-     * 未开启思考时请求体不含任何 thinking 族字段，重发同一载荷只会重复消耗限流额度。
-     *
-     * @param enableThinking 本次任务是否要求思考模式
-     * @param rejected 供应商是否明确拒收了 thinking 族参数
-     * @param currentShape 这一轮用的 wire shape 下标
+     * 双向自动兜底（严格单向推进，绝不重复已经失败过的形态）：
+     * - 起始思考（[initialThinking] == true）：依次尝试 0 -> 1 -> 2 -> 3 -> 直出(false, 4)，直出仍败则停止；
+     * - 起始直出（[initialThinking] == false）：直出(false, 4) 若因要求思考模式被拒，自动切入思考
+     *   0 -> 1 -> 2 -> 3，试完不再回退到已失败的直出(4)；若因 stream_options/response_format 等无关字段
+     *   失败，返回 null 不重发。
      */
-    fun shouldRetryNextShape(enableThinking: Boolean, rejected: Boolean, currentShape: Int): Int? =
-        if (!enableThinking || !rejected) null else nextThinkingShape(currentShape)
+    fun shouldRetryNextShape(
+        initialThinking: Boolean,
+        current: ThinkingAttempt,
+        failure: ProviderFailure
+    ): ThinkingAttempt? {
+        if (failure.isConfigProblem) return null
+        return if (current.enableThinking) {
+            if (!failure.thinkingParamRejected) return null
+            val next = nextThinkingShape(current.shapeIndex) ?: return null
+            // 起始就是直出时，直出已失败过，thinking 0..3 试完即止
+            if (!initialThinking && next == DIRECT_SHAPE_INDEX) return null
+            ThinkingAttempt(
+                enableThinking = next != DIRECT_SHAPE_INDEX,
+                shapeIndex = next
+            )
+        } else {
+            // 仅当任务本就从直出开始时，才允许切入 thinking 链；从 thinking 降级到直出后再败不回头
+            if (initialThinking || !failure.directModeRejected) return null
+            ThinkingAttempt(enableThinking = true, shapeIndex = 0)
+        }
+    }
 
     /**
      * 使用冻结的 [config] 构建请求，禁止再读取实时工单。
@@ -224,28 +255,49 @@ internal object OpenAiChatWire {
     internal fun classifyApiError(raw: String, code: Int = 0): ProviderFailure {
         val s = raw.lowercase()
         L.w("provider error classified: code=$code rawLen=${raw.length}")
-        // 参数不支持族 → 允许换一种 thinking wire shape 再试（是否真的可换由调用方决定）
-        if (s.contains("unknown parameter") ||
+        val field = when {
+            s.contains("enable_thinking") -> "enable_thinking"
+            s.contains("reasoning_effort") -> "reasoning_effort"
+            s.contains("thinking") -> "thinking"
+            s.contains("reasoning") -> "reasoning"
+            else -> null
+        }
+        val mentionsThinkingOrDirect =
+            field != null || s.contains("direct mode") || s.contains("思考") || s.contains("直出")
+        val hasParamRejectPhrase =
+            s.contains("unknown parameter") ||
             s.contains("unsupported") ||
-            s.contains("invalid field")) {
-            val field = when {
-                s.contains("thinking") -> "thinking"
-                s.contains("reasoning_effort") -> "reasoning_effort"
-                s.contains("enable_thinking") -> "enable_thinking"
-                else -> null
-            }
+            s.contains("invalid field") ||
+            s.contains("invalid parameter") ||
+            s.contains("unrecognized request argument") ||
+            s.contains("extra inputs are not permitted")
+        val isHardProtocolFailureCode =
+            code == 401 || code == 402 || code == 403 || code == 429 || code in 500..599
+        val isBadRequestCode = code == 400 || code == 422
+
+        // 参数 / 思考与直出模式不兼容族 → 交由 shouldRetryNextShape 决定切换思考格式或自动切直出/切思考
+        if (!isHardProtocolFailureCode && (hasParamRejectPhrase || (isBadRequestCode && mentionsThinkingOrDirect))) {
+            // 明确拒收未定义入参（并非要求开启思考），直出模式切入思考无意义
+            val rejectsUnknownField =
+                s.contains("unknown parameter") ||
+                s.contains("unrecognized request argument") ||
+                s.contains("extra inputs are not permitted")
+            // 仅表达“不支持思考”而非“不支持非思考/需要开启思考/禁止关闭”时，不从直出切入思考
+            val rejectsThinkingOnly =
+                (s.contains("not supported") || s.contains("unsupported")) &&
+                !s.contains("non-thinking") &&
+                !s.contains("non_thinking") &&
+                !s.contains("direct") &&
+                !s.contains("disable") &&
+                !s.contains("required") &&
+                !s.contains("must") &&
+                !s.contains("only")
+            val directModeRejected = mentionsThinkingOrDirect && !rejectsUnknownField && !rejectsThinkingOnly
             return ProviderFailure(
                 kind = ReplyFailureKind.ParamUnsupported,
                 thinkingParamRejected = true,
+                directModeRejected = directModeRejected,
                 rejectedParameter = field
-            )
-        }
-        // 400 且 body 提到 thinking 族：同为参数不支持，但换参数已无意义
-        if (code == 400 &&
-            (s.contains("thinking") || s.contains("reasoning_effort") || s.contains("enable_thinking"))) {
-            return ProviderFailure(
-                ReplyFailureKind.ParamUnsupported,
-                "模型不支持思考模式参数，请切换直出模式后重试"
             )
         }
         val kind = when {

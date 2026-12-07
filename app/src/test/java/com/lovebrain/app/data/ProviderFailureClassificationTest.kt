@@ -60,11 +60,36 @@ class ProviderFailureClassificationTest {
     }
 
     @Test
-    fun `400 mentioning thinking family without rejection words is not degradable`() {
+    fun `400 mentioning thinking family stays degradable toward direct or thinking fallback`() {
         val failure = classify("Invalid value for thinking", code = 400)
         assertEquals(ReplyFailureKind.ParamUnsupported, failure.kind)
-        assertFalse("已降级过一轮，再换参数无意义", failure.thinkingParamRejected)
-        assertEquals("模型不支持思考模式参数，请切换直出模式后重试", failure.message)
+        assertTrue("400 提及 thinking 族时应继续尝试候选 shape 直至直出", failure.thinkingParamRejected)
+        assertTrue("直出下收到该 400 也应允许切入思考", failure.directModeRejected)
+        assertEquals(ReplyFailureKind.ParamUnsupported.userMessage, failure.message)
+    }
+
+    @Test
+    fun `direct mode rejections requiring thinking mark directModeRejected while thinking-not-supported does not`() {
+        listOf(
+            classify("thinking must be enabled for this model", 400),
+            classify("non-thinking mode is not supported", 400),
+            classify("enable_thinking cannot be disabled", 400),
+            classify("This model requires reasoning", 422),
+            classify("不支持直出模式，请开启深度思考", 400)
+        ).forEach {
+            assertEquals(ReplyFailureKind.ParamUnsupported, it.kind)
+            assertTrue(it.thinkingParamRejected)
+            assertTrue("应允许从直出自动切思考：${it.rejectedParameter}", it.directModeRejected)
+        }
+
+        val onlyRejectsThinking = classify("Thinking mode is not supported for gpt-4o-mini", 400)
+        assertTrue(onlyRejectsThinking.thinkingParamRejected)
+        assertFalse("明确不支持思考时，不应从直出切思考", onlyRejectsThinking.directModeRejected)
+
+        val extraInput422 = classify("Extra inputs are not permitted: enable_thinking", 422)
+        assertTrue(extraInput422.thinkingParamRejected)
+        assertFalse(extraInput422.directModeRejected)
+        assertEquals("enable_thinking", extraInput422.rejectedParameter)
     }
 
     // ═══ 运行期错误：可重试，绝不能误判成配置问题 ═══

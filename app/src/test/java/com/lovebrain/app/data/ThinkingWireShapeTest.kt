@@ -145,16 +145,17 @@ class ThinkingWireShapeTest {
     }
 
     @Test
-    fun `the failure surfaced after the chain is exhausted is the classified provider failure`() {
+    fun `the failure surfaced when param or thinking 400 hits is classified ParamUnsupported and degradable`() {
         val failure: ProviderFailure = OpenAiChatWire.classifyApiError("Invalid value for thinking", 400)
-        assertFalse(failure.thinkingParamRejected)
+        assertTrue(failure.thinkingParamRejected)
+        assertTrue(failure.directModeRejected)
         assertEquals(ReplyFailureKind.ParamUnsupported, failure.kind)
     }
 
-    // ═══════════ 降级门控：只有开启思考的任务才换 shape 重发 ═══════════
+    // ═══════════ 双向自动切换：思考退化直出、直出受拒切思考 ═══════════
 
     @Test
-    fun `disabled thinking never resends on a 400 even when the body says unsupported`() {
+    fun `disabled thinking never resends on a 400 even when unrelated field says unsupported`() {
         listOf(
             "Unknown parameter: 'stream_options'" to 400,
             "unsupported value: response_format" to 400,
@@ -162,28 +163,81 @@ class ThinkingWireShapeTest {
         ).forEach { (raw, code) ->
             val failure = OpenAiChatWire.classifyApiError(raw, code)
             assertTrue("夹具本身必须是会被标成参数拒绝的错误：$raw", failure.thinkingParamRejected)
-            (0..4).forEach { shape ->
-                assertNull(
-                    "关闭思考时 shape=$shape 不得换 shape 重发（$raw）",
-                    OpenAiChatWire.shouldRetryNextShape(enableThinking = false, rejected = true, currentShape = shape)
+            assertFalse("无关字段不得触发切入思考：$raw", failure.directModeRejected)
+            assertNull(
+                "直出遇无关 400 不得重试（$raw）",
+                OpenAiChatWire.shouldRetryNextShape(
+                    initialThinking = false,
+                    current = OpenAiChatWire.initialThinkingAttempt(false),
+                    failure = failure
                 )
-            }
+            )
         }
     }
 
     @Test
-    fun `enabled thinking walks all shapes in order and stops after none`() {
-        assertEquals(1, OpenAiChatWire.shouldRetryNextShape(enableThinking = true, rejected = true, currentShape = 0))
-        assertEquals(2, OpenAiChatWire.shouldRetryNextShape(enableThinking = true, rejected = true, currentShape = 1))
-        assertEquals(3, OpenAiChatWire.shouldRetryNextShape(enableThinking = true, rejected = true, currentShape = 2))
-        assertEquals(4, OpenAiChatWire.shouldRetryNextShape(enableThinking = true, rejected = true, currentShape = 3))
-        assertNull(OpenAiChatWire.shouldRetryNextShape(enableThinking = true, rejected = true, currentShape = 4))
+    fun `enabled thinking walks all shapes in order to direct none then stops`() {
+        val rejected = OpenAiChatWire.classifyApiError("Unknown parameter: 'thinking'", 400)
+        val requiredOnDirect = OpenAiChatWire.classifyApiError("thinking must be enabled", 400)
+
+        var attempt = OpenAiChatWire.initialThinkingAttempt(enableThinking = true)
+        assertEquals(OpenAiChatWire.ThinkingAttempt(enableThinking = true, shapeIndex = 0), attempt)
+
+        attempt = OpenAiChatWire.shouldRetryNextShape(true, attempt, rejected)!!
+        assertEquals(OpenAiChatWire.ThinkingAttempt(enableThinking = true, shapeIndex = 1), attempt)
+
+        attempt = OpenAiChatWire.shouldRetryNextShape(true, attempt, rejected)!!
+        assertEquals(OpenAiChatWire.ThinkingAttempt(enableThinking = true, shapeIndex = 2), attempt)
+
+        attempt = OpenAiChatWire.shouldRetryNextShape(true, attempt, rejected)!!
+        assertEquals(OpenAiChatWire.ThinkingAttempt(enableThinking = true, shapeIndex = 3), attempt)
+
+        // shape 3 之后自动切到无参数直出 (false, 4)
+        attempt = OpenAiChatWire.shouldRetryNextShape(true, attempt, rejected)!!
+        assertEquals(OpenAiChatWire.ThinkingAttempt(enableThinking = false, shapeIndex = 4), attempt)
+
+        // 直出仍败时即使对方再喊需要思考也不许回头死循环
+        assertNull(OpenAiChatWire.shouldRetryNextShape(true, attempt, rejected))
+        assertNull(OpenAiChatWire.shouldRetryNextShape(true, attempt, requiredOnDirect))
+    }
+
+    @Test
+    fun `disabled thinking escalates into thinking shapes 0 to 3 when direct is rejected then stops`() {
+        val directRejected = OpenAiChatWire.classifyApiError("thinking must be enabled", 400)
+        val shapeRejected = OpenAiChatWire.classifyApiError("Unknown parameter: 'reasoning_effort'", 400)
+
+        var attempt = OpenAiChatWire.initialThinkingAttempt(enableThinking = false)
+        assertEquals(OpenAiChatWire.ThinkingAttempt(enableThinking = false, shapeIndex = 4), attempt)
+
+        attempt = OpenAiChatWire.shouldRetryNextShape(false, attempt, directRejected)!!
+        assertEquals(OpenAiChatWire.ThinkingAttempt(enableThinking = true, shapeIndex = 0), attempt)
+
+        attempt = OpenAiChatWire.shouldRetryNextShape(false, attempt, shapeRejected)!!
+        assertEquals(OpenAiChatWire.ThinkingAttempt(enableThinking = true, shapeIndex = 1), attempt)
+
+        attempt = OpenAiChatWire.shouldRetryNextShape(false, attempt, shapeRejected)!!
+        assertEquals(OpenAiChatWire.ThinkingAttempt(enableThinking = true, shapeIndex = 2), attempt)
+
+        attempt = OpenAiChatWire.shouldRetryNextShape(false, attempt, shapeRejected)!!
+        assertEquals(OpenAiChatWire.ThinkingAttempt(enableThinking = true, shapeIndex = 3), attempt)
+
+        // 0..3 试完后不得再退回已经失败过的直出 4
+        assertNull(OpenAiChatWire.shouldRetryNextShape(false, attempt, shapeRejected))
     }
 
     @Test
     fun `a failure that is not a thinking rejection never triggers a resend in either mode`() {
+        val nonRejected = ProviderFailure(ReplyFailureKind.RateLimited)
+        assertFalse(nonRejected.thinkingParamRejected)
+        assertFalse(nonRejected.directModeRejected)
         listOf(false, true).forEach { enabled ->
-            assertNull(OpenAiChatWire.shouldRetryNextShape(enabled, rejected = false, currentShape = 0))
+            assertNull(
+                OpenAiChatWire.shouldRetryNextShape(
+                    initialThinking = enabled,
+                    current = OpenAiChatWire.initialThinkingAttempt(enabled),
+                    failure = nonRejected
+                )
+            )
         }
     }
 

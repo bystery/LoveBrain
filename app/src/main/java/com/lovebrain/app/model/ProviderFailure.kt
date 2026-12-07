@@ -13,8 +13,10 @@ data class ProviderFailure(
     val kind: ReplyFailureKind,
     /** 已成品的用户文案；默认取 kind 的固定话术，只有需要带上下文时才覆盖 */
     val message: String = kind.userMessage,
-    /** 供应商拒绝当前的 thinking wire shape：调用方可以换一种参数重试 */
+    /** 供应商拒绝当前的 thinking wire shape：调用方可以换一种参数或降级直出重试 */
     val thinkingParamRejected: Boolean = false,
+    /** 供应商在直出（无 thinking 参数）模式下拒收请求或要求思考：调用方可自动切入思考模式重试 */
+    val directModeRejected: Boolean = false,
     /** 被拒绝的参数名（仅诊断用，不参与控制流） */
     val rejectedParameter: String? = null
 ) {

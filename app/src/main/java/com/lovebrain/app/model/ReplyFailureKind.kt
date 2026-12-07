@@ -64,7 +64,7 @@ sealed class ReplyFailureKind {
         PromptRead -> "读取配置时出错，请重试"
         Parse -> "解析回复失败，请重试"
         Storage -> "保存数据时出错，请重试"
-        ParamUnsupported -> "模型不支持当前思考模式，已尝试所有降级方案"
+        ParamUnsupported -> "模型不支持当前参数模式，已尝试思考/直出自动切换均失败"
         ProviderChanged -> "模型供应商已切换，请重新生成"
         is Unknown -> "生成失败，请重试"
     }
