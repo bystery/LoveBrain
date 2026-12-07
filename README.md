@@ -18,9 +18,9 @@
 ## 先看产品
 
 <p align="center">
-  <img src="images/product-screenshots.webp" alt="LoveBrain 首页、人物志、人物详情和个人资料界面预览" width="100%">
+  <img src="images/product-screenshots.webp" alt="LoveBrain 首页和人物详情界面预览" width="100%">
 </p>
-<p align="center"><sub>首页 · 人物志 · 人物详情 · 我的资料（人物内容为界面示例）</sub></p>
+<p align="center"><sub>首页 · 人物详情（人物内容为界面示例）</sub></p>
 
 <p align="center">
   <img src="images/permission-preview.webp" alt="LoveBrain 悬浮窗权限引导界面" width="220">
