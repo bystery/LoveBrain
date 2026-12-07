@@ -1,39 +1,120 @@
-<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 800 170" role="img" aria-label="LoveBrain 建议生成流程：对方消息/历史 → 记住什么 → 这次该说什么 → 多风格候选">
-  <title>LoveBrain 建议生成流程</title>
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 1200 690" role="img" aria-labelledby="title desc">
+  <title id="title">LoveBrain 实际工作流程</title>
+  <desc id="desc">用户输入或按需捕获聊天上下文，结合人物资料与历史记录调用模型生成候选回复，由用户选择并手动发送，互动归档后按轮次更新人物事实、画像和建议缓存。另有主动开场路径。</desc>
   <defs>
-    <marker id="arrow" viewBox="0 0 10 10" refX="8" refY="5" markerWidth="7" markerHeight="7" orient="auto-start-reverse">
-      <path d="M0,0 L10,5 L0,10 z" fill="#8f8f8f"/>
+    <marker id="arrow" viewBox="0 0 10 10" refX="8" refY="5" markerWidth="7" markerHeight="7" orient="auto">
+      <path d="M0 0 L10 5 L0 10 Z" fill="#789477"/>
     </marker>
+    <style>
+      .font { font-family: Inter, "PingFang SC", "Microsoft YaHei", "Noto Sans SC", sans-serif; }
+      .title { font-size: 27px; font-weight: 700; fill: #314b36; }
+      .sub { font-size: 15px; fill: #71836d; }
+      .card { fill: #ffffff; stroke: #dce7d7; stroke-width: 2; }
+      .step { fill: #eaf2e5; }
+      .stepnum { font-size: 15px; font-weight: 700; fill: #567653; }
+      .heading { font-size: 19px; font-weight: 700; fill: #38533b; }
+      .body { font-size: 14px; fill: #687968; }
+      .smallhead { font-size: 17px; font-weight: 700; fill: #405b43; }
+      .smallbody { font-size: 14px; fill: #6b7b68; }
+    </style>
   </defs>
-  <g font-family="'Segoe UI','PingFang SC','Microsoft YaHei','Noto Sans SC',sans-serif" text-anchor="middle">
-    <!-- 步骤 1 -->
-    <rect x="18" y="34" width="170" height="104" rx="10" fill="#ebebeb" stroke="#b6b6b6" stroke-width="1.5"/>
-    <circle cx="103" cy="34" r="11" fill="#ebebeb" stroke="#b6b6b6" stroke-width="1.5"/>
-    <text x="103" y="39" font-size="16" font-weight="700" fill="#4d4d4d">1</text>
-    <text x="103" y="76" font-size="18" font-weight="700" fill="#1a1a1a">对方消息 / 历史</text>
-    <text x="103" y="104" font-size="16" fill="#4d4d4d">输入或按需捕获</text>
-    <!-- 步骤 2 -->
-    <rect x="216" y="34" width="170" height="104" rx="10" fill="#ebebeb" stroke="#b6b6b6" stroke-width="1.5"/>
-    <circle cx="301" cy="34" r="11" fill="#ebebeb" stroke="#b6b6b6" stroke-width="1.5"/>
-    <text x="301" y="39" font-size="16" font-weight="700" fill="#4d4d4d">2</text>
-    <text x="301" y="76" font-size="18" font-weight="700" fill="#1a1a1a">记住什么</text>
-    <text x="301" y="102" font-size="16" fill="#4d4d4d">归档互动与资料</text>
-    <text x="301" y="124" font-size="16" fill="#4d4d4d">抽取关键事实</text>
-    <!-- 步骤 3 -->
-    <rect x="414" y="34" width="170" height="104" rx="10" fill="#ebebeb" stroke="#b6b6b6" stroke-width="1.5"/>
-    <circle cx="499" cy="34" r="11" fill="#ebebeb" stroke="#b6b6b6" stroke-width="1.5"/>
-    <text x="499" y="39" font-size="16" font-weight="700" fill="#4d4d4d">3</text>
-    <text x="499" y="76" font-size="18" font-weight="700" fill="#1a1a1a">这次该说什么</text>
-    <text x="499" y="104" font-size="16" fill="#4d4d4d">挑选相关的上下文</text>
-    <!-- 步骤 4 -->
-    <rect x="612" y="34" width="170" height="104" rx="10" fill="#ebebeb" stroke="#b6b6b6" stroke-width="1.5"/>
-    <circle cx="697" cy="34" r="11" fill="#ebebeb" stroke="#b6b6b6" stroke-width="1.5"/>
-    <text x="697" y="39" font-size="16" font-weight="700" fill="#4d4d4d">4</text>
-    <text x="697" y="76" font-size="18" font-weight="700" fill="#1a1a1a">多风格候选</text>
-    <text x="697" y="104" font-size="16" fill="#4d4d4d">多风格不重叠建议</text>
-    <!-- 连接箭头 -->
-    <line x1="190" y1="86" x2="209" y2="86" stroke="#8f8f8f" stroke-width="2" stroke-linecap="round" marker-end="url(#arrow)"/>
-    <line x1="388" y1="86" x2="407" y2="86" stroke="#8f8f8f" stroke-width="2" stroke-linecap="round" marker-end="url(#arrow)"/>
-    <line x1="586" y1="86" x2="605" y2="86" stroke="#8f8f8f" stroke-width="2" stroke-linecap="round" marker-end="url(#arrow)"/>
+
+  <rect width="1200" height="690" rx="26" fill="#f5f8f1"/>
+  <text class="font title" x="36" y="52">从一段聊天，到一份可持续更新的关系记忆</text>
+  <text class="font sub" x="36" y="82">输入 → 理解 → 建议 → 人工选择 → 本地归档；每一步都由用户掌控</text>
+
+  <!-- 主流程 -->
+  <g class="font">
+    <rect class="card" x="30" y="116" width="212" height="184" rx="18"/>
+    <circle class="step" cx="58" cy="145" r="15"/>
+    <text class="stepnum" x="58" y="150" text-anchor="middle">1</text>
+    <text class="heading" x="52" y="184">输入聊天上下文</text>
+    <text class="body" x="52" y="220">手动输入 / 粘贴</text>
+    <text class="body" x="52" y="247">可选：无障碍捕获</text>
+    <text class="body" x="52" y="274">仅读取你设置的白名单</text>
+
+    <rect class="card" x="262" y="116" width="212" height="184" rx="18"/>
+    <circle class="step" cx="290" cy="145" r="15"/>
+    <text class="stepnum" x="290" y="150" text-anchor="middle">2</text>
+    <text class="heading" x="284" y="184">整理相关信息</text>
+    <text class="body" x="284" y="220">本轮消息与持续意图</text>
+    <text class="body" x="284" y="247">双方资料 · 对方近况</text>
+    <text class="body" x="284" y="274">近期互动与共同记忆</text>
+
+    <rect class="card" x="494" y="116" width="212" height="184" rx="18"/>
+    <circle class="step" cx="522" cy="145" r="15"/>
+    <text class="stepnum" x="522" y="150" text-anchor="middle">3</text>
+    <text class="heading" x="516" y="184">模型生成建议</text>
+    <text class="body" x="516" y="220">使用你配置的模型接口</text>
+    <text class="body" x="516" y="247">流式生成 · 结构化解析</text>
+    <text class="body" x="516" y="274">15 条候选 · 每批 3 条</text>
+
+    <rect class="card" x="726" y="116" width="212" height="184" rx="18"/>
+    <circle class="step" cx="754" cy="145" r="15"/>
+    <text class="stepnum" x="754" y="150" text-anchor="middle">4</text>
+    <text class="heading" x="748" y="184">由你选择</text>
+    <text class="body" x="748" y="220">比较不同语气与方向</text>
+    <text class="body" x="748" y="247">选中 · 复制</text>
+    <text class="body" x="748" y="274">由你亲自发送，不代发</text>
+
+    <rect class="card" x="958" y="116" width="212" height="184" rx="18"/>
+    <circle class="step" cx="986" cy="145" r="15"/>
+    <text class="stepnum" x="986" y="150" text-anchor="middle">5</text>
+    <text class="heading" x="980" y="184">本地归档</text>
+    <text class="body" x="980" y="220">本轮互动与选中候选</text>
+    <text class="body" x="980" y="247">写入对应人物时间线</text>
+    <text class="body" x="980" y="274">保存到本地 Room</text>
   </g>
+
+  <!-- 主流程箭头 -->
+  <g fill="none" stroke="#789477" stroke-width="2.5" stroke-linecap="round" marker-end="url(#arrow)">
+    <path d="M244 208 H256"/>
+    <path d="M476 208 H488"/>
+    <path d="M708 208 H720"/>
+    <path d="M940 208 H952"/>
+  </g>
+
+  <!-- 主动开场支路 -->
+  <rect x="30" y="326" width="1140" height="82" rx="17" fill="#fff8fa" stroke="#ead7df" stroke-width="2"/>
+  <g class="font">
+    <rect x="50" y="346" width="156" height="42" rx="12" fill="#f2e2e8"/>
+    <text x="128" y="373" text-anchor="middle" font-size="16" font-weight="700" fill="#9a6879">另一条路径 · 02_share</text>
+    <text x="230" y="358" font-size="16" font-weight="700" fill="#604b52">主动开场</text>
+    <text x="230" y="385" font-size="14" fill="#806b70">分享素材 / 类型 / 风格 / 目的标签 → 至少 8 条开场灵感，每条附 3 个延伸方向；仍由你选择和发送。</text>
+  </g>
+
+  <!-- 后台知识整理 -->
+  <text class="font" x="36" y="452" font-size="19" font-weight="700" fill="#405b43">互动归档后的后台知识整理</text>
+  <text class="font" x="1165" y="452" text-anchor="end" font-size="13" fill="#82917d">有待处理记录时按人物分批执行</text>
+
+  <g fill="none" stroke="#9aae94" stroke-width="2" stroke-dasharray="5 6">
+    <path d="M1064 300 V434 H205 V470"/>
+    <path d="M1064 434 H600 V470"/>
+    <path d="M1064 434 H995 V470"/>
+  </g>
+
+  <g class="font">
+    <rect x="30" y="474" width="350" height="142" rx="18" fill="#ffffff" stroke="#dce7d7" stroke-width="2"/>
+    <rect x="30" y="474" width="7" height="142" rx="3" fill="#87a77e"/>
+    <text class="smallhead" x="58" y="510">每累计 10 轮 · 事实整理</text>
+    <text x="58" y="540" font-size="14" font-weight="700" fill="#789477">04_bg_facts</text>
+    <text class="smallbody" x="58" y="571">客观事实 · 共同记忆 · 近期状态</text>
+    <text class="smallbody" x="58" y="594">只整理有互动证据支持的信息</text>
+
+    <rect x="425" y="474" width="350" height="142" rx="18" fill="#ffffff" stroke="#dce7d7" stroke-width="2"/>
+    <rect x="425" y="474" width="7" height="142" rx="3" fill="#c995a9"/>
+    <text class="smallhead" x="453" y="510">每累计 20 轮 · 画像更新</text>
+    <text x="453" y="540" font-size="14" font-weight="700" fill="#b17f93">05_bg_profile</text>
+    <text class="smallbody" x="453" y="571">稳定画像 · 关系阶段 · 五维观察</text>
+    <text class="smallbody" x="453" y="594">证据不足时不强行下结论</text>
+
+    <rect x="820" y="474" width="350" height="142" rx="18" fill="#ffffff" stroke="#dce7d7" stroke-width="2"/>
+    <rect x="820" y="474" width="7" height="142" rx="3" fill="#9aa7c2"/>
+    <text class="smallhead" x="848" y="510">事实或画像更新成功后</text>
+    <text x="848" y="540" font-size="14" font-weight="700" fill="#7887a5">03_guide</text>
+    <text class="smallbody" x="848" y="571">刷新默认建议 · 话题方向 · 分享类型</text>
+    <text class="smallbody" x="848" y="594">为下一次交流准备相关提示</text>
+  </g>
+
+  <text class="font" x="36" y="656" font-size="13" fill="#7b8977">说明：后台知识整理也会调用你配置的模型服务；LoveBrain 只提供建议，不会替你自动发送消息。</text>
 </svg>
