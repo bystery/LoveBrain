@@ -64,8 +64,8 @@ internal class TrendViewport(val selected: MutableFloatState) {
     private var positioned = false
 
     /**
-     * 画布把量到的宽度交进来。首次拿到真实宽度时滚到最右——原型 `paint()` 打开即停在最新一条
-     * （`scrollLeft = scrollWidth - clientWidth`）；之后宽度变了只更新宽度，滚动位置交给用户操作。
+     * 画布把量到的宽度交进来。首次拿到真实宽度时滚到最右，打开即停在最新一条；
+     * 之后宽度变了只更新宽度，滚动位置交给用户操作。
      *
      * 由布局回调（`onSizeChanged`）调用，不在绘制阶段写状态。
      */
@@ -79,7 +79,7 @@ internal class TrendViewport(val selected: MutableFloatState) {
 }
 
 /**
- * 趋势画布（原型 `trendChart` 的 SVG）：虚线网格、面积、折线、数据点、x 轴日期。
+ * 趋势画布：虚线网格、面积、折线、数据点、x 轴日期。
  * 整条折线按固定步距画在一个比视口更宽的坐标系里，视口只平移不缩放。
  */
 @Composable
@@ -87,7 +87,7 @@ internal fun TrendPlot(trend: List<TrendPoint>, viewport: TrendViewport, modifie
     val measurer = rememberTextMeasurer()
     val density = LocalDensity.current
     val padPx = with(density) { KnowledgeSpec.TREND_PAD.toPx() }
-    // 原型 `initTrend`：累计横向位移超过 5px 才算拖拽，之前的小抖动不移动视口（按密度换算，高密度屏不吃亏）
+    // 累计横向位移超过 5dp 才算拖拽，之前的小抖动不移动视口（按密度换算，高密度屏不吃亏）
     val dragSlopPx = with(density) { KnowledgeSpec.TREND_DRAG_SLOP.toPx() }
     val stepPx = TrendLayout.step(viewport.widthPx, padPx)
     val maxScrollPx = TrendLayout.maxScroll(viewport.widthPx, padPx, trend.size, stepPx)
@@ -137,7 +137,7 @@ internal fun TrendPlot(trend: List<TrendPoint>, viewport: TrendViewport, modifie
                 }
             }
     ) {
-        // 原型 SVG 的 `viewBox 0 0 … 138`：下面所有几何量（线宽、点径、虚线步长）都是 viewBox 单位，
+        // 规范高度 138 的坐标系：下面所有几何量（线宽、点径、虚线步长）都是规范单位，
         // 必须乘上这个换算比才落到像素。不乘的话它们会被当成物理 px，3× 屏上只有设计值的三分之一
         val scaleY = size.height / KnowledgeSpec.TREND_PLOT_HEIGHT.value
         val scroll = viewport.scrollPx

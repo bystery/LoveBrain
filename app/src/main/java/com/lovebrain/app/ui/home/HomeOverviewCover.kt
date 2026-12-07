@@ -49,13 +49,11 @@ import java.text.SimpleDateFormat
 import java.util.Date
 import java.util.Locale
 /**
- * 顶部画报封面（原型 `.scene`）：底层主题房间图铺满，右侧叠当前人物立绘并左缘羽化；
+ * 顶部画报封面：底层主题房间图铺满，右侧叠当前人物立绘并左缘羽化；
  * 其上是「横向压暗 + 纵向融入 wall」的双层遮罩，封面文字各自带投影，可读性不依赖图片本身。
- * 封面文字一律是固定暖白 [Spec.COVER_INK]：`home-legacy-base.css` 末尾用 `!important` 把
- * `.brandname` / `.brandcap` / `.brandbtn` / `.issue-no` 统一钉成 `#fffaf6`，压在 B8 铺的左侧 `dark@94%` 压暗层上。
+ * 封面文字一律是固定暖白 [Spec.COVER_INK]，压在左侧深色压暗层上保证对比度。
  *
- * 通顶：封面本体不吃顶部安全区（包 3 撤掉壳层 `statusBarsPadding()` 后画报自动延伸到屏幕顶），
- * 只有品牌栏与标题按 [homeTopInset] 让开状态栏。
+ * 封面本体不吃顶部安全区，只有品牌栏与标题按 [homeTopInset] 让开状态栏。
  */
 @Composable
 internal fun CoverSection(state: HomeUiState, onIntent: (HomeIntent) -> Unit) {
@@ -71,7 +69,7 @@ internal fun CoverSection(state: HomeUiState, onIntent: (HomeIntent) -> Unit) {
             assetPath = roomArt,
             modifier = Modifier
                 .fillMaxSize()
-                // 底部羽化：`mask-image:linear-gradient(to bottom,#000 73%,…,.12 96%,transparent 100%)`
+                // 底部羽化渐隐
                 .feather {
                     Brush.verticalGradient(
                         0f to Color.Black,
@@ -90,12 +88,12 @@ internal fun CoverSection(state: HomeUiState, onIntent: (HomeIntent) -> Unit) {
                 .align(Alignment.CenterEnd)
                 .fillMaxHeight()
                 .fillMaxWidth(0.65f)
-                // `mask-image:linear-gradient(90deg,transparent,#000 34%)`：左缘融进房间图
+                // 左缘羽化融进房间图
                 .feather { Brush.horizontalGradient(0f to Color.Transparent, 0.34f to Color.Black) }
         )
-        // 横向压暗（08-B）：dark 94% → 57%(35%) → 78% 处透明
+        // 横向压暗：dark 94% → 57%(35%) → 78% 处透明
         Box(Modifier.matchParentSize().background(Spec.coverSideShade(palette)))
-        // 纵向融入（08-B 第二层）：底部 23% 由 wall 渐入，封面底缘与页面底色无缝衔接
+        // 纵向融入：底部 23% 由 wall 渐入，封面底缘与页面底色无缝衔接
         Box(Modifier.matchParentSize().background(Spec.coverFeather(palette)))
         CoverBrandRow(onIntent = onIntent, modifier = Modifier.padding(top = topInset))
         CoverHeadline(person = ResolveContext.person(state.knowledge, state.personId), onIntent = onIntent, modifier = Modifier.padding(top = topInset))
@@ -111,14 +109,14 @@ internal fun CoverSection(state: HomeUiState, onIntent: (HomeIntent) -> Unit) {
 }
 
 /**
- * 右侧人物层（原型 `.face` + `originalCoverPhoto`）：有当前人物叠其立绘/照片，没有则叠房间图。
+ * 右侧人物层：有当前人物叠其立绘/照片，没有则叠房间图。
  * Why 不复用 [HomePersonAvatar]：它只负责「人物 → 图」；这里要处理无人物的回退与整幅裁切，是封面的职责。
  */
 @Composable
 private fun CoverPortrait(person: PersonSummary?, roomArt: String, modifier: Modifier = Modifier) {
     val privatePhoto = person?.let { rememberPrivateAvatar(it.photoPath, maxEdge = 720) }
     val artPath = person?.let { AssetRegistry.roleAvatarPath(it.avatarIndex) } ?: roomArt
-    // 原型 `object-position:center 28%`：立绘取偏上的构图，人脸不被裁掉
+    // 立绘取偏上构图，避免人脸被裁切
     val alignment = if (person != null) Alignment.TopCenter else Alignment.Center
     Box(modifier) {
         if (privatePhoto != null) {
@@ -150,9 +148,8 @@ private fun CoverBrandRow(onIntent: (HomeIntent) -> Unit, modifier: Modifier = M
         horizontalArrangement = Arrangement.SpaceBetween,
         verticalAlignment = Alignment.CenterVertically
     ) {
-        // `.phone .scene .brandname,.brandcap{color:#fffaf6!important;text-shadow:0 1px 4px #30233350}`
         Column {
-            // 字标分两段（原型 `Love<i>Brain.</i>`：首词粗斜、`Brain.` 细正），故拆成两颗资源。
+            // 字标分两段（首词粗斜、`Brain.` 细正），故拆成两颗资源。
             Row(verticalAlignment = Alignment.Bottom) {
                 Text(stringResource(R.string.home7_brand_head), style = HomeText.BrandName.copy(shadow = LoveBrainShadows.CoverText), color = Spec.COVER_INK, modifier = Modifier.offset(y = (-1).dp))
                 Text(stringResource(R.string.home7_brand_tail), style = HomeText.BrandNameLight.copy(shadow = LoveBrainShadows.CoverText), color = Spec.COVER_INK)
@@ -164,8 +161,6 @@ private fun CoverBrandRow(onIntent: (HomeIntent) -> Unit, modifier: Modifier = M
                 color = Spec.COVER_INK
             )
         }
-        // `.phone .scene .brandbtn{color:#fff!important;background:rgba(48,30,43,.48)!important;border:1px solid #fff9!important;
-        //  box-shadow:0 2px 6px #0002}`：圆形暗底、白边、纯白图标。
         IconButton(
             label = stringResource(R.string.home7_change_theme),
             onClick = { onIntent(HomeIntent.Open(HomePage.THEME)) },
@@ -201,7 +196,7 @@ private fun CoverHeadline(person: PersonSummary?, onIntent: (HomeIntent) -> Unit
     }
 }
 
-/** 人物胶囊（原型 `.lb-name`）：29px 衬线人名 + 23dp 圆形描边下拉箭头；无人时显示占位文案，点击进切换人物页。 */
+/** 人物胶囊：29sp 衬线人名 + 23dp 圆形描边下拉箭头；无人时显示占位文案，点击进切换人物页。 */
 @Composable
 private fun PersonPill(person: PersonSummary?, onIntent: (HomeIntent) -> Unit) {
     val personLabel = person?.name?.takeIf { it.isNotBlank() }
@@ -237,9 +232,7 @@ private fun PersonPill(person: PersonSummary?, onIntent: (HomeIntent) -> Unit) {
 }
 
 /**
- * 期号是版面装饰字（杂志刊号），不是文案：卷号沿用原型 `Vol. 01`，月份取当前系统月份的英文缩写
- * （原型 `.issue-no` 是静态字面量 `DEC.`，这里改为随日期变动）。固定英文 Locale——月份缩写是版面设计的一部分，
- * 不随系统语言切换，否则中文系统下会变成「十二月」。
+ * 期号是版面装饰字（杂志刊号），固定英文 Locale 保证月份缩写不随系统语言变成中文。
  */
 @Composable
 private fun issueNo(): String {

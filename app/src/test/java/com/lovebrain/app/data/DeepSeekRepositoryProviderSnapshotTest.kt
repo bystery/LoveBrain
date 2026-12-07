@@ -1,14 +1,14 @@
 package com.lovebrain.app.data
-import com.lovebrain.app.model.CostScope
-import com.lovebrain.app.model.ProviderRequestConfig
 
 import android.util.Log
+import com.lovebrain.app.model.CostScope
+import com.lovebrain.app.model.ProviderRequestConfig
 import com.lovebrain.app.model.ProviderTicket
+import com.lovebrain.app.util.UsagePricer
 import io.mockk.every
 import io.mockk.mockk
 import io.mockk.mockkStatic
 import io.mockk.unmockkStatic
-import kotlinx.coroutines.ExperimentalCoroutinesApi
 import kotlinx.serialization.json.Json
 import kotlinx.serialization.json.jsonObject
 import kotlinx.serialization.json.jsonPrimitive
@@ -22,21 +22,8 @@ import org.junit.Before
 import org.junit.Test
 
 /**
- * ~ 定向测试。
- *
- * 纯 JVM 构造：SecurePrefs mock 提供 Ticket-A / Ticket-B 双工单，
- * 验证请求配置快照、请求构造、thinking 固定、retry 身份、计费绑定、成本归属、取消语义。
- *
- * Test 1: 同一 config 的 Key/model/baseUrl 必须一致（切工单后 snapshot 不变）
- * Test 2: 请求构造不再读取实时 active ticket
- * Test 3: thinking 也必须固定（override 优先）
- * Test 4: retry 不切 Provider（snapshot 一次冻结）
- * Test 5: usage 必须按原 config 计价
- * Test 6: CostScope 区分
- * Test 7: 非流式生成在配置不完整时返回空 content（不 crash）
- * Test 8: 真实 API 异常仍增加 failCount
+ * Provider 配置快照、请求构造隔离、计费绑定与缺失配置 fail-closed 契约测试。
  */
-@OptIn(ExperimentalCoroutinesApi::class)
 class DeepSeekRepositoryProviderSnapshotTest {
 
     private lateinit var prefs: SecurePrefs
@@ -46,15 +33,13 @@ class DeepSeekRepositoryProviderSnapshotTest {
         id = "A",
         name = "Provider-A",
         baseUrl = "https://provider-a.example.com/v1/chat",
-        model = "model-a-flash",
-        thinkingMode = 1
+        model = "model-a-flash"
     )
     private val ticketB = ProviderTicket(
         id = "B",
         name = "Provider-B",
         baseUrl = "https://deepseek.com/v1/chat",
-        model = "model-b-pro",
-        thinkingMode = 0
+        model = "model-b-pro"
     )
 
     @Before
@@ -65,12 +50,10 @@ class DeepSeekRepositoryProviderSnapshotTest {
         every { Log.e(any(), any<String>(), any()) } returns 0
 
         prefs = mockk(relaxed = true)
-        // 默认激活 Ticket-A
         every { prefs.activeTicketId } returns "A"
         every { prefs.getWorkerTickets() } returns listOf(ticketA, ticketB)
         every { prefs.getWorkerApiKey("A") } returns "key-A"
         every { prefs.getWorkerApiKey("B") } returns "key-B"
-        every { prefs.thinkingMode } returns 0
         every { prefs.loadApiStats() } returns null
         every { prefs.saveApiStats(any()) } returns Unit
 
@@ -82,38 +65,31 @@ class DeepSeekRepositoryProviderSnapshotTest {
         unmockkStatic(Log::class)
     }
 
-    // ═══════════ Test 1: snapshot 切工单后不变 ═══════════
+    // ═══════════ snapshot 切工单后不变 ═══════════
 
     @Test
     fun snapshot_config_is_frozen_after_ticket_switch() {
-        // 初始 active=A
         val config = repo.snapshotProviderConfig()
         assertNotNull("snapshot 不应为 null", config)
 
-        // 切 active=B
         every { prefs.activeTicketId } returns "B"
 
-        // 断言 config 仍然是 A 的身份
         assertEquals("A", config!!.ticketId)
         assertEquals("key-A", config.apiKey)
         assertEquals("https://provider-a.example.com/v1/chat", config.baseUrl)
         assertEquals("model-a-flash", config.model)
-        assertEquals(1, config.thinkingMode)
     }
 
-    // ═══════════ Test 2: 请求构造不读实时 active ticket ═══════════
+    // ═══════════ 请求构造不读实时 active ticket ═══════════
 
     @Test
     fun buildRequest_uses_snapshot_not_active_ticket() {
-        // 拿 config A
         val configA = repo.snapshotProviderConfig()!!
         assertEquals("A", configA.ticketId)
 
-        // 切 active=B
         every { prefs.activeTicketId } returns "B"
 
-        // 构造 body（model 应来自 configA）
-        val body = repo.buildRequestBodyWithConfig(
+        val body = OpenAiChatWire.buildRequestBody(
             config = configA,
             systemPrompt = "sys",
             userPrompt = "usr",
@@ -123,87 +99,74 @@ class DeepSeekRepositoryProviderSnapshotTest {
         val bodyJson = Json.parseToJsonElement(body).jsonObject
         assertEquals("model-a-flash", bodyJson["model"]!!.jsonPrimitive.content)
 
-        // 构造 request（url + auth 应来自 configA）
-        val request = repo.buildRequestWithConfig(configA, body)
+        val request = OpenAiChatWire.buildRequest(configA, body)
         assertEquals("provider-a.example.com", request.url.host)
         assertEquals("Bearer key-A", request.header("Authorization"))
     }
 
-    // ═══════════ Test 3: thinking 固定 + override 优先 ═══════════
-
     @Test
-    fun thinkingMode_uses_snapshot_when_no_override() {
-        // Ticket-A thinkingMode=1
-        val configA = repo.snapshotProviderConfig()!!
-        assertEquals(1, configA.thinkingMode)
-
-        // 切 B（thinkingMode=0）
-        every { prefs.activeTicketId } returns "B"
-
-        // 不传 override → 应按 A 的 thinkingMode=1
-        val body = repo.buildRequestBodyWithConfig(
-            config = configA,
-            systemPrompt = "sys",
-            userPrompt = "usr",
-            temperature = 0.7,
-            stream = false
-            // thinkingOverride = null (default)
-        )
-        val bodyJson = Json.parseToJsonElement(body).jsonObject
-        // thinkingMode=1 → thinking.type = enabled
-        assertNotNull("thinkingMode=1 时应有 thinking 对象", bodyJson["thinking"])
-        assertEquals("enabled", bodyJson["thinking"]!!.jsonObject["type"]!!.jsonPrimitive.content)
-    }
-
-    @Test
-    fun thinkingOverride_takes_priority_over_snapshot() {
-        // Ticket-A thinkingMode=1
+    fun buildRequestBody_emits_thinking_only_when_enableThinking_is_true() {
         val configA = repo.snapshotProviderConfig()!!
 
-        // 传 override=0 → 应按 override=0（直出）
-        val body = repo.buildRequestBodyWithConfig(
-            config = configA,
-            systemPrompt = "sys",
-            userPrompt = "usr",
-            temperature = 0.7,
-            stream = false,
-            thinkingOverride = 0
-        )
-        val bodyJson = Json.parseToJsonElement(body).jsonObject
-        // override=0 = 未开启思考：直出不发任何 thinking 族字段。
-        // 旧断言要求这里出现 thinking.type=disabled——那是厂商私有参数，通用 OpenAI 兼容供应商会直接 400 拒收
-        assertFalse("直出模式不得向通用 OpenAI 协议注入非标准 thinking 字段", bodyJson.containsKey("thinking"))
-        assertFalse(bodyJson.containsKey("reasoning_effort"))
-        assertFalse(bodyJson.containsKey("enable_thinking"))
+        val disabledJson = Json.parseToJsonElement(
+            OpenAiChatWire.buildRequestBody(
+                config = configA,
+                systemPrompt = "sys",
+                userPrompt = "usr",
+                temperature = 0.7,
+                stream = false,
+                enableThinking = false
+            )
+        ).jsonObject
+        assertFalse(disabledJson.containsKey("thinking"))
+        assertFalse(disabledJson.containsKey("reasoning_effort"))
+        assertFalse(disabledJson.containsKey("enable_thinking"))
+
+        val enabledJson = Json.parseToJsonElement(
+            OpenAiChatWire.buildRequestBody(
+                config = configA,
+                systemPrompt = "sys",
+                userPrompt = "usr",
+                temperature = 0.7,
+                stream = false,
+                enableThinking = true,
+                thinkingShapeIndex = 0
+            )
+        ).jsonObject
+        assertEquals("high", enabledJson["reasoning_effort"]!!.jsonPrimitive.content)
     }
 
-    // ═══════════ Test 4: retry 不切 Provider ═══════════
+    // ═══════════ retry 不切 Provider ═══════════
 
     @Test
     fun retry_chain_uses_same_provider_snapshot() {
-        // 整轮生成开始时冻结一次
         val configA = repo.snapshotProviderConfig()!!
         assertEquals("A", configA.ticketId)
 
-        // 切到 B
         every { prefs.activeTicketId } returns "B"
 
-        // 模拟 retry：两个 attempt 使用同一个 configA
-        val body1 = repo.buildRequestBodyWithConfig(
-            config = configA, systemPrompt = "s", userPrompt = "u",
-            temperature = 0.7, stream = true,
-            thinkingOverride = null, thinkingShapeIndex = 0
+        val body1 = OpenAiChatWire.buildRequestBody(
+            config = configA,
+            systemPrompt = "s",
+            userPrompt = "u",
+            temperature = 0.7,
+            stream = true,
+            enableThinking = true,
+            thinkingShapeIndex = 0
         )
-        val req1 = repo.buildRequestWithConfig(configA, body1)
+        val req1 = OpenAiChatWire.buildRequest(configA, body1)
 
-        val body2 = repo.buildRequestBodyWithConfig(
-            config = configA, systemPrompt = "s", userPrompt = "u",
-            temperature = 0.7, stream = true,
-            thinkingOverride = 0, thinkingShapeIndex = 1  // 降级参数变化
+        val body2 = OpenAiChatWire.buildRequestBody(
+            config = configA,
+            systemPrompt = "s",
+            userPrompt = "u",
+            temperature = 0.7,
+            stream = true,
+            enableThinking = true,
+            thinkingShapeIndex = 1
         )
-        val req2 = repo.buildRequestWithConfig(configA, body2)
+        val req2 = OpenAiChatWire.buildRequest(configA, body2)
 
-        // 两次 retry 的 host / model / Authorization 必须完全相同
         assertEquals(req1.url.host, req2.url.host)
         assertEquals("provider-a.example.com", req1.url.host)
 
@@ -216,84 +179,40 @@ class DeepSeekRepositoryProviderSnapshotTest {
         assertEquals("model-a-flash", body2Json["model"]!!.jsonPrimitive.content)
     }
 
-    // ═══════════ Test 5: usage 按原 config 计价 ═══════════
+    // ═══════════ usage 按原 config 计价 ═══════════
 
     @Test
     fun usage_billing_uses_request_config_not_active_ticket() {
-        // 请求使用 Ticket-B（deepseek.com → 可计费）
         val configB = ProviderRequestConfig(
             ticketId = "B",
             apiKey = "key-B",
             baseUrl = "https://deepseek.com/v1/chat",
-            model = "model-b-pro",
-            thinkingMode = 0
+            model = "model-b-pro"
         )
 
-        // 切回 A（active=A）—— 但计费应使用 configB
         every { prefs.activeTicketId } returns "A"
 
-        // 直接验证 shouldBill 使用 configB.baseUrl（deepseek.com）
-        // 而不是 A 的 baseUrl（provider-a.example.com）
         val hasCacheFields = true
-        val shouldBillB = com.lovebrain.app.util.UsagePricer.shouldBill(configB.baseUrl, hasCacheFields)
-        val shouldBillA = com.lovebrain.app.util.UsagePricer.shouldBill(
-            "https://provider-a.example.com/v1/chat", hasCacheFields
+        assertTrue(
+            "configB (deepseek.com) 应该计费",
+            UsagePricer.shouldBill(configB.baseUrl, hasCacheFields)
         )
-        assertTrue("configB (deepseek.com) 应该计费", shouldBillB)
-        assertFalse("configA (provider-a.example.com) 不应该计费", shouldBillA)
+        assertFalse(
+            "configA (provider-a.example.com) 不应该计费",
+            UsagePricer.shouldBill("https://provider-a.example.com/v1/chat", hasCacheFields)
+        )
 
-        // priceTier 也应使用 configB.model（pro）而非 A 的（flash）
-        val tierB = com.lovebrain.app.util.UsagePricer.priceTier(configB.model)
-        assertEquals(com.lovebrain.app.util.UsagePricer.PriceTier.PRO, tierB)
-
-        val tierA = com.lovebrain.app.util.UsagePricer.priceTier("model-a-flash")
-        assertEquals(com.lovebrain.app.util.UsagePricer.PriceTier.FLASH, tierA)
+        assertEquals(UsagePricer.PriceTier.PRO, UsagePricer.priceTier(configB.model))
+        assertEquals(UsagePricer.PriceTier.FLASH, UsagePricer.priceTier("model-a-flash"))
     }
-
-    // ═══════════ Test 6: CostScope 区分 ═══════════
 
     @Test
     fun costScope_enum_distinguishes_foreground_and_background() {
-        // FOREGROUND 和 BACKGROUND 是不同的枚举值：计费日志靠它区分前台流式与后台非流式
         assertFalse(CostScope.FOREGROUND == CostScope.BACKGROUND)
         assertEquals(2, CostScope.entries.size)
     }
 
-    // ═══════════ Test 7: 非流式生成，配置不完整时返回空 content ═══════════
-    // 非流式生成内部走 suspendCancellableCoroutine + OkHttp，纯 JVM 单测发不了网络请求；
-    // 这里用"配置不完整 ⇒ 不发请求、返回空 content"的路径验证它不 crash。
-
-    @Test
-    fun generateRawWithMetadata_returns_empty_when_no_config() = kotlinx.coroutines.test.runTest {
-        // 无 active ticket
-        every { prefs.activeTicketId } returns null
-        val result = repo.generateRawWithMetadata("sys", "usr")
-        assertEquals("", result.content)
-    }
-
-    @Test
-    fun generateRawWithMetadata_returns_empty_when_blank_ticketId() = kotlinx.coroutines.test.runTest {
-        every { prefs.activeTicketId } returns ""
-        val result = repo.generateRawWithMetadata("sys", "usr")
-        assertEquals("", result.content)
-    }
-
-    @Test
-    fun generateRawWithMetadata_returns_empty_when_no_apiKey() = kotlinx.coroutines.test.runTest {
-        every { prefs.getWorkerApiKey("A") } returns null
-        val result = repo.generateRawWithMetadata("sys", "usr")
-        assertEquals("", result.content)
-    }
-
-    @Test
-    fun generateRawWithMetadata_returns_empty_when_blank_model() = kotlinx.coroutines.test.runTest {
-        val ticketNoModel = ticketA.copy(model = "")
-        every { prefs.getWorkerTickets() } returns listOf(ticketNoModel, ticketB)
-        val result = repo.generateRawWithMetadata("sys", "usr")
-        assertEquals("", result.content)
-    }
-
-    // ═══════════ Test 8: snapshot 返回 null 的场景 ═══════════
+    // ═══════════ snapshot 与 configForTicket 缺失配置 fail-closed ═══════════
 
     @Test
     fun snapshot_returns_null_when_no_active_ticket() {
@@ -302,15 +221,24 @@ class DeepSeekRepositoryProviderSnapshotTest {
     }
 
     @Test
+    fun snapshot_returns_null_when_blank_ticketId() {
+        every { prefs.activeTicketId } returns ""
+        assertNull(repo.snapshotProviderConfig())
+        assertNull(repo.configForTicket(""))
+    }
+
+    @Test
     fun snapshot_returns_null_when_ticket_not_found() {
         every { prefs.activeTicketId } returns "NONEXISTENT"
         assertNull(repo.snapshotProviderConfig())
+        assertNull(repo.configForTicket("NONEXISTENT"))
     }
 
     @Test
     fun snapshot_returns_null_when_apiKey_missing() {
         every { prefs.getWorkerApiKey("A") } returns null
         assertNull(repo.snapshotProviderConfig())
+        assertNull(repo.configForTicket("A"))
     }
 
     @Test
@@ -318,6 +246,7 @@ class DeepSeekRepositoryProviderSnapshotTest {
         val ticketNoUrl = ticketA.copy(baseUrl = "")
         every { prefs.getWorkerTickets() } returns listOf(ticketNoUrl, ticketB)
         assertNull(repo.snapshotProviderConfig())
+        assertNull(repo.configForTicket("A"))
     }
 
     @Test
@@ -325,61 +254,37 @@ class DeepSeekRepositoryProviderSnapshotTest {
         val ticketNoModel = ticketA.copy(model = "")
         every { prefs.getWorkerTickets() } returns listOf(ticketNoModel, ticketB)
         assertNull(repo.snapshotProviderConfig())
+        assertNull(repo.configForTicket("A"))
     }
-
-    // ═══════════ Test: thinking fallback 到全局设置 ═══════════
-
-    @Test
-    fun thinkingMode_falls_back_to_global_when_ticket_null() {
-        // ticket.thinkingMode = null → 应回退 securePrefs.thinkingMode
-        val ticketNullThinking = ticketA.copy(thinkingMode = null)
-        every { prefs.getWorkerTickets() } returns listOf(ticketNullThinking, ticketB)
-        every { prefs.thinkingMode } returns 1
-
-        val config = repo.snapshotProviderConfig()
-        assertNotNull("config 不应为 null", config)
-        assertEquals(1, config!!.thinkingMode)
-    }
-
-    // ═══════════ Test: ticket 和 apiKey 来自同一 ticketId ═══════════
 
     @Test
     fun ticket_and_apikey_come_from_same_ticketId() {
-        // 确保 apiKey 读取的 ticketId 和 ticket 查找的 ticketId 一致
         val config = repo.snapshotProviderConfig()!!
         assertEquals("A", config.ticketId)
         assertEquals("key-A", config.apiKey)
 
-        // 切到 B，新的 snapshot 应返回 B 的 key
         every { prefs.activeTicketId } returns "B"
         val configB = repo.snapshotProviderConfig()!!
         assertEquals("B", configB.ticketId)
         assertEquals("key-B", configB.apiKey)
     }
 
-    // ═══════════ Test: buildRequestWithConfig URL 已 normalize ═══════════
-
     @Test
-    fun buildRequestWithConfig_url_is_already_normalized() {
+    fun buildRequest_url_is_already_normalized() {
         val config = repo.snapshotProviderConfig()!!
-        // 构造 request 验证不抛异常（URL 已在 resolveRequestConfig 中 normalize）
-        repo.buildRequestWithConfig(config, "{}")
-        // normalizeBaseUrl 去掉尾部 /
+        OpenAiChatWire.buildRequest(config, "{}")
         assertEquals("https://provider-a.example.com/v1/chat", config.baseUrl)
     }
 
-    // ═══════════ Test: buildRequestBodyWithConfig model 来自 config ═══════════
-
     @Test
-    fun buildRequestBodyWithConfig_model_from_config() {
+    fun buildRequestBody_model_from_config() {
         val config = ProviderRequestConfig(
             ticketId = "X",
             apiKey = "key-X",
             baseUrl = "https://x.example.com/v1/chat",
-            model = "custom-model-flash",
-            thinkingMode = 0
+            model = "custom-model-flash"
         )
-        val body = repo.buildRequestBodyWithConfig(
+        val body = OpenAiChatWire.buildRequestBody(
             config = config,
             systemPrompt = "s",
             userPrompt = "u",

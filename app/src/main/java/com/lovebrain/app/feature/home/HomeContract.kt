@@ -105,7 +105,7 @@ sealed interface HomeIntent {
     data class SelectPerson(val id: PersonId) : HomeIntent
     data class SelectTheme(val themeId: ThemeId) : HomeIntent
     data object NextInspiration : HomeIntent
-    /** 收藏夹点选某条：设为当前条目并回到今日页（原型 choose-quote）。 */
+    /** 收藏夹点选某条：设为当前条目并回到今日页。 */
     data class SelectInspiration(val id: String) : HomeIntent
     data class ToggleInspirationFavorite(val id: String? = null) : HomeIntent
     data class SelectProviderTab(val tab: ProviderTab) : HomeIntent

@@ -23,7 +23,7 @@ import androidx.compose.ui.text.TextStyle
 import androidx.compose.ui.unit.Dp
 
 /**
- * 关系阶段标（原型 `.phase`）在两处的终态取值。同一个元素在列表卡与详情封面上内边距、圆角、
+ * 关系阶段标在列表卡与详情封面两处的取值。同一个元素在列表卡与详情封面上内边距、圆角、
  * 圆点间距都不同，圆点在封面上还是实心的（`background:currentColor`）——差异列在这里，
  * [PhaseBadge] 只负责按规格画，不认识「这是哪一处」。
  */
@@ -38,7 +38,7 @@ internal data class PhaseBadgeSpec(
 )
 
 /**
- * 关系阶段标（原型 `.phase`）：浅底圆角小牌 + 左侧圆点 + 文案。圆点与文字同用 [ink]。
+ * 关系阶段标：浅底圆角小牌 + 左侧圆点 + 文案。圆点与文字同用 [ink]。
  * 压在立绘上时由调用方给人物的墨色，封面上给主题强调色。
  */
 @Composable
@@ -62,7 +62,7 @@ internal fun PhaseBadge(text: String, ink: Color, plate: Color, style: TextStyle
 }
 
 /**
- * 「置顶」标（原型 `.pinned`）：11dp 图钉线稿 + 文字，只在置顶大卡右上角出现。
+ * 「置顶」标：11dp 图钉线稿 + 文字，只在置顶大卡右上角出现。
  * 装饰性元素，不进语义树——卡片自身的 contentDescription 已经说明了这张卡是谁。
  */
 @Composable
@@ -72,7 +72,7 @@ internal fun PinnedMark(modifier: Modifier = Modifier) {
         verticalAlignment = Alignment.CenterVertically
     ) {
         Canvas(modifier = Modifier.size(KnowledgeSpec.PINNED_ICON)) {
-            // 原型图钉的 path 逐段转录（viewBox 16 → 11dp 等比缩放）：钉帽 → 钉身 → 底座 → 钉尖
+            // 图钉矢量路径（16×16 规范坐标系 → 11dp 等比缩放）：钉帽 → 钉身 → 底座 → 钉尖
             val k = size.width / 16f
             fun at(x: Float, y: Float) = Offset(x * k, y * k)
             val path = Path().apply {
@@ -97,7 +97,7 @@ internal fun PinnedMark(modifier: Modifier = Modifier) {
 }
 
 /**
- * 列表卡的两向压暗（原型 `.card:after` 底部层 + 置顶大卡独有的 `.hero:before` 右侧层）。
+ * 列表卡的两向压暗（全卡底部遮罩 + 置顶大卡独有的右侧遮罩）。
  * 压暗画在立绘之上、文字之下，白字才读得清。
  */
 @Composable

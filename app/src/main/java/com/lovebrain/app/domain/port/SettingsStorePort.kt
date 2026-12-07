@@ -11,7 +11,6 @@ import com.lovebrain.app.model.ThemeId
 interface SettingsStorePort {
     var themeId: ThemeId
     var selectedPersonId: String?
-    var thinkingMode: Int
     var activeTicketId: String?
 
     // 悬浮窗几何与交互偏好（全部持久化）
@@ -22,7 +21,7 @@ interface SettingsStorePort {
     var replyCardLayout: ReplyCardLayout
     var bubbleSizeDp: Int
 
-    // 悬浮窗设置页独立持续意图（依决策 4B）
+    // 悬浮窗设置页独立持续意图
     var persistentIntention: PersistentIntention
 
     // 无障碍消息捕获设置（默认 fail-closed）

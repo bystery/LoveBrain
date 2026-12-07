@@ -55,7 +55,7 @@ class DetailCallbacks(
 )
 
 /**
- * 人物详情（原型 `renderDetail`）：纸色顶栏 → 滚动区（封面 → Tab 轨道 → 面板）→ 底部通栏「补充互动」条。
+ * 人物详情：纸色顶栏 → 滚动区（封面 → Tab 轨道 → 面板）→ 底部通栏「补充互动」条。
  *
  * [detail] 为 null（仓库还没吐出第一帧）时只画封面骨架，不画任何数据——绝不拿空对象冒充「还没有数据」。
  *
@@ -139,9 +139,9 @@ fun KnowledgeDetailScreen(
 /**
  * 当前 Tab 的面板：三张面板都收同一组编辑回调；纪事另收筛选状态与定位目标。
  *
- * 卡与卡之间由这里的 [KnowledgeSpec.CARD_GAP] 分隔（原型 `.sectionWrap{gap:11px}`），
- * 所以「人物」「相处」直接把卡片作为本容器的直接子节点发射；「纪事」的段落间距各不相同
- * （工具栏下 12、日期头上下 12/10……），它把自己收成唯一的一个子节点，间距在它内部按原型给。
+ * 卡与卡之间由这里的 [KnowledgeSpec.CARD_GAP] 分隔，
+ * 所以「人物」「相处」直接把卡片作为本容器的直接子节点发射；「纪事」内部段落间距各不相同，
+ * 故将自己收成唯一子节点并在内部各自控制间距。
  */
 @Composable
 private fun DetailPanel(
@@ -193,7 +193,7 @@ private fun DetailPanel(
 }
 
 /**
- * 底部通栏「补充互动」条（原型 `.suppbar` / `#supp-open`）：纸色底 + 1dp 顶线，按钮是白卡底，
+ * 底部通栏「补充互动」条：纸色底 + 1dp 顶线，按钮是白卡底，
  * 里头是 27dp 图标框 + 标题副标 + 麦克风 + 右箭头。整条固定在底部，不随内容滚动。
  */
 @Composable
@@ -206,7 +206,7 @@ private fun SupplementBar(enabled: Boolean, onClick: () -> Unit, modifier: Modif
             .fillMaxWidth()
             .background(palette.paper)
     ) {
-        // 原型 `.suppbar{border-top:1px solid #ede2e2}`：条与上方滚动区之间的一根分隔线
+        // 条与上方滚动区之间的分隔线
         HorizontalRule()
         PressScaleBox(
             onClick = onClick,

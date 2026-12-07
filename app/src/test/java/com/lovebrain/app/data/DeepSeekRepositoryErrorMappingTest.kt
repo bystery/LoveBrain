@@ -7,12 +7,10 @@ import org.junit.Assert.assertFalse
 import org.junit.Test
 
 /**
- * 边界产物的两条历史回归锚。
+ * 边界产物的错误映射回归锚（直测 [OpenAiChatWire.classifyApiError]）：
  *
- * 1) 400 + thinking 族的兜底文案：早期写成"已自动降级"是失真描述（走到该分支时降级链已用尽），
- *    换成如实指引后经 internal 放开直测（，companion 成员无需构造 Repository）。
- * 2) 分类结果不得再把内部标记当文案外泄：旧实现用 "PARAM_UNSUPPORTED:" / "CONFIG_ERROR:" 前缀
- *    在字符串里夹带控制流信息，下游靠 startsWith 反推。现在控制流在 kind 上，message 只是给用户看的话。
+ * 1) 400 + thinking 族的兜底文案：如实提示不支持参数，而非失真描述为“已自动降级”；
+ * 2) 分类结果不得把内部标记当文案外泄（控制流在 kind 上，message 只面向用户）。
  */
 class DeepSeekRepositoryErrorMappingTest {
 
@@ -21,18 +19,18 @@ class DeepSeekRepositoryErrorMappingTest {
         // raw 含 thinking 族关键词但不命中参数不支持族（无 unknown parameter/unsupported/invalid field）
         assertEquals(
             "模型不支持思考模式参数，请切换直出模式后重试",
-            DeepSeekRepository.classifyApiError("Invalid value for thinking", code = 400).message
+            OpenAiChatWire.classifyApiError("Invalid value for thinking", code = 400).message
         )
     }
 
     @Test
     fun `classification result never carries an internal marker in the user copy`() {
         val samples = listOf(
-            DeepSeekRepository.classifyApiError("Unknown parameter: 'thinking'", 400),
-            DeepSeekRepository.classifyApiError("unsupported media type", 415),
-            DeepSeekRepository.classifyApiError("invalid api key", 401),
-            DeepSeekRepository.classifyApiError("insufficient_balance", 402),
-            DeepSeekRepository.classifyApiError("", 0)
+            OpenAiChatWire.classifyApiError("Unknown parameter: 'thinking'", 400),
+            OpenAiChatWire.classifyApiError("unsupported media type", 415),
+            OpenAiChatWire.classifyApiError("invalid api key", 401),
+            OpenAiChatWire.classifyApiError("insufficient_balance", 402),
+            OpenAiChatWire.classifyApiError("", 0)
         )
         samples.forEach { failure ->
             listOf("PARAM_UNSUPPORTED", "CONFIG_ERROR").forEach { marker ->

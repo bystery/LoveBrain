@@ -62,7 +62,6 @@ private fun ProviderListContent(state: HomeUiState, onIntent: (HomeIntent) -> Un
         onBack = { onIntent(HomeIntent.Back) },
         eyebrow = stringResource(R.string.home7_page_providers_en),
         footer = {
-            // `.dk.dwide{width:100%;margin-top:9px}`
             // 资源串自带全角加号前缀，而线框图标已经承担了这个语义：显示时去掉字面加号，免得画出两个
             PrimaryButton(
                 text = stringResource(R.string.provider_add).removePrefix("＋ "),
@@ -92,7 +91,7 @@ private fun ProviderListContent(state: HomeUiState, onIntent: (HomeIntent) -> Un
         if (visible.isEmpty()) {
             ProviderEmptyState()
         } else {
-            // `.dcard{margin-bottom:9px}`：卡距由卡自带
+            // 卡片间距由卡自身底边距承担
             visible.forEach { provider ->
                 ProviderCard(provider = provider, isCurrent = provider.id == state.providers.activeId, onIntent = onIntent)
             }
@@ -105,7 +104,6 @@ private fun ProviderEmptyState() {
     val palette = LoveBrainTheme.colors
     val shape = RoundedCornerShape(Spec.CARD_INNER_RADIUS)
     Column(
-        // `.dempty{padding:24px 12px;text-align:center;margin:7px 0}`
         modifier = Modifier
             .fillMaxWidth()
             .padding(top = 7.dp, bottom = 7.dp)
@@ -127,7 +125,7 @@ private fun ProviderEmptyState() {
     }
 }
 
-/** 供应商卡（原型 `.dcard`）：图标底座 + 名称/当前模型 + 状态标签，下接操作行。 */
+/** 供应商卡：图标底座 + 名称/当前模型 + 状态标签，下接操作行。 */
 @Composable
 private fun ProviderCard(provider: ProviderConfig, isCurrent: Boolean, onIntent: (HomeIntent) -> Unit) {
     val palette = LoveBrainTheme.colors
@@ -141,7 +139,6 @@ private fun ProviderCard(provider: ProviderConfig, isCurrent: Boolean, onIntent:
             .border(1.dp, LoveBrainGlass.BorderGlass, shape)
             .padding(Spec.CARD_INNER_PADDING)
     ) {
-        // `.dperson{gap:11px}`；`.copy strong{font:550 18px var(--serif)}`、`small{margin-top:4px}`
         Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(Spec.PERSON_FACE_GAP)) {
             IconBox(LbIcons.Plug)
             Column(modifier = Modifier.weight(1f)) {
@@ -167,7 +164,6 @@ private fun ProviderCard(provider: ProviderConfig, isCurrent: Boolean, onIntent:
                 else -> Pill(stringResource(R.string.home7_provider_incomplete), TagTone.WARN)
             }
         }
-        // `.dactions{gap:7px;margin-top:11px}`；`.dsmallbtn{font-size:10px;min-height:30px}`
         Row(
             modifier = Modifier.padding(top = 11.dp),
             horizontalArrangement = Arrangement.spacedBy(7.dp),

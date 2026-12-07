@@ -74,7 +74,7 @@ internal fun ProviderFormContent(state: HomeUiState, editor: ProviderEditorState
     ) {
         Column(modifier = Modifier.testTag(HomeTags.PROVIDER_FORM)) {
             FormIntro(isNew = isNew, draftName = draft.name)
-            // 表单块自带底距（`.cfg-group{margin:0 0 9px}`），这里不再叠统一间隔
+            // 表单块自带底距，这里不再叠统一间隔
             BasicGroup(draft = draft, onIntent = onIntent)
             KeyGroup(
                 draft = draft,
@@ -132,7 +132,7 @@ private fun BasicGroup(draft: ProviderConfig, onIntent: (HomeIntent) -> Unit) {
         title = stringResource(R.string.home7_form_group_basic),
         note = stringResource(R.string.home7_form_group_basic_en)
     ) {
-        // `.df{gap:5px;margin-bottom:9px}`：字段名紧贴自己的输入框，字段之间留 9dp
+        // 字段名紧贴自己的输入框，字段之间留 9dp
         FieldLabel(stringResource(R.string.home7_form_name))
         Spacer(Modifier.height(Spec.FIELD_GAP))
         LbFieldInput(
@@ -154,8 +154,6 @@ private fun BasicGroup(draft: ProviderConfig, onIntent: (HomeIntent) -> Unit) {
 /**
  * 只展示用户本次输入的内容（默认遮罩），绝不回显任何已存明文 Key：`credentialRef` 不进 UI。
  * 组头状态与输入框占位由「已存过 Key，或本次刚输入」唯一推导。
- * Why 没有原型里那颗「已填写 API Key」复选框：Key 是输入出来的不是勾出来的，原型那颗在静态页里
- * 没有行为；搬过来后勾选永远点不中，还会往输入框塞一个看不见的空格、或把刚输入的真 Key 清空。
  */
 @Composable
 private fun KeyGroup(
@@ -181,7 +179,7 @@ private fun KeyGroup(
             ),
             passwordVisible = keyVisible,
             trailingAction = {
-                // 线框眼睛（原型 `.keyeye`）：图标与无障碍名都不随状态变，按下即切换显隐
+                // 图标与无障碍名都不随状态变，按下即切换显隐
                 IconButton(
                     label = stringResource(R.string.home7_form_key_toggle),
                     onClick = onToggleKeyVisible,

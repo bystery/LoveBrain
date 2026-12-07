@@ -80,7 +80,7 @@ internal fun lbFieldVisualState(
 }
 
 /**
- * 通用表单与悬浮窗输入框（接入 v1.5 五主题 Token）。
+ * 通用表单与悬浮窗输入框。
  *
  * - 恒 `singleLine = false`：IME 会话带 MULTI_LINE，粘贴换行不被拍平；
  * - 编辑态（光标/选区/IME 组合）驻留内部 [TextFieldValue]，仅外部 String 真变化时同步，避免输入卡顿丢字；

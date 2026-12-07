@@ -36,7 +36,7 @@ fun exportFileName(personOnly: Boolean, today: String): String =
 private data class BackupPreview(val source: String, val envelope: KnowledgeExportEnvelope)
 
 /**
- * 导入与导出抽屉（原型 `openTransfer`）：默认态两行动作（导入 / 导出）+ 柔色提示；
+ * 导入与导出抽屉：默认态两行动作（导入 / 导出）+ 柔色提示；
  * 选中备份后切到「确认导入」预览（人数 + 姓名/阶段名单），确认后才派发导入。
  *
  * [importRequestId] 是导入的代次号：用户关掉抽屉又重开时它自增，上一次还没跑完的读取结果
@@ -121,7 +121,7 @@ fun TransferSheet(
                 color = KnowledgeInk.ink(palette, KnowledgeInk.MUTED),
                 modifier = Modifier.padding(top = KnowledgeSpec.TRANSFER_INTRO_TOP, bottom = KnowledgeSpec.TRANSFER_INTRO_BOTTOM)
             )
-            // 原型 `.import-preview{margin:8px 0 14px}`
+            // 导入预览列表上下间距
             PreviewList(
                 modifier = Modifier
                     .testTag(KnowledgeTags.IMPORT_PREVIEW)
@@ -206,7 +206,7 @@ fun TransferSheet(
     }
 }
 
-/** 迁移抽屉的错误行（原型 `.transfer-error{color:#a64e58}`）：空错误不占位。 */
+/** 迁移抽屉的错误行：空错误不占位。 */
 @Composable
 private fun TransferError(error: String?) {
     if (error == null) return

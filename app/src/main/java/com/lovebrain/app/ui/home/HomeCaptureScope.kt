@@ -39,7 +39,6 @@ import com.lovebrain.app.feature.home.HomeIntent
 import com.lovebrain.app.feature.home.HomeUiState
 import com.lovebrain.app.ui.home.HomeSpec as Spec
 
-/** `.drow .copy strong{font-size:13px}`。 */
 private val AppNameStyle = HomeText.Body.copy(fontWeight = FontWeight.SemiBold, lineHeight = 18.sp)
 
 /** 包枚举的三格真实状态：读不出 ≠ 整机没有应用，合成一格就会对用户谎报「没有可授权的 App」。 */
@@ -115,7 +114,7 @@ private fun ScopeAppList(apps: List<CaptureAppRow>, query: String, allowed: Set<
 }
 
 /**
- * 应用行（原型 `.dcheckrows .drow`）：应用名首字底座 + 名称/状态 + 右端复选框。
+ * 应用行：应用名首字底座 + 名称/状态 + 右端复选框。
  * 整行承载勾选语义与点击；[HomeCheckBox] 不接点击，只画状态——语义只挂一处，读屏与测试落在行节点上。
  */
 @Composable
@@ -126,10 +125,8 @@ private fun ScopeAppRow(row: CaptureAppRow, allowed: Boolean, onToggle: () -> Un
     Row(
         modifier = Modifier
             .fillMaxWidth()
-            // `.drow{margin-bottom:7px}`
             .padding(bottom = Spec.ROW_BOTTOM)
             .clip(rowShape)
-            // `.dpanel{background:linear-gradient(145deg,#fff9f0b3,#fff3eb51)}`
             .background(Brush.linearGradient(listOf(palette.card.copy(alpha = 0.70f), palette.card.copy(alpha = 0.32f))))
             .border(1.dp, LoveBrainGlass.BorderGlass, rowShape)
             .toggleable(value = allowed, role = Role.Checkbox, onValueChange = { onToggle() })
@@ -137,8 +134,7 @@ private fun ScopeAppRow(row: CaptureAppRow, allowed: Boolean, onToggle: () -> Un
         verticalAlignment = Alignment.CenterVertically,
         horizontalArrangement = Arrangement.spacedBy(Spec.ROW_GAP)
     ) {
-        // `.dappmark{width:34px;height:34px;border-radius:10px;font:650 14px;color:#fff}`。
-        // 底色取主题 action：原型里每个应用手填的 `--appcolor` 在真机上没有来源，不臆造。
+        // 底色取主题 action，避免为各第三方应用硬编码固定品牌色。
         Box(
             modifier = Modifier
                 .size(Spec.APP_MARK)

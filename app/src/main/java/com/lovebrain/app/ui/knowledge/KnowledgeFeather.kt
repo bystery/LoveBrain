@@ -10,7 +10,7 @@ import androidx.compose.ui.geometry.Size
 import androidx.compose.ui.graphics.graphicsLayer
 
 /**
- * 把内容按 [mask] 的透明度羽化（原型 `mask-image`）：先画进离屏图层，再用 DstIn 只保留蒙版内的像素。
+ * 把内容按 [mask] 的透明度羽化：先画进离屏图层，再用 DstIn 只保留蒙版内的像素。
  * Why 必须离屏：否则 DstIn 会连同下层已画好的卡片底色一起抠掉。
  * Why 不复用 `ui/home` 的同名修饰符：跨任务包 import 会制造 home ↔ knowledge 的横向耦合。
  */

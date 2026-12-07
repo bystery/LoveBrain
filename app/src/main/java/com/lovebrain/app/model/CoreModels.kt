@@ -2,7 +2,7 @@ package com.lovebrain.app.model
 
 import kotlinx.serialization.Serializable
 
-/** 5 套全局主题标识（默认 GREEN，对齐 Phase 7.8 themes.json） */
+/** 5 套全局主题标识（默认 GREEN） */
 @Serializable
 enum class ThemeId(val wireValue: String, val displayName: String, val englishName: String) {
     ROSE("rose", "玫瑰收藏", "Rose Archive"),

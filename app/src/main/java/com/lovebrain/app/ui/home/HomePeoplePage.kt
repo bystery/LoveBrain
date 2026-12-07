@@ -38,7 +38,7 @@ import com.lovebrain.app.model.PersonSummary
 import com.lovebrain.app.ui.home.HomeSpec as Spec
 
 /**
- * 切换人物页（原型 `recentPage`）：一块 flush 面板，内含每个人物一行（`.drow`），行间 1dp 分割线。
+ * 切换人物页：一块 flush 面板，内含每个人物一行，行间 1dp 分割线。
  * 按知识库给定的顺序列出人物，点谁就把谁设为当前。
  * 「当前」与 [ResolveContext.person] 用同一套解析规则（最近选择 → 置顶 → 首位），保证首页实际在用的那个人在本页被标出来。
  */
@@ -75,7 +75,7 @@ fun HomePeoplePage(state: HomeUiState, onIntent: (HomeIntent) -> Unit) {
 }
 
 /**
- * 单个人物行（原型 `personRow` → `.drow`）：47×52 头像 + 姓名/简介/标签胶囊 + 右端「当前」或箭头。
+ * 单个人物行：47×52 头像 + 姓名/简介/标签胶囊 + 右端「当前」或箭头。
  * 置顶人物不加标记：首页没有可用的「置顶」文案资源，一个无标签的色点只会让人误读，而置顶者本就排在列表前部。
  */
 @Composable
@@ -87,7 +87,6 @@ private fun PersonRow(person: PersonSummary, isCurrent: Boolean, onIntent: (Home
         role = Role.Button,
         modifier = Modifier
             .fillMaxWidth()
-            // `.dpanel.flush .drow{border-bottom:1px solid #d9b8b34f;border-radius:0;padding:12px 10px}`
             .drawBehind {
                 drawLine(palette.line.copy(alpha = 0.31f), Offset(0f, size.height), Offset(size.width, size.height), strokeWidth = 1.dp.toPx())
             }
@@ -109,7 +108,6 @@ private fun PersonRow(person: PersonSummary, isCurrent: Boolean, onIntent: (Home
             Column(modifier = Modifier.weight(1f)) {
                 Text(
                     text = person.name,
-                    // `.dperson .copy strong{font:550 18px var(--serif)}`
                     style = HomeText.PageTitle.copy(fontSize = 18.sp, lineHeight = 24.sp),
                     color = palette.dark,
                     maxLines = 1,
@@ -124,7 +122,6 @@ private fun PersonRow(person: PersonSummary, isCurrent: Boolean, onIntent: (Home
                     )
                 }
                 Row(
-                    // `.dchips{gap:5px;margin-top:6px;flex-wrap:wrap}`
                     modifier = Modifier.padding(top = 6.dp),
                     horizontalArrangement = Arrangement.spacedBy(5.dp, Alignment.Start),
                     verticalAlignment = Alignment.CenterVertically
@@ -148,7 +145,7 @@ private fun PersonRow(person: PersonSummary, isCurrent: Boolean, onIntent: (Home
     }
 }
 
-/** 空态只陈述现状（原型 `.dempty`）：首页没有「去知识库」的意图可派发，这块面板不做可点。 */
+/** 空态只陈述现状：首页没有「去知识库」的意图可派发，这块面板不做可点。 */
 @Composable
 private fun PeopleEmptyState() {
     val palette = LoveBrainTheme.colors

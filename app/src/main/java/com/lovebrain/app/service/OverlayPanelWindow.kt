@@ -14,15 +14,13 @@ import com.lovebrain.app.R
 
 /**
  * 面板贴边定位：水平方向永远贴屏幕边缘——球在左半屏→贴左边缘，球在右半屏→贴右边缘。
- *
- * 旧逻辑小面板时把面板放在"球右侧 64dp"，视觉上是屏幕中间；大面板因超宽被挤回左边缘，
- * 造成"只有小面板才出现在屏幕中间"的 bug。面板显示时球已 GONE，无需避重叠。
+ * 面板显示时球已 GONE，无需避重叠。
  *
  * 垂直方向：与球顶部大致对齐，clamp 在安全区（顶留状态栏、底留导航条）。
  *
  * @param bubbleLeft / bubbleTop 球窗口当前位置；球还没建时传 null，回落到球的默认起点
  * @param bubbleSizeDp **当前档位直径**：球的中心是贴边判断的参照点，它必须跟着档位走，
- *        否则 48 / 64 两档下面板会按 56 的半径算中心（书 §1 要求所有读数同源）
+ *        保证面板计算中心与实际球径一致
  */
 internal fun panelPositionFor(
     pw: Int,
@@ -91,7 +89,7 @@ internal class OverlayPanelWindow(
     private val bubbleOrigin: () -> Pair<Int, Int>?,
     initialWidth: Int,
     initialHeight: Int,
-    /** 拖拽松手才写 SecurePrefs：每帧都落盘是旧 bug 的修法 */
+    /** 拖拽松手才写 SecurePrefs，避免每帧拖拽都触发磁盘写入 */
     private val persistSize: (Int, Int) -> Unit,
     private val content: @Composable () -> Unit,
     /**
@@ -99,7 +97,7 @@ internal class OverlayPanelWindow(
      * 默认参数就是标准档 ⇒ 接线之前与从前逐字同形。
      */
     private val bubbleSizeDp: () -> Int = { BubbleSizeTier.DEFAULT_DP },
-    /** 是否在点击面板外部时自动收起（Phase 7.8 设置项，默认 false 仅释放输入不关面板） */
+    /** 是否在点击面板外部时自动收起（默认 false，仅释放输入不关面板） */
     private val autoCollapseOutside: () -> Boolean = { false },
     private val onAutoCollapseOutside: () -> Unit = {}
 ) : PanelFocusWindow {
@@ -209,8 +207,8 @@ internal class OverlayPanelWindow(
     /**
      * 打开这一扇窗：取消退出动画并把**动画**那一条 alpha 复位 → 贴边定位 → VISIBLE → 强制 PASSIVE → 读屏播报。
      *
-     * BUG 修复：打开前必须取消退出动画并复位动画透明度，
-     * 否则上次淡出残留 alpha=0 → 面板"显示"了但完全透明看不见。
+     * 打开前必须取消退出动画并复位动画透明度，
+     * 否则上次淡出残留 alpha=0 会导致面板"显示"但完全透明看不见。
      *
      * 这里复位的只有动画通道（见 [WINDOW_SHOWN_ALPHA]）：用户设的是**背景层**的不透明度，
      * 长在底色自己的 alpha 里，跟这一行无关，也就不会被这一行抹掉。
@@ -258,7 +256,7 @@ internal class OverlayPanelWindow(
      * @return false = 正在收起（重入）或窗口不存在
      */
     fun fadeOut(revealBubble: () -> Unit): Boolean {
-        // BUG 修复：防重入——退出动画期间重复触发会堆积动画导致卡顿
+        // 防重入——退出动画期间重复触发会堆积动画导致卡顿
         if (isPanelHiding) return false
         isShowing = false
         val cv = composeView ?: return false

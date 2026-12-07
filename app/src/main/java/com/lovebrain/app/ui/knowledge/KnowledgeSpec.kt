@@ -15,16 +15,11 @@ import com.lovebrain.app.core.designsystem.LoveBrainType
 import com.lovebrain.app.core.designsystem.PersonPalette
 
 /**
- * 知识库视觉规格单一事实源：几何逐值转录自 Phase 7.8 `knowledge.html` 的最终级联，CSS px 1:1 落为 dp。
+ * 知识库视觉规格单一事实源（尺寸与色槽集中管理）。
  *
- * 级联顺序（决定谁覆盖谁）：
- * `01-original`（人物海报卡、列表顶栏、抽屉基础层——这三块自此再未被覆盖）→ `03-lb-v32`（字面色槽化、详情 Tab 卡片）
- * → `04-lb-r2`（详情封面一度全出血 270px）→ `05-cover-alignment`（**详情终态**：纸色顶栏 + 177px 圆角封面）
- * → `06-plan-a`（图鉴去底板）→ `07-ring-position`（能量环并入名字块、图鉴收为 2 枚）→ `08-avatar-rail`。
- * Why 顺序要紧：`03`/`04` 里详情封面的 210px / 270px 都已被 `05` 的 `177px!important` 覆盖，照中间层写就会做错。
- *
+ * 详情页采用纸色顶栏 + 177dp 圆角封面 + 无底板双图鉴 + 能量环并入名字块 + 4×2 头像轨道。
  * 颜色只取 [LoveBrainPalette] 八色槽、[PersonPalette] 与 [KnowledgeInk] 的弱化墨色。压在照片与立绘上的遮罩墨色是
- * 中性深色、五主题恒定，按原型字面值保留。换算：CSS px = dp，font-size px = sp。
+ * 中性深色、五主题恒定，按字面值保留。
  */
 internal object KnowledgeSpec {
     // ───────────── 页面留白与安全区 ─────────────
@@ -401,7 +396,7 @@ internal object KnowledgeSpec {
     val NAME_RING_GAP: Dp = 16.dp
     /** `.kb-cover-ring::before{-webkit-mask:radial-gradient(circle closest-side,transparent 82.5%,#000 83.5%)}`：环带内沿。 */
     const val RING_INNER_FRACTION: Float = 0.835f
-    /** `.kb-ring-text b{font:500 17px/1 Georgia}` 被 `07` 收为 `clamp(13px,3.8vw,16px)`（原型 365 宽视口 ≈ 14.8px）；`text-shadow:0 1px 3px #0009`。 */
+    /** 能量环数值样式（15sp 衬线中等字重，带深色投影）。 */
     val RING_VALUE: TextStyle = TextStyle(fontFamily = LoveBrainType.DisplaySerif, fontSize = 15.sp, fontWeight = FontWeight.Medium, lineHeight = 15.sp, shadow = Shadow(color = Color.Black.copy(alpha = 0x60 / 255f), offset = Offset(0f, 1f), blurRadius = 3f))
     /** `.kb-ring-text small{font-size:9px;line-height:1.1}`；`text-shadow:0 1px 3px #0009`。 */
     val RING_NOTE: TextStyle = TextStyle(fontSize = 9.sp, lineHeight = 10.sp, shadow = Shadow(color = Color.Black.copy(alpha = 0x60 / 255f), offset = Offset(0f, 1f), blurRadius = 3f))
@@ -427,15 +422,15 @@ internal object KnowledgeSpec {
     val EXHIBIT_BORDER: Color = Color(0xFFD8B98B).copy(alpha = 0xE6 / 255f)
     /** `06`：`.lb-art{border:1px solid …}`。 */
     val EXHIBIT_BORDER_WIDTH: Dp = 1.dp
-    /** 原型 `unknownArt()`：`<circle r=23 fill=#bba0b52a>`。 */
+    /** 未选图鉴占位圆底色（#bba0b5 @ 2a）。 */
     val EXHIBIT_UNKNOWN_PLATE: Color = Color(0xFFBBA0B5).copy(alpha = 0x2A / 255f)
-    /** 原型 `unknownArt()`：虚线圆与问号的描边色 `#bda6b6`。 */
+    /** 未选图鉴占位虚线圆与问号描边色 `#bda6b6`。 */
     val EXHIBIT_UNKNOWN_INK: Color = Color(0xFFBDA6B6)
-    /** 原型 `unknownArt()`：`stroke-dasharray` 的实段 3（80×66 viewBox 单位）。 */
+    /** 未选图鉴占位虚线实段长度（80×66 规范画布单位）。 */
     const val EXHIBIT_UNKNOWN_DASH_ON: Float = 3f
     /** 同上虚段。 */
     const val EXHIBIT_UNKNOWN_DASH_OFF: Float = 4f
-    /** 原型 `unknownArt()`：问号路径 `stroke-width` 为 3。 */
+    /** 未选图鉴占位问号路径线宽。 */
     const val EXHIBIT_UNKNOWN_STROKE: Float = 3f
 
     // ───────────── Tab 轨道 `.tabrail` ─────────────
@@ -495,7 +490,7 @@ internal object KnowledgeSpec {
     val BODY: TextStyle = TextStyle(fontSize = 12.sp, lineHeight = 21.sp)
     /** `.inline-more{font-size:11px;color:var(--accent)}`。 */
     val INLINE_MORE: TextStyle = TextStyle(fontSize = 11.sp, lineHeight = 19.sp)
-    /** 原型 `.inline-more` 是行内元素、与正文同行；Compose 里另起一行时留的最小行距（非原型字面值，属落地适配）。 */
+    /** 展开/收起按钮另起一行时保留的最小顶距。 */
     val INLINE_MORE_TOP: Dp = 4.dp
     /** `.card .emptyblock{padding:15px 3px}`。 */
     val EMPTY_BLOCK_PADDING_V: Dp = 15.dp
@@ -697,7 +692,7 @@ internal object KnowledgeSpec {
     val TREND_FOCUS_DOT_GAP: Dp = 5.dp
     /** `.trendFocus i{width:6px;height:6px}`。 */
     val TREND_FOCUS_DOT_SIZE: Dp = 6.dp
-    /** 原型 `initTrend`：横向位移 `abs(dx) > 5` 才算拖拽。 */
+    /** 趋势图判定为拖拽的横向位移阈值（5dp）。 */
     val TREND_DRAG_SLOP: Dp = 5.dp
     /** `.trendHeading{margin-bottom:8px;gap:4px}`。 */
     val TREND_HEADING_BOTTOM: Dp = 8.dp
@@ -805,7 +800,7 @@ internal object KnowledgeSpec {
     val CHAT_FOOT_VERTICAL: Dp = 13.dp
     /** `.meBox{font-size:12px;font-weight:700}`（「我」字块）。 */
     val ME_BOX: TextStyle = TextStyle(fontSize = 12.sp, lineHeight = 14.sp, fontWeight = FontWeight.Bold)
-    /** 原型按天筛选是 `<select class="chatSelect">`（宽 94、高 38）。Android 无等价原生下拉且既有单测契约是横向日期胶囊轨道，落为胶囊（落地适配）；高度取 Tab 胶囊与输入框之间。 */
+    /** 按天筛选横向日期胶囊高度（取 Tab 胶囊与输入框之间）。 */
     val CHAT_DAY_CHIP_HEIGHT: Dp = 28.dp
     /** 日期胶囊圆角 = 高度的一半（全圆角，与 Tab 胶囊同形）。 */
     val CHAT_DAY_CHIP_RADIUS: Dp = 14.dp
@@ -813,11 +808,11 @@ internal object KnowledgeSpec {
     val CHAT_DAY_CHIP_PADDING_H: Dp = 11.dp
     /** 日期胶囊之间的间距（落地适配值）。 */
     val CHAT_DAY_CHIP_GAP: Dp = 6.dp
-    /** `.chatSelect{font-size:11px}`：胶囊文字沿用原型下拉的字号。 */
+    /** 日期胶囊文字样式（11sp）。 */
     val CHAT_DAY_CHIP: TextStyle = TextStyle(fontSize = 11.sp, lineHeight = 15.sp)
     /** `.chatToolbar{margin-bottom:12px}`：工具栏（搜索 + 日期轨道）与聊天列表的间距。 */
     val CHAT_DAY_RAIL_BOTTOM: Dp = 12.dp
-    /** 原型无「已归档候选」块（工程独有：AI 生成过的回复存档）。与上一张卡的间距取卡片间距 `.sectionWrap{gap:11px}`。 */
+    /** 「已归档候选」块与上一张卡的间距（11dp）。 */
     val ARCHIVED_TOP: Dp = 11.dp
     /** 已归档候选的折叠标题，取卡片标题一档 `.cardTitle{font-size:12px;font-weight:600}`（工程适配值）。 */
     val ARCHIVED_TITLE: TextStyle = TextStyle(fontSize = 12.sp, lineHeight = 17.sp, fontWeight = FontWeight.SemiBold)
@@ -881,7 +876,7 @@ internal object KnowledgeSpec {
     val SUPP_KIND_ICON_GAP: Dp = 5.dp
     /** `.suppitem audio{margin-top:8px}`：语音条与正文的间距。 */
     val SUPP_AUDIO_TOP: Dp = 8.dp
-    /** 定位高亮描边（原型无此态；工程从「人物」Tab 跳入纪事时标出目标条，取卡片描边同宽）。 */
+    /** 从「人物」Tab 跳入纪事时标出目标条的定位高亮描边宽度。 */
     val SUPP_FOCUS_WIDTH: Dp = 1.dp
     /** 定位滚动时保证露出的正文高度上限（工程既有行为值：长记录滚到正文开头，而非只露瓦片顶边）。 */
     val FOCUS_LEADING_HEIGHT: Dp = 160.dp
@@ -897,7 +892,7 @@ internal object KnowledgeSpec {
     val SUPP_SOURCE_TOP: Dp = 7.dp
     /** `.suppitem .source button{font-size:10px;color:var(--accent)}`。 */
     val SUPP_EDIT: TextStyle = TextStyle(fontSize = 10.sp, lineHeight = 14.sp)
-    /** `.suppitem audio,.voice-preview audio{height:34px}`：原型是浏览器原生 `<audio controls>`，Android 无等价控件，落为同高的自绘播放条（落地适配）。 */
+    /** 自绘音频播放条高度（34dp）。 */
     val SUPP_AUDIO_HEIGHT: Dp = 34.dp
     /** 自绘播放条的圆角，取同卡输入框一档 `.chatSearch{border-radius:9px}`（落地适配值）。 */
     val SUPP_AUDIO_RADIUS: Dp = 9.dp
@@ -1011,7 +1006,7 @@ internal object KnowledgeSpec {
     val ACTION_ROW_TEXT: TextStyle = TextStyle(fontSize = 13.sp, lineHeight = 18.sp)
     /** `.action small{font-size:10px}`。 */
     val ACTION_ROW_NOTE: TextStyle = TextStyle(fontSize = 10.sp, lineHeight = 14.sp)
-    /** `.action span` 与 `small` 之间的微间距（原型 `small` 另起一行）。 */
+    /** 动作行标题与小注之间的微间距。 */
     val ACTION_ROW_NOTE_TOP: Dp = 2.dp
     /** `.action.delete small{color:#b38a90}` 相对危险主色 `#a64e58` 的弱化：按相对亮度反解，压在纸面上约 0.68 不透明度。 */
     const val DANGER_MUTED_ALPHA: Float = 0.68f
@@ -1115,7 +1110,7 @@ internal object KnowledgeSpec {
     val AVATAR_TILE_BORDER: Dp = 1.dp
     /** `.avatar-choice.upload{font-size:10px}`：上传格的说明字。 */
     val AVATAR_UPLOAD_TEXT: TextStyle = TextStyle(fontSize = 10.sp, lineHeight = 14.sp)
-    /** 上传格的加号：原型 `.avatar-choice.upload span{font-size:19px}` 是 19px 的字符，这里换成 19dp 的矢量图标。 */
+    /** 上传格加号图标尺寸（19dp）。 */
     val AVATAR_UPLOAD_ICON: Dp = 19.dp
     /** `.avatar-choice .portrait{border-radius:5px}`：瓦片里立绘的圆角。 */
     val AVATAR_PORTRAIT_RADIUS: Dp = 5.dp
@@ -1291,7 +1286,7 @@ internal object KnowledgeSpec {
         1f to COVER_BOTTOM_SHADE
     )
 
-    /** `.personaHero{background:linear-gradient(135deg,#fffaf9,var(--person-soft))}`。原型 `03` 的顶边强调线选择器 `.phone .detail-system .personaHero` 要求两个类是祖先关系，而它们在同一元素上，所以不生效、无顶线。 */
+    /** `.personaHero` 渐变底（卡片白微提亮 → 人物柔色，无顶边线）。 */
     fun personaHero(palette: LoveBrainPalette, tone: PersonPalette): Brush =
         Brush.linearGradient(listOf(lerp(palette.card, Color.White, 0.6f), tone.bg2))
 
@@ -1302,13 +1297,13 @@ internal object KnowledgeSpec {
     fun traitGlyphPlate(palette: LoveBrainPalette): Color = palette.soft
 
     /**
-     * `.primary:disabled{background:#d9c6d1}`：强调色压淡后的粉灰。以强调色为起点、向纸色靠 70%
-     * （rose 下算得 `#ddcbdb`，贴近原型）；起点与比例反过来会得到偏深的暗紫。
+     * 主按钮禁用底色：强调色向纸色靠 70% 算得的淡紫灰（`#ddcbdb` 档）；
+     * 起点与比例反过来会得到偏深的暗紫。
      */
     fun buttonDisabled(palette: LoveBrainPalette): Color =
         lerp(palette.accent, palette.paper, BUTTON_DISABLED_ACCENT_FRACTION)
 
-    /** `.action.delete small{color:#b38a90}`：原型里它是危险主色 `#a64e58` 压在纸面上的弱化档（按相对亮度反解约 0.68 不透明度）。原型的 `#a64e58` 在其余主题会被重映射到强调色族而非红色，工程沿用固定的 [LoveBrainPalette.error]（与 `ui/home` 的 `DangerLink` 一致），弱化档同理。 */
+    /** 删除动作小注的弱化危险色：固定沿用 [LoveBrainPalette.error] 按 0.68 不透明度压淡，不随主题色偏转。 */
     fun dangerMuted(palette: LoveBrainPalette): Color =
         palette.error.copy(alpha = DANGER_MUTED_ALPHA)
 

@@ -11,13 +11,13 @@ import androidx.compose.ui.graphics.drawscope.Stroke
 import androidx.compose.ui.semantics.clearAndSetSemantics
 import androidx.compose.ui.unit.Dp
 
-/** 一段二次贝塞尔：控制点 + 终点，坐标是原型 `viewBox 340×170` 里的单位。 */
+/** 一段二次贝塞尔：控制点 + 终点，坐标使用 `340×170` 规范坐标系。 */
 private class Quad(val cx: Float, val cy: Float, val x: Float, val y: Float)
 
 /** 一笔花枝：起点 + 连续的若干段曲线。 */
 private class Bough(val x: Float, val y: Float, val curves: List<Quad>)
 
-/** 原型 `<path d="M8 145Q35 97 64 72M20 124Q5 103 13 93…">` 逐笔转录，共 6 笔。 */
+/** 封面花枝线稿路径段，共 6 笔。 */
 private val COVER_BOUGHS = listOf(
     Bough(8f, 145f, listOf(Quad(35f, 97f, 64f, 72f))),
     Bough(20f, 124f, listOf(Quad(5f, 103f, 13f, 93f))),
@@ -28,8 +28,8 @@ private val COVER_BOUGHS = listOf(
 )
 
 /**
- * 封面上的花枝线稿（原型 `<svg class="decor" viewBox="0 0 340 170" preserveAspectRatio="none">`）：
- * 左下四笔、右上两笔，纯装饰。`preserveAspectRatio="none"` 意味着它随封面拉伸而不是等比缩放。
+ * 封面上的花枝线稿（规范坐标系 340×170）：
+ * 左下四笔、右上两笔，纯装饰。横纵各自缩放，随封面拉伸而不是等比缩放。
  */
 @Composable
 internal fun CoverDecor(modifier: Modifier = Modifier) {
@@ -52,7 +52,7 @@ internal fun CoverDecor(modifier: Modifier = Modifier) {
 }
 
 /**
- * 图鉴未选时的占位（原型 `unknownArt()`）：淡底虚线圆 + 问号。它不是「图片加载失败」的替代图，
+ * 图鉴未选时的占位：淡底虚线圆 + 问号。它不是「图片加载失败」的替代图，
  * 而是明确告诉用户这一格还没填——所以和真实图鉴一样大、一样能点。
  */
 @Composable
@@ -62,7 +62,7 @@ internal fun UnknownExhibitArt(size: Dp, modifier: Modifier = Modifier) {
             .size(size)
             .clearAndSetSemantics { }
     ) {
-        // 原型 viewBox 80×66，图形以 (40,33) 为中心：按较紧的一轴等比缩放并居中
+        // 80×66 规范画布，图形以 (40,33) 为中心：按较紧的一轴等比缩放并居中
         val scale = minOf(this.size.width / 80f, this.size.height / 66f)
         val center = Offset(this.size.width / 2f, this.size.height / 2f)
         fun at(x: Float, y: Float) = Offset(center.x + (x - 40f) * scale, center.y + (y - 33f) * scale)

@@ -8,20 +8,16 @@ import com.lovebrain.app.model.ModelConfig
 import com.lovebrain.app.model.ModelId
 import com.lovebrain.app.model.ProviderConfig
 import com.lovebrain.app.model.ProviderId
-import com.lovebrain.app.model.ProviderRequestConfig
 import com.lovebrain.app.model.ProviderTicket
-import com.lovebrain.app.model.ReplyFailureKind
 import com.lovebrain.app.domain.port.SettingsStorePort
 import io.mockk.coEvery
 import io.mockk.coVerify
-import io.mockk.coVerifyOrder
 import io.mockk.every
 import io.mockk.mockk
 import io.mockk.slot
 import io.mockk.verify
 import kotlinx.coroutines.test.runTest
 import org.junit.Assert.assertEquals
-import org.junit.Assert.assertNull
 import org.junit.Assert.assertTrue
 import org.junit.Test
 

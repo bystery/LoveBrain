@@ -1,79 +1,46 @@
-<div align="center">
-
-<img src="images/demo.gif" alt="LoveBrain 悬浮面板演示" width="360"/>
-
-<sub>演示录制于 v1.3.x，其后的界面已经改版，看流程就好。</sub>
-
-# LoveBrain
+# LoveBrain v1.5
 
 **想好下一句，再发出去。**
 
-一个在聊天界面旁边陪你出主意的 Android 悬浮 AI 助手。
+Android 悬浮 AI 聊天助手 + 本地关系记忆库。在聊天界面旁结合人物档案与真实上下文生成多风格回复与开场灵感，每条建议都由你挑选、复制并亲自发送。
 
-它帮你想回复、找话题、整理关系记忆；**不代聊，也不会替你发送消息**。
+**[Releases](https://github.com/bystery/LoveBrain/releases/latest)** · [反馈问题](https://github.com/bystery/LoveBrain/issues)
 
-[下载安装](https://github.com/bystery/LoveBrain/releases/latest) · [反馈问题](https://github.com/bystery/LoveBrain/issues)
+---
 
-</div>
+## 核心能力：多候选建议与本地关系记忆
 
-## 聊天时，少一点纠结
+![LoveBrain 建议生成流程](images/lovebrain-pipeline.svg)
 
-对方发来一句不知道怎么回的话？长按捕获，或者自己复制进输入框，LoveBrain 会给出**最多 8 条不同风格和方向的建议**。你可以挑一条、改一改，再亲自发送。
+- **悬浮窗四屏闭环**：初始引导、消息队列、结果候选与偏好设置一应俱全。单次请求覆盖多风格与推进策略（最高 **15 条**候选），每批展示 3 条并在本地零额外请求换批。
+- **有事分享，主动开场**：输入想聊的片段，原位切换类型、风格与目的标签，一次给出 8 条不同切入角度的开场消息与延伸路径。
+- **结构化关系记忆库**：按人物自动归档互动记录，增量抽取客观事实、共同记忆与短期近况，并结合五维关系雷达持续沉淀对方画像，支持便携 ZIP 导出与恢复。
+- **五套全局主题**：玫瑰收藏、香槟奶油、雾紫珍珠、海盐蓝、鼠尾草绿在主应用与悬浮窗同步呈现。
 
-它也可以在你不知道如何开口时，帮你想**主动发消息的切入点**，并提醒你合适的时机，以及什么时候最好先别发。
+![LoveBrain 机制对比摘要](images/research-highlights.svg)
 
-## 你可以这样用
+将结构化长期事实、未确认事项约束与输出契约守卫拆分到生成链路各环节，在长程记忆保持、跨域事实准确率及多候选盲评中显著降低遗忘与编造风险。
 
-| 想做什么 | LoveBrain 能帮你什么 |
-| --- | --- |
-| **想回复** | 给出多种语气和方向；支持复制、评价和进一步调整 |
-| **想主动开口** | 建议话题、开场方式、时机与注意事项 |
-| **想让建议更懂你** | 建立本地知识库，记录相处阶段、画像和经验 |
-| **有一个持续目标** | 写下你希望推进的方向，开启时供后续普通生成参考，关闭后不再使用 |
-| **记忆有误** | 查看本轮参考了什么，并对相关记忆进行纠正或暂停引用 |
-| **不想挡住聊天** | 调整悬浮球大小和透明度；回复卡片可选横排或竖排 |
+## 1 分钟快速上手
 
-## 三步开始
+1. **安装 APK**：从 [Releases](https://github.com/bystery/LoveBrain/releases/latest) 下载最新版本并安装到 Android 8.0+ 设备。
+2. **配置模型（BYOK）**：填入你自己的 OpenAI 兼容接口地址、模型名与 API Key，并按引导授予悬浮窗权限。
+3. **开始生成（可选无障碍捕获）**：打开悬浮球输入或粘贴对话即可生成建议；如需长按快捷读取聊天记录，可按需开启无障碍服务并仅勾选白名单应用。
 
-1. 从 [Releases](https://github.com/bystery/LoveBrain/releases/latest) 下载最新 APK 并安装（Android 8.0 及以上）。
-2. 在 App 中配置自己的 AI 服务商、模型和 API Key，按引导开启悬浮窗。
-3. 在聊天界面打开悬浮球，输入或粘贴消息，点击「生成回复」。
+## 本地优先与数据主权
 
-**长按自动捕获是可选功能。** 需要你主动开启无障碍服务并选择允许捕获的聊天应用。不授权也可以手动输入；LoveBrain 不会自动点击、自动发送消息。
+无需注册账号，人物档案、聊天归档与关联媒体均保存在应用私有 Room 数据库中，API Key 通过 Android `EncryptedSharedPreferences` 加密保存。对话上下文仅在你主动触发生成时发往你配置的服务商，发送内容与无障碍白名单完全由你决定。
 
-支持 DeepSeek 及部分 OpenAI 兼容接口。不同服务商的可用性和费用由对应服务商决定。
+## 从源码构建
 
-## 它是怎么工作的
-
-<img src="images/owerview.jpg" alt="LoveBrain 工作原理：触发捕获 → 检索装配 → 组装提示词 → 流式生成 → 挑选改写 → 后台沉淀 → 闭环回读" width="760"/>
-
-## 关于隐私
-
-- **不需要 LoveBrain 账号。** 知识库、关系画像和聊天归档主要保存在设备的 App 私有空间，API Key 使用 Android 加密存储。
-- **AI 生成并非离线运行。** 发起生成时，本轮输入及完成回答所需的相关知识库内容会发送给你配置的 AI 服务商；请留意该服务商的隐私政策。
-- **不自动代发。** 生成的是供你选择和编辑的建议，发送给聊天对象由你自己决定。
-- **备份要留意。** 知识库导出文件可能包含明文聊天或画像信息，不要随意分享；系统云备份已关闭。
-
-## 版本与升级
-
-最新可下载版本以 [Releases 页面](https://github.com/bystery/LoveBrain/releases/latest) 为准。
-
-**重要：** 自 v1.4.0 起，发布签名证书已更换。v1.3.1 及更早旧证书版本无法直接覆盖安装新版；卸载旧 App 会删除其本地数据，操作前请先导出并妥善保存需要的内容。v1.4.0 与后续使用相同签名的正式版本可正常覆盖升级。
-
-## 构建
-
-从源码构建：
+需要 **JDK 17** 与 **Android SDK 35**（minSdk 26），在仓库根目录执行：
 
 ```bash
-git clone https://github.com/bystery/LoveBrain.git
-cd LoveBrain
 ./gradlew assembleDebug
 ```
 
-需要 Android SDK 与 JDK 17。编译产物位于 `app/build/outputs/apk/debug/`。
+Windows 下运行 `./gradlew.bat assembleDebug`，生成安装包位于 `app/build/outputs/apk/debug/`。
 
-## 开源许可
+---
 
-LoveBrain 以双许可发布，使用者任选其一：**AGPL-3.0**（开源免费，官方全文见 [`LICENSE`](LICENSE)）或**商业许可**（闭源商用，两种选项的完整说明见 [`LICENSING.md`](LICENSING.md)）。
-
-欢迎通过 [Issues](https://github.com/bystery/LoveBrain/issues) 提交建议和问题。
+License: [AGPL-3.0](LICENSE)

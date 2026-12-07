@@ -98,7 +98,6 @@ private fun WeekSummaryTab(summary: WeeklySummary, themeId: ThemeId) {
         artPath = themeArtPath(themeId, ThemeArtSlot.CHESS),
         modifier = Modifier.padding(bottom = Spec.HERO_BOTTOM)
     )
-    // `.dgrid{grid-template-columns:repeat(2,minmax(0,1fr));gap:6px}`
     Row(modifier = Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(Spec.METRIC_GRID_GAP)) {
         MetricCard(
             eyebrow = stringResource(R.string.home7_week_replies_en),
@@ -117,7 +116,7 @@ private fun WeekSummaryTab(summary: WeeklySummary, themeId: ThemeId) {
     RhythmCard(points = summary.dailyPoints)
 }
 
-/** 统计格（原型 `.dcard`）：`.dtiny` 眉标 + `.dnumber` 27sp 数字 + `.dsub` 标签。 */
+/** 统计格：眉标 + 27sp 数字 + 标签。 */
 @Composable
 private fun MetricCard(eyebrow: String, value: Int, label: String, modifier: Modifier = Modifier) {
     val palette = LoveBrainTheme.colors
@@ -151,7 +150,6 @@ private fun RhythmCard(points: List<WeeklyDayPoint>) {
                 modifier = Modifier.padding(top = 8.dp)
             )
         } else {
-            // `.dchart{margin:8px 0 0}`
             WeekLineChart(values = points.map { it.replyCount }, modifier = Modifier.fillMaxWidth().padding(top = 8.dp))
             Row(modifier = Modifier.fillMaxWidth()) {
                 points.forEach { point ->
@@ -212,7 +210,7 @@ private fun WeekLineChart(values: List<Int>, modifier: Modifier = Modifier) {
         for (point in points) area.lineTo(point.x, point.y)
         area.lineTo(points.last().x, bottom)
         area.close()
-        // 原型 `#d5a1aa55`：33% 的面积填充
+        // 33% 的面积填充
         drawPath(area, color = palette.accent.copy(alpha = 0.33f))
         drawPath(line, color = palette.action, style = Stroke(width = 2.dp.toPx(), cap = StrokeCap.Round))
 
@@ -243,7 +241,7 @@ private fun WeekMemoriesTab(activities: List<ActivityRecord>, dayPoints: List<We
 }
 
 /**
- * 时间轴（原型 `.dtimeline` / `.devent`）：左列 16dp 轨道里画 1dp 竖线与 7dp 圆点（同心于 x=3.5dp），右列是标题与类型。
+ * 时间轴：左列 16dp 轨道里画 1dp 竖线与 7dp 圆点（同心于 x=3.5dp），右列是标题与类型。
  * 位置全由布局决定，不用负偏移把圆点「顶」回轴上。
  */
 @Composable
@@ -258,14 +256,14 @@ private fun ActivityTimeline(activities: List<ActivityRecord>) {
             ActivityEvent(
                 title = activity.personName + " " + MIDDLE_DOT + " " + activity.title,
                 subtitle = stringResource(activityKindLabel(activity.kind)),
-                // `.devent{margin:0 0 15px}`：末条不留底距，由面板内边距收口
+                // 末条不留底距，由面板内边距收口
                 modifier = Modifier.padding(bottom = if (index < activities.lastIndex) Spec.TIMELINE_EVENT_BOTTOM else 0.dp)
             )
         }
     }
 }
 
-/** 时间轴一节（原型 `.devent`）：左侧圆点 + 右侧标题与类型小字。 */
+/** 时间轴一节：左侧圆点 + 右侧标题与类型小字。 */
 @Composable
 private fun ActivityEvent(title: String, subtitle: String, modifier: Modifier = Modifier) {
     val palette = LoveBrainTheme.colors
@@ -290,7 +288,6 @@ private fun ActivityEvent(title: String, subtitle: String, modifier: Modifier = 
             )
         }
         Column(modifier = Modifier.weight(1f).padding(start = Spec.TIMELINE_PADDING_LEFT)) {
-            // `.devent strong{font-size:11px;font-weight:550}`
             Text(title, style = HomeText.Small.copy(fontWeight = FontWeight.Medium), color = Spec.stateText(palette))
             Text(subtitle, style = HomeText.Tiny, color = Spec.subText(palette))
         }

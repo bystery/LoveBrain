@@ -4,7 +4,7 @@ import com.lovebrain.app.model.PromptTask
 import com.lovebrain.app.model.ThemeId
 
 /**
- * 全仓 assets 资产唯一注册表：5 套 Prompt + 5 份 JSON Schema + 66 张 Phase 7.8 图片。
+ * 全仓 assets 资产唯一注册表：5 套 Prompt + 5 份 JSON Schema + 66 张图片（共 76 份）。
  */
 object AssetRegistry {
 
@@ -44,7 +44,7 @@ object AssetRegistry {
 
     const val APP_ICON_I09_PNG = "images/app-icon/I09-attraction-1024.png"
 
-    /** 全部 66 张 Phase 7.8 图片资产 */
+    /** 全部 66 张内置图片资产 */
     val IMAGE_PATHS: List<String> =
         listOf(APP_ICON_I09_PNG) +
             MBTI_IMAGE_PATHS +

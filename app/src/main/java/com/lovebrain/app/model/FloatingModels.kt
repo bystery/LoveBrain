@@ -37,11 +37,10 @@ data class SelectedModel(
     val modelName: String,
     val credentialRef: CredentialRef,
     val endpoint: String,
-    val thinkingMode: Int = 0,
     val timeoutSeconds: Int = 120
 )
 
-/** 回复卡反馈（依决策 3：彻底移除本地改写与 AI 改写，仅保留赞/踩） */
+/** 回复卡反馈（仅保留赞/踩） */
 @Serializable
 enum class CandidateFeedback { NONE, LIKED, DISLIKED }
 
@@ -88,7 +87,7 @@ data class GuideCache(
 )
 
 /**
- * 悬浮窗设置页独立「持续意图」配置（依决策 4B）。
+ * 悬浮窗设置页独立「持续意图」配置。
  * 启用且非空时透传至 01_reply `<chat>` 的 `INTENTION:` 行；关闭时保留文本但不注入。
  */
 @Serializable

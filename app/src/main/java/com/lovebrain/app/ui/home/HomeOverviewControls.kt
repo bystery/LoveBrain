@@ -69,7 +69,7 @@ private fun launchFace(state: HomeUiState): LaunchFace {
 }
 
 /**
- * 启动情感助手大胶囊卡（原型 `.launch.glass`）：37dp 圆角玻璃底 + 1.5dp 白边 + 2dp 柔光环，
+ * 启动情感助手大胶囊卡：37dp 圆角玻璃底 + 1.5dp 白边 + 2dp 柔光环，
  * 左棋子饰物、右花枝，中央衬线标题 + 渐变圆形右箭头（Idle 态）+ 状态灯与状态词。
  */
 @Composable
@@ -85,12 +85,11 @@ internal fun LaunchCard(state: HomeUiState, onIntent: (HomeIntent) -> Unit) {
             .testTag(HomeTags.LAUNCH_CARD)
             .fillMaxWidth()
             .heightIn(min = Spec.LAUNCH_MIN_HEIGHT)
-            // `box-shadow: … ,0 0 0 2px #e7bfb83b`：边框外的主题色柔光环
             .shadow(Spec.LAUNCH_HALO, shape, clip = false, ambientColor = palette.accent.copy(alpha = Spec.LAUNCH_HALO_ALPHA), spotColor = palette.accent.copy(alpha = Spec.LAUNCH_HALO_ALPHA))
             .clip(shape)
             .background(Spec.glassFill(palette))
             .border(Spec.LAUNCH_BORDER, Spec.LAUNCH_BORDER_COLOR, shape)
-            // Why 内高光画在边框之内、内容之下：原型 `inset 0 1px 1px #fffdf9dd` 只提亮上沿
+            // 内高光画在边框之内、内容之下，仅提亮上沿
             .drawBehind {
                 drawLine(
                     color = LoveBrainGlass.InnerHighlight,
@@ -107,7 +106,7 @@ internal fun LaunchCard(state: HomeUiState, onIntent: (HomeIntent) -> Unit) {
                 .align(Alignment.CenterStart)
                 .padding(start = Spec.LAUNCH_ORNAMENT_LEFT)
                 .size(Spec.LAUNCH_ORNAMENT_SIZE)
-                // `mask-image:radial-gradient(ellipse,#000 27%,transparent 75%)`：饰物边缘融进卡面
+                // 径向羽化让饰物边缘融进卡面
                 .feather {
                     Brush.radialGradient(
                         0.27f to Color.Black,
@@ -133,7 +132,7 @@ internal fun LaunchCard(state: HomeUiState, onIntent: (HomeIntent) -> Unit) {
                 }
                 .alpha(Spec.LAUNCH_SPRIG_ALPHA)
         )
-        // `.launch-copy` 绝对居中于整卡（B6 末条 !important）：文案块水平对称，饰物是压在其下的独立图层
+        // 文案块水平居中于整卡，饰物作为独立图层压在其下
         Column(
             modifier = Modifier
                 .fillMaxWidth()
@@ -163,7 +162,7 @@ internal fun LaunchCard(state: HomeUiState, onIntent: (HomeIntent) -> Unit) {
     }
 }
 
-/** Idle 态标题右侧的圆形箭头：`linear-gradient(145deg,#d19c99,#a75c67)` → accent→dark 渐变，带内高光与柔投影。 */
+/** Idle 态标题右侧的圆形箭头：accent→dark 渐变，带浅色描边与柔投影。 */
 @Composable
 private fun ArrowBadge() {
     val palette = LoveBrainTheme.colors
@@ -200,7 +199,7 @@ internal fun SetupHints(state: HomeUiState, onIntent: (HomeIntent) -> Unit) {
     }
 }
 
-/** 缺项提示条（原型 `.hint`）：暖色底 + 1dp 边框，右端是文字动作。 */
+/** 缺项提示条：暖色底 + 1dp 边框，右端是文字动作。 */
 @Composable
 private fun HintBar(text: String, action: String, tag: String, onClick: () -> Unit) {
     val palette = LoveBrainTheme.colors
@@ -255,7 +254,7 @@ private fun captureFace(state: HomeUiState): UtilityFace {
     }
 }
 
-/** 双工具条（原型 `.utility.glass`）：20dp 圆角玻璃条，内含线框图标 + 标题 + 状态灯/状态词，中间细分割线。 */
+/** 双工具条：20dp 圆角玻璃条，内含线框图标 + 标题 + 状态灯/状态词，中间细分割线。 */
 @Composable
 internal fun UtilityBar(state: HomeUiState, onIntent: (HomeIntent) -> Unit) {
     val palette = LoveBrainTheme.colors
@@ -273,7 +272,7 @@ internal fun UtilityBar(state: HomeUiState, onIntent: (HomeIntent) -> Unit) {
             .clip(shape)
             .background(Spec.glassFill(palette))
             .border(1.dp, Spec.GLASS_EDGE, shape)
-            // Why 高光画在内容之下、边框之内：原型 `inset 0 1px 1px #fff9` 只提亮上沿
+            // 内高光画在内容之下、边框之内，仅提亮上沿
             .drawBehind {
                 drawLine(
                     color = LoveBrainGlass.InnerHighlight.copy(alpha = Spec.UTILITY_HIGHLIGHT_ALPHA),

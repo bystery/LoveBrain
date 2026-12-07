@@ -47,7 +47,7 @@ import com.lovebrain.app.feature.floating.RoundState
 import com.lovebrain.app.model.CapturedMessage
 import com.lovebrain.app.model.MessageRole
 import com.lovebrain.app.model.PersonSummary
-import com.lovebrain.app.ui.knowledge.RoleAvatar
+import com.lovebrain.app.ui.knowledge.PersonPortrait
 
 @OptIn(ExperimentalFoundationApi::class)
 @Composable
@@ -197,7 +197,7 @@ private fun MessageAvatar(person: PersonSummary?, mine: Boolean, enabled: Boolea
         contentAlignment = Alignment.Center
     ) {
         if (person != null) {
-            RoleAvatar(person.avatarIndex, Modifier.matchParentSize())
+            PersonPortrait(person.avatarIndex, person.photoPath, Modifier.matchParentSize(), maxEdgePx = 216)
         } else {
             Icon(LbIcons.Person, null, Modifier.size(15.dp), tint = palette.accentDeep)
         }

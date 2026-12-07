@@ -3,10 +3,10 @@ package com.lovebrain.app.ui.knowledge
 import androidx.compose.ui.text.TextStyle
 
 /**
- * 知识库字阶的唯一入口：每个样式都是 [KnowledgeSpec] 里逐值转录的原型规格，这里只负责按**用途**命名。
+ * 知识库字阶的唯一入口：从 [KnowledgeSpec] 收敛字体规格，这里只负责按**用途**命名。
  *
- * Why 再包一层而不让各处直接写 `KnowledgeSpec.X`：规格表按「属于哪个原型选择器」命名（`CARD_BIO`、`LIFE_VALUE`），
- * 页面按「这段文字是什么」取用。原型改版时只动规格表，页面的取用名不跟着改。
+ * Why 再包一层而不让各处直接写 `KnowledgeSpec.X`：规格表按版位常量命名（`CARD_BIO`、`LIFE_VALUE`），
+ * 页面按「这段文字是什么」取用。调整样式时只动规格表，页面的取用名不跟着改。
  *
  * 不复用 `ui/home` 的 `HomeText`：跨任务包 import 会制造 home ↔ knowledge 的横向耦合。
  */

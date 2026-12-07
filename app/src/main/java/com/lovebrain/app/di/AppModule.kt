@@ -3,6 +3,7 @@ package com.lovebrain.app.di
 import android.content.Context
 import android.content.Intent
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.CompositionLocalProvider
 import com.lovebrain.app.LoveBrainApp
 import com.lovebrain.app.data.AssetPromptSource
 import com.lovebrain.app.data.DeepSeekRepository
@@ -31,7 +32,6 @@ import com.lovebrain.app.domain.port.GuideCacheRepository
 import com.lovebrain.app.domain.port.InspirationRepository
 import com.lovebrain.app.domain.port.KnowledgeRepository
 import com.lovebrain.app.domain.port.KnowledgeArchivePort
-import com.lovebrain.app.domain.port.PanelRequestPort
 import com.lovebrain.app.domain.port.PersonContextRepository
 import com.lovebrain.app.domain.port.ProfileRepository
 import com.lovebrain.app.domain.port.PrivateMediaStorePort
@@ -49,8 +49,6 @@ import com.lovebrain.app.domain.usecase.GenerateShareUseCase
 import com.lovebrain.app.domain.usecase.RefreshGuideUseCase
 import com.lovebrain.app.domain.usecase.SavePersonUseCase
 import com.lovebrain.app.domain.usecase.SelectThemeUseCase
-import com.lovebrain.app.feature.floating.FloatingIntent
-import com.lovebrain.app.feature.floating.PanelScreen
 import com.lovebrain.app.model.BubbleUiState
 import com.lovebrain.app.service.AndroidAssistantServicePort
 import com.lovebrain.app.service.AndroidCaptureRuntimePort
@@ -59,6 +57,7 @@ import com.lovebrain.app.service.OverlayPanelCallbacks
 import com.lovebrain.app.ui.MainActivity
 import com.lovebrain.app.ui.floating.FloatingBubbleView
 import com.lovebrain.app.ui.floating.FloatingPanelRoot
+import com.lovebrain.app.ui.media.LocalPrivateMediaStore
 import com.lovebrain.app.viewmodel.AppShellViewModel
 import com.lovebrain.app.viewmodel.FloatingWindowViewModel
 import com.lovebrain.app.viewmodel.HomeViewModel
@@ -74,9 +73,9 @@ import org.koin.dsl.module
 import java.io.File
 
 /**
- * LoveBrain v1.5 唯一装配根（Koin）。
+ * LoveBrain 唯一装配根（Koin）。
  * 所有端口均解析到同一底层实例，确保唯一事务 owner 与唯一写边界；
- * 并在此桥接 [OverlayContentRenderer]，彻底消除 ui <-> service 双向依赖。
+ * 并在此桥接 [OverlayContentRenderer]，避免 ui 与 service 双向依赖。
  */
 val appModule = module {
 
@@ -91,7 +90,6 @@ val appModule = module {
     single { SecurePrefs(androidContext()) }
     single<SettingsStorePort> { get<SecurePrefs>() }
     single<CaptureMessageBusPort> { EventBus }
-    single<PanelRequestPort> { EventBus }
     single<PromptSourcePort> { AssetPromptSource { path -> androidContext().assets.open(path) } }
 
     // ═══ 网络 AI 网关 ═══
@@ -165,13 +163,15 @@ val appModule = module {
             generateReply = get(),
             generateShare = get(),
             backgroundCoordinator = get(),
-            coordinator = get()
+            coordinator = get(),
+            appScope = get()
         )
     }
 
     // ═══ 悬浮窗内容渲染桥（每次 Service 创建时独立持有 FloatingWindowViewModel 生命周期） ═══
     factory<OverlayContentRenderer> {
         val vm: FloatingWindowViewModel = get()
+        val privateMedia: PrivateMediaStorePort = get()
         object : OverlayContentRenderer {
             @Composable
             override fun BubbleContent(
@@ -185,25 +185,22 @@ val appModule = module {
 
             @Composable
             override fun PanelContent(callbacks: OverlayPanelCallbacks) {
-                FloatingPanelRoot(
-                    viewModel = vm,
-                    onInputFocusChange = callbacks.onInputFocusChange,
-                    onInputIntent = callbacks.onInputIntent,
-                    onClearComposeFocus = callbacks.onClearComposeFocus,
-                    onCopy = callbacks.onCopy,
-                    onOpenAppPage = callbacks.onOpenAppPage,
-                    onCollapse = callbacks.onCollapse
-                )
+                CompositionLocalProvider(LocalPrivateMediaStore provides privateMedia) {
+                    FloatingPanelRoot(
+                        viewModel = vm,
+                        onInputFocusChange = callbacks.onInputFocusChange,
+                        onInputIntent = callbacks.onInputIntent,
+                        onClearComposeFocus = callbacks.onClearComposeFocus,
+                        onCopy = callbacks.onCopy,
+                        onOpenAppPage = callbacks.onOpenAppPage,
+                        onCollapse = callbacks.onCollapse
+                    )
+                }
             }
 
-            override fun onCapturedMessage(text: String) = vm.onCapturedMessage(text)
+            override fun onCapturedMessage(text: String): Boolean = vm.onCapturedMessage(text)
 
             override fun onPanelOpened() = vm.onPanelOpened()
-
-            override fun onPanelModeRequested(mode: Int) {
-                val target = if (mode == 1) PanelScreen.SETTINGS else PanelScreen.INITIAL
-                vm.dispatch(FloatingIntent.SwitchScreen(target))
-            }
 
             override fun onServiceDestroyed() = vm.dispose()
 

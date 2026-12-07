@@ -1,7 +1,7 @@
 package com.lovebrain.app.util
 
 /**
- * 统一 JSON 提取工具（DRY：消除多处正则/截取拷贝）。
+ * 统一 JSON 提取工具，从模型输出文本中提取首个完整 JSON 对象。
  *
  * extractJsonObject 使用括号深度扫描，正确处理：
  * - 字符串内的括号（`"key": "val}ue"` 不误匹配）

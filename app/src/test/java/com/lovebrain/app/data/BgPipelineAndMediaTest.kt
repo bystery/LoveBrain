@@ -102,6 +102,10 @@ class BgPipelineAndMediaTest {
         assertEquals(1, beforeEdit.events.size)
         repo.saveSupplement(supplement.copy(text = "更新后仍待提取", date = "2026-09-01"))
         assertTrue(repo.applyBgFactsResult(personId, BgFactsPromptOutput(), beforeEdit, usage("facts_3")) is CommitResult.Failure)
+        assertFalse(
+            "补充互动令牌变更拒写时不得把 usage 事件落库",
+            db.usageEventDao().observeAll().first().any { it.id == "facts_3" }
+        )
         val afterEdit = repo.getUnprocessedEventsForFacts(personId)
         assertEquals(1, afterEdit.events.size)
         assertTrue(afterEdit.events.single().endsWith("更新后仍待提取"))
@@ -129,11 +133,11 @@ class BgPipelineAndMediaTest {
             apiKey = "unit-test",
             baseUrl = "https://api.example.test",
             model = "test-model",
-            thinkingMode = 0,
             providerName = "测试工单"
         )
         val tasks = mutableListOf<String>()
-        coEvery { gateway.generateRawWithMetadata(any(), any(), any()) } answers {
+        coEvery { gateway.generateRawWithMetadata(any(), any(), any(), any()) } answers {
+            assertTrue("后台任务必须开启思考模式", arg<Boolean>(3))
             val user = secondArg<String>()
             if ("<new_events>" in user) {
                 tasks += "facts"

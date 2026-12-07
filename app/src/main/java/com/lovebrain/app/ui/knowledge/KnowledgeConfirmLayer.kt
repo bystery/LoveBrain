@@ -25,13 +25,13 @@ import androidx.compose.ui.text.style.TextAlign
 import com.lovebrain.app.core.designsystem.LoveBrainTheme
 
 /**
- * 居中确认层（原型 `confirmUI` / `.confirmbox`）：280 宽的纸色小卡，标题 + 说明 + 两枚等宽按钮。
+ * 居中确认层：280 宽的纸色小卡，标题 + 说明 + 两枚等宽按钮。
  *
  * 叠在当前抽屉**之上**而不是替换它——「继续编辑」只撤掉这一层，底下的编辑器与草稿原样还在。
  * 自绘而不用 AlertDialog：它需要 Activity token，且是工程明令禁止的内弹窗形态。
  *
  * @param confirmTag 落在卡片可点节点上，语义测试靠它判断这一层在不在。
- * @param danger 为真时确认钮用危险色（原型 `confirmUI(..., danger = true)`）。
+ * @param danger 为真时确认钮用危险色。
  */
 @Composable
 internal fun ConfirmLayer(

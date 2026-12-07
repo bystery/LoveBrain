@@ -30,7 +30,7 @@ fun HomeRoute(viewModel: HomeViewModel) {
             Box(
                 modifier = Modifier
                     .fillMaxSize()
-                    // 原型 `.dveil{background:#21191f30}`：主题 dark 的 19%，压暗下层概览、把纸色面板衬出来
+                    // 主题 dark 的 19%，压暗下层概览、把纸色面板衬出来
                     .background(palette.dark.copy(alpha = Spec.VEIL_ALPHA))
                     .pointerInput(Unit) {}
             ) {

@@ -18,7 +18,7 @@ import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import com.lovebrain.app.model.ThemeId
 
-/** Phase 7.8 全局 8 色槽（来自 DesignTokens.generated.kt / themes.json，禁止动态取色覆盖） */
+/** 全局 8 色槽（禁止动态取色覆盖） */
 @Immutable
 data class LoveBrainPalette(
     val accent: Color,
@@ -38,7 +38,7 @@ data class LoveBrainPalette(
     val warning: Color get() = Color(0xFFC08435)
     val disabledBg: Color get() = soft.copy(alpha = 0.55f)
 
-    /** 悬浮窗派生色（原型 floating-window/styles.css :root 的 color-mix 定义，随主题计算）。 */
+    /** 悬浮窗派生色（随主题计算）。 */
     val accentDeep: Color get() = lerp(accent, dark, 0.22f)
     val action: Color get() = lerp(accent, dark, 0.18f)
     val accentSoft: Color get() = lerp(soft, accent, 0.15f)
@@ -46,18 +46,18 @@ data class LoveBrainPalette(
     val ringTrack: Color get() = lerp(line, accent, 0.25f)
     val muted: Color get() = lerp(dark, paper, 0.24f)
 
-    /** 我的页暮色深底：原型 profile `--dusk`，即主题 dark（`profile/styles/03-lb-v32.css` 覆写为 `var(--ink)`）。 */
+    /** 我的页暮色深底，直接复用主题 dark。 */
     val dusk: Color get() = dark
 
-    /** 底栏胶囊底色：原型 `.app-nav` 的 color-mix(card 77%, soft)。 */
+    /** 底栏胶囊底色（card 77% 与 soft 23% 混色）。 */
     val navBarSurface: Color get() = lerp(card, soft, 0.23f)
     val navBarLabel: Color get() = lerp(dark, paper, 0.32f)
 
-    /** 底栏所在条的顶色：原型 `.app-bottom` 的 linear-gradient(0deg, paper, paper 91% + wall)，向上过渡到 wall 混色。 */
+    /** 底栏所在条的顶色（paper 91% 与 wall 9% 混色）。 */
     val navStripTop: Color get() = lerp(paper, wall, 0.09f)
 }
 
-/** 6 套人物独立配色（来自 src/core/person-palettes.json） */
+/** 6 套人物独立配色 */
 @Immutable
 data class PersonPalette(
     val index: Int,
@@ -137,7 +137,7 @@ object LoveBrainDesignTokens {
         personPalettes[index.coerceIn(0, personPalettes.lastIndex)]
 }
 
-/** 全局动效与几何 Token（对齐 src/core/floating-tokens.json） */
+/** 全局动效与几何 Token */
 object MotionTokens {
     val RadiusSm = 8.dp
     val RadiusMd = 13.dp
@@ -170,12 +170,12 @@ object AppDimens {
 }
 
 /**
- * 底部导航胶囊几何（逐值取自 Phase 7.8 contracts/shell-navigation-tokens.json，CSS px 按 1:1 落为 dp）。
+ * 底部导航胶囊几何（CSS px 按 1:1 落为 dp）。
  * 弹窗策略：仅禁用导航点击，绝不隐藏或改变底栏尺寸。
  */
 object ShellNavTokens {
     val STRIP_HORIZONTAL_PADDING = 9.dp
-    /** `.app-bottom` 高 66 减去胶囊 52 与手势条区 13 后，胶囊距条顶的余量。 */
+    /** 底部条高 66 减去胶囊 52 与手势条区 13 后，胶囊距条顶的余量。 */
     val STRIP_TOP_GAP = 1.dp
     val BAR_HEIGHT = 52.dp
     val BAR_PADDING_VERTICAL = 3.dp
@@ -192,7 +192,7 @@ object ShellNavTokens {
     val INDICATOR_WIDTH = 84.dp
     val INDICATOR_THICKNESS = 3.dp
     const val SELECTED_OVERLAY_ALPHA = 0.22f
-    /** `.app-nav` box-shadow: 0 3px 12px accent 12%——Compose 无模糊半径，用淡黑近似 y 偏移。 */
+    /** 底栏阴影（Compose 无独立模糊半径，用淡黑近似 y 偏移）。 */
     val BAR_SHADOW_ELEVATION = 3.dp
     val BAR_SHADOW_COLOR = Color.Black.copy(alpha = 0.12f)
     val BAR_BORDER_WIDTH = 1.dp
@@ -206,15 +206,15 @@ object LoveBrainText {
     val Micro = TextStyle(fontSize = 10.sp, fontWeight = FontWeight.Medium, lineHeight = 14.sp)
 }
 
-/** 原型 `--serif`（Songti SC / Noto Serif CJK SC / Georgia）与数字等宽 `tabular-nums` 的原生落点。 */
+/** 衬线字族与数字等宽 `tabular-nums` 的原生落点。 */
 object LoveBrainType {
     val DisplaySerif = FontFamily.Serif
     val BodySans = FontFamily.SansSerif
 
-    /** 原型 `.phone :is(.nums b,.homecost b,.dnumber,…){font-variant-numeric:tabular-nums}`。 */
+    /** 等宽数字特性，避免金额与计数变化时左右抖动。 */
     const val TABULAR_NUMS = "tnum"
 
-    /** 封面主标题：原型 `.scene .headcopy h2` 29px/500/1.36，字距 1px。 */
+    /** 封面主标题：29sp/Medium，字距 1sp。 */
     val CoverTitle = TextStyle(
         fontFamily = DisplaySerif,
         fontSize = 29.sp,
@@ -223,7 +223,7 @@ object LoveBrainType {
         lineHeight = 39.sp
     )
 
-    /** 知识库大标题 / 我的页大名：原型 `.heading` 27px/500 与 `.lb-my-name h1` 33px/500。 */
+    /** 知识库大标题与我的页大名。 */
     val PageTitle = TextStyle(
         fontFamily = DisplaySerif,
         fontSize = 27.sp,
@@ -239,7 +239,7 @@ object LoveBrainType {
         lineHeight = 38.sp
     )
 
-    /** 人物姓名（卡片叠印白名）：原型 `.name` 19px/500 与 `.hero .name` 28px/500。 */
+    /** 人物姓名（卡片叠印白名）。 */
     val CardName = TextStyle(
         fontFamily = DisplaySerif,
         fontSize = 19.sp,
@@ -249,7 +249,7 @@ object LoveBrainType {
     )
     val CardNameLarge = CardName.copy(fontSize = 28.sp, letterSpacing = 1.6.sp, lineHeight = 35.sp)
 
-    /** 英文眉标：原型 `.kicker` 10px Georgia、字距 2–2.6px。 */
+    /** 英文眉标：10sp 衬线、宽字距。 */
     val Eyebrow = TextStyle(
         fontFamily = DisplaySerif,
         fontSize = 10.sp,
@@ -257,7 +257,7 @@ object LoveBrainType {
         lineHeight = 14.sp
     )
 
-    /** 统计数字：原型 `.stats b` 19px/500 Georgia + tabular-nums。 */
+    /** 统计数字：19sp 衬线 + tabular-nums。 */
     val Stat = TextStyle(
         fontFamily = DisplaySerif,
         fontSize = 19.sp,
@@ -266,7 +266,7 @@ object LoveBrainType {
         lineHeight = 22.sp
     )
 
-    /** 杂志正文与按钮：原型 `html,body` 13px 与 `.primary,.secondary` 12px/600。 */
+    /** 杂志正文与按钮样式。 */
     val Body13 = TextStyle(
         fontFamily = BodySans,
         fontSize = 13.sp,
@@ -279,7 +279,7 @@ object LoveBrainType {
         lineHeight = 16.sp
     )
 
-    /** 底栏标签：原型 `.app-nav button` 10px，选中态字重 650（shell-navigation-tokens.json 的 activeFontWeight）。 */
+    /** 底栏标签：10sp，选中态字重 650。 */
     val NavLabel = TextStyle(
         fontFamily = BodySans,
         fontSize = 10.sp,
@@ -288,56 +288,41 @@ object LoveBrainType {
     val NavLabelActive = NavLabel.copy(fontWeight = FontWeight(650))
 }
 
-/** 文字投影（原型 text-shadow；Compose 的 `Shadow` 仅可用于 TextStyle，容器投影见 [LoveBrainElevation]）。 */
+/** 文字投影（Compose 的 `Shadow` 仅可用于 TextStyle，容器投影见 [LoveBrainElevation]）。 */
 object LoveBrainShadows {
-    /** 封面主标题：`.scene .headcopy h2` 0 1px 6px #0005。 */
+    /** 封面主标题文字投影。 */
     val CoverText = Shadow(color = Color.Black.copy(alpha = 0.33f), offset = Offset(0f, 1f), blurRadius = 6f)
 
-    /** 封面眉标 / 副文：`.scene .headcopy p`、`.brandcap`、`.issue-no` 0 1px 4px #0007。 */
+    /** 封面眉标 / 副文文字投影。 */
     val CoverTextSoft = Shadow(color = Color.Black.copy(alpha = 0.47f), offset = Offset(0f, 1f), blurRadius = 4f)
 }
 
-/** 容器投影档位（原型 box-shadow 的 y 偏移落为 Compose elevation；Compose 无独立模糊半径，偏移即档位）。 */
+/** 容器投影档位（Compose 无独立模糊半径，以 y 偏移作档位）。 */
 object LoveBrainElevation {
-    /** `.app-nav`：0 3px 12px accent 12%。 */
     val Nav = 3.dp
-
-    /** `.maggrid .feature`：0 4px 16px #2c23330a 与 `.card` 0 3px 9px #4f344915 之间的轻量档。 */
     val Card = 3.dp
-
-    /** 悬浮胶囊按钮 / 毛玻璃钮：`.collapsed-bubble` 0 5px 14px、`.edit-profile` 0 5px 16px。 */
     val FloatingButton = 5.dp
-
-    /** `.float-panel`：0 8px 26px ink 15%。 */
     val FloatingPanel = 8.dp
-
-    /** 底部抽屉上抛：`.sheet` 0 -8px 30px #30233322（向上投影，elevation 取绝对值、方向由调用方按需处理）。 */
+    /** 底部抽屉向上投影（elevation 取绝对值）。 */
     val SheetUpward = 8.dp
-
-    /** 模态确认框 / Toast：`.confirmbox` 0 10px 40px、`.toast` 0 4px 14px。 */
     val Modal = 10.dp
 }
 
-/** 玻璃拟态：原型 `backdrop-filter` 元素的白边与内高光。 */
+/** 玻璃拟态：白边与内高光。 */
 object LoveBrainGlass {
-    /** `.app-nav` 1px solid #fff9（白 60%）。 */
     val BorderNav = Color.White.copy(alpha = 0.60f)
-
-    /** `.edit-profile` / `.iconbtn` / `.phase` 1px solid #fffc ~ #fff9（白 80–90%），比 [BorderNav] 更实。 */
     val BorderGlass = Color.White.copy(alpha = 0.80f)
-
-    /** `.maggrid .feature.glass`：inset 0 1px 1px #fffdf9dd。 */
     val InnerHighlight = Color.White.copy(alpha = 0.87f)
 
-    /** 首页玻璃卡底色：`src/core/home-legacy-base.css` 的 `--glass` = card 58% + transparent（非悬浮窗）。 */
+    /** 首页玻璃卡底色（非悬浮窗）。 */
     fun homeGlass(palette: LoveBrainPalette): Color = palette.card.copy(alpha = 0.58f)
 
-    /** 悬浮窗底色：`floating-window/styles.css` 的 `.float-panel` = paper × 面板透明度（默认 0.96）。 */
+    /** 悬浮窗底色（paper × 面板透明度，默认 0.96）。 */
     fun floatingSurface(palette: LoveBrainPalette, opacity: Float = 0.96f): Color =
         palette.paper.copy(alpha = opacity)
 }
 
-/** 悬浮窗语义色（原型 `--outgoing*` / `--success-*`，与主题无关的全局字面量）。 */
+/** 悬浮窗语义色（与主题无关的固定字面量）。 */
 object FloatingSemantics {
     val Outgoing = Color(0xFFE2EAD9)
     val OutgoingLine = Color(0xFFD5E0CC)

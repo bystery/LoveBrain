@@ -34,7 +34,7 @@ import com.lovebrain.app.core.designsystem.PersonPalette
 import com.lovebrain.app.domain.prompt.AssetRegistry
 
 /**
- * 头像轨道（原型 `08-avatar-rail` 终态）：一屏 4 列 × 2 行、列优先的瓦片网格，74dp 高、9 圆角；
+ * 头像轨道：一屏 4 列 × 2 行、列优先的瓦片网格，74dp 高、9 圆角；
  * 12 张立绘 + 末尾一格「上传照片」共 13 格，横向溢出滚动。
  *
  * 必须是横向滚动的 `Row`：语义测试断言「上传照片」在滚动容器里且初始不可见。
@@ -48,7 +48,7 @@ internal fun AvatarRail(
     onSelect: (Int) -> Unit,
     onUpload: () -> Unit
 ) {
-    // 列宽 = (轨道宽 − 3 个列间距) / 4，与原型 `grid-auto-columns:calc((100% - 21px)/4)` 一致
+    // 列宽 = (轨道宽 − 3 个列间距) / 4
     val trackWidth = LocalConfiguration.current.screenWidthDp - (KnowledgeSpec.SHEET_PADDING_H * 2).value
     val tileWidth = (trackWidth - KnowledgeSpec.AVATAR_TILE_GAP.value * (KnowledgeSpec.AVATAR_RAIL_COLUMNS - 1)) / KnowledgeSpec.AVATAR_RAIL_COLUMNS
     val columnHeight = KnowledgeSpec.AVATAR_TILE_HEIGHT * KnowledgeSpec.AVATAR_RAIL_ROWS + KnowledgeSpec.AVATAR_TILE_GAP
@@ -86,7 +86,7 @@ internal fun AvatarRail(
         // 上传格在末尾那一列的顶行：初始不可见，右滑才露出来
         Column(modifier = columnModifier, verticalArrangement = Arrangement.spacedBy(KnowledgeSpec.AVATAR_TILE_GAP)) {
             AvatarTile(selected = photoSet, enabled = enabled, label = "上传照片", onClick = onUpload) {
-                // 原型这里是 19px 的字符「＋」；App 一律用矢量图标，不用字符冒充图标
+                // App 一律用矢量图标，不用字符冒充图标
                 Column(
                     modifier = Modifier.fillMaxSize(),
                     horizontalAlignment = Alignment.CenterHorizontally,
@@ -108,7 +108,7 @@ internal fun AvatarRail(
     }
 }
 
-/** 一格头像瓦片（原型 `.avatar-choice`）：描边 + 内边距随选中态在 1/3 与 2/2 间切换，外尺寸不变。 */
+/** 一格头像瓦片：描边 + 内边距随选中态在 1/3 与 2/2 间切换，外尺寸不变。 */
 @Composable
 private fun AvatarTile(
     selected: Boolean,
@@ -139,7 +139,7 @@ private fun AvatarTile(
     }
 }
 
-/** 6 套人物配色（原型 `.swatches`）：每枚是 29dp 渐变圆点 + 名称；选中时外圈变强调色并打勾。 */
+/** 6 套人物配色：每枚是 29dp 渐变圆点 + 名称；选中时外圈变强调色并打勾。 */
 @Composable
 internal fun PaletteSwatches(selected: Int, enabled: Boolean, onSelect: (Int) -> Unit) {
     val palette = LoveBrainTheme.colors
@@ -193,7 +193,7 @@ internal fun PaletteSwatches(selected: Int, enabled: Boolean, onSelect: (Int) ->
 
 /**
  * MBTI / 星座的真实选择：一排可横滑的胶囊，含「未填写」清空项。
- * 原型用原生 `<select>`；这里用胶囊行而不是 Material 下拉菜单，16 型 MBTI 一屏可见、无需二次展开。
+ * 这里用胶囊行而不是 Material 下拉菜单，16 型 MBTI 一屏可见、无需二次展开。
  */
 @Composable
 internal fun CatalogPicker(

@@ -8,7 +8,7 @@ package com.lovebrain.app.model
  *
  * 这里刻意**不提供** `fromErrorMessage(String)`：
  * 错误类型一旦能从字符串前缀/异常 message 反推，分类就会散落到每个消费点。
- * 分类只发生在 [com.lovebrain.app.data.DeepSeekRepository.classifyApiError] 这一个供应商边界出口，
+ * 分类只发生在供应商边界出口（`OpenAiChatWire.classifyApiError`），
  * 产出 typed 的 [ProviderFailure]。
  */
 sealed class ReplyFailureKind {
@@ -41,10 +41,9 @@ sealed class ReplyFailureKind {
     /** Provider 参数不支持 */
     data object ParamUnsupported : ReplyFailureKind()
     /**
-     * Provider 配置在本轮冻结之后被改掉了。
+     * Provider 配置在生成冻结之后被改掉了。
      *
-     * 旧实现遇到这种情况只写一条日志、然后改用新配置把请求发出去——
-     * 于是"冻结 Provider 身份"是假的。现在直接失败，让用户用新配置重试。
+     * 检测到配置变更时直接失败并提示重新生成，避免静默切换供应商发请求。
      */
     data object ProviderChanged : ReplyFailureKind()
     /** 未知错误 */

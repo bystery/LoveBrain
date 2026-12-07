@@ -3,14 +3,7 @@ package com.lovebrain.app.domain
 /**
  * 无障碍抓取裁决策略——默认 fail-closed 的 allowlist。
  *
- * ## 为什么重写
- * 上一版只在 XML 里移除了 `flagIncludeNotImportantViews`，注释声称"allowlist 应在代码层实现"，
- * 但生产代码里实际只有一小撮固定包名前缀 + `bank/pay/wallet/password/...` 关键词 blocklist，
- * **没命中 blocklist 的任意 App 仍然会被抓取**。blocklist 永远盖不住长尾：
- * 地区性银行、企业内聊、医疗、浏览器 WebView、密码输入页都不在那些关键词里。
- * README 写"最小化采集"，代码边界却不是那样，这就是文档不实。
- *
- * ## 现在的规则（顺序即优先级）
+ * 规则（顺序即优先级）：
  * 1. 自己的进程 → 忽略。
  * 2. allowlist 为空 → 什么都不抓（默认关闭，用户必须显式选 App）。
  * 3. 包名不在 allowlist → 不抓。
@@ -19,7 +12,7 @@ package com.lovebrain.app.domain
  *    - 密码/验证码输入节点
  *    - 命中敏感窗口的 App（浏览器 WebView、支付、密码管理器等）
  *
- * 本对象是纯函数，不依赖 Android framework，便于把整张裁决矩阵写成单元测试。
+ * 纯函数实现，不依赖 Android framework，便于完整矩阵单元测试。
  */
 object CapturePolicy {
 
@@ -112,20 +105,10 @@ object CapturePolicy {
     }
 
     /**
-     * 事件送达面：把用户勾选的 allowlist 翻成 `ServiceInfo.packageNames` 需要的数组。
+     * 把用户勾选的 allowlist 转换为 `ServiceInfo.packageNames` 所需数组。
      *
-     * 这是"代码层声明范围"的唯一真源——只吃 [allowedPackages]
-     * （= `SecurePrefs.captureAllowedPackages`），不读 Android、不猜样例包名、更不把微信/QQ
-     * 之类写死进来。XML 里没有 `packageNames` 声明，收不收、收谁全看这一颗算出来的数组。
-     *
-     * 纯函数，方便把形状钉成单测（给一份包名集合 ⇒ 断言数组恰是那一份、排序确定；
-     * 空集合 ⇒ 空数组而不是 null）。
-     *
-     * 空集合返回空数组（非 null）的语义：空数组交给系统＝"没声明具体包"＝事件全投，
-     * 但**采集边界不因此放开**——`decide()` 的 fail-closed（`allowlist_empty` → 全拒）仍然兜住每一条，
-     * 所以"设了包名"绝不等于"收全部然后开抓"。
-     *
-     * 排序：`Set` 的迭代序不定，回写给系统的数组要可比对、可断言，故按字典序固定。
+     * 仅依赖传入的 [allowedPackages]；空集合返回空数组（非 null）虽然代表系统按服务配置投递事件，
+     * 但 [decide] 的 `allowlist_empty` 会保持 fail-closed 全拒。按字典序排序以保证结果确定性。
      */
     fun packageNamesFor(allowedPackages: Set<String>): Array<String> =
         allowedPackages.filter { it.isNotBlank() }.sorted().toTypedArray()

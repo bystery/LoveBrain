@@ -56,6 +56,7 @@ import kotlinx.coroutines.test.resetMain
 import kotlinx.coroutines.test.setMain
 import kotlinx.coroutines.withTimeout
 import kotlinx.coroutines.runBlocking
+import java.util.concurrent.CopyOnWriteArrayList
 import org.junit.After
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
@@ -109,8 +110,12 @@ class FloatingInFlightLeaseTest {
         }
     """.trimIndent()
 
-    private fun harness(): Harness {
-        val selectedPerson = MutableStateFlow<PersonId?>(personA)
+    private fun harness(
+        initialPerson: PersonId? = personA,
+        people: List<PersonSummary> = listOf(PersonSummary(personA, "安安", ""), PersonSummary(personB, "小鹿", "")),
+        instantReplyPrompts: MutableList<String>? = null
+    ): Harness {
+        val selectedPerson = MutableStateFlow(initialPerson)
         val usage = MutableStateFlow(UsageSummary())
         val enteredReply = CompletableDeferred<Unit>()
         val replyGate = CompletableDeferred<Unit>()
@@ -120,13 +125,18 @@ class FloatingInFlightLeaseTest {
         val gateway = mockk<AiGateway>()
         every { gateway.configForTicket(providerId.value) } returns ProviderRequestConfig(
             ticketId = providerId.value, apiKey = "sk", baseUrl = "https://api.deepseek.com/v1/chat/completions",
-            model = "deepseek-v4-flash", thinkingMode = 0
+            model = "deepseek-v4-flash"
         )
         every { gateway.generateStream(any(), any(), any(), any()) } answers {
-            flow {
-                enteredReply.complete(Unit)
-                replyGate.await()
-                emit(StreamEvent.Complete(replyJson))
+            if (instantReplyPrompts != null) {
+                instantReplyPrompts += secondArg<String>()
+                flow { emit(StreamEvent.Complete(replyJson)) }
+            } else {
+                flow {
+                    enteredReply.complete(Unit)
+                    replyGate.await()
+                    emit(StreamEvent.Complete(replyJson))
+                }
             }
         }
 
@@ -138,10 +148,7 @@ class FloatingInFlightLeaseTest {
         }
         val knowledge = mockk<KnowledgeRepository>(relaxed = true)
         every { knowledge.observeSnapshot() } returns flowOf(
-            KnowledgeSnapshot(
-                listOf(PersonSummary(personA, "安安", ""), PersonSummary(personB, "小鹿", "")),
-                personA
-            )
+            KnowledgeSnapshot(people, initialPerson)
         )
         coEvery { knowledge.getDetail(any()) } returns null
         coEvery { knowledge.getRecentHistoryLines(any(), any()) } returns emptyList()
@@ -324,6 +331,42 @@ class FloatingInFlightLeaseTest {
         assertEquals(5, h.vm.uiState.value.usage?.replyCount)
         assertEquals(0.5, h.vm.uiState.value.usage!!.measuredAmountYuan!!, 1e-9)
         h.vm.dispose()
+    }
+
+    @Test
+    fun `advisorNote is preserved across Editing to Results and RegenerateReply`() = runBlocking {
+        val prompts = CopyOnWriteArrayList<String>()
+        val h = harness(instantReplyPrompts = prompts)
+        h.vm.dispatch(FloatingIntent.CaptureMessage("刚加完班好累"))
+        h.vm.dispatch(FloatingIntent.UpdateAdvisorNoteDraft("语气轻柔别说教"))
+        h.vm.dispatch(FloatingIntent.ConfirmAdvisorNote)
+        h.vm.dispatch(FloatingIntent.GenerateReply)
+        awaitTrue { h.vm.uiState.value.round is RoundState.Results && !h.vm.uiState.value.generating }
+
+        // 修改未确认草稿不得覆盖当前轮次已确认的 advisorNote
+        h.vm.dispatch(FloatingIntent.UpdateAdvisorNoteDraft("未确认草稿"))
+        h.vm.dispatch(FloatingIntent.RegenerateReply)
+        awaitTrue { prompts.size == 2 && !h.vm.uiState.value.generating }
+
+        assertTrue("首轮请求应携带军师补充", prompts[0].contains("REMARK: 语气轻柔别说教"))
+        assertTrue("重生成请求必须保留已确认的 advisorNote", prompts[1].contains("REMARK: 语气轻柔别说教"))
+        assertFalse("未确认草稿不得污染重生成", prompts[1].contains("未确认草稿"))
+        h.vm.dispose()
+    }
+
+    @Test
+    fun `onCapturedMessage returns false when activePerson is null and true when active`() = runBlocking {
+        val noPersonHarness = harness(initialPerson = null, people = emptyList())
+        assertFalse(noPersonHarness.vm.onCapturedMessage("在吗"))
+        assertEquals(RoundState.Empty, noPersonHarness.vm.uiState.value.round)
+        assertEquals(PanelScreen.INITIAL, noPersonHarness.vm.uiState.value.screen)
+        noPersonHarness.vm.dispose()
+
+        val activeHarness = harness()
+        assertTrue(activeHarness.vm.onCapturedMessage("在吗"))
+        assertTrue(activeHarness.vm.uiState.value.round is RoundState.Editing)
+        assertEquals(PanelScreen.MESSAGES, activeHarness.vm.uiState.value.screen)
+        activeHarness.vm.dispose()
     }
 
     private fun FloatingWindowViewModel.activePersonIs(id: PersonId) = uiState.value.activePerson?.id == id

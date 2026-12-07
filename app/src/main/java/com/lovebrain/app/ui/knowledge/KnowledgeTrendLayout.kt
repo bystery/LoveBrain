@@ -4,11 +4,11 @@ import com.lovebrain.app.model.TrendPoint
 import kotlin.math.roundToInt
 
 /**
- * 趋势图窗口的纯几何（原型 `initTrend` 的坐标换算）。抽成不依赖 Compose 的函数，是为了让
+ * 趋势图窗口的纯几何坐标换算。抽成不依赖 Compose 的函数，是为了让
  * 「一屏 7 点」「初始停在最新」「翻页步长 = 一屏」这些规则可以被单测钉住。
  */
 internal object TrendLayout {
-    /** 一屏显示的点数：原型 `step = (w − 38) / 6`，即 7 个点、6 段。 */
+    /** 一屏显示的点数：共 7 个点、6 段。 */
     const val POINTS_PER_WINDOW = 7
 
     /** 相邻两点的横向间距（px）。视口宽度不足以放 7 个点时退化为 1，避免除零。 */
@@ -22,7 +22,7 @@ internal object TrendLayout {
     fun totalWidth(viewportPx: Float, padPx: Float, count: Int, stepPx: Float): Float =
         maxOf(viewportPx, padPx * 2f + (count - 1) * stepPx)
 
-    /** 纵坐标：原型 `y = 112 − value×0.91`，再按画布高度从 138 的 viewBox 等比缩放。 */
+    /** 纵坐标：`y = 112 − value×0.91`，再按画布高度从 138 规范高度等比缩放。 */
     fun yOf(score: Int, canvasHeightPx: Float): Float {
         val scale = canvasHeightPx / KnowledgeSpec.TREND_PLOT_HEIGHT.value
         return (KnowledgeSpec.TREND_BASELINE - score.coerceIn(0, 100) * KnowledgeSpec.TREND_VALUE_SCALE) * scale
@@ -36,7 +36,7 @@ internal object TrendLayout {
         return first..last
     }
 
-    /** 日期范围文案（原型 `.trendDate`）：`起 – 止`，短日期用 [shortDate]。 */
+    /** 日期范围文案：`起 – 止`，短日期用 [shortDate]。 */
     fun rangeLabel(trend: List<TrendPoint>, scrollPx: Float, stepPx: Float): String {
         val range = visibleRange(scrollPx, stepPx, trend.size)
         return "${shortDate(trend[range.first].date)} – ${shortDate(trend[range.last].date)}"
@@ -52,7 +52,7 @@ internal const val TREND_MIN_POINTS = 2
 
 internal fun List<TrendPoint>.hasTrend(): Boolean = size >= TREND_MIN_POINTS
 
-/** `MM.DD`：趋势图横轴的短日期（原型 `shortDate`：去年份、把连字符换成点）。 */
+/** `MM.DD`：趋势图横轴的短日期（去年份、把连字符换成点）。 */
 fun shortDate(fullDate: String): String =
     if (fullDate.length >= 10 && fullDate[4] == '-' && fullDate[7] == '-') {
         "${fullDate.substring(5, 7)}.${fullDate.substring(8, 10)}"
@@ -60,7 +60,7 @@ fun shortDate(fullDate: String): String =
         fullDate
     }
 
-/** 原型 `ring()`：互动能量的三档解读。阈值是业务规则，所以是公开的顶层纯函数，供单测直接钉住。 */
+/** 互动能量的三档解读。阈值是业务规则，所以是公开的顶层纯函数，供单测直接钉住。 */
 fun energyVerdict(ratio: Int): String = when {
     ratio > 56 -> "你更主动"
     ratio < 44 -> "对方更主动"

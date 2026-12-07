@@ -109,12 +109,8 @@ data class CapturedBusEvent(
     val uptimeMillis: Long
 )
 
-data class PanelRequestEvent(val mode: Int)
-
-/** 进程内捕获与面板打开事件总线端口 */
-interface CaptureMessageBusPort : PanelRequestPort {
+/** 进程内无障碍捕获消息总线端口 */
+interface CaptureMessageBusPort {
     val capturedMessages: SharedFlow<CapturedBusEvent>
-    val panelRequest: StateFlow<PanelRequestEvent?>
     fun emitCapturedMessage(text: String, uptimeMillis: Long): Boolean
-    fun consumePanelRequest(): PanelRequestEvent?
 }

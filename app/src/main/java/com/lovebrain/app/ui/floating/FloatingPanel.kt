@@ -59,6 +59,7 @@ import com.lovebrain.app.feature.floating.FloatingEffect
 import com.lovebrain.app.feature.floating.FloatingIntent
 import com.lovebrain.app.feature.floating.FloatingUiState
 import com.lovebrain.app.feature.floating.PanelScreen
+import com.lovebrain.app.util.UsagePricer
 import com.lovebrain.app.viewmodel.FloatingWindowViewModel
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.flow.collectLatest
@@ -253,7 +254,7 @@ private fun PanelMetrics(state: FloatingUiState) {
         val amount = usage?.measuredAmountYuan
         MetricChip(
             if (amount == null) stringResource(R.string.cost_unknown)
-            else AMOUNT_FORMAT.format(amount)
+            else UsagePricer.formatYuan(amount)
         )
         if (usage != null) {
             MetricChip(stringResource(R.string.floating_metric_replies, usage.replyCount))
@@ -270,9 +271,6 @@ private fun PanelMetrics(state: FloatingUiState) {
         }
     }
 }
-
-// U+00A5（货币符号）是标点而非文案，资源表没有带占位符的金额格式串；写码位转义，免得被编码链路改写
-private const val AMOUNT_FORMAT = "\u00A5%.2f"
 
 @Composable
 private fun MetricChip(label: String) {

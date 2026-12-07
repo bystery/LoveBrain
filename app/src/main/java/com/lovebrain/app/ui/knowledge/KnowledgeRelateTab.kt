@@ -24,7 +24,7 @@ import com.lovebrain.app.model.PersonDetail
 import com.lovebrain.app.model.RecentStatus
 
 /**
- * Tab「相处」（原型 `relatePanel`）：互动趋势合并卡 → 最近状态卡。
+ * Tab「相处」：互动趋势合并卡 → 最近状态卡。
  * 两张卡的「编辑」分别打开「近期观察」与「最近状态」的内容编辑器。
  */
 @Composable
@@ -42,7 +42,7 @@ fun RelateTab(detail: PersonDetail, edits: DetailEditCallbacks) {
 }
 
 /**
- * 趋势合并卡（原型 `.card.trendCombined`）：原型是 标题行 → 洞察标题 → 图 → 编辑行 → 近期观察摘要。
+ * 趋势合并卡：标题行 → 洞察标题 → 图 → 编辑行 → 近期观察摘要。
  * 视口在这里建一次，标题行的翻页钮与图表读写的是同一个 [TrendViewport]。
  */
 @Composable
@@ -103,7 +103,7 @@ private fun StateBody(recent: RecentStatus) {
     ExpandableText(text = recent.description, limit = 40)
 }
 
-/** 状态芯片（原型 `.statechip`）：柔色底 + 细描边，12dp 图标按 日历 / 时钟 / 聊天 / 叶子 轮换。 */
+/** 状态芯片：柔色底 + 细描边，12dp 图标按 日历 / 时钟 / 聊天 / 叶子 轮换。 */
 @Composable
 private fun StateChip(text: String, icon: ImageVector) {
     val palette = LoveBrainTheme.colors
@@ -122,5 +122,5 @@ private fun StateChip(text: String, icon: ImageVector) {
     }
 }
 
-/** 原型 `dicon(['calendar','clock','chat','leaf'][i % 4])`：芯片图标按顺序轮换。 */
+/** 状态芯片图标按 日历 / 时钟 / 聊天 / 叶子 顺序轮换。 */
 private val STATE_ICONS = listOf(LbIcons.Calendar, LbIcons.Clock, LbIcons.Chat, LbIcons.Leaf)

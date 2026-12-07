@@ -10,14 +10,12 @@ import androidx.compose.ui.graphics.vector.addPathNodes
 import androidx.compose.ui.unit.dp
 
 /**
- * Phase 7.8 线框图标集（24 网格、圆头圆角）。path data 逐字取自原型 SVG 图标表：
- * shell 底栏、home 的 I 表（含 01-demo-catalog.js 第 9–10 行以 I.xxx 追加的 10 项）、
- * knowledge 的 icons / di 表、profile 的 SvgIcons、floating 的 Assets.icons。
+ * 全仓线框图标集（24 网格、圆头圆角）。
  * 颜色一律由调用方 tint，这里只定义几何与笔触。
  */
 object LbIcons {
 
-    /** 原型 `.ic` / `.app-nav button svg` 的统一笔触（24 网格下的矢量单位）。 */
+    /** 统一图标笔触宽度（24 网格下的矢量单位）。 */
     const val LB_ICON_STROKE_F = 1.5f
 
     val Home: ImageVector by lazy {
@@ -1130,8 +1128,8 @@ object LbIcons {
         }.build()
     }
 
-    // ---- home 变体：原型 src/home/01-demo-catalog.js 第 9–10 行以 I.xxx='…' 追加的 10 项 ----
-    // Why: 与上方同语义图标（Back/Plus/Edit/Trash/Shield/Clock）来自 knowledge 表，几何不同，故以 Home 前缀区分、不合并。
+    // ---- 首页图标变体 ----
+    // Why: 与上方同语义图标（Back/Plus/Edit/Trash/Shield/Clock）几何不同，故以 Home 前缀区分、不合并。
 
     val HomeBack: ImageVector by lazy {
         ImageVector.Builder(
@@ -1257,7 +1255,7 @@ object LbIcons {
         }.build()
     }
 
-    /** 五角星（原型 `I.star`，灵感页「收藏」用）。 */
+    /** 五角星（灵感页「收藏」用）。 */
     val Star: ImageVector by lazy {
         ImageVector.Builder(
             name = "LbIcons.Star",
@@ -1296,7 +1294,7 @@ object LbIcons {
         }.build()
     }
 
-    /** 密钥可见性（原型 `I.eye`，供应商配置「显示/隐藏密钥」用）。 */
+    /** 密钥可见性（供应商配置「显示/隐藏密钥」用）。 */
     val Eye: ImageVector by lazy {
         ImageVector.Builder(
             name = "LbIcons.Eye",
@@ -1324,7 +1322,7 @@ object LbIcons {
         }.build()
     }
 
-    /** 调色盘（原型 `I.palette`，首页主题按钮与「主题风格」卡用）。 */
+    /** 调色盘（首页主题按钮与「主题风格」卡用）。 */
     val Palette: ImageVector by lazy {
         ImageVector.Builder(
             name = "LbIcons.Palette",
@@ -1368,9 +1366,9 @@ object LbIcons {
         }.build()
     }
 
-    // ---- knowledge 详情表变体 ----
+    // ---- 知识库详情图标变体 ----
 
-    /** 定位针（原型 `di.pin`，区别于上方图钉形的 [PushPin]）。 */
+    /** 定位针（区别于上方图钉形的 [PushPin]）。 */
     val LocationPin: ImageVector by lazy {
         ImageVector.Builder(
             name = "LbIcons.LocationPin",

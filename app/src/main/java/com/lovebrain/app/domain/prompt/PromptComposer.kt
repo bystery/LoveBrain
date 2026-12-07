@@ -32,9 +32,9 @@ data class ComposedPromptPayload(
 )
 
 /**
- * 新版 5 任务 Prompt 拼装与严格 JSON 解析器（1:1 对齐 LoveBrain_Prompts_Final/scripts/composer.py）。
+ * 5 任务 Prompt 拼装与严格 JSON 解析器。
  *
- * 前缀缓存铁律：
+ * 前缀缓存规则：
  * 1. System Prompt 逐字节固定，不插入任何动态变量；缺失时 fail-closed 抛 [PromptAssetMissingException]。
  * 2. User Message 低频静态上下文在前，本轮动态输入在后；绝不在开头拼 `<current_time>`。
  * 3. 空内容整块剪枝，不输出空 XML 标签；用户输入中的闭合围栏标签转义防注入。

@@ -5,6 +5,7 @@ import com.lovebrain.app.model.ProviderRequestConfig
 import com.lovebrain.app.model.ReplyFailureKind
 import com.lovebrain.app.util.L
 import kotlinx.serialization.json.Json
+import kotlinx.serialization.json.JsonNull
 import kotlinx.serialization.json.JsonObject
 import kotlinx.serialization.json.buildJsonArray
 import kotlinx.serialization.json.buildJsonObject
@@ -43,12 +44,13 @@ internal object OpenAiChatWire {
     /** 流结束标记 */
     const val SSE_DONE = "[DONE]"
 
-    /** thinking 参数 wire shape 降级候选列表 */
+    /** thinking 参数 wire shape 降级候选列表（高推理档位，末位兜底不传参数） */
     private val THINKING_WIRE_SHAPES = listOf(
-        "thinking.type",      // ① thinking.type = enabled + reasoning_effort = low
-        "reasoning_effort",   // ② reasoning_effort = low（无 thinking.type 包装）
-        "enable_thinking",    // ③ enable_thinking = true
-        "none"                // ④ 不发送任何 thinking 族参数
+        "reasoning_effort",     // 0: OpenAI / Gemini / OpenRouter / vLLM 标准
+        "thinking.type+effort", // 1: Volcano / Ark 及混合网关
+        "thinking.type",        // 2: DeepSeek / Zhipu
+        "enable_thinking",      // 3: Qwen / DashScope
+        "none"                  // 4: 兜底不传（兼容拒收 thinking 参数的旧模型）
     )
 
     /**
@@ -60,13 +62,13 @@ internal object OpenAiChatWire {
     class SseFrame(val content: String?, val usageRoot: JsonObject?)
 
     /**
-     * 用冻结的 [config] 构建请求体，禁止再读取实时工单/模型/thinkingMode。
-     * model 来自 config.model，thinkingMode 来自 config.thinkingMode（thinkingOverride 优先）。
+     * 用冻结的 [config] 构建请求体，禁止再读取实时工单。
      *
-     * thinking 两态：
-     * - 0（未开启）：**不发送任何 thinking 族字段**。`thinking.type=disabled` 是厂商私有参数，
-     *   通用 OpenAI 兼容供应商会直接 400 拒收，直出本来就不需要它；
-     * - 1（用户显式开启）：按 [thinkingShapeIndex] 取一种 wire shape，被拒收由调用方换下一种重发。
+     * 任务级思考模式控制：
+     * - [enableThinking] 为 false（01_reply / 02_share）：不发送任何 thinking 族字段（通用 OpenAI
+     *   兼容供应商对私有禁用字段会直接 400 拒收，直出场景也不需要思考推理）；
+     * - [enableThinking] 为 true（03_guide / 04_bg_facts / 05_bg_profile）：按 [thinkingShapeIndex]
+     *   依次尝试跨厂商 HIGH 档思考参数，被拒收时由调用方降级到下一种 shape。
      */
     fun buildRequestBody(
         config: ProviderRequestConfig,
@@ -74,41 +76,31 @@ internal object OpenAiChatWire {
         userPrompt: String,
         temperature: Double,
         stream: Boolean,
-        thinkingOverride: Int? = null,
+        enableThinking: Boolean = false,
         thinkingShapeIndex: Int = 0
     ): String {
         val body = buildJsonObject {
-            // model 一律来自请求开始时冻结的 config 快照，不回读当前激活工单
             put("model", config.model)
             put("temperature", temperature)
             if (stream) {
                 put("stream", true)
-                // 让流式响应末尾带 usage 字段（用于统计 token 消耗）
                 putJsonObject("stream_options") { put("include_usage", true) }
             }
-            // thinkingMode 来自 config 快照，thinkingOverride 优先
-            val effectiveThinking = thinkingOverride ?: config.thinkingMode
-            val tMode = effectiveThinking.coerceIn(0, 1)
-            if (tMode != effectiveThinking) {
-                L.w("⚠️ thinkingMode=$effectiveThinking 无效，已回退为 $tMode")
-            }
-            if (thinkingOverride != null && thinkingOverride != config.thinkingMode) {
-                L.w("⚡ 超时降级：thinkingMode ${config.thinkingMode} → $tMode")
-            }
-            if (tMode == 1) {
+            if (enableThinking) {
                 when (THINKING_WIRE_SHAPES.getOrNull(thinkingShapeIndex)) {
+                    "reasoning_effort" -> put("reasoning_effort", "high")
+                    "thinking.type+effort" -> {
+                        putJsonObject("thinking") {
+                            put("type", "enabled")
+                            put("reasoning_effort", "high")
+                        }
+                    }
                     "thinking.type" -> {
                         putJsonObject("thinking") {
                             put("type", "enabled")
-                            put("reasoning_effort", "low")
                         }
                     }
-                    "reasoning_effort" -> {
-                        put("reasoning_effort", "low")
-                    }
-                    "enable_thinking" -> {
-                        put("enable_thinking", true)
-                    }
+                    "enable_thinking" -> put("enable_thinking", true)
                     // "none"：不发送任何 thinking 族参数
                 }
             }
@@ -132,21 +124,20 @@ internal object OpenAiChatWire {
      * 连「不带参数」都被拒，说明问题不在 thinking 参数上，降级链到此为止。
      */
     fun nextThinkingShape(current: Int): Int? =
-        (current + 1).takeIf { it < THINKING_WIRE_SHAPES.size }
+        (current + 1).takeIf { it in 0 until THINKING_WIRE_SHAPES.size }
 
     /**
      * 一次失败之后该不该换 wire shape 重发——流式与非流式两条链共用的唯一判据。
      *
-     * 只有思考模式（[thinking] == 1）才存在"换一种 thinking 参数"这回事。直出模式的请求体里
-     * 本就没有任何 thinking 族字段，供应商报的 "unsupported" 不可能是在说它：
-     * 同一份载荷重发多少次结果都一样，重发只是把用户多扣几次限流额度。
+     * 只有开启思考模式（[enableThinking] == true）才存在换一种 thinking 参数重试的语义；
+     * 未开启思考时请求体不含任何 thinking 族字段，重发同一载荷只会重复消耗限流额度。
      *
-     * @param thinking 本次生成实际生效的思考模式（0 直出 / 1 思考）
+     * @param enableThinking 本次任务是否要求思考模式
      * @param rejected 供应商是否明确拒收了 thinking 族参数
      * @param currentShape 这一轮用的 wire shape 下标
      */
-    fun shouldRetryNextShape(thinking: Int, rejected: Boolean, currentShape: Int): Int? =
-        if (thinking != 1 || !rejected) null else nextThinkingShape(currentShape)
+    fun shouldRetryNextShape(enableThinking: Boolean, rejected: Boolean, currentShape: Int): Int? =
+        if (!enableThinking || !rejected) null else nextThinkingShape(currentShape)
 
     /**
      * 使用冻结的 [config] 构建请求，禁止再读取实时工单。
@@ -195,23 +186,31 @@ internal object OpenAiChatWire {
 
     /**
      * 解析一条 data 载荷：文本增量 + 是否带 usage。
-     * 载荷不是合法 JSON 时按异常抛出，由流式循环逐帧吞掉（坏帧不终止整条流）。
+     * 载荷不是合法 JSON 或缺少有效 `choices`（非 usage 尾帧）时抛出异常，由流式循环记录并跳过坏帧。
      *
-     * 顺序要紧：带 usage 的那一帧 `choices` 是空数组，取增量必然抛——
-     * usage 必须先把整颗 chunk 交出去，账单不能被那一抛吞掉。
+     * 带 usage 的尾帧 `choices` 常为空数组或缺失，此时保留整颗 chunk 以便入账。
      */
     fun parseChunk(payload: String): SseFrame {
         val chunk = json.parseToJsonElement(payload).jsonObject
-        val usageRoot = if (chunk["usage"] != null) chunk else null
-        val content = runCatching {
-            val contentElement = chunk["choices"]?.jsonArray
-                ?.get(0)?.jsonObject
-                ?.get("delta")?.jsonObject
-                ?.get("content")
-            // JsonNull.content 返回字符串 "null"，必须排除
-            if (contentElement == null || contentElement is kotlinx.serialization.json.JsonNull)
-                null else contentElement.jsonPrimitive.content
-        }.getOrNull()
+        val usageElement = chunk["usage"]
+        val usageRoot = if (usageElement != null && usageElement !is JsonNull) chunk else null
+        val choicesElement = chunk["choices"]?.takeIf { it !is JsonNull }?.jsonArray
+        val firstChoice = choicesElement?.firstOrNull()?.takeIf { it !is JsonNull }?.jsonObject
+        if (firstChoice == null) {
+            if (usageRoot != null) {
+                return SseFrame(content = null, usageRoot = usageRoot)
+            }
+            throw IllegalStateException("SSE chunk missing choices")
+        }
+        val contentElement = firstChoice["delta"]
+            ?.takeIf { it !is JsonNull }?.jsonObject
+            ?.get("content")
+        // JsonNull.content 返回字符串 "null"，必须排除
+        val content = if (contentElement == null || contentElement is JsonNull) {
+            null
+        } else {
+            contentElement.jsonPrimitive.content
+        }
         return SseFrame(content = content, usageRoot = usageRoot)
     }
 
@@ -219,10 +218,8 @@ internal object OpenAiChatWire {
      * 全仓唯一的错误分类出口：把供应商/网络的原始响应读成一个 typed [ProviderFailure]。
      *
      * 供应商的英文词汇只在这里被解释一次；下游按 kind 决定控制流、按 message 展示，
-     * 供应商的原始词汇只在这里解释一次，下游不再从字符串前缀或异常 message 反推类型。
+     * 不再从字符串前缀或异常 message 反推类型。
      * 英文原文保留在 logcat（L.w）供排查，不作为 UI 输入。
-     *
-     * `DeepSeekRepository.classifyApiError` 是它的对口委托，不另写第二份判据。
      */
     internal fun classifyApiError(raw: String, code: Int = 0): ProviderFailure {
         val s = raw.lowercase()

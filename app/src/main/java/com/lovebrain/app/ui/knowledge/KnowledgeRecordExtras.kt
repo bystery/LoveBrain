@@ -73,7 +73,7 @@ internal fun RecordSupplement(
     )
 }
 
-/** 可折叠的「已归档候选」：明确标识它们是 AI 回复存档，不是真实对话（原型无此块，工程独有）。 */
+/** 可折叠的「已归档候选」：明确标识它们是 AI 回复存档，不是真实对话。 */
 @Composable
 internal fun ArchivedCandidatesBlock(candidates: List<ReplyCandidate>) {
     val palette = LoveBrainTheme.colors

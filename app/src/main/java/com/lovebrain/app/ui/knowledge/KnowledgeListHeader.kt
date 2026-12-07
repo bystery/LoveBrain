@@ -31,7 +31,7 @@ import com.lovebrain.app.core.designsystem.LbIcons
 import com.lovebrain.app.core.designsystem.LoveBrainTheme
 
 /**
- * 列表顶栏（原型 `.header` + `.header-actions.naked`）：左侧眉标 + 衬线大标题，右侧两枚无边框图标钮——
+ * 列表顶栏：左侧眉标 + 衬线大标题，右侧两枚无边框图标钮——
  * 导入与导出、新建人物。新建钮用动作墨色，迁移钮用主题强调色。
  */
 @Composable
@@ -74,7 +74,7 @@ internal fun LibraryHeader(
     }
 }
 
-/** 顶栏图标钮（原型 `.header-actions .add`）：38dp、圆角 12、无底无边。 */
+/** 顶栏图标钮：38dp、圆角 12、无底无边。 */
 @Composable
 private fun HeaderIconButton(label: String, tag: String, icon: ImageVector, tint: Color, onClick: () -> Unit) {
     PressScaleBox(
@@ -90,7 +90,7 @@ private fun HeaderIconButton(label: String, tag: String, icon: ImageVector, tint
     }
 }
 
-/** 分区标（原型 `.section`）：左侧名称 + 右侧衬线两位计数。 */
+/** 分区标：左侧名称 + 右侧衬线两位计数。 */
 @Composable
 internal fun SectionLabel(title: String, count: String, modifier: Modifier = Modifier) {
     val palette = LoveBrainTheme.colors
@@ -107,7 +107,7 @@ internal fun SectionLabel(title: String, count: String, modifier: Modifier = Mod
     }
 }
 
-/** 空态引导（原型 `.empty-state`）：两张错开的纸 + 人物线稿 + 标题 + 两行说明 + 主按钮。 */
+/** 空态引导：两张错开的纸 + 人物线稿 + 标题 + 两行说明 + 主按钮。 */
 @Composable
 internal fun EmptyLibrary(modifier: Modifier = Modifier, onAddPerson: () -> Unit) {
     val palette = LoveBrainTheme.colors
@@ -118,7 +118,7 @@ internal fun EmptyLibrary(modifier: Modifier = Modifier, onAddPerson: () -> Unit
             .padding(KnowledgeSpec.EMPTY_PADDING)
             .testTag(KnowledgeTags.EMPTY_STATE),
         horizontalAlignment = Alignment.CenterHorizontally,
-        // 原型 `.empty-state{gap:12px}` 统一管子元素间距；整体居中靠 `justify-content:center`，不靠逐个堆 padding
+        // 统一 12dp 子元素间距；整体居中靠 CenterVertically，不靠逐个堆 padding
         verticalArrangement = Arrangement.spacedBy(KnowledgeSpec.EMPTY_GAP, Alignment.CenterVertically)
     ) {
         EmptyArt()
@@ -128,7 +128,7 @@ internal fun EmptyLibrary(modifier: Modifier = Modifier, onAddPerson: () -> Unit
             style = KnowledgeText.EmptyBody,
             color = KnowledgeInk.ink(palette, KnowledgeInk.MUTED),
             textAlign = TextAlign.Center,
-            // 原型 `.empty-state p{margin:0 0 10px}`：在统一的 12px 间距之外，说明与按钮之间再多留 10
+            // 在统一的 12dp 间距之外，说明与按钮之间再多留 10dp
             modifier = Modifier.padding(bottom = KnowledgeSpec.EMPTY_BODY_BOTTOM)
         )
         PrimaryButton(
@@ -139,11 +139,11 @@ internal fun EmptyLibrary(modifier: Modifier = Modifier, onAddPerson: () -> Unit
     }
 }
 
-/** 两张纸（原型 `.empty-art`）：后一张偏紫、左倾 12°，前一张纸色、右倾 11° 并压着人物线稿。 */
+/** 两张纸：后一张偏紫、左倾 12°，前一张纸色、右倾 11° 并压着人物线稿。 */
 @Composable
 private fun EmptyArt() {
     val palette = LoveBrainTheme.colors
-    // 原型 `.empty-art{margin:0 0 12px}`：在统一的 12px 间距之外，纸稿与标题之间再多留一格
+    // 在统一的 12dp 间距之外，纸稿与标题之间再多留一格
     Box(modifier = Modifier.padding(bottom = KnowledgeSpec.EMPTY_ART_BOTTOM)) {
         Box(
             modifier = Modifier

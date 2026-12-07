@@ -10,20 +10,20 @@ import androidx.compose.ui.input.pointer.pointerInput
 import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.unit.dp
 
-/** 原型 `list-gestures.js`：停留这么久算长按。 */
+/** 停留达到该时长判定为长按（ms）。 */
 const val LONG_PRESS_MILLIS: Long = 500L
 
-/** 原型同款位移阈值（10 CSS px）；按 dp 计，高密度屏上不会因像素多而变得难触发。 */
+/** 长按位移阈值（10dp），高密度屏上保持触发手感一致。 */
 private val LONG_PRESS_SLOP = 10.dp
 
 /**
- * 「短按进详情 / 长按出管理」二合一手势，严格对齐原型 `bindPersonGestures`：
+ * 「短按进详情 / 长按出管理」二合一手势：
  *
  * - 按下后手指**离开按下点**的累计位移超过 10dp 即作废——列表滚动时手指必然移动；
  * - 停满 [LONG_PRESS_MILLIS] 仍在原位 → [onLongPress]；
  * - 原地抬手且没满时长 → [onClick]。
  *
- * 不用 `detectTapGestures(onLongTap = …)`：它的长按超时取系统默认值（各厂商不一），钉不住原型写死的 500ms。
+ * 不用 `detectTapGestures(onLongTap = …)`：它的长按超时取系统默认值（各厂商不一），无法固定 500ms。
  *
  * Why 只靠 `withTimeoutOrNull` 一个计时源：早先另起一个 `delay(500)` 协程与它赛跑，两者谁先到没有保证——
  * 超时先返回会掐掉还没执行的 `onLongPress()`，按满 500ms 既不弹管理也不进详情。

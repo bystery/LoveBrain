@@ -17,6 +17,7 @@ import com.lovebrain.app.util.L
 import kotlinx.serialization.encodeToString
 import kotlinx.serialization.json.Json
 import kotlinx.serialization.serializer
+import java.util.concurrent.ConcurrentHashMap
 
 /**
  * 加密存储：API Key 与全部用户偏好唯一落盘边界（实现 [SettingsStorePort]）。
@@ -25,9 +26,9 @@ import kotlinx.serialization.serializer
 class SecurePrefs(context: Context) : SettingsStorePort {
 
     private val isEncrypted: Boolean
+    val isEncryptedStorageReady: Boolean get() = isEncrypted
     private val prefs: SharedPreferences
-    private var memoryKey: String = ""
-    private var memoryTicketKeyMap: MutableMap<String, String>? = null
+    private val memoryTicketKeyMap = ConcurrentHashMap<String, String>()
     private val json = Json { ignoreUnknownKeys = true }
 
     init {
@@ -45,13 +46,11 @@ class SecurePrefs(context: Context) : SettingsStorePort {
             )
         }.getOrElse {
             enc = false
+            runCatching { L.e("SecurePrefs Keystore unavailable, using volatile in-memory key store", it) }
             context.getSharedPreferences("lovebrain_prefs_fallback", Context.MODE_PRIVATE)
         }
         isEncrypted = enc
 
-        if (!isEncrypted) {
-            memoryTicketKeyMap = mutableMapOf()
-        }
         if (isEncrypted) {
             migrateAndDeleteOldPlaintextKeys(context)
         }
@@ -64,24 +63,7 @@ class SecurePrefs(context: Context) : SettingsStorePort {
         reconcileLegacyCaptureEnabledOnce(context)
     }
 
-    // ═══════════ 兼容旧单 Key 字段（供历史迁移与单测保留） ═══════════
-
-    var apiKey: String
-        get() = if (isEncrypted) prefs.getString(KEY_API_KEY, "") ?: "" else memoryKey
-        set(value) {
-            if (isEncrypted) prefs.edit().putString(KEY_API_KEY, value).apply()
-            else memoryKey = value
-        }
-
-    var model: String
-        get() = prefs.getString(KEY_MODEL, AppConfig.DEFAULT_MODEL) ?: AppConfig.DEFAULT_MODEL
-        set(value) = prefs.edit().putString(KEY_MODEL, value).apply()
-
-    var baseUrl: String
-        get() = prefs.getString(KEY_BASE_URL, AppConfig.API_BASE_URL) ?: AppConfig.API_BASE_URL
-        set(value) = prefs.edit().putString(KEY_BASE_URL, value).apply()
-
-    // ═══════════ v1.5 主题与人物上下文 ═══════════
+    // ═══════════ 主题与人物上下文 ═══════════
 
     override var themeId: ThemeId
         get() = ThemeId.fromWire(prefs.getString(KEY_THEME_ID, null))
@@ -90,10 +72,6 @@ class SecurePrefs(context: Context) : SettingsStorePort {
     override var selectedPersonId: String?
         get() = prefs.getString(KEY_SELECTED_PERSON_ID, null)?.takeIf { it.isNotBlank() }
         set(value) = prefs.edit().putString(KEY_SELECTED_PERSON_ID, value).apply()
-
-    override var thinkingMode: Int
-        get() = prefs.getInt(KEY_THINKING, 0).coerceIn(0, 1)
-        set(value) = prefs.edit().putInt(KEY_THINKING, value.coerceIn(0, 1)).apply()
 
     override var activeTicketId: String?
         get() = prefs.getString(KEY_ACTIVE_TICKET_ID, null)
@@ -213,7 +191,7 @@ class SecurePrefs(context: Context) : SettingsStorePort {
 
     override fun getWorkerApiKey(ticketId: String): String? {
         if (!isEncrypted) {
-            return memoryTicketKeyMap?.get(ticketId)?.takeIf { it.isNotEmpty() }
+            return memoryTicketKeyMap[ticketId]?.takeIf { it.isNotEmpty() }
         }
         return prefs.getString("provider_key_$ticketId", null)
     }
@@ -222,7 +200,7 @@ class SecurePrefs(context: Context) : SettingsStorePort {
         if (isEncrypted) {
             prefs.edit().putString("provider_key_$ticketId", apiKey).apply()
         } else {
-            memoryTicketKeyMap?.set(ticketId, apiKey)
+            memoryTicketKeyMap[ticketId] = apiKey
         }
     }
 
@@ -230,7 +208,7 @@ class SecurePrefs(context: Context) : SettingsStorePort {
         if (isEncrypted) {
             prefs.edit().remove("provider_key_$ticketId").apply()
         }
-        memoryTicketKeyMap?.remove(ticketId)
+        memoryTicketKeyMap.remove(ticketId)
     }
 
     private fun reconcileLegacyCaptureEnabledOnce(context: Context) {
@@ -273,12 +251,8 @@ class SecurePrefs(context: Context) : SettingsStorePort {
     companion object {
         const val CURRENT_ACCESSIBILITY_DISCLOSURE_VERSION = 1
 
-        private const val KEY_API_KEY = "deepseek_api_key"
-        private const val KEY_MODEL = "deepseek_model"
-        private const val KEY_BASE_URL = "api_base_url"
         private const val KEY_THEME_ID = "v15_theme_id"
         private const val KEY_SELECTED_PERSON_ID = "v15_selected_person_id"
-        private const val KEY_THINKING = "thinking_enabled"
         private const val KEY_API_STATS = "saved_api_stats"
         private const val KEY_PANEL_WIDTH = "panel_width"
         private const val KEY_PANEL_HEIGHT = "panel_height"

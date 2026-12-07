@@ -4,7 +4,6 @@ import androidx.compose.foundation.background
 import androidx.compose.foundation.border
 import androidx.compose.foundation.interaction.MutableInteractionSource
 import androidx.compose.foundation.selection.selectable
-import androidx.compose.foundation.selection.toggleable
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
@@ -51,7 +50,7 @@ private fun ProviderConfig.withoutModelAt(index: Int): ProviderConfig {
     )
 }
 
-/** 表单组容器（原型 `.cfg-group`）：13dp 圆角玻璃渐变 + 组头（线框图标 + 标题 + 右侧英文小注）。 */
+/** 表单组容器：13dp 圆角玻璃渐变 + 组头（线框图标 + 标题 + 右侧英文小注）。 */
 @Composable
 internal fun FormGroup(icon: ImageVector, title: String, note: String?, content: @Composable () -> Unit) {
     val palette = LoveBrainTheme.colors
@@ -59,16 +58,13 @@ internal fun FormGroup(icon: ImageVector, title: String, note: String?, content:
     Column(
         modifier = Modifier
             .fillMaxWidth()
-            // `.cfg-group{margin:0 0 9px}`
             .padding(bottom = Spec.FORM_GROUP_BOTTOM)
             .clip(shape)
-            // `.cfg-group{background:linear-gradient(145deg,#fffaf3a6,#fff6ec55)}`
             .background(Brush.linearGradient(listOf(palette.card.copy(alpha = 0.65f), palette.card.copy(alpha = 0.33f))))
             .border(1.dp, LoveBrainGlass.BorderGlass, shape)
             .padding(Spec.FORM_GROUP_PADDING)
     ) {
         Row(
-            // `.cfg-heading{gap:8px;margin-bottom:9px}`
             modifier = Modifier.fillMaxWidth().padding(bottom = Spec.FIELD_MARGIN),
             horizontalArrangement = Arrangement.SpaceBetween,
             verticalAlignment = Alignment.CenterVertically
@@ -77,7 +73,6 @@ internal fun FormGroup(icon: ImageVector, title: String, note: String?, content:
                 HomeIcon(icon, tint = palette.action, modifier = Modifier.size(15.dp))
                 Text(title, style = Spec.FORM_HEADING, color = Spec.stateText(palette))
             }
-            // `.cfg-heading small{font:9px Georgia;letter-spacing:1.4px}`
             note?.let { Text(it, style = HomeText.PageEyebrow.copy(fontSize = 9.sp, lineHeight = 12.sp), color = Spec.cardSubText(palette), maxLines = 1) }
         }
         content()
@@ -86,7 +81,6 @@ internal fun FormGroup(icon: ImageVector, title: String, note: String?, content:
 
 @Composable
 internal fun FieldLabel(text: String) {
-    // `.df{font-size:11px}`：字段名紧贴自己的输入框
     Text(text, style = HomeText.Small, color = Spec.subText(LoveBrainTheme.colors))
 }
 
@@ -110,7 +104,6 @@ internal fun ModelsGroup(state: HomeUiState, editor: ProviderEditorState.Editing
                 )
             }
         }
-        // 原型在模型组内直接续排，组与单元之间不再叠统一间隔
         SecondaryButton(
             text = stringResource(R.string.home7_form_add_model),
             onClick = { onIntent(HomeIntent.UpdateProviderDraft(draft.copy(models = draft.models + ModelConfig(id = ModelId("model_${UUID.randomUUID()}"), name = "")))) },
@@ -119,7 +112,7 @@ internal fun ModelsGroup(state: HomeUiState, editor: ProviderEditorState.Editing
     }
 }
 
-/** 单个模型单元（原型 `.modelunit`）：改名不换 id（id 是仓库侧的身份，改了就成了另一个模型）。 */
+/** 单个模型单元：改名不换 id（id 是仓库侧的身份，改了就成了另一个模型）。 */
 @Composable
 private fun ModelUnit(
     index: Int,
@@ -135,10 +128,8 @@ private fun ModelUnit(
     Column(
         modifier = Modifier
             .fillMaxWidth()
-            // `.modelunit{margin:9px 0}`
             .padding(vertical = Spec.MODEL_UNIT_TOP)
             .clip(unitShape)
-            // `.modelunit{background:#fffaf34c;border:1px solid #e4c5c15e}`
             .background(palette.card.copy(alpha = 0.30f))
             .border(1.dp, palette.line.copy(alpha = 0.37f), unitShape)
             .padding(Spec.MODEL_UNIT_PADDING)
@@ -170,7 +161,6 @@ private fun ModelUnit(
             onValueChange = { submit(draft.copy(models = draft.models.mapIndexed { i, m -> if (i == index) m.copy(name = it) else m })) },
             placeholder = stringResource(R.string.home7_form_model_hint)
         )
-        // `.modelopts{gap:12px;margin:5px 0 2px;flex-wrap:wrap}`
         Row(
             modifier = Modifier.fillMaxWidth().padding(top = Spec.MODEL_OPTS_TOP, bottom = 2.dp),
             horizontalArrangement = Arrangement.spacedBy(Spec.MODEL_OPTS_GAP)
@@ -192,23 +182,6 @@ private fun ModelUnit(
                 HomeRadio(selected = isActive)
                 Spacer(Modifier.width(Spec.FIELD_GAP))
                 Text(stringResource(R.string.home7_form_model_set_active), style = HomeText.Small, color = Spec.stateText(palette))
-            }
-            Row(
-                modifier = Modifier
-                    .clip(RoundedCornerShape(Spec.BUTTON_RADIUS))
-                    .toggleable(
-                        interactionSource = remember { MutableInteractionSource() },
-                        indication = null,
-                        value = model.thinking,
-                        role = Role.Checkbox,
-                        onValueChange = { submit(draft.copy(models = draft.models.mapIndexed { i, m -> if (i == index) m.copy(thinking = it) else m })) }
-                    )
-                    .padding(vertical = 4.dp),
-                verticalAlignment = Alignment.CenterVertically
-            ) {
-                HomeCheckBox(checked = model.thinking)
-                Spacer(Modifier.width(Spec.FIELD_GAP))
-                Text(stringResource(R.string.home7_form_model_thinking), style = HomeText.Small, color = Spec.stateText(palette))
             }
         }
         Row(verticalAlignment = Alignment.CenterVertically) {

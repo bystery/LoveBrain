@@ -41,6 +41,7 @@ import com.lovebrain.app.model.UsageEntry
 import com.lovebrain.app.model.UsageFilter
 import com.lovebrain.app.model.UsageKind
 import com.lovebrain.app.ui.home.HomeSpec as Spec
+import com.lovebrain.app.util.UsagePricer
 import java.text.SimpleDateFormat
 import java.util.Date
 import java.util.Locale
@@ -56,7 +57,6 @@ fun HomeUsagePage(state: HomeUiState, onIntent: (HomeIntent) -> Unit) {
         eyebrow = stringResource(R.string.home7_page_usage_en)
     ) {
         LedgerHero(state = state, modifier = Modifier.padding(bottom = Spec.LEDGER_BOTTOM))
-        // `.expense-split{gap:8px}`
         Row(modifier = Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
             SplitCell(
                 icon = LbIcons.Chat,
@@ -94,8 +94,8 @@ fun HomeUsagePage(state: HomeUiState, onIntent: (HomeIntent) -> Unit) {
 }
 
 /**
- * 总额卡（原型 `.ledger-hero`）。两格拆分只报次数、不报金额：[com.lovebrain.app.model.UsageSummary] 没有按类拆分的金额，
- * 原型里的拆分金额在这里造不出来，拿总额去凑就是假数。
+ * 总额卡。两格拆分只报次数、不报金额：[com.lovebrain.app.model.UsageSummary] 没有按类拆分的金额，
+ * 不能拿总额拆算成虚假分项。
  */
 @Composable
 private fun LedgerHero(state: HomeUiState, modifier: Modifier = Modifier) {
@@ -106,11 +106,9 @@ private fun LedgerHero(state: HomeUiState, modifier: Modifier = Modifier) {
         modifier = modifier
             .fillMaxWidth()
             .clip(shape)
-            // `.ledger-hero{background:linear-gradient(135deg,#fff9f1bc,#e7babb5b);box-shadow:inset 0 1px 1px ...}`
             .background(Brush.linearGradient(listOf(palette.card.copy(alpha = 0.74f), palette.accent.copy(alpha = 0.36f))))
             .border(1.dp, LoveBrainGlass.BorderGlass, shape)
     ) {
-        // `.ledger-hero img{right:0;bottom:-10px;width:45%;height:100%;opacity:.45;mask-image:radial-gradient(ellipse at 90% 60%,#000,transparent 75%)}`
         // Why 外面再包一层 matchParentSize 的 Box：本页在 verticalScroll 里，高度约束无限，直接 fillMaxHeight 不生效，
         // 花枝只能按原图高度画；容器跟卡片一起量出高度后，图片才铺得满
         Box(modifier = Modifier.matchParentSize()) {
@@ -122,7 +120,6 @@ private fun LedgerHero(state: HomeUiState, modifier: Modifier = Modifier) {
                     .fillMaxWidth(Spec.LEDGER_ART_WIDTH)
                     .fillMaxHeight()
                     .feather { size ->
-                        // `mask-image:radial-gradient(ellipse at 90% 60%,#000,transparent 75%)`
                         Brush.radialGradient(
                             0f to Color.Black,
                             0.75f to Color.Transparent,
@@ -154,7 +151,6 @@ private fun LedgerHero(state: HomeUiState, modifier: Modifier = Modifier) {
                     .padding(top = 4.dp, bottom = 10.dp)
                     .testTag(HomeTags.USAGE_AMOUNT)
             )
-            // `.ledger-meta{gap:9px;flex-wrap:wrap}`
             Row(horizontalArrangement = Arrangement.spacedBy(9.dp), verticalAlignment = Alignment.CenterVertically) {
                 Text(stringResource(R.string.home7_usage_replies_meta, usage.replyCount), style = HomeText.Caption, color = Spec.subText(palette))
                 Text(stringResource(R.string.home7_usage_memory_meta, usage.memoryCount), style = HomeText.Caption, color = Spec.subText(palette))
@@ -167,13 +163,9 @@ private fun LedgerHero(state: HomeUiState, modifier: Modifier = Modifier) {
 @Composable
 private fun formatAmount(amountMicros: Long?): String =
     if (amountMicros == null) stringResource(R.string.cost_unknown)
-    else AMOUNT_FORMAT.format(amountMicros / MICROS_PER_UNIT)
+    else UsagePricer.formatYuanMicros(amountMicros)
 
-// U+00A5（货币符号）是标点而非文案，资源表没有带占位符的金额格式串；写码位转义，免得被编码链路改写
-private const val AMOUNT_FORMAT = "\u00A5%.2f"
-private const val MICROS_PER_UNIT = 1_000_000.0
-
-/** 拆分格（原型 `.expense-box`）：图标 + 类别 / 次数 / 说明。 */
+/** 拆分格：图标 + 类别 / 次数 / 说明。 */
 @Composable
 private fun SplitCell(icon: androidx.compose.ui.graphics.vector.ImageVector, title: String, value: String, note: String, modifier: Modifier = Modifier) {
     val palette = LoveBrainTheme.colors
@@ -239,7 +231,7 @@ private fun UsageEntryRow(entry: UsageEntry, divider: Boolean, dividerColor: Col
         verticalAlignment = Alignment.CenterVertically,
         horizontalArrangement = Arrangement.spacedBy(6.dp)
     ) {
-        // `.exp-icon{background:#ead0cd8f;color:#a66b75}`：回复/分享走对话图标，记忆/互动记录走笔记本
+        // 回复/分享走对话图标，记忆/互动记录走笔记本
         val icon = if (entry.kind == UsageKind.REPLY || entry.kind == UsageKind.SHARE) LbIcons.Chat else LbIcons.Notebook
         Box(
             modifier = Modifier

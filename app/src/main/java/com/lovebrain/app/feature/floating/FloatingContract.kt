@@ -44,7 +44,8 @@ sealed interface RoundState {
         val allCandidates: List<ReplyCandidate>,
         val batchIndex: Int = 0,
         val selectedIds: Set<CandidateId> = emptySet(),
-        val feedbackMap: Map<CandidateId, CandidateFeedback> = emptyMap()
+        val feedbackMap: Map<CandidateId, CandidateFeedback> = emptyMap(),
+        val advisorNote: String = ""
     ) : RoundState {
         val batchSize: Int get() = PromptComposer.REPLY_BATCH_SIZE
         val totalBatches: Int
@@ -65,9 +66,8 @@ sealed interface RoundState {
 }
 
 /**
- * 悬浮窗状态（1:1 对齐 Phase 7.8 + 拍板决议）：
- * - 决策 3：彻底删除回复卡改写（无本地编辑框、无 AI 改写状态）；
- * - 决策 4B：SETTINGS 屏包含独立「持续意图（persistentIntention）」输入并透传至 01_reply INTENTION；
+ * 悬浮窗状态：
+ * - SETTINGS 屏包含独立「持续意图（persistentIntention）」输入并透传至 01_reply INTENTION；
  * - 01_reply 15 条本地每批 3 条零费翻页，耗尽后调用 Regenerate 才重调模型；
  * - 顶栏费用与用量来自同进程 UsageRepository 真源：[usage] 为 null 表示账本尚未加载，
  *   非 null 但未计费同样显示「—」——两种情况都不是 ¥0.00，绝不伪造金额。
@@ -142,7 +142,7 @@ sealed interface FloatingIntent {
     // 03_guide 初始态话题选择
     data class SelectTopic(val topicId: String?) : FloatingIntent
 
-    // 设置页（含决策 4B 独立持续意图输入）
+    // 设置页（含独立持续意图输入）
     data class UpdateBackdropOpacity(val percent: Int) : FloatingIntent
     data class UpdateAutoCollapseOutside(val enabled: Boolean) : FloatingIntent
     data class UpdateReplyCardLayout(val layout: ReplyCardLayout) : FloatingIntent

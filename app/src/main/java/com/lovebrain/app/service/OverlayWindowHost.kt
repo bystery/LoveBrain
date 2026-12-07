@@ -34,8 +34,8 @@ internal enum class OverlayAttach {
  * - 悬浮窗权限可能在运行中被回收；
  * - addView / updateViewLayout 会抛（view 已被移除、尺寸非法）；
  * - ComposeView 必须挂上 Lifecycle / ViewModelStore / SavedState 三个宿主，否则 composition 起不来；
- * - 部分 ROM 上窗口背景不透 → 圆角球外面套一圈矩形。这个历史 bug 的修法（强制透明背景）
- *   和窗口类型 / 像素格式一样只留这一处，两扇窗各处抄一份就修不全。
+ * - 部分 ROM 上窗口背景不透会导致圆角球外侧露出矩形底，因此在这里统一强制透明背景，
+ *   与窗口类型 / 像素格式集中在同一处处理，避免气泡与面板两扇窗各写一份。
  *
  * 「球画什么」「面板画什么」「谁该抢焦点」都不在这里，各有各的文件。
  * 这里也**不持有任何协程**：服务生命周期内唯一的协程账本在 FloatingService。
@@ -67,7 +67,7 @@ internal class OverlayWindowHost(
      * 悬浮窗 LayoutParams 的唯一出处。
      *
      * 窗口类型固定 TYPE_APPLICATION_OVERLAY；
-     * 矩形外露修复：RGBA_8888 比 TRANSLUCENT 更可靠（部分 ROM 上 TRANSLUCENT 背景不透明）。
+     * 使用 RGBA_8888 而非 TRANSLUCENT，避免部分 ROM 上半透明窗口背景不透。
      */
     fun overlayParams(
         width: Int,
@@ -83,8 +83,8 @@ internal class OverlayWindowHost(
     }
 
     /**
-     * 悬浮窗 ComposeView 宿主样板（桥接生命周期 + 透明背景防矩形外露）。
-     * 集中一处，避免气泡/面板各抄一份导致矩形外露 bug 修不全。
+     * 悬浮窗 ComposeView 宿主样板（桥接生命周期 + 透明背景）。
+     * 集中一处，避免气泡/面板两扇窗各抄一份导致透明设置不一致。
      */
     fun newComposeView(): ComposeView = ComposeView(context).apply {
         setViewTreeLifecycleOwner(treeOwner)
@@ -139,7 +139,7 @@ internal class OverlayWindowHost(
         imm.hideSoftInputFromWindow(view.windowToken, 0)
     }
 
-    /** 矩形外露修复：强制悬浮窗 view 背景透明（addView 后调用，防 ComposeView attach 后重设主题背景） */
+    /** 强制悬浮窗 view 背景透明（addView 后调用，防 ComposeView attach 后重设主题背景） */
     private fun View.forceTransparentWindowBackground() {
         try {
             background = null

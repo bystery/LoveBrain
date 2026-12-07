@@ -18,7 +18,7 @@ sealed interface AppRoute {
         }
 }
 
-/** 默认首屏为 KNOWLEDGE（对齐 Phase 7.8 LoveBrain.html），默认主题 GREEN */
+/** 默认首屏为 KNOWLEDGE，默认主题 GREEN */
 data class AppUiState(
     val route: AppRoute = AppRoute.Knowledge(),
     val theme: ThemeId = ThemeId.DEFAULT,

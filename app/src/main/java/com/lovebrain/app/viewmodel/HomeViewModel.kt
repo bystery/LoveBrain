@@ -217,7 +217,7 @@ class HomeViewModel(
             }
             HomeIntent.NextInspiration -> viewModelScope.launch { inspiration.next() }
             is HomeIntent.SelectInspiration -> {
-                // 原型 choose-quote：选中并回到今日页，说明与取消收藏都在那一页
+                // 选中后切回今日页查看详情或取消收藏
                 viewModelScope.launch { inspiration.select(intent.id) }
                 _uiState.update { it.copy(inspirationTab = InspirationTab.TODAY) }
             }
@@ -278,7 +278,7 @@ class HomeViewModel(
             // 完整端点而非 `/v1` 短地址：正式生成直接 POST 这个地址、不补路径，短地址会整条链路 404
             endpoint = "https://api.deepseek.com/v1/chat/completions",
             credentialRef = null,
-            models = listOf(ModelConfig(ModelId("deepseek-chat"), "deepseek-chat", thinking = false)),
+            models = listOf(ModelConfig(ModelId("deepseek-chat"), "deepseek-chat")),
             activeModelId = ModelId("deepseek-chat"),
             timeoutSeconds = 120
         )

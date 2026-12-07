@@ -40,7 +40,6 @@ class ProviderGenerateTimeoutTierTest {
         prefs = mockk(relaxed = true)
         every { prefs.activeTicketId } returns "A"
         every { prefs.getWorkerApiKey(any()) } returns "key-A"
-        every { prefs.thinkingMode } returns 0
     }
 
     @After
@@ -53,7 +52,6 @@ class ProviderGenerateTimeoutTierTest {
         name = "慢速兼容服务",
         baseUrl = "https://provider-a.example.com/v1/chat",
         model = "model-a-flash",
-        thinkingMode = 0,
         generateTimeoutSec = timeoutSec
     )
 
@@ -84,7 +82,7 @@ class ProviderGenerateTimeoutTierTest {
     @Test
     fun `legacy ticket json without timeout field decodes to null and resolves to default`() {
         val legacyJson = """[{"id":"A","name":"老数据","baseUrl":"https://provider-a.example.com/v1/chat",""" +
-            """"model":"model-a-flash","models":["model-a-flash"],"thinkingMode":0}]"""
+            """"model":"model-a-flash","models":["model-a-flash"]}]"""
         val decoded = Json { ignoreUnknownKeys = true }
             .decodeFromString(ListSerializer(ProviderTicket.serializer()), legacyJson)
         assertEquals(1, decoded.size)

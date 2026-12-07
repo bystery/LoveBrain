@@ -16,7 +16,7 @@ import androidx.compose.ui.text.style.TextOverflow
 import com.lovebrain.app.core.designsystem.LoveBrainTheme
 
 /**
- * 原型三种整宽按钮共用的壳（`.primary,.secondary,.danger`）：圆角 10、最小高 39、内边距 10×12。
+ * 三种整宽按钮共用的壳：圆角 10、最小高 39、内边距 10×12。
  * 禁用态保留 `Disabled` 语义而非摘掉点击——语义测试靠它判断「保存钮是否可按」。
  */
 @Composable
@@ -52,7 +52,7 @@ private fun SolidButton(
     }
 }
 
-/** 主按钮（原型 `.primary`）：实心强调色；禁用时是 `#d9c6d1` 档的淡紫灰底。 */
+/** 主按钮：实心强调色；禁用时是 `#d9c6d1` 档的淡紫灰底。 */
 @Composable
 fun PrimaryButton(text: String, onClick: () -> Unit, modifier: Modifier = Modifier, enabled: Boolean = true) {
     val palette = LoveBrainTheme.colors
@@ -67,7 +67,7 @@ fun PrimaryButton(text: String, onClick: () -> Unit, modifier: Modifier = Modifi
     )
 }
 
-/** 次按钮（原型 `.secondary`）：卡片底 + 细描边 + 墨色字。 */
+/** 次按钮：卡片底 + 细描边 + 墨色字。 */
 @Composable
 fun SecondaryButton(text: String, onClick: () -> Unit, modifier: Modifier = Modifier, enabled: Boolean = true) {
     val palette = LoveBrainTheme.colors
@@ -82,7 +82,7 @@ fun SecondaryButton(text: String, onClick: () -> Unit, modifier: Modifier = Modi
     )
 }
 
-/** 危险动作按钮（原型 `.danger` / 确认框里的 destructive）：与首页 `DangerLink` 同用 [LoveBrainPalette.error]。 */
+/** 危险动作按钮：与首页 `DangerLink` 同用 [LoveBrainPalette.error]。 */
 @Composable
 fun DangerButton(text: String, onClick: () -> Unit, modifier: Modifier = Modifier, enabled: Boolean = true) {
     val palette = LoveBrainTheme.colors
@@ -97,7 +97,7 @@ fun DangerButton(text: String, onClick: () -> Unit, modifier: Modifier = Modifie
     )
 }
 
-/** 文字型危险动作（原型确认框的「放弃修改」等纯文字钮）：无底，仅 error 色文字。 */
+/** 文字型危险动作（确认框的「放弃修改」等纯文字钮）：无底，仅 error 色文字。 */
 @Composable
 fun PlainDangerButton(text: String, onClick: () -> Unit, modifier: Modifier = Modifier, enabled: Boolean = true) {
     PressScaleBox(

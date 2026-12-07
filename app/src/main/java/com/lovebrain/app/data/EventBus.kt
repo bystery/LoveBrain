@@ -3,17 +3,13 @@ package com.lovebrain.app.data
 import android.os.SystemClock
 import com.lovebrain.app.domain.port.CaptureMessageBusPort
 import com.lovebrain.app.domain.port.CapturedBusEvent
-import com.lovebrain.app.domain.port.PanelRequestEvent
 import com.lovebrain.app.util.L
 import kotlinx.coroutines.flow.MutableSharedFlow
-import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.SharedFlow
-import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asSharedFlow
-import kotlinx.coroutines.flow.asStateFlow
 
 /**
- * 进程内无障碍捕获与面板打开事件总线（实现 [CaptureMessageBusPort] 端口）。
+ * 进程内无障碍捕获消息总线（实现 [CaptureMessageBusPort] 端口）。
  */
 object EventBus : CaptureMessageBusPort {
 
@@ -33,17 +29,4 @@ object EventBus : CaptureMessageBusPort {
 
     fun emitCapturedMessage(text: String): Boolean =
         emitCapturedMessage(text, SystemClock.uptimeMillis())
-
-    private val _panelRequest = MutableStateFlow<PanelRequestEvent?>(null)
-    override val panelRequest: StateFlow<PanelRequestEvent?> = _panelRequest.asStateFlow()
-
-    override fun requestPanel(mode: Int) {
-        _panelRequest.value = PanelRequestEvent(mode)
-    }
-
-    override fun consumePanelRequest(): PanelRequestEvent? {
-        val r = _panelRequest.value
-        _panelRequest.value = null
-        return r
-    }
 }

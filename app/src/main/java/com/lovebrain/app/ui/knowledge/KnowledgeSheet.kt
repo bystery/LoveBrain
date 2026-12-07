@@ -34,22 +34,22 @@ import com.lovebrain.app.core.designsystem.LbIcons
 import com.lovebrain.app.core.designsystem.LoveBrainTheme
 
 /**
- * 知识库底部抽屉的唯一脚手架（原型 `.scrim` + `.sheet`）。
+ * 知识库底部抽屉的唯一脚手架（遮罩 + 面板）。
  *
  * 不借用 AppShell 的弹窗通道，也不用 AlertDialog——它需要 Activity token，且与设计系统不符。
  * 遮罩自己接住触摸：没有这一层，抽屉之外的区域在命中测试里是「透明」的，点上去会穿透到下层列表。
- * 遮罩从状态栏一直铺到屏幕底——任务书要求的「暗遮罩通顶」就落在这一个 `fillMaxSize` 上。
- * 原型遮罩另带 2px 背景模糊（`backdrop-filter`）；Compose 没有等价的跨 API 低成本做法，落为纯色遮罩。
+ * 遮罩从状态栏一直铺到屏幕底，让暗遮罩覆盖全屏。
+ * 遮罩使用纯色暗遮罩，避免跨 API 背景模糊带来的额外开销。
  *
- * 面板高度是**上限**而不是定高（原型 `max-height:96%`）：内容少的抽屉（如人物管理）按内容收，
+ * 面板高度是**上限**而不是定高（最大占比见 [KnowledgeSpec.SHEET_MAX_FRACTION]）：内容少的抽屉（如人物管理）按内容收，
  * 不在底部空出一大片。上限同时扣掉状态栏安全区，面板顶边不会顶进状态栏 / 挖孔区。
  * 底部导航栏不再额外让位：抽屉画在壳层 `Scaffold` 的内容区里，那块区域已经避开了底栏；
  * 输入法则由 [imePadding] 避让。
  *
  * @param onDismiss 点遮罩、按返回键、点关闭钮的统一出口；调用方自行决定是直接关还是走脏检查。
  * @param footer 固定在底部的动作区，不随正文滚动。
- * @param headBottom 标题行的下间距（原型 `.sheet-head{margin-bottom:12px}`；补充抽屉覆写为 7）。
- * @param footerTop 页脚的上间距（原型 `.sheet-footer{padding-top:12px}`；补充抽屉覆写为 10）。
+ * @param headBottom 标题行的下间距（默认 12dp；补充抽屉覆写为 7）。
+ * @param footerTop 页脚的上间距（默认 12dp；补充抽屉覆写为 10）。
  */
 @Composable
 fun KnowledgeSheet(
@@ -91,7 +91,7 @@ fun KnowledgeSheet(
                     .align(Alignment.BottomCenter)
                     .fillMaxWidth()
                     .heightIn(max = sheetMaxHeight)
-                    // 原型 `.sheet{box-shadow:0 -9px 35px #30233322}`：抽屉向上投在遮罩上的柔和阴影
+                    // 抽屉向上投在遮罩上的柔和阴影
                     .shadow(KnowledgeSpec.SHEET_SHADOW_ELEVATION, shape, clip = false, ambientColor = KnowledgeSpec.SHEET_SHADOW, spotColor = KnowledgeSpec.SHEET_SHADOW)
                     .clip(shape)
                     .background(palette.paper)
@@ -121,7 +121,7 @@ fun KnowledgeSheet(
     }
 }
 
-/** 握手条 + 标题行（原型 `.grip` / `.sheet-head`）：衬线大标题、可选副标、右侧关闭钮。 */
+/** 握手条 + 标题行：衬线大标题、可选副标、右侧关闭钮。 */
 @Composable
 private fun SheetHeader(title: String, subtitle: String?, closeLabel: String, onDismiss: () -> Unit, headBottom: Dp) {
     val palette = LoveBrainTheme.colors

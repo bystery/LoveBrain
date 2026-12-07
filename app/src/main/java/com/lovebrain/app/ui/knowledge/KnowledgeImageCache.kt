@@ -79,7 +79,7 @@ fun rememberKnowledgeImage(assetPath: String): State<KnowledgeImageState> {
 /**
  * 画一张资产图；解码完成前不占位（装饰图晚一帧出现优于画一块假底色）。
  *
- * [alignment] 是裁切 / 对齐时的锚点（CSS `object-position`）：默认居中，调用方按原型的取值显式传入。
+ * [alignment] 是裁切 / 对齐时的锚点：默认居中，调用方按展示位需求显式传入。
  * 它排在参数表末尾并带默认值——既有的位置参数调用（含 `ui/profile`）不需要改。
  */
 @Composable

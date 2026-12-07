@@ -30,7 +30,7 @@ import com.lovebrain.app.model.SupplementItem
 import com.lovebrain.app.model.SupplementKind
 
 /**
- * 一条补充互动（原型 `.suppitem`）：顶行「种类 + 日期」→ 正文 → 来源行「手动补充[ · 语音] + 编辑」。
+ * 一条补充互动：顶行「种类 + 日期」→ 正文 → 来源行「手动补充[ · 语音] + 编辑」。
  * [focused] 为真时描边高亮并带 `已定位` 状态——从「人物」Tab 点进来时靠它滚到这一条。
  * [audio] 由调用方注入播放条，这一层只决定它摆在正文之后。
  */
@@ -109,7 +109,7 @@ internal fun SupplementRow(
     }
 }
 
-/** 原型 `kindIcons`（见面→pin、约会→heart、电话→phone、共同活动→calendar、其他→book）按工程种类取最贴近的一枚。 */
+/** 补充互动各类型对应的图标映射。 */
 internal fun supplementIcon(kind: SupplementKind): ImageVector = when (kind) {
     SupplementKind.MEET -> LbIcons.PushPin
     SupplementKind.CALL -> LbIcons.Phone

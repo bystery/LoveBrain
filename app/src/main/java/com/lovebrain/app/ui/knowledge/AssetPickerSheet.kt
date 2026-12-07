@@ -38,7 +38,7 @@ import com.lovebrain.app.core.designsystem.LoveBrainTheme
 import com.lovebrain.app.feature.knowledge.CatalogKind
 
 /**
- * 图鉴选择器（原型 `.assetgrid` 的 `03` + `04` 终态）：16 型 MBTI（按四大分组）或 12 星座（按黄道序），
+ * 图鉴选择器：16 型 MBTI（按四大分组）或 12 星座（按黄道序），
  * 3 列、圆角 24 的浅底瓦片 + 64dp 展牌图；「未填写」清空项独占一行。
  *
  * 选值语义是**即时生效**的：点一张即回调 [onPick] 并由调用方决定去留——它只在编辑抽屉内使用，
@@ -65,7 +65,7 @@ fun AssetPickerSheet(
             .background(KnowledgeSpec.SCRIM)
             .clickable(interactionSource = remember { MutableInteractionSource() }, indication = null, onClick = onDismiss)
     ) {
-        // 与 [KnowledgeSheet] 同一套高度规则：面板高度是上限（原型 `max-height:96%`），并扣掉状态栏安全区
+        // 与 [KnowledgeSheet] 同一套高度规则：面板高度为上限，并扣掉状态栏安全区
         BoxWithConstraints(modifier = Modifier.fillMaxSize().imePadding()) {
             val sheetMaxHeight = minOf(
                 maxHeight * KnowledgeSpec.SHEET_MAX_FRACTION,
@@ -133,14 +133,14 @@ fun AssetPickerSheet(
                     horizontalArrangement = Arrangement.spacedBy(KnowledgeSpec.ASSET_GRID_GAP),
                     verticalArrangement = Arrangement.spacedBy(KnowledgeSpec.ASSET_GRID_GAP)
                 ) {
-                    // 「未填写」清空项独占一行（原型 `.assetgrid .clearasset{grid-column:1/-1}`）；不带 tag：契约里只有具体图鉴才有 `kb_asset_option_<value>`
+                    // 「未填写」清空项独占一行；不带 tag：契约里只有具体图鉴才有 `kb_asset_option_<value>`
                     item(span = { GridItemSpan(maxLineSpan) }) {
                         AssetClearOption(selected = selected == null, onPick = onPick)
                     }
                     items(entries, key = { it.value }) { entry ->
                         AssetOption(
                             entry = entry,
-                            // 原型副文取「该类型的中文名」：MBTI 是 title；星座的 title 与主文同为星座名，改取元素
+                            // 副文取该类型的补充说明：MBTI 是中文 title；星座的 title 与主文同为星座名，改取元素
                             subtitle = if (kind == CatalogKind.MBTI) entry.title else entry.note,
                             selected = entry.value == selected,
                             onPick = onPick
@@ -184,12 +184,11 @@ private fun AssetClearOption(selected: Boolean, onPick: (String?) -> Unit) {
 }
 
 /**
- * 一枚图鉴瓦片（原型 `.assetgrid button`）：圆角 24 的浅底 + 展牌图 + 名称/说明；选中时 2dp 强调外框。
+ * 一枚图鉴瓦片：圆角 24 的浅底 + 展牌图 + 名称/说明；选中时 2dp 强调外框。
  *
- * 文字对应原型 `<b>${v}</b><small>${…[0]}</small>`：主文是落盘值，副文是该类型的另一项说明——
- * MBTI 的中文名在 [CatalogEntry.title]（「建筑师」）；星座的主文已是星座名，副文取 [CatalogEntry.note]
- * 里的元素（「火象星座」），否则两行会重复显示同一个星座名。
- * 原画按 `object-fit:contain` 完整放进方格（原型 `04` 的 `!important` 覆写），不裁边。
+ * 主文是落盘值，副文取该类型的补充说明：MBTI 的中文名在 [CatalogEntry.title]（「建筑师」），
+ * 星座主文已是星座名，副文改取 [CatalogEntry.note] 里的元素（「火象星座」），以免两行重复显示同一个星座名。
+ * 原画按 contain 比例完整放进方格，不裁边。
  */
 @Composable
 private fun AssetOption(

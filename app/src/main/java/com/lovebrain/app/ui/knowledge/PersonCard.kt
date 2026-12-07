@@ -33,8 +33,8 @@ import com.lovebrain.app.core.designsystem.PersonPalette
 import com.lovebrain.app.model.PersonSummary
 
 /**
- * 人物海报卡的三档（原型 `.card.hero` / `.grid .card` / `.preview .card`）。每档把全部差异列在这里，
- * 页面不靠 `if` 链反推——三档之间有 7 处尺寸不同，散落成条件分支后没法一眼对回原型。
+ * 人物海报卡的三档尺寸规格（置顶大卡 / 双列网格卡 / 编辑器实时预览）。每档把全部差异列在这里，
+ * 页面不靠 `if` 链反推——三档之间有 7 处尺寸不同，散落成条件分支后难以对照检查。
  */
 enum class PersonCardSize(
     val height: Dp,
@@ -82,7 +82,7 @@ enum class PersonCardSize(
 }
 
 /**
- * 统一人物海报卡（对齐原型 `card()` / `viewCard()`）：立绘铺满 → 两向压暗 → 左上阶段标 → 右上置顶标（仅大卡）→
+ * 统一人物海报卡：立绘铺满 → 两向压暗 → 左上阶段标 → 右上置顶标（仅大卡）→
  * 左下白字名字 / 简介 / 标签 → 右下雷达。
  *
  * @param pinned 仅置顶大卡显示「置顶」标。
@@ -142,7 +142,7 @@ fun PersonCard(
     }
 }
 
-/** 立绘：大卡铺满全高、只占左侧 75% 宽并把右缘羽化进人物底色（原型 `.hero .portrait{right:25%}`），其余铺满。照片优先于立绘。 */
+/** 立绘：大卡铺满全高、只占左侧 75% 宽并把右缘羽化进人物底色，其余铺满。照片优先于立绘。 */
 @Composable
 private fun CardPortrait(summary: PersonSummary, hero: Boolean) {
     if (hero) {
@@ -162,8 +162,8 @@ private fun CardPortrait(summary: PersonSummary, hero: Boolean) {
 /**
  * 左下名字块：名字、简介（有才画）、标签（有才画，最多三枚）。
  *
- * 右缘一律给右下角的雷达让位：大卡按卡宽比例留出右侧 43%（原型 `.hero .identity{left:15px;right:43%}`），
- * 小卡与预览卡留固定内边距（`.grid .identity{right:48px}` / `.preview .card .identity{right:45px}`）。
+ * 右缘一律给右下角的雷达让位：大卡按卡宽比例留出右侧 43%，
+ * 小卡与预览卡留固定内边距（分别 48dp / 45dp）。
  * [modifier] 由父 `Box` 用 `Modifier.align(...)` 给出对齐。
  */
 @OptIn(ExperimentalLayoutApi::class)
@@ -201,7 +201,7 @@ private fun CardIdentity(summary: PersonSummary, metrics: PersonCardSize, modifi
             )
         }
         if (summary.tags.isNotEmpty()) {
-            // 原型 `.tags{flex-wrap:wrap;max-height:34px;overflow:hidden}`：放不下就换行，最多两行，超出裁掉
+            // 放不下就换行，最多两行，超出裁掉
             FlowRow(
                 modifier = Modifier
                     .padding(top = KnowledgeSpec.TAGS_TOP)

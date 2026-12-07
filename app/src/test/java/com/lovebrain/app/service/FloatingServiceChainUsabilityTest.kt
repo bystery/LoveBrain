@@ -86,8 +86,7 @@ class FloatingServiceChainUsabilityTest {
             ticketId = providerId.value,
             apiKey = "sk-test",
             baseUrl = "https://api.deepseek.com/v1",
-            model = "deepseek-v4-flash",
-            thinkingMode = 0
+            model = "deepseek-v4-flash"
         )
         every { aiGateway.configForTicket(providerId.value) } returns reqConfig
 

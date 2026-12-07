@@ -46,7 +46,7 @@ class EditorCallbacks(
 )
 
 /**
- * 新建 / 编辑人物抽屉（对齐原型 `03-editor-view.js`）。
+ * 新建 / 编辑人物抽屉。
  *
  * 解锁闭环：保存成功或放弃后 ViewModel 把 `editor` 置回 `Closed`，`hasOpenModal` 随之为 false，
  * 底栏自动解锁——抽屉自己不碰导航状态。
@@ -184,7 +184,7 @@ fun PersonEditorSheet(
         PersonEditorSectionLabel(text = "主题色")
         PaletteSwatches(selected = draft.paletteIndex, enabled = !savingNow, onSelect = { update(draft.copy(paletteIndex = it)) })
 
-        // 「补充基本资料（选填）」：原型是可折叠分区，这里始终展开——字段不多，折叠只多一次点击
+        // 「补充基本资料（选填）」始终展开——字段不多，折叠只会增加一次多余点击
         HorizontalRule(modifier = Modifier.padding(top = KnowledgeSpec.MORE_TOP))
         Text(
             text = "补充基本资料（选填）",
@@ -283,7 +283,7 @@ private fun PersonDraft.toPreviewSummary(): PersonSummary = PersonSummary(
     photoPath = photoPath
 )
 
-/** 输入框上方的字段名 + 右侧提示（原型 `.field` / `label small`）。 */
+/** 输入框上方的字段名 + 右侧提示。 */
 @Composable
 internal fun PersonEditorFieldLabel(text: String, hint: String? = null) {
     val palette = LoveBrainTheme.colors
@@ -305,7 +305,7 @@ internal fun PersonEditorFieldLabel(text: String, hint: String? = null) {
     }
 }
 
-/** 分区名（原型 `.sectionlabel`）：头像、主题色这类非输入项的标题。 */
+/** 分区名：头像、主题色这类非输入项的标题。 */
 @Composable
 private fun PersonEditorSectionLabel(text: String, hint: String? = null) {
     val palette = LoveBrainTheme.colors

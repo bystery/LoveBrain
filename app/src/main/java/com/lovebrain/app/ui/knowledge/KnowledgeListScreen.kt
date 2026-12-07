@@ -42,7 +42,7 @@ data class KnowledgeListCallbacks(
 internal fun knowledgeTopInset(): Dp = WindowInsets.statusBars.asPaddingValues().calculateTopPadding()
 
 /**
- * 人物列表（对齐原型 `02-list-view.js` 的 `render`）：
+ * 人物列表：
  * 顶栏恒在 → 置顶「特别关注（01）」沉浸大卡（无置顶自动隐藏）→「人物收藏」双列网格；空态给引导。
  *
  * 长按 500ms 出人物管理，短按进详情（见 [longPressCard]）。
@@ -64,7 +64,7 @@ fun KnowledgeListScreen(
             .fillMaxSize()
             .background(palette.paper)
             .testTag(KnowledgeTags.ROOT)
-            // 状态栏安全区之下再留原型 `.main{padding:10px 13px 20px}` 的 10dp 顶距
+            // 状态栏安全区之下再留 10dp 顶距
             .padding(top = knowledgeTopInset() + KnowledgeSpec.PAGE_TOP)
     ) {
         LibraryHeader(

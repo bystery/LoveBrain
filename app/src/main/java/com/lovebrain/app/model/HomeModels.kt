@@ -15,7 +15,6 @@ data class ConnectionTestResult(
 data class ModelConfig(
     val id: ModelId,
     val name: String,
-    val thinking: Boolean = false,
     val verified: Boolean = false
 )
 
@@ -91,7 +90,7 @@ enum class CaptureTab { SCOPE, PERMISSIONS }
 enum class InspirationTab { TODAY, SAVED }
 enum class WeekTab { SUMMARY, MEMORIES }
 
-/** 用量类别：03_guide 依决策 5A 归入 MEMORY */
+/** 用量类别：03_guide 与后台知识更新归入 MEMORY */
 @Serializable
 enum class UsageKind { REPLY, SHARE, MEMORY, SUPPLEMENT }
 
@@ -102,7 +101,7 @@ enum class UsageFilter { ALL, REPLY, MEMORY }
 
 /**
  * 费用按百万分之一最小货币单位（amountMicros）存储，null 表示未计费/未知（绝不强转 0）。
- * 依决策 1A：人物删除后保留匿名化账本，personId 置为 null 且 personDisplayLabel 标「已删除人物」。
+ * 人物删除后保留匿名化账本，personId 置为 null 且 personDisplayLabel 标「已删除人物」。
  */
 data class UsageEntry(
     val id: String,

@@ -26,7 +26,7 @@
     <string name="capture_disclosure_reads_events">LoveBrain 会接收长按与窗口变化事件，并读取相关界面节点文字，用于判断你主动长按的消息以及"复制"菜单。</string>
     <string name="capture_disclosure_purpose">用于把你主动选择的聊天内容加入悬浮窗，从而生成回复建议。</string>
     <string name="capture_disclosure_sends_provider">当你请求 AI 回复时，相关聊天文字和所需知识上下文会发送给你在 LoveBrain 中配置的 AI 模型供应商。</string>
-    <string name="capture_disclosure_writes_kb">捕获内容可在后续操作中写入 LoveBrain 本地知识库，例如聊天归档、谈心记录和画像更新所需的数据。</string>
+    <string name="capture_disclosure_writes_kb">捕获内容可在后续操作中写入 LoveBrain 本地知识库，例如聊天归档和画像更新所需的数据。</string>
     <string name="capture_disclosure_no_autoclick">LoveBrain 不会通过无障碍服务自动点击、自动发送消息。你可以随时关闭"消息捕获"，或在系统设置中撤销无障碍权限。</string>
 
     <!-- home7_: home page and the seven secondary pages of the v1.5 shell -->
@@ -125,7 +125,6 @@
     <string name="home7_form_model_name">模型名称</string>
     <string name="home7_form_model_hint">模型 ID</string>
     <string name="home7_form_model_set_active">设为当前</string>
-    <string name="home7_form_model_thinking">思考模式</string>
     <string name="home7_form_connection_test">连接测试</string>
     <string name="home7_form_connection_retest">重新测试</string>
     <string name="home7_form_group_request">请求设置</string>

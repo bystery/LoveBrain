@@ -15,15 +15,15 @@ import androidx.compose.ui.unit.dp
 /**
  * 知识库专属线框图标：只收 [com.lovebrain.app.core.designsystem.LbIcons] 里**没有同几何版本**的那几个。
  *
- * Why 不直接复用同名的 `LbIcons.Spark` / `LbIcons.Chat`：那两个的 path 取自首页图标表，与知识库原型表里的同名图标
+ * Why 不直接复用同名的 `LbIcons.Spark` / `LbIcons.Chat`：那两个的 path 取自首页图标表，与知识库界面体系里的同名图标
  * 几何不同（星芒的顶点、气泡的形状都不一样）。图标是 1:1 转录项，宁可内置一份也不混用。
  * 其余全部图标（person / heart / book / life / clock / trend / mic / pin / phone / calendar …）都与 `LbIcons` 逐字一致，直接用；
  * 朝左箭头是图标集缺失的方向，由右箭头镜像而来。
  */
 object KnowledgeIcons {
     /**
-     * 朝左的细箭头，原型 `‹`（趋势图「查看更早互动」）。图标集只有朝右的 `ChevronRight`，
-     * 而原型这两个字符互为镜像，所以这里把右箭头的 path 水平镜像（`x → 24 − x`）得到左箭头。
+     * 朝左的细箭头（趋势图「查看更早互动」）。图标集只有朝右的 `ChevronRight`，
+     * 两个方向互为镜像，所以这里把右箭头的 path 水平镜像（`x → 24 − x`）得到左箭头。
      */
     val ChevronLeft: ImageVector by lazy {
         ImageVector.Builder(
@@ -45,7 +45,7 @@ object KnowledgeIcons {
         }.build()
     }
 
-    /** 详情卡片标题「人格观察」的星芒，原型 `di.spark`。 */
+    /** 详情卡片标题「人格观察」的星芒图标。 */
     val Spark: ImageVector by lazy {
         ImageVector.Builder(
             name = "KnowledgeIcons.Spark",
@@ -66,7 +66,7 @@ object KnowledgeIcons {
         }.build()
     }
 
-    /** 人物小项图标「沟通」，原型 `di.chat`（带横线的方气泡，不是 `LbIcons.Chat` 的圆气泡）。 */
+    /** 人物小项图标「沟通」（带横线的方气泡，不是 `LbIcons.Chat` 的圆气泡）。 */
     val Chat: ImageVector by lazy {
         ImageVector.Builder(
             name = "KnowledgeIcons.Chat",

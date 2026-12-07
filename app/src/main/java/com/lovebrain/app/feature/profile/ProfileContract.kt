@@ -4,7 +4,7 @@ import com.lovebrain.app.model.ProfileCategory
 import com.lovebrain.app.model.ProfileDraft
 import com.lovebrain.app.model.UserProfile
 
-/** 「我的」页面全部弹窗抽屉模式（对齐 Phase 7.8 src/profile/02-domain-model.js） */
+/** 「我的」页面全部弹窗抽屉模式 */
 sealed interface ProfileSheetMode {
     data object Closed : ProfileSheetMode
     data class BaseEditor(

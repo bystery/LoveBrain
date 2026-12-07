@@ -27,8 +27,7 @@ internal object CredentialFingerprint {
     /**
      * 一段凭据/地址 → 12 位十六进制摘要；空值或全空白 → 空串。
      *
-     * 显式按 UTF-8 取字节（与 [com.lovebrain.app.domain.GenerationFingerprints] 同一口径），
-     * 不跟平台默认编码走：默认编码一变，同一个 Key 就会算出两个摘要，绿等会无故作废。
+     * 显式按 UTF-8 取字节，不跟平台默认编码走：默认编码一变，同一个 Key 就会算出两个摘要，绿灯会无故作废。
      */
     fun of(value: String?): String {
         if (value.isNullOrBlank()) return ""

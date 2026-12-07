@@ -10,13 +10,13 @@ import org.junit.Test
  * 错误分类合同。
  *
  * 点名"错误类型仍可从字符串前缀/异常 message 反推"。
- * 现在分类只发生在 [DeepSeekRepository.classifyApiError] 这一处，产出 typed 结果；
+ * 现在分类只发生在 [OpenAiChatWire.classifyApiError] 这一处，产出 typed 结果；
  * 本用例锚定的正是**类型与控制流**，而不是文案前缀——
  * 前缀式判定（CONFIG_ERROR: / PARAM_UNSUPPORTED:）连同 isConfigError/stripConfigPrefix 已删除。
  */
 class ProviderFailureClassificationTest {
 
-    private fun classify(raw: String, code: Int = 0) = DeepSeekRepository.classifyApiError(raw, code)
+    private fun classify(raw: String, code: Int = 0) = OpenAiChatWire.classifyApiError(raw, code)
 
     // ═══ 配置类：降级链必须中断，用户得先去设置页 ═══
 

@@ -9,7 +9,7 @@ import java.time.ZoneId
 import java.time.format.DateTimeFormatter
 
 /**
- * 纪事 Tab 的聊天过滤（对齐原型 `drawChat`）：先按天筛，再在组内按关键词筛，空组丢弃。
+ * 纪事 Tab 的聊天过滤：先按天筛，再在组内按关键词筛，空组丢弃。
  *
  * 纯函数，保证「搜索 + 按天筛选」的准确性可以被直接断言。
  *
@@ -38,7 +38,7 @@ fun formatChatTime(epochMillis: Long): String =
         .withZone(ZoneId.systemDefault())
         .format(Instant.ofEpochMilli(epochMillis))
 
-/** 补充互动按日期倒序（最新在前），同日再按 id 倒序——与原型 `suppItems` 一致。 */
+/** 补充互动按日期倒序（最新在前），同日再按 id 倒序。 */
 fun sortedSupplements(items: List<SupplementItem>): List<SupplementItem> =
     items.sortedWith(compareByDescending<SupplementItem> { it.date }.thenByDescending { it.id })
 

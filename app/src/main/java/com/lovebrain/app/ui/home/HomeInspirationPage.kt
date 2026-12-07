@@ -92,13 +92,11 @@ private fun TodayInspiration(item: InspirationItem?, savedIds: Set<String>, artP
         Text(text = "\u201C", style = HomeText.QuoteMark, color = palette.accent.copy(alpha = 0.47f), modifier = Modifier.padding(vertical = 4.dp))
         Text(
             text = item.quote,
-            // `.polish .dquote blockquote{font-size:21px}` 后写覆盖了 24px，行高仍取 1.65 倍
             style = HomeText.Quote.copy(fontSize = 21.sp, lineHeight = 35.sp),
             color = Spec.stateText(palette),
             modifier = Modifier.padding(top = 6.dp, bottom = 12.dp)
         )
     }
-    // `.dactions{gap:7px;margin-top:11px}`
     Row(
         modifier = Modifier.fillMaxWidth().padding(top = 11.dp),
         horizontalArrangement = Arrangement.spacedBy(7.dp),
@@ -133,7 +131,7 @@ private fun TodayInspiration(item: InspirationItem?, savedIds: Set<String>, artP
     ReflectionCard(note = item.note)
 }
 
-/** 引语卡（原型 `.dpanel.dquote`）：右下角咖啡图径向羽化垫底，引号与引语压在上层；底部 72dp 留给咖啡图。 */
+/** 引语卡：右下角咖啡图径向羽化垫底，引号与引语压在上层；底部 72dp 留给咖啡图。 */
 @Composable
 private fun QuoteCard(artPath: String?, content: @Composable ColumnScope.() -> Unit) {
     val palette = LoveBrainTheme.colors
@@ -146,7 +144,6 @@ private fun QuoteCard(artPath: String?, content: @Composable ColumnScope.() -> U
             .background(Brush.linearGradient(listOf(palette.card.copy(alpha = 0.70f), palette.card.copy(alpha = 0.32f))))
             .border(1.dp, LoveBrainGlass.BorderGlass, shape)
     ) {
-        // `.dquote .coffee{right:-5px;bottom:-5px;width:76%;height:105px;mask-image:radial-gradient(ellipse at 65% 60%,#000 24%,transparent 73%)}`
         if (artPath != null) {
             AssetImage(
                 assetPath = artPath,
@@ -177,7 +174,7 @@ private fun QuoteCard(artPath: String?, content: @Composable ColumnScope.() -> U
     }
 }
 
-/** 小练习（原型 `panelD`）：`.dpanel` 的标题与正文。 */
+/** 小练习：标题与正文卡片。 */
 @Composable
 private fun ReflectionCard(note: String) {
     val palette = LoveBrainTheme.colors
@@ -208,14 +205,14 @@ private fun SavedInspirationList(saved: List<InspirationItem>, onIntent: (HomeIn
         saved.forEach { item ->
             SavedQuoteCard(
                 quote = item.quote,
-                // 原型 choose-quote：选中这一条并回到今日页，说明与取消收藏都在那一页
+                // 选中这一条并回到今日页，说明与取消收藏都在那一页
                 onClick = { onIntent(HomeIntent.SelectInspiration(item.id)) }
             )
         }
     }
 }
 
-/** 收藏夹里的一行（原型 `.drow`）：引语在左、线框箭头在右，整行都是热区。 */
+/** 收藏夹里的一行：引语在左、线框箭头在右，整行都是热区。 */
 @Composable
 private fun SavedQuoteCard(quote: String, onClick: () -> Unit) {
     val palette = LoveBrainTheme.colors
@@ -234,7 +231,6 @@ private fun SavedQuoteCard(quote: String, onClick: () -> Unit) {
                 modifier = Modifier.fillMaxWidth().padding(horizontal = Spec.ROW_PADDING_H, vertical = Spec.ROW_PADDING_V),
                 verticalAlignment = Alignment.CenterVertically
             ) {
-                // `.dlistquote{font:500 15px/1.6 var(--serif)}`
                 Text(quote, style = HomeText.PageTitle.copy(fontSize = 15.sp, lineHeight = 24.sp), color = Spec.stateText(palette), modifier = Modifier.weight(1f))
                 Spacer(Modifier.width(Spec.ROW_GAP))
                 HomeIcon(LbIcons.ChevronRight, tint = palette.action, modifier = Modifier.size(Spec.ROW_ARROW))

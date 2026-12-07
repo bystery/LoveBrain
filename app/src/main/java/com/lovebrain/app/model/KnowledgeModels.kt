@@ -2,7 +2,7 @@ package com.lovebrain.app.model
 
 import kotlinx.serialization.Serializable
 
-/** 新版 7 阶段枚举（对齐 Phase 7.8 与 05_bg_profile.schema.json） */
+/** 7 阶段关系枚举（对齐 05_bg_profile.schema.json） */
 @Serializable
 enum class RelationPhase(val wireValue: String, val stepIndex: Int) {
     UNKNOWN("待了解", 0),

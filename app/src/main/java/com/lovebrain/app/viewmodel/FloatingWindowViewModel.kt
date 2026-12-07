@@ -58,12 +58,11 @@ import kotlinx.coroutines.launch
 import java.util.UUID
 
 /**
- * 悬浮窗专属 ViewModel（1:1 对齐 Phase 7.8 + 拍板决议）：
+ * 悬浮窗专属 ViewModel：
  * - 4 屏（INITIAL / MESSAGES / RESULTS / SETTINGS）+ SharePhase（IDLE / TAGS / RESULTS）；
  * - 01_reply 15 条本地每批 3 条零费用翻页，耗尽后调用 Regenerate 才重调模型；
- * - 决策 2A：NextRound 双轨落地（选中候选归档 + 与本轮捕获消息一并写入真实对话流水并触发 10/20 轮后台）；
- * - 决策 3：彻底删除回复卡改写，仅保留选中 / 复制 / 赞踩；
- * - 决策 4B：SETTINGS 屏包含独立「持续意图」输入，持久化并透传至 01_reply INTENTION。
+ * - NextRound 双轨落库（选中候选归档 + 与本轮捕获消息一并写入真实对话流水并触发 10/20 轮后台）；
+ * - SETTINGS 屏包含独立「持续意图」输入，持久化并透传至 01_reply INTENTION。
  */
 class FloatingWindowViewModel(
     private val themeRepository: ThemeRepository,
@@ -80,9 +79,11 @@ class FloatingWindowViewModel(
     private val generateReply: GenerateReplyUseCase,
     private val generateShare: GenerateShareUseCase,
     private val backgroundCoordinator: BackgroundKnowledgeCoordinator,
-    private val coordinator: ForegroundOperationCoordinator
+    private val coordinator: ForegroundOperationCoordinator,
+    appScope: CoroutineScope? = null
 ) {
     private val scope = CoroutineScope(SupervisorJob() + Dispatchers.Main.immediate)
+    private val backgroundScope: CoroutineScope = appScope ?: scope
 
     private val _uiState = MutableStateFlow(
         FloatingUiState(
@@ -181,8 +182,10 @@ class FloatingWindowViewModel(
         _uiState.update { it.copy(settings = readFloatingSettings()) }
     }
 
-    fun onCapturedMessage(text: String) {
-        dispatch(FloatingIntent.CaptureMessage(text, MessageRole.OTHER))
+    fun onCapturedMessage(text: String): Boolean {
+        val trimmed = text.trim()
+        if (trimmed.isEmpty()) return false
+        return appendMessage(trimmed, MessageRole.OTHER)
     }
 
     fun dispose() {
@@ -230,6 +233,7 @@ class FloatingWindowViewModel(
                 _uiState.update { state ->
                     val updatedRound = when (val r = state.round) {
                         is RoundState.Editing -> r.copy(advisorNote = note)
+                        is RoundState.Results -> r.copy(advisorNote = note)
                         else -> r
                     }
                     state.copy(round = updatedRound, editingAdvisorNote = false)
@@ -238,6 +242,7 @@ class FloatingWindowViewModel(
             FloatingIntent.ClearAdvisorNote -> _uiState.update { state ->
                 val updatedRound = when (val r = state.round) {
                     is RoundState.Editing -> r.copy(advisorNote = "")
+                    is RoundState.Results -> r.copy(advisorNote = "")
                     else -> r
                 }
                 state.copy(round = updatedRound, advisorNoteDraft = "", editingAdvisorNote = false)
@@ -329,11 +334,11 @@ class FloatingWindowViewModel(
         }
     }
 
-    private fun appendMessage(text: String, role: MessageRole, clearInput: Boolean = false) {
+    private fun appendMessage(text: String, role: MessageRole, clearInput: Boolean = false): Boolean {
         val person = _uiState.value.activePerson
         if (person == null) {
             _effects.tryEmit(FloatingEffect.ShowMessage("请先在知识库中创建或选择人物"))
-            return
+            return false
         }
         val msg = CapturedMessage(id = "msg_${UUID.randomUUID().toString().take(8)}", role = role, text = text)
         _uiState.update { state ->
@@ -356,7 +361,7 @@ class FloatingWindowViewModel(
                 is RoundState.Results -> RoundState.Editing(
                     context = r.context,
                     messages = r.capturedMessages + msg,
-                    advisorNote = state.advisorNoteDraft.trim()
+                    advisorNote = r.advisorNote
                 )
             }
             state.copy(
@@ -366,6 +371,7 @@ class FloatingWindowViewModel(
                 lastError = null
             )
         }
+        return true
     }
 
     private fun updateEditingMessages(transform: (List<CapturedMessage>) -> List<CapturedMessage>) {
@@ -405,7 +411,7 @@ class FloatingWindowViewModel(
                     advanceLocalBatch()
                     return
                 }
-                Triple(r.context, r.capturedMessages, state.advisorNoteDraft.trim())
+                Triple(r.context, r.capturedMessages, r.advisorNote)
             }
             RoundState.Empty -> {
                 _uiState.update { it.copy(lastError = "请先添加对话消息") }
@@ -457,7 +463,8 @@ class FloatingWindowViewModel(
                                     context = context,
                                     capturedMessages = messages,
                                     allCandidates = outcome.result.candidates,
-                                    batchIndex = 0
+                                    batchIndex = 0,
+                                    advisorNote = advisorNote
                                 ),
                                 screen = PanelScreen.RESULTS,
                                 lastError = null
@@ -552,8 +559,8 @@ class FloatingWindowViewModel(
                             lastError = null
                         )
                     }
-                    // 后台异步检测 10 轮 facts / 20 轮 profile 触发
-                    scope.launch {
+                    // 后台异步检测 10 轮 facts / 20 轮 profile 触发；走应用级作用域，避免悬浮窗关闭取消后台抽取
+                    backgroundScope.launch {
                         try {
                             backgroundCoordinator.onRoundArchivedOrSupplementAdded(r.context.personId)
                         } catch (e: CancellationException) {

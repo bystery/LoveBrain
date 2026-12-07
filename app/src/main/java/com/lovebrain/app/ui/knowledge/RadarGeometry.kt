@@ -8,7 +8,7 @@ import kotlin.math.sin
 /** 雷达五维的固定顺序：亲密 / 情绪 / 信任 / 安全 / 主动。 */
 val RADAR_DIMS = listOf("亲密", "情绪", "信任", "安全", "主动")
 
-/** 顶点方向：从正上方起顺时针 5 等分（对齐原型 `radar()` 的 `i * 2π/5 - π/2`）。 */
+/** 顶点方向：从正上方起顺时针 5 等分（`i * 2π/5 - π/2`）。 */
 internal fun radarVertex(index: Int, radius: Float, cx: Float, cy: Float): Offset {
     val angle = Math.PI * 2 * index / RADAR_DIMS.size - Math.PI / 2
     return Offset(cx + radius * cos(angle).toFloat(), cy + radius * sin(angle).toFloat())
@@ -24,9 +24,9 @@ internal fun radarPolygon(fractions: List<Float>, radius: Float, cx: Float, cy: 
 }
 
 /**
- * 原型 `radar()` 的两档画法。两档共用 140×130 的 `viewBox`，区别只在数据区半径与线宽：
+ * 五维雷达图的两档画法。两档共用 140×130 规范画布，区别只在数据区半径与线宽：
  * `hero` 版数据区半径 35、外面留一圈放维度名；网格小卡数据区撑到 53、不标名字。
- * 字段都是 viewBox 的无量纲单位（[KnowledgeSpec] 里同样以 `Float` 声明），画的时候乘 [RadarScale] 得到像素。
+ * 字段都是规范画布的无量纲单位（[KnowledgeSpec] 里同样以 `Float` 声明），画的时候乘 [RadarScale] 得到像素。
  */
 internal enum class RadarFrame(val dataRadius: Float, val stroke: Float, val dot: Float) {
     /** 置顶大卡：带维度名标签环。 */
@@ -37,8 +37,8 @@ internal enum class RadarFrame(val dataRadius: Float, val stroke: Float, val dot
 }
 
 /**
- * 把原型 `viewBox` 坐标等比缩放进画布：缩放比取较紧的一轴，图形不会被拉扁。
- * 只提供 `scale * unit` 一种乘法（成员运算符只能挂在左操作数上）：viewBox 单位 → 像素。
+ * 把 140×130 规范坐标等比缩放进画布：缩放比取较紧的一轴，图形不会被拉扁。
+ * 只提供 `scale * unit` 一种乘法（成员运算符只能挂在左操作数上）：规范单位 → 像素。
  */
 internal data class RadarScale(val factor: Float, val cx: Float, val cy: Float) {
     operator fun times(unit: Float): Float = unit * factor
@@ -48,7 +48,7 @@ internal data class RadarScale(val factor: Float, val cx: Float, val cy: Float) 
             val factor = minOf(width / KnowledgeSpec.RADAR_VIEW_W, height / KnowledgeSpec.RADAR_VIEW_H)
             val drawnW = KnowledgeSpec.RADAR_VIEW_W * factor
             val drawnH = KnowledgeSpec.RADAR_VIEW_H * factor
-            // 原型圆心 (70,65) 恰在 viewBox 正中，所以把画好的区域在画布里居中即可
+            // 圆心 (70,65) 恰在规范画布正中，把画好的区域在画布里居中即可
             return RadarScale(factor, (width - drawnW) / 2f + KnowledgeSpec.RADAR_VIEW_CX * factor, (height - drawnH) / 2f + KnowledgeSpec.RADAR_VIEW_CY * factor)
         }
     }

@@ -36,7 +36,7 @@ class RecordCallbacks(
 )
 
 /**
- * Tab「纪事」（原型 `recordPanel`）：补充互动卡 → 聊天工具栏（搜索 + 按天胶囊）→ 聊天列表 → 脚注。
+ * Tab「纪事」：补充互动卡 → 聊天工具栏（搜索 + 按天胶囊）→ 聊天列表 → 脚注。
  *
  * 过滤本身不在这一层做：[query] 与 [selectedDay] 由 ViewModel 持有，这里只渲染 [filterChats] 的结果，
  * 保证「输入即筛」与 ViewModel 状态同步，而不是 UI 自己藏一份。
@@ -110,7 +110,7 @@ fun RecordTab(
     }
 }
 
-/** 搜索框 + 按天筛选轨道（原型 `chatToolbar`：搜索框与日期下拉之间 7，整组距聊天列表 12）。 */
+/** 搜索框 + 按天筛选轨道（搜索框与日期胶囊之间 7dp，整组距聊天列表 12dp）。 */
 @Composable
 private fun ChatToolbar(query: String, days: List<String>, selectedDay: String?, callbacks: RecordCallbacks) {
     LbFieldInput(
@@ -137,7 +137,7 @@ private fun ChatToolbar(query: String, days: List<String>, selectedDay: String?,
     }
 }
 
-/** 按天筛选胶囊（原型为 `<select>`；Android 落为横向轨道，见 [KnowledgeSpec.CHAT_DAY_CHIP_HEIGHT]）。 */
+/** 按天筛选胶囊（横向轨道，见 [KnowledgeSpec.CHAT_DAY_CHIP_HEIGHT]）。 */
 @Composable
 private fun DayChip(text: String, selected: Boolean, onClick: () -> Unit) {
     val palette = LoveBrainTheme.colors

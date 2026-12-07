@@ -10,6 +10,7 @@ import com.lovebrain.app.model.ProviderRequestConfig
 import com.lovebrain.app.model.ReplyFailureKind
 import com.lovebrain.app.model.RawGenerationResult
 import com.lovebrain.app.model.StreamEvent
+import com.lovebrain.app.model.StreamUsage
 import com.lovebrain.app.util.L
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.Dispatchers
@@ -20,6 +21,7 @@ import kotlinx.coroutines.flow.callbackFlow
 import kotlinx.coroutines.flow.flow
 import kotlinx.coroutines.flow.flowOn
 import kotlinx.serialization.json.Json
+import kotlinx.serialization.json.JsonNull
 import kotlinx.serialization.json.jsonArray
 import kotlinx.serialization.json.jsonObject
 import kotlinx.serialization.json.jsonPrimitive
@@ -50,17 +52,8 @@ class DeepSeekRepository(securePrefs: SecurePrefs) : AiGateway {
     /** 请求计数、token 用量与双条件计费；构造时即从持久化存储恢复统计 */
     private val usageTracker = ApiUsageTracker(securePrefs)
 
-    /**
-     * 非流式（经验提取 / 画像 / 连接探测）用的客户端：读超时保持全局固定
-     * [AppConfig.READ_TIMEOUT_SEC]——这一档**故意不跟着工单的超时档位走**：改动面要可控。
-     * 那些任务都在后台跑、没有"用户对着转圈"的
-     * 体感压力，把它们一起放开只会让后台队列在坏服务上挂得更久。
-     */
+    /** 连接探测客户端（读超时保持固定 [AppConfig.READ_TIMEOUT_SEC]，避免探测长挂）。 */
     private val client = CancellableHttpTransport.client(AppConfig.READ_TIMEOUT_SEC)
-
-    // 流式客户端**不再是一颗固定的 120 秒**：每轮按这张工单冻结的档位向
-    // `CancellableHttpTransport.streamClient(...)` 要（档位白名单见 `GenerationTimeoutTier`，
-    // 默认档 120 秒与旧的 `AppConfig.STREAM_READ_TIMEOUT_SEC` 逐字相同）。见 generateStream 里那一行。
 
     private val json = Json {
         ignoreUnknownKeys = true
@@ -96,17 +89,16 @@ class DeepSeekRepository(securePrefs: SecurePrefs) : AiGateway {
     /**
      * 流式 chat completion：解析冻结配置 → 驱动 thinking 降级链 → 逐块发射事件。
      *
-     * 降级链只在用户显式开启思考模式时才可能触发（见 [effectiveThinking]）：
-     * 供应商拒收当前 thinking wire shape 时换下一种重发，四种都被拒则按参数不支持失败。
-     * 直出模式一次失败即返——请求体里本就没有 thinking 族字段，同样的载荷重发多少次结果都一样。
-     * 重发是安全的——拒收发生在读响应头时，此时还没有任何 token 发给调用方。
+     * 降级链只在任务开启思考模式（[enableThinking] = true）时触发：
+     * 供应商拒收当前 thinking wire shape 时换下一种重发，全部形态都被拒则按参数不支持失败。
+     * 直出模式一次失败即返——请求体不含任何 thinking 族字段。
      *
      * @param config 请求级不可变配置快照。传 null 时内部自行 resolve。
      */
     override fun generateStream(
         systemPrompt: String,
         userPrompt: String,
-        thinkingOverride: Int?,
+        enableThinking: Boolean,
         config: ProviderRequestConfig?
     ): Flow<StreamEvent> = flow {
         // 一次性冻结请求配置快照——后续 build body / build URL / Authorization / logUsage 全用此快照
@@ -134,11 +126,11 @@ class DeepSeekRepository(securePrefs: SecurePrefs) : AiGateway {
                     when {
                         ticket == null -> ProviderFailure(
                             ReplyFailureKind.ProviderMissing, "请先配置一个模型供应商")
-                        ticket.id.isNullOrBlank() -> ProviderFailure(
+                        ticket.id.isBlank() -> ProviderFailure(
                             ReplyFailureKind.ProviderMissing, "工单 ID 无效，请重新激活")
-                        ticket.baseUrl.isNullOrBlank() -> ProviderFailure(
+                        ticket.baseUrl.isBlank() -> ProviderFailure(
                             ReplyFailureKind.ProviderMissing, "接口地址未填写，请在设置中补充")
-                        ticket.model.isNullOrBlank() -> ProviderFailure(
+                        ticket.model.isBlank() -> ProviderFailure(
                             ReplyFailureKind.ProviderMissing, "模型名称未配置，请在设置中补充")
                         else -> ProviderFailure(
                             ReplyFailureKind.Auth, "API Key 缺失，请检查工单配置")
@@ -149,18 +141,18 @@ class DeepSeekRepository(securePrefs: SecurePrefs) : AiGateway {
             return@flow
         }
 
-        // 降级链只属于思考模式：直出请求体里没有任何 thinking 族字段，
-        // 供应商报的 "unsupported" 不可能是在说它，重发同一载荷只是白等四次。
-        val thinking = effectiveThinking(resolvedConfig, thinkingOverride)
         var shape = 0
         while (true) {
             // 降级重试是同一次生成内的续发，不是一次新的用户请求：只记一次请求
             if (shape == 0) usageTracker.startRequest()
             var retryShape: Int? = null
-            streamOnce(resolvedConfig, systemPrompt, userPrompt, thinking, shape).collect { event ->
+            streamOnce(resolvedConfig, systemPrompt, userPrompt, enableThinking, shape).collect { event ->
                 val next = (event as? StreamEvent.Error)?.failure
-                    ?.let { OpenAiChatWire.shouldRetryNextShape(thinking, it.thinkingParamRejected, shape) }
+                    ?.let { OpenAiChatWire.shouldRetryNextShape(enableThinking, it.thinkingParamRejected, shape) }
                 if (next == null) {
+                    if (event is StreamEvent.Error) {
+                        usageTracker.recordFailure()
+                    }
                     emit(event)
                 } else {
                     // 这个错误不外发：换一种 wire shape 重发，对调用方而言生成仍在进行
@@ -185,12 +177,12 @@ class DeepSeekRepository(securePrefs: SecurePrefs) : AiGateway {
         config: ProviderRequestConfig,
         systemPrompt: String,
         userPrompt: String,
-        thinking: Int,
+        enableThinking: Boolean,
         thinkingShapeIndex: Int
     ): Flow<StreamEvent> = callbackFlow {
         val request = requestFor(
             config, systemPrompt, userPrompt, AppConfig.TEMPERATURE_MAIN,
-            stream = true, thinking, thinkingShapeIndex
+            stream = true, enableThinking, thinkingShapeIndex
         )
         val call = CancellableHttpTransport.streamClient(config.streamReadTimeoutSec).newCall(request)
         val accumulated = StringBuilder()
@@ -200,10 +192,9 @@ class DeepSeekRepository(securePrefs: SecurePrefs) : AiGateway {
         call.enqueue(object : Callback {
             override fun onFailure(call: Call, e: IOException) {
                 if (call.isCanceled()) return // 主动取消，不报错
-                usageTracker.recordFailure()
                 // 日志脱敏，只记 host 和消息长度
                 L.w("API onFailure host=${request.url.host} msgLen=${e.message?.length}")
-                trySend(StreamEvent.Error(classifyApiError(e.message ?: ""), accumulated.toString()))
+                trySend(StreamEvent.Error(OpenAiChatWire.classifyApiError(e.message ?: ""), accumulated.toString()))
                 close()
             }
 
@@ -211,29 +202,26 @@ class DeepSeekRepository(securePrefs: SecurePrefs) : AiGateway {
                 response.use { resp ->
                     when {
                         resp.code == 401 -> {
-                            usageTracker.recordFailure()
                             trySend(StreamEvent.Error(ProviderFailure(ReplyFailureKind.Auth), ""))
                             close()
                             return
                         }
                         resp.code == 429 -> {
-                            usageTracker.recordFailure()
                             trySend(StreamEvent.Error(ProviderFailure(ReplyFailureKind.RateLimited), ""))
                             close()
                             return
                         }
                         !resp.isSuccessful -> {
-                            usageTracker.recordFailure()
                             val errBody = resp.body?.string()?.take(500) ?: ""
                             // 日志脱敏，响应体只记长度
                             L.w("API error code=${resp.code} bodyLen=${errBody.length}")
-                            trySend(StreamEvent.Error(classifyApiError(errBody, resp.code), ""))
+                            trySend(StreamEvent.Error(OpenAiChatWire.classifyApiError(errBody, resp.code), ""))
                             close()
                             return
                         }
                     }
 
-                    var streamUsage: com.lovebrain.app.model.StreamUsage? = null
+                    var streamUsage: StreamUsage? = null
                     try {
                         val source = resp.body?.source()
                             ?: throw IllegalStateException("响应体为空")
@@ -244,16 +232,25 @@ class DeepSeekRepository(securePrefs: SecurePrefs) : AiGateway {
                             val payload = OpenAiChatWire.sseDataPayload(line) ?: continue
                             if (payload == OpenAiChatWire.SSE_DONE) break
 
-                            val chunkContent = runCatching {
-                                val frame = OpenAiChatWire.parseChunk(payload)
-                                // 流式末尾带 usage 的 chunk（include_usage=true 时最后一条）
-                                // logUsage 使用请求开始时冻结的 config + FOREGROUND scope
-                                val usageRoot = frame.usageRoot
-                                if (usageRoot != null) streamUsage = usageTracker.logUsage(
-                                    usageRoot, config, CostScope.FOREGROUND
-                                )
-                                frame.content
-                            }.getOrNull()
+                            val frame = try {
+                                OpenAiChatWire.parseChunk(payload)
+                            } catch (e: Exception) {
+                                L.w("API stream chunk parse failed: ${e.javaClass.simpleName} payloadLen=${payload.length}")
+                                continue
+                            }
+                            // 流式末尾带 usage 的 chunk（include_usage=true 时最后一条）
+                            // logUsage 使用请求开始时冻结的 config + FOREGROUND scope
+                            val usageRoot = frame.usageRoot
+                            if (usageRoot != null) {
+                                try {
+                                    streamUsage = usageTracker.logUsage(
+                                        usageRoot, config, CostScope.FOREGROUND
+                                    )
+                                } catch (e: Exception) {
+                                    L.w("API stream usage log failed: ${e.javaClass.simpleName}")
+                                }
+                            }
+                            val chunkContent = frame.content
 
                             if (!chunkContent.isNullOrEmpty()) {
                                 if (!firstChunkLogged) {
@@ -277,11 +274,10 @@ class DeepSeekRepository(securePrefs: SecurePrefs) : AiGateway {
                         }
                     } catch (e: Exception) {
                         if (!call.isCanceled()) {
-                            usageTracker.recordFailure()
                             // 日志脱敏，只记消息长度
                             L.w("API stream error msgLen=${e.message?.length}")
                             trySend(StreamEvent.Error(
-                                classifyApiError(e.message ?: ""),
+                                OpenAiChatWire.classifyApiError(e.message ?: ""),
                                 accumulated.toString()
                             ))
                         }
@@ -298,69 +294,70 @@ class DeepSeekRepository(securePrefs: SecurePrefs) : AiGateway {
 
     // ═══════════ 非流式生成（辅助任务用） ═══════════
 
+    /**
+     * 带元数据的非流式生成——返回 content + finish_reason。thinking 降级链与流式同一条规则。
+     */
     override suspend fun generateRawWithMetadata(
         systemPrompt: String,
         userPrompt: String,
-        config: ProviderRequestConfig?
-    ): RawGenerationResult {
-        val resolved = config ?: try { configResolver.resolveActive() } catch (e: IllegalArgumentException) {
-            return RawGenerationResult(content = "", finishReason = null, error = e)
-        } ?: return RawGenerationResult(content = "", finishReason = null)
-        return generateRawWithMetadata(resolved, systemPrompt, userPrompt)
-    }
-
-    /**
-     * 带元数据的非流式生成——返回 content + finish_reason。thinking 降级链与流式同一条规则，
-     * 只是这里能直接拿到 typed 异常，顺序写即可。
-     *
-     * finish_reason 可能值（OpenAI 兼容规范）：
-     * - "stop"：正常结束
-     * - "length"：达到 max_tokens 导致截断
-     * - "content_filter"：安全过滤
-     * - null / 其他：未知
-     *
-     * 配置不完整时返回空 content 而不是抛，调用方按空串处理。
-     */
-    suspend fun generateRawWithMetadata(
         config: ProviderRequestConfig,
-        systemPrompt: String,
-        userPrompt: String
+        enableThinking: Boolean
     ): RawGenerationResult {
         // 降级重试是同一次生成内的续发，不是一次新的用户请求：只记一次请求
         usageTracker.countRequest()
-        // 与流式同一条规则：直出请求体不带 thinking 族字段，降级链对它没有意义
-        val thinking = effectiveThinking(config, thinkingOverride = null)
         var shape = 0
         while (true) {
             val request = requestFor(
                 config, systemPrompt, userPrompt, AppConfig.TEMPERATURE_RAW,
-                stream = false, thinking, shape
+                stream = false, enableThinking, shape
             )
             // CancellationException 必须重新抛出，不计入 failCount
             val attempt = try {
-                val respBody = CancellableHttpTransport.execute(client, request)
+                val respBody = CancellableHttpTransport.execute(
+                    CancellableHttpTransport.streamClient(config.streamReadTimeoutSec),
+                    request
+                )
                 val root = json.parseToJsonElement(respBody).jsonObject
                 // 统计 token 用量 + 计费使用请求开始时冻结的 config + BACKGROUND scope
                 val usage = usageTracker.logUsage(root, config, CostScope.BACKGROUND)
-                val choice = root["choices"]?.jsonArray?.get(0)?.jsonObject
-                val content = choice
-                    ?.get("message")?.jsonObject
-                    ?.get("content")?.jsonPrimitive?.content ?: ""
-                val finishReason = choice?.get("finish_reason")?.let {
-                    if (it is kotlinx.serialization.json.JsonNull) null
-                    else it.jsonPrimitive.content
+                val choices = root["choices"]?.takeIf { it !is JsonNull }?.jsonArray
+                val choice = choices?.firstOrNull()?.takeIf { it !is JsonNull }?.jsonObject
+                if (choice == null) {
+                    usageTracker.recordFailure()
+                    return RawGenerationResult(
+                        content = "",
+                        finishReason = null,
+                        error = IllegalStateException("响应体缺少 choices")
+                    )
+                }
+                val contentElement = choice["message"]
+                    ?.takeIf { it !is JsonNull }?.jsonObject
+                    ?.get("content")
+                val content = if (contentElement == null || contentElement is JsonNull) {
+                    ""
+                } else {
+                    contentElement.jsonPrimitive.content
+                }
+                val finishReason = choice["finish_reason"]?.let {
+                    if (it is JsonNull) null else it.jsonPrimitive.content
                 }
                 usageTracker.recordSuccess()
                 return RawGenerationResult(content = content, finishReason = finishReason, usage = usage)
             } catch (e: CancellationException) {
                 throw e
             } catch (e: Exception) {
-                usageTracker.recordFailure()
                 ProviderFailure.fromThrowable(e)
             }
-            val next = OpenAiChatWire.shouldRetryNextShape(thinking, attempt.thinkingParamRejected, shape)
-            // 降级链用尽或直出模式：把分类后的失败原样交给调用方（它按 kind 决定控制流）
-            if (next == null) return RawGenerationResult(content = "", finishReason = null, error = ProviderFailureException(attempt))
+            val next = OpenAiChatWire.shouldRetryNextShape(enableThinking, attempt.thinkingParamRejected, shape)
+            // 降级链用尽或无需降级：记一次失败并把分类后的失败原样交给调用方
+            if (next == null) {
+                usageTracker.recordFailure()
+                return RawGenerationResult(
+                    content = "",
+                    finishReason = null,
+                    error = ProviderFailureException(attempt)
+                )
+            }
             shape = next
             L.w("thinking 参数被拒收，降级到 wire shape=$shape 重试")
         }
@@ -413,64 +410,23 @@ class DeepSeekRepository(securePrefs: SecurePrefs) : AiGateway {
             }
             ConnectionTestResult(success = false, message = message)
         } catch (e: Exception) {
-            ConnectionTestResult(success = false, message = classifyApiError(e.message ?: "").message)
+            ConnectionTestResult(success = false, message = OpenAiChatWire.classifyApiError(e.message ?: "").message)
         }
     }
 
-    // ═══════════ 协议构造门面（委托 [OpenAiChatWire]，测试与调用点用的签名不变） ═══════════
-
-    /** 这次请求实际生效的思考模式：调用方的 override 优先，否则取冻结快照里的值；非法值夹回 0/1。 */
-    private fun effectiveThinking(config: ProviderRequestConfig, thinkingOverride: Int?): Int =
-        (thinkingOverride ?: config.thinkingMode).coerceIn(0, 1)
-
-    /** 一次生成请求：地址与鉴权来自冻结快照，thinking 族字段由 [effectiveThinking] 与 [thinkingShapeIndex] 决定。 */
+    /** 构造单次生成请求：地址与鉴权来自冻结快照，thinking 字段由 [enableThinking] 与 [thinkingShapeIndex] 决定。 */
     private fun requestFor(
         config: ProviderRequestConfig,
         systemPrompt: String,
         userPrompt: String,
         temperature: Double,
         stream: Boolean,
-        thinking: Int,
+        enableThinking: Boolean,
         thinkingShapeIndex: Int
-    ): Request = buildRequestWithConfig(
+    ): Request = OpenAiChatWire.buildRequest(
         config,
-        buildRequestBodyWithConfig(config, systemPrompt, userPrompt, temperature, stream, thinking, thinkingShapeIndex)
+        OpenAiChatWire.buildRequestBody(
+            config, systemPrompt, userPrompt, temperature, stream, enableThinking, thinkingShapeIndex
+        )
     )
-
-    /**
-     * 使用冻结的 [config] 构建请求体，禁止再读取实时工单/模型/thinkingMode。
-     * model 来自 config.model，thinkingMode 来自 config.thinkingMode（thinkingOverride 优先）。
-     */
-    internal fun buildRequestBodyWithConfig(
-        config: ProviderRequestConfig,
-        systemPrompt: String,
-        userPrompt: String,
-        temperature: Double,
-        stream: Boolean,
-        thinkingOverride: Int? = null,
-        thinkingShapeIndex: Int = 0
-    ): String = OpenAiChatWire.buildRequestBody(
-        config, systemPrompt, userPrompt, temperature, stream, thinkingOverride, thinkingShapeIndex
-    )
-
-    /**
-     * 使用冻结的 [config] 构建请求，禁止再读取实时工单。
-     * URL 来自 config.baseUrl（已在 resolve 阶段 normalize），Authorization 来自 config.apiKey。
-     */
-    internal fun buildRequestWithConfig(config: ProviderRequestConfig, body: String): Request =
-        OpenAiChatWire.buildRequest(config, body)
-
-    companion object {
-
-        /**
-         * 全仓唯一的错误分类出口（实现委托 [OpenAiChatWire.classifyApiError]，判据只有一份）：
-         * 把供应商/网络的原始响应读成一个 typed [ProviderFailure]。
-         *
-         * 供应商的英文词汇只在那里被解释一次；下游按 kind 决定控制流、按 message 展示，
-         * 不从字符串前缀或异常 message 反推类型。
-         * 英文原文保留在 logcat（L.w）供排查，不作为 UI 输入。
-         */
-        internal fun classifyApiError(raw: String, code: Int = 0): ProviderFailure =
-            OpenAiChatWire.classifyApiError(raw, code)
-    }
 }

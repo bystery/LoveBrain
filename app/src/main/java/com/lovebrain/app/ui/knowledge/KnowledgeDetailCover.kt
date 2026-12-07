@@ -37,11 +37,11 @@ import com.lovebrain.app.feature.knowledge.CatalogKind
 import com.lovebrain.app.model.PersonSummary
 
 /**
- * 人物详情封面（原型 `cover()`，终态见 `05-cover-alignment.css`）：一张 177dp、圆角 14 的卡——
+ * 人物详情封面：一张 177dp、圆角 14 的卡——
  * 主题房间图打底，左半压一层深色渐变；立绘只占右侧 65%，左缘羽化融进深色；再叠花枝线稿、右上阶段标、
  * 左上名字块（名字 + 签名 + 能量环）、左下两枚图鉴。
  *
- * 封面上**没有雷达**：原型把五维雷达只放在列表卡里，详情页用能量环表达关系数据。
+ * 封面上不放五维雷达图：五维雷达只放在列表卡里，详情封面用能量环表达关系数据。
  */
 @Composable
 internal fun DetailCover(summary: PersonSummary?, trait: String?, ratio: Int?, callbacks: DetailCallbacks) {
@@ -79,7 +79,7 @@ internal fun DetailCover(summary: PersonSummary?, trait: String?, ratio: Int?, c
     }
 }
 
-/** 房间图打底，上面盖一层自左向右渐隐的主题深色（原型 `.cover-art` 的双层 background，第一层在上）。 */
+/** 房间图打底，上面盖一层自左向右渐隐的主题深色遮罩。 */
 @Composable
 private fun CoverBackdrop() {
     val theme = LoveBrainTheme.themeId
@@ -95,7 +95,7 @@ private fun CoverBackdrop() {
 }
 
 /**
- * 立绘：贴右边缘、占 65% 宽、全高，左缘羽化（原型 `.artimg{inset:0 0 0 35%; mask:linear-gradient(90deg,transparent 0,#000 36%)}`）。
+ * 立绘：贴右边缘、占 65% 宽、全高，左缘羽化。
  * [modifier] 由父 `Box` 用 `Modifier.align(...)` 给出对齐——`align` 是 `BoxScope` 的成员，只能在那个作用域里调。
  */
 @Composable
@@ -114,7 +114,7 @@ private fun CoverPortrait(summary: PersonSummary?, modifier: Modifier = Modifier
             modifier = Modifier.fillMaxSize(),
             contentScale = ContentScale.Crop,
             maxEdgePx = 1080,
-            // 原型 `05`（终态）`.artimg img{object-position:center 25%!important}`：取景锚点偏上 25%。
+            // 取景锚点偏上 25%。
             // 立绘是竖版（约 3:4），落进这块横向槽位要裁掉约四成高度，居中裁会削到头顶与下巴；
             // `BiasAlignment` 的取值范围是 -1..1，25% 换算成 2 × 0.25 − 1 = −0.5
             alignment = BiasAlignment(0f, KnowledgeSpec.COVER_ART_ALIGNMENT_Y * 2f - 1f)
@@ -123,9 +123,9 @@ private fun CoverPortrait(summary: PersonSummary?, modifier: Modifier = Modifier
 }
 
 /**
- * 左上名字块（原型 `.kb-name-with-ring`）：名字与签名一列，能量环在其右侧 16dp。
+ * 左上名字块：名字与签名一列，能量环在其右侧 16dp。
  *
- * 宽度按内容、不撑满，最宽到「封面宽 − 100dp」（原型终态 `.kb-name-with-ring{max-width:calc(100% - 100px)!important}`），
+ * 宽度按内容、不撑满，最宽到「封面宽 − 100dp」，
  * 给右上角阶段标让位。上限要在封面的坐标系里算，所以量宽的容器排在 `start` 内边距之前。
  */
 @Composable
@@ -187,7 +187,7 @@ private fun CoverExhibits(summary: PersonSummary, callbacks: DetailCallbacks, mo
     }
 }
 
-/** 图鉴边长：原型 `clamp(50px, 18vw, 68px)`，按当前屏宽取。 */
+/** 图鉴边长：按当前屏宽 18% 在 50..68dp 之间夹紧。 */
 @Composable
 private fun exhibitSide(): Dp {
     val width = LocalConfiguration.current.screenWidthDp
@@ -219,7 +219,7 @@ private fun Exhibit(kind: CatalogKind, value: String?, side: Dp, tag: String, on
             if (entry != null) {
                 KnowledgeAssetImage(
                     assetPath = entry.assetPath,
-                    // 原型 `06`：图鉴原画 `object-fit:fill!important`（非等比，直接拉满方格），MBTI 另取 `object-position:left center`
+                    // 图鉴原画直接铺满方格（非等比填充）
                     modifier = Modifier.fillMaxSize(),
                     contentScale = ContentScale.FillBounds
                 )

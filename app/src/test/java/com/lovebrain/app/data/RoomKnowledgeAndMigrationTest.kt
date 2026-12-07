@@ -27,6 +27,7 @@ import com.lovebrain.app.model.CredentialRef
 import com.lovebrain.app.model.GenerationId
 import com.lovebrain.app.model.GenerationRequest
 import com.lovebrain.app.model.GenerationResult
+import com.lovebrain.app.model.LifeItem
 import com.lovebrain.app.model.MessageRole
 import com.lovebrain.app.model.MemoryItem
 import com.lovebrain.app.model.MemoryStatus
@@ -41,6 +42,8 @@ import com.lovebrain.app.model.ReplyCandidate
 import com.lovebrain.app.model.RoundContext
 import com.lovebrain.app.model.RoundId
 import com.lovebrain.app.model.SelectedModel
+import com.lovebrain.app.model.SupplementItem
+import com.lovebrain.app.model.SupplementKind
 import com.lovebrain.app.model.UsageEntry
 import com.lovebrain.app.model.UsageFilter
 import com.lovebrain.app.model.UsageKind
@@ -545,9 +548,10 @@ class RoomKnowledgeAndMigrationTest {
         val sentPrompts = mutableListOf<String>()
         val gateway = mockk<AiGateway>()
         every { gateway.snapshotProviderConfig() } returns ProviderRequestConfig(
-            ticketId = "prov_1", apiKey = "test-key-not-real", baseUrl = "https://api.example.test/v1", model = "m", thinkingMode = 0
+            ticketId = "prov_1", apiKey = "test-key-not-real", baseUrl = "https://api.example.test/v1", model = "m"
         )
-        coEvery { gateway.generateRawWithMetadata(any(), any(), any()) } answers {
+        coEvery { gateway.generateRawWithMetadata(any(), any(), any(), any()) } answers {
+            assertTrue("后台任务必须开启思考模式", arg<Boolean>(3))
             val user = secondArg<String>()
             sentPrompts += user
             // 04_bg_facts 回空操作：不让它的写回改掉本用例摆好的记忆；05_bg_profile 回一份带阶段的真实输出，证明它真的跑完并落库
@@ -592,5 +596,107 @@ class RoomKnowledgeAndMigrationTest {
         // 对照：前台 <profile> 与 05 同源，只是上限不同
         val foreground = memoryLinesOf(realComposer().formatPartnerProfile(knowledgeRepo.getDetail(pid)!!))
         assertEquals((14..25).map { "- 2026-11-%02d | 已发生 | 约定$it | 内容$it".format(it) }, foreground)
+    }
+
+    @Test
+    fun `applyBgFactsResult rolls back usage_events atomically when supplement token changes`() = runBlocking {
+        val pid = PersonId("p_atomic_facts")
+        knowledgeRepo.savePerson(PersonDraft(id = pid, name = "林小鹿"), markManual = true)
+        val supplement = SupplementItem(
+            id = "sup_atomic",
+            personId = pid,
+            date = fixedClock.today(),
+            kind = SupplementKind.NOTE,
+            text = "初始补充",
+            createdAtMillis = fixedClock.epochMs()
+        )
+        assertEquals(CommitResult.Success, knowledgeRepo.saveSupplement(supplement))
+        val snapshot = knowledgeRepo.getUnprocessedEventsForFacts(pid)
+        assertEquals(1, snapshot.supplements.size)
+
+        // 修改补充内容使 factsPendingToken 变更，随后用旧快照提交提取结果必须失败且不得写 usage_events
+        assertEquals(CommitResult.Success, knowledgeRepo.saveSupplement(supplement.copy(text = "编辑后的补充")))
+        val outcome = knowledgeRepo.applyBgFactsResult(
+            personId = pid,
+            output = BgFactsPromptOutput(
+                life = listOf(BgLifeOp(op = "add", category = "日常", content = "不应落库"))
+            ),
+            input = snapshot,
+            usage = bgUsage("u_atomic_rollback", pid)
+        )
+        assertTrue(outcome is CommitResult.Failure)
+        assertTrue(knowledgeRepo.getDetail(pid)!!.life.isEmpty())
+        assertTrue(
+            "事务回滚后 usage_events 不得残留被拒请求的记录",
+            db.usageEventDao().observeAll().first().none { it.id == "u_atomic_rollback" }
+        )
+    }
+
+    @Test
+    fun `applyBgFactsResult allocates non-colliding L3 when L1 is removed from L1 and L2`() = runBlocking {
+        val pid = PersonId("p_life_seq")
+        knowledgeRepo.savePerson(PersonDraft(id = pid, name = "林小鹿"), markManual = true)
+        assertEquals(
+            CommitResult.Success,
+            knowledgeRepo.replaceLifeItems(
+                pid,
+                listOf(LifeItem("L1", "日常", "第一条"), LifeItem("L2", "日常", "第二条"))
+            )
+        )
+
+        // 先删除 L1 剩下 [L2]（size=1），再新增条目时序号必须取 max+1 得到 L3，不得与现有 L2 碰撞
+        assertEquals(
+            CommitResult.Success,
+            knowledgeRepo.applyBgFactsResult(
+                personId = pid,
+                output = BgFactsPromptOutput(life = listOf(BgLifeOp(op = "remove", targetId = "L1"))),
+                input = FactsInput(0, null, emptyList(), emptyList()),
+                usage = bgUsage("u_seq_1", pid)
+            )
+        )
+        assertEquals(
+            CommitResult.Success,
+            knowledgeRepo.applyBgFactsResult(
+                personId = pid,
+                output = BgFactsPromptOutput(life = listOf(BgLifeOp(op = "add", category = "日常", content = "第三条"))),
+                input = FactsInput(0, null, emptyList(), emptyList()),
+                usage = bgUsage("u_seq_2", pid)
+            )
+        )
+        val afterTwoRounds = knowledgeRepo.getDetail(pid)!!.life
+        assertEquals(listOf("L2", "L3"), afterTwoRounds.map { it.id })
+        assertEquals(listOf("第二条", "第三条"), afterTwoRounds.map { it.content })
+
+        // 同一次提交里同时 remove L2 再 add 新条也同样递增到 L4
+        assertEquals(
+            CommitResult.Success,
+            knowledgeRepo.applyBgFactsResult(
+                personId = pid,
+                output = BgFactsPromptOutput(
+                    life = listOf(
+                        BgLifeOp(op = "remove", targetId = "L2"),
+                        BgLifeOp(op = "add", category = "日常", content = "第四条")
+                    )
+                ),
+                input = FactsInput(0, null, emptyList(), emptyList()),
+                usage = bgUsage("u_seq_3", pid)
+            )
+        )
+        assertEquals(listOf("L3", "L4"), knowledgeRepo.getDetail(pid)!!.life.map { it.id })
+    }
+
+    @Test
+    fun `getUnprocessedEventsForFacts recovers instead of throwing when factsCursorRoundId is missing`() = runBlocking {
+        val pid = PersonId("p_missing_cursor")
+        knowledgeRepo.savePerson(PersonDraft(id = pid, name = "林小鹿"), markManual = true)
+        archiveRounds(pid, 1)
+
+        val current = db.personDao().getById(pid.value)!!
+        db.personDao().upsert(current.copy(factsCursorRoundId = "missing_round_id"))
+
+        val recovered = knowledgeRepo.getUnprocessedEventsForFacts(pid)
+        assertEquals(1, recovered.pendingRoundCount)
+        assertEquals("r_0", recovered.latestRoundId)
+        assertTrue(recovered.events.any { "第 1 轮对话" in it })
     }
 }

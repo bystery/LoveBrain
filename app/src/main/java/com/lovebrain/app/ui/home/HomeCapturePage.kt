@@ -90,7 +90,7 @@ fun HomeCapturePage(state: HomeUiState, onIntent: (HomeIntent) -> Unit) {
         eyebrow = stringResource(R.string.home7_page_capture_en)
     ) {
         HeroPanel(
-            // 资源里带换行；原型眉标是单行「YOUR PRIVACY / CONTROL」，换行会让 Hero 多占一行
+            // 资源串里带换行，Hero 眉标只画单行，避免多占一行高度
             eyebrow = stringResource(R.string.home7_capture_hero_eyebrow).replace('\n', ' '),
             title = stringResource(R.string.home7_capture_hero_title),
             body = stringResource(R.string.home7_capture_hero_body),
@@ -124,7 +124,7 @@ private fun captureStateWord(capture: CaptureUiState): String = stringResource(
     }
 )
 
-/** 15dp 圆角卡底行（原型 `.dpanel` / `.drow`：145° 玻璃渐变 + 细边 + 内高光）；[onTap] 为空即整卡不可点，点击挂在裁剪之后涟漪才跟圆角。 */
+/** 15dp 圆角卡底行；[onTap] 为空即整卡不可点，点击挂在裁剪之后涟漪才跟圆角。 */
 @Composable
 private fun CardRow(modifier: Modifier = Modifier, onTap: (() -> Unit)? = null, content: @Composable RowScope.() -> Unit) {
     val palette = LoveBrainTheme.colors
@@ -144,7 +144,7 @@ private fun CardRow(modifier: Modifier = Modifier, onTap: (() -> Unit)? = null, 
 }
 
 /**
- * 捕获开关面板（原型 `.dpanel > .dperson`）：图标底座 + 「允许捕获」读数 + 右端紧凑开关。
+ * 捕获开关面板：图标底座 + 「允许捕获」读数 + 右端紧凑开关。
  * 开关画的是有效态而非用户意愿：缺同意 / 缺无障碍 / 没选应用时意愿可以已是开，但开关必须显示为关。
  */
 @Composable
@@ -161,7 +161,7 @@ private fun CaptureStatusPanel(state: HomeUiState, onIntent: (HomeIntent) -> Uni
             titleStyle = CardTitleStyle,
             subtitleStyle = HomeText.Caption
         )
-        // `.dswitch{margin-left:auto}`：开关贴右端；`toggleable` 落在轨道自身，读屏与测试是同一个节点
+        // `toggleable` 落在轨道自身，读屏与测试是同一个节点
         HomeSwitch(
             checked = state.capture.effectiveEnabled,
             onCheckedChange = { onIntent(HomeIntent.ToggleCapture) },
@@ -183,7 +183,6 @@ internal fun RowScope.TitleSubtitle(
     val palette = LoveBrainTheme.colors
     Column(modifier.weight(1f)) {
         Text(title, style = titleStyle, color = Spec.stateText(palette), maxLines = maxLines, overflow = TextOverflow.Ellipsis)
-        // `.dperson .copy small{margin-top:4px}`
         Spacer(Modifier.height(4.dp))
         Text(subtitle, style = subtitleStyle, color = Spec.subText(palette), maxLines = maxLines, overflow = TextOverflow.Ellipsis)
     }
@@ -212,7 +211,6 @@ private fun PermissionsTab(capture: CaptureUiState, onIntent: (HomeIntent) -> Un
     val consentAgreed = capture.consentAgreed
     val toggleConsent: () -> Unit = { showConsent = !showConsent }
     val requestA11y: () -> Unit = { onIntent(HomeIntent.RequestAccessibilityPermission) }
-    // 行距由各行自带（`.drow{margin-bottom:7px}`），这里不再叠统一间隔
     Column {
         PermissionRow(
             icon = LbIcons.ShieldCheck,
@@ -259,7 +257,7 @@ private fun PermissionRow(
     modifier: Modifier = Modifier,
     onTap: (() -> Unit)? = null
 ) {
-    // `.drow{margin-bottom:7px}`：行距由行自带，省掉外层统一间隔
+    // 行距由行自带，省掉外层统一间隔
     CardRow(modifier = modifier.padding(bottom = Spec.ROW_BOTTOM), onTap = onTap) {
         IconBox(icon)
         TitleSubtitle(title = title, subtitle = subtitle, titleStyle = CardTitleStyle, subtitleStyle = HomeText.Caption)

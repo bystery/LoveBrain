@@ -23,12 +23,12 @@ import androidx.compose.ui.unit.sp
 import com.lovebrain.app.model.RadarScores
 
 /**
- * 五维雷达图（对齐原型 `radar()`）。[scores] 为 null 时画虚线空五边形并显「待分析」——
+ * 五维雷达图。[scores] 为 null 时画虚线空五边形并显「待分析」——
  * **绝不用 0 假装有值**：「还没分析过」和「五项都是 0 分」在用户眼里是两回事，后者会被读成关系很差。
  *
  * @param tint 数据多边形的颜色（人物 `light` 色）。
  * @param frame [RadarFrame.HERO] 标维度名；[RadarFrame.GRID] 只画图形。
- * @param side 画布边长：原型按容器给（大卡 98、网格 42、预览 44），与画法档位无关。
+ * @param side 画布边长：由调用方按容器指定（大卡 98、网格 42、预览 44），与画法档位无关。
  */
 @Composable
 internal fun RadarChart(
@@ -63,7 +63,7 @@ internal fun RadarChart(
                 drawLine(KnowledgeSpec.RADAR_AXIS, Offset(s.cx, s.cy), radarVertex(index, r, s.cx, s.cy), strokeWidth = s * 1f)
             }
             if (scores == null) {
-                // 原型 `.pending-radar`：外圈虚线 + 内圈实线淡五边形，不画数据
+                // 待分析态：外圈虚线 + 内圈实线淡五边形，不画数据
                 val dash = PathEffect.dashPathEffect(floatArrayOf(s * 3f, s * 3f))
                 drawPath(ring(0.86f), KnowledgeSpec.RADAR_PENDING, style = Stroke(s * 1f, pathEffect = dash))
                 drawPath(ring(0.57f), KnowledgeSpec.RADAR_PENDING_INNER, style = Stroke(s * 1f))
@@ -80,7 +80,7 @@ internal fun RadarChart(
                 RADAR_DIMS.forEachIndexed { index, label ->
                     val anchor = radarVertex(index, s * KnowledgeSpec.RADAR_VIEW_LABEL_R, s.cx, s.cy)
                     val measured = measurer.measure(label, labelStyle)
-                    // 原型 `<text y="{y+3}" text-anchor="middle">`：水平居中、基线落在锚点下 3 个 viewBox 单位
+                    // 水平居中、基线落在锚点下 3 个规范单位
                     val baseline = anchor.y + (s * 3f)
                     drawText(measured, topLeft = Offset(anchor.x - measured.size.width / 2f, baseline - measured.size.height))
                 }

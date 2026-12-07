@@ -73,53 +73,37 @@ object HomeText {
     private val Serif = LoveBrainType.DisplaySerif
     private val Sans = LoveBrainType.BodySans
 
-    /** 封面主标题：原型 `.headcopy h2` 29px/500/1.36、字距 1px。 */
+    /** 封面主标题：29sp/Medium，字距 1sp。 */
     val CoverTitle = TextStyle(fontFamily = Serif, fontSize = 29.sp, lineHeight = 39.sp, fontWeight = FontWeight.Medium, letterSpacing = 1.sp)
-    /** 品牌名：`.brandname` 23px/600 italic、字距 -0.7px；「Brain.」为 400 正体。 */
+    /** 品牌名首段：23sp/SemiBold 斜体。 */
     val BrandName = TextStyle(fontFamily = Serif, fontSize = 23.sp, lineHeight = 23.sp, fontWeight = FontWeight.SemiBold, letterSpacing = (-0.7).sp, fontStyle = FontStyle.Italic)
-    /** 字标第二段（原型 `.brandname i{font-weight:400}`）：`Brain.` 细正体。 */
+    /** 字标第二段：`Brain.` 细正体。 */
     val BrandNameLight = BrandName.copy(fontWeight = FontWeight.Normal, fontStyle = FontStyle.Normal)
-    /** `.brandcap` 8px Georgia、字距 1.75px。 */
     val BrandCaption = TextStyle(fontFamily = Serif, fontSize = 8.sp, lineHeight = 11.sp, letterSpacing = 1.75.sp)
-    /** `.headcopy p` 10px、字距 2px。 */
     val CoverSubtitle = TextStyle(fontFamily = Sans, fontSize = 10.sp, lineHeight = 14.sp, letterSpacing = 2.sp)
-    /** `.issue-no` italic 10px Georgia、字距 1px。 */
     val IssueNo = TextStyle(fontFamily = Serif, fontSize = 10.sp, lineHeight = 14.sp, fontStyle = FontStyle.Italic, letterSpacing = 1.sp)
 
-    /** `.launch h3` 22px/600 衬线、字距 0.65px（08-A）。 */
     val LaunchTitle = TextStyle(fontFamily = Serif, fontSize = 22.sp, lineHeight = 24.sp, fontWeight = FontWeight.SemiBold, letterSpacing = 0.65.sp)
-    /** 状态行：`.state{font-size:10px;font-weight:500}`。 */
     val State = TextStyle(fontFamily = Sans, fontSize = 10.sp, lineHeight = 14.sp, fontWeight = FontWeight.Medium)
 
-    /** 二级页顶栏标题（原型 `.dtitle strong` 15px/550 衬线）与英文眉标（9px Georgia、字距 1.4px）。 */
+    /** 二级页顶栏标题与英文眉标。 */
     val PageTitle = Spec.SUBPAGE_TITLE
     val PageEyebrow = Spec.SUBPAGE_EYEBROW
     val SectionTitle = Spec.SECTION_TITLE
-    /** 页头眉标与副文：`.dtiny` 10px Georgia、字距 1.8px；`.dsub` 11px/1.6。 */
     val Eyebrow = Spec.HERO_EYEBROW
     val HeroBody = Spec.HERO_BODY
 
-    /** `.fh`：卡头 12px/600 无衬线（`lb-v32` 把 `.fh` 字族钉为 sans）。 */
     val CardTitle = TextStyle(fontFamily = Sans, fontSize = 12.sp, lineHeight = 16.sp, fontWeight = FontWeight.SemiBold)
-    /** 统计数字：`.nums b` 19px/500 Georgia + tabular-nums。 */
     val StatNumber = LoveBrainType.Stat.copy(lineHeight = 21.sp)
-    /** `.r2-cost-ring b` 12px 与 `.r2-cost-legend b` 10px。 */
     val RingAmount = TextStyle(fontFamily = Serif, fontSize = 12.sp, lineHeight = 14.sp, fontWeight = FontWeight.Medium, fontFeatureSettings = LoveBrainType.TABULAR_NUMS)
     val LegendValue = TextStyle(fontFamily = Serif, fontSize = 10.sp, lineHeight = 13.sp, fontWeight = FontWeight.Medium, fontFeatureSettings = LoveBrainType.TABULAR_NUMS)
-    /** `.ledger-hero>strong` 35px/500 Georgia、字距 -0.7px。 */
     val BigAmount = Spec.LEDGER_AMOUNT
-    /** `.expense-box b` 24px/500 Georgia。 */
     val BoxAmount = Spec.EXPENSE_BOX_AMOUNT
-    /** `.expense-row>strong` 16px/500 Georgia。 */
     val EntryAmount = TextStyle(fontFamily = Serif, fontSize = 16.sp, lineHeight = 20.sp, fontWeight = FontWeight.Medium, fontFeatureSettings = LoveBrainType.TABULAR_NUMS)
-    /** `.dquote blockquote` 24px/500/1.65 衬线、字距 0.4px。 */
     val Quote = Spec.QUOTE_TEXT
-    /** `.dquote .qmark` 65px Georgia。 */
     val QuoteMark = Spec.QUOTE_MARK
-    /** `.dnumber` 27px/500 Georgia + tabular-nums。 */
     val MetricNumber = Spec.METRIC_NUMBER
 
-    /** 杂志正文（原型 `html,body` 13px）。 */
     val Body = LoveBrainType.Body13
     val Small = TextStyle(fontFamily = Sans, fontSize = 11.sp, lineHeight = 15.sp)
     val Caption = TextStyle(fontFamily = Sans, fontSize = 10.sp, lineHeight = 14.sp)
@@ -162,11 +146,10 @@ object HomeTags {
 internal fun homeTopInset(): Dp = WindowInsets.statusBars.asPaddingValues().calculateTopPadding()
 
 /**
- * 二级页容器（原型 `.dpage.d5.polish`）：盖满内容区的自绘纸色面板，上沿让出 [HomeSpec.SUBPAGE_TOP] 露出下层封面，
+ * 二级页容器：盖满内容区的自绘纸色面板，上沿让出 [HomeSpec.SUBPAGE_TOP] 露出下层封面，
  * 正文可滚动；有页脚时页脚钉在滚动区下方，末尾是 15dp 把手条。
  *
- * 不借用 AppShell 的弹窗通道（AppShellScreen 在锁定清单内），返回键由本层 [BackHandler] 接住。
- * 顶栏高度被 `HomeRouteOverlayGestureTest` 以 57dp 硬定位，改动须同步测试。
+ * 返回键由本层 [BackHandler] 接住；顶栏高度由 `HomeRouteOverlayGestureTest` 以 57dp 定位，改动须同步测试。
  */
 @Composable
 fun HomeSubPage(
@@ -234,7 +217,7 @@ fun HomeSubPage(
     }
 }
 
-/** 顶栏（原型 `.polish .dtop`）：57dp，顶部 34×3dp 把手，左侧 37dp 线框圆钮，中部衬线标题 + 英文眉标，底部细分割线。 */
+/** 顶栏：57dp，顶部把手 + 左侧圆钮 + 中部标题与眉标 + 底部细分割线。 */
 @Composable
 private fun SubPageHeader(title: String, eyebrow: String?, backLabel: String, onBack: () -> Unit) {
     val palette = LoveBrainTheme.colors
@@ -268,7 +251,7 @@ private fun SubPageHeader(title: String, eyebrow: String?, backLabel: String, on
     }
 }
 
-/** 分段 Tab（原型 `.dseg`）：无内部状态，选中项由调用方持有。 */
+/** 分段 Tab：无内部状态，选中项由调用方持有。 */
 @Composable
 fun <T> HomeSegmentTabs(
     options: List<T>,
@@ -309,13 +292,13 @@ fun <T> HomeSegmentTabs(
     }
 }
 
-/** 状态灯（原型 `.state .dot`）。读数不是按钮，不带 clickable。 */
+/** 状态灯。读数不是按钮，不带 clickable。 */
 @Composable
 fun StatusLamp(color: Color, modifier: Modifier = Modifier, size: Dp = 6.dp) {
     Box(modifier = modifier.size(size).clip(CircleShape).background(color))
 }
 
-/** 节标题（原型 `.dsec`）：左衬线标题 + 右侧小注。 */
+/** 节标题：左衬线标题 + 右侧小注。 */
 @Composable
 fun SectionTitle(title: String, note: String? = null, modifier: Modifier = Modifier) {
     val palette = LoveBrainTheme.colors
@@ -332,7 +315,7 @@ fun SectionTitle(title: String, note: String? = null, modifier: Modifier = Modif
 }
 
 /**
- * 把内容按 [mask] 的透明度羽化（原型 `mask-image`）：先画进离屏图层，再用 DstIn 只保留蒙版内的像素。
+ * 把内容按 [mask] 的透明度羽化：先画进离屏图层，再用 DstIn 只保留蒙版内的像素。
  * Why 必须离屏：否则 DstIn 会连同下层已画好的底色一起抠掉。
  */
 internal fun Modifier.feather(mask: DrawScope.(Size) -> Brush): Modifier = graphicsLayer { compositingStrategy = CompositingStrategy.Offscreen }
@@ -341,7 +324,7 @@ internal fun Modifier.feather(mask: DrawScope.(Size) -> Brush): Modifier = graph
         drawRect(brush = mask(size), blendMode = BlendMode.DstIn)
     }
 
-/** 页头大区（原型 `.dhero`）：眉题 + 衬线标题 + 副标题 + 右侧羽化装饰图。 */
+/** 页头大区：眉题 + 衬线标题 + 副标题 + 右侧羽化装饰图。 */
 @Composable
 fun HeroPanel(
     eyebrow: String,
@@ -394,7 +377,7 @@ fun HeroPanel(
     }
 }
 
-/** 二级页卡片（原型 `.dcard` / `.dpanel`）：15dp 圆角纸色底 + 细边框。 */
+/** 二级页卡片：15dp 圆角纸色底 + 细边框。 */
 @Composable
 fun SubCard(
     modifier: Modifier = Modifier,
@@ -415,9 +398,8 @@ fun SubCard(
 }
 
 /**
- * 胶囊标签（原型 `.dtag`）：[tone] 四档对应默认 / good / warn / active。
- * good / warn 是「浅彩底 + 深字」：原型把 alpha 给的是浅粉彩底色（`#e2ead7a8` / `#f5e0c6b3`），
- * 前景则是独立的深色（`#55734e` / `#8a603e`）——不能把同一个饱和色既当底又当字。
+ * 胶囊标签：[tone] 四档对应默认 / good / warn / active。
+ * good / warn 是「浅彩底 + 深字」，不能把同一个饱和色既当底又当字；
  * 具体取值由 [pillColours] 给出，四档在五套主题下文字对比度均 ≥ 4.5:1（HomePresentationTest 逐一实算锁定）。
  */
 enum class TagTone { NEUTRAL, GOOD, WARN, ACTIVE }
@@ -426,25 +408,21 @@ enum class TagTone { NEUTRAL, GOOD, WARN, ACTIVE }
 internal data class PillColours(val background: Color, val foreground: Color, val border: Color)
 
 internal fun pillColours(tone: TagTone, palette: LoveBrainPalette): PillColours = when (tone) {
-    // `.dtag{background:#fff7ee88;border:1px solid #fffaf2aa;color:#8b5a60}`
-    // 原型字色是独立的玫瑰褐；`action`（accent 82% + dark）当字在绿主题只有 4.30:1，再向 dark 调 20% 才稳过 4.5:1
+    // `action` 当字在绿主题只有 4.30:1，再向 dark 调 20% 才稳过 4.5:1
     TagTone.NEUTRAL -> {
         val ink = lerp(palette.action, palette.dark, 0.20f)
         PillColours(palette.soft.copy(alpha = 0.53f), ink, LoveBrainGlass.BorderGlass.copy(alpha = 0.67f))
     }
-    // `.dtag.good{background:#e2ead7a8;color:#55734e;border-color:#f3f5e7}`
-    // `success(#3E7A55)` 本身偏浅，直接当字在白底上只有约 3.8:1；向主题 dark 调深 40% 才稳过 4.5:1
+    // `success(#3E7A55)` 在白底上约 3.8:1；向 dark 调深 40% 才稳过 4.5:1
     TagTone.GOOD -> {
         val ink = lerp(palette.success, palette.dark, 0.40f)
         PillColours(palette.success.copy(alpha = 0.16f), ink, palette.success.copy(alpha = 0.24f))
     }
-    // `.dtag.warn{background:#f5e0c6b3;color:#8a603e;border-color:#fff1df}`
-    // 保留暖褐调：向主题 dark 调深 75%（45% 只有 3.79:1）
+    // 保留暖褐调：向 dark 调深 75%（45% 只有 3.79:1）
     TagTone.WARN -> {
         val ink = lerp(palette.warning, palette.dark, 0.75f)
         PillColours(palette.warning.copy(alpha = 0.18f), ink, palette.warning.copy(alpha = 0.30f))
     }
-    // `.dtag.active{background:#aa6979;color:#fff9f2;border-color:#d9aab0}`
     TagTone.ACTIVE -> PillColours(palette.action, Spec.ON_ACTION, palette.accent.copy(alpha = 0.85f))
 }
 
@@ -464,7 +442,7 @@ fun Pill(text: String, tone: TagTone, modifier: Modifier = Modifier) {
     )
 }
 
-/** 图标底座（原型 `.dicon`）：34dp 圆角方块，内嵌 19dp 线框图标。 */
+/** 图标底座：34dp 圆角方块，内嵌 19dp 线框图标。 */
 @Composable
 fun IconBox(icon: ImageVector, modifier: Modifier = Modifier, size: Dp = Spec.ICON_BOX) {
     val palette = LoveBrainTheme.colors
@@ -486,7 +464,7 @@ fun HomeIcon(imageVector: ImageVector, tint: Color, modifier: Modifier = Modifie
     Icon(imageVector = imageVector, contentDescription = null, tint = tint, modifier = modifier)
 }
 
-/** 自绘紧凑开关（原型 `.dswitch` 37×22，滑块 16dp、行程 15dp）：`toggleable` 挂在轨道上，读屏与测试落在同一节点。 */
+/** 自绘紧凑开关：`toggleable` 挂在轨道上，读屏与测试落在同一节点。 */
 @Composable
 fun HomeSwitch(
     checked: Boolean,
@@ -517,7 +495,7 @@ fun HomeSwitch(
     }
 }
 
-/** 自绘单选圈（原型 `.dcheck input` 17px）：选中为主题色描边 + 实心内点。 */
+/** 自绘单选圈：选中为主题色描边 + 实心内点。 */
 @Composable
 fun HomeRadio(selected: Boolean, modifier: Modifier = Modifier, onClick: (() -> Unit)? = null) {
     val palette = LoveBrainTheme.colors
@@ -534,7 +512,7 @@ fun HomeRadio(selected: Boolean, modifier: Modifier = Modifier, onClick: (() -> 
     }
 }
 
-/** 自绘复选框（原型 `.dcheck input` 17px）：选中为主题色底 + 白勾。 */
+/** 自绘复选框：选中为主题色底 + 白勾。 */
 @Composable
 fun HomeCheckBox(checked: Boolean, modifier: Modifier = Modifier, onClick: (() -> Unit)? = null) {
     val palette = LoveBrainTheme.colors

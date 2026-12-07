@@ -17,12 +17,12 @@ import com.lovebrain.app.model.GenerationId
 import com.lovebrain.app.model.GenerationOutcome
 import com.lovebrain.app.model.GenerationRequest
 import com.lovebrain.app.model.GenerationResult
-import com.lovebrain.app.model.GuideCache
 import com.lovebrain.app.model.MessageRole
 import com.lovebrain.app.model.PersonDraft
 import com.lovebrain.app.model.PersonId
 import com.lovebrain.app.model.ProviderFailure
 import com.lovebrain.app.model.ProviderId
+import com.lovebrain.app.model.ProviderRequestConfig
 import com.lovebrain.app.model.ReplyFailureKind
 import com.lovebrain.app.model.ShareGenerationOutcome
 import com.lovebrain.app.model.ShareGenerationRequest
@@ -63,6 +63,79 @@ private data class StreamOutcome(
     val costYuan: Double?,
     val streamFailure: ProviderFailure?
 )
+
+private sealed interface RawAiTaskOutcome<out T> {
+    data class Success<T>(val value: T, val usage: UsageEntry) : RawAiTaskOutcome<T>
+    data class Failure(val message: String, val kind: ReplyFailureKind) : RawAiTaskOutcome<Nothing>
+}
+
+/** 非流式 AI 任务的统一执行入口：绑定工单超时档位、思考开关、响应解析与脱敏错误日志。 */
+private suspend fun <T> executeRawAiTask(
+    task: String,
+    gateway: AiGateway,
+    clock: Clock,
+    config: ProviderRequestConfig,
+    systemPrompt: String,
+    userPrompt: String,
+    enableThinking: Boolean,
+    usageId: String,
+    personId: PersonId?,
+    personDisplayLabel: String = "",
+    providerId: ProviderId = ProviderId(config.ticketId),
+    modelName: String = config.model,
+    kind: UsageKind = UsageKind.MEMORY,
+    trackElapsedAsFirstToken: Boolean = false,
+    parse: (rawContent: String, nowMs: Long) -> T
+): RawAiTaskOutcome<T> {
+    val startedMs = clock.epochMs()
+    val raw = try {
+        withTimeoutOrNull(config.generateTimeoutMs) {
+            gateway.generateRawWithMetadata(
+                systemPrompt = systemPrompt,
+                userPrompt = userPrompt,
+                config = config,
+                enableThinking = enableThinking
+            )
+        }
+    } catch (e: CancellationException) {
+        throw e
+    } catch (e: Exception) {
+        val failure = ProviderFailure.fromThrowable(e)
+        return RawAiTaskOutcome.Failure(failure.message, failure.kind)
+    }
+    if (raw == null) {
+        return RawAiTaskOutcome.Failure(ReplyFailureKind.Timeout.userMessage, ReplyFailureKind.Timeout)
+    }
+    if (!raw.isSuccess) {
+        val failure = raw.error?.let { ProviderFailure.fromThrowable(it) }
+            ?: ProviderFailure(ReplyFailureKind.Parse)
+        return RawAiTaskOutcome.Failure(failure.message, failure.kind)
+    }
+    val now = clock.epochMs()
+    val parsed = try {
+        parse(raw.content, now)
+    } catch (e: CancellationException) {
+        throw e
+    } catch (e: Exception) {
+        logParseFailure(task, raw.content, e)
+        return RawAiTaskOutcome.Failure(ReplyFailureKind.Parse.userMessage, ReplyFailureKind.Parse)
+    }
+    val usage = UsageEntry(
+        id = usageId,
+        personId = personId,
+        personDisplayLabel = personDisplayLabel,
+        providerId = providerId,
+        providerName = config.providerName,
+        modelName = modelName,
+        kind = kind,
+        source = UsageSource.MODEL_RESPONSE,
+        epochMillis = now,
+        amountMicros = raw.usage.amountMicros,
+        currency = raw.usage.currency,
+        firstTokenMillis = if (trackElapsedAsFirstToken) (now - startedMs).coerceAtLeast(0L) else null
+    )
+    return RawAiTaskOutcome.Success(parsed, usage)
+}
 
 class SelectThemeUseCase(private val repository: ThemeRepository) {
     suspend operator fun invoke(theme: ThemeId): CommitResult = repository.select(theme)
@@ -137,7 +210,7 @@ class GenerateReplyUseCase(
                 gateway.generateStream(
                     systemPrompt = payload.system,
                     userPrompt = payload.user,
-                    thinkingOverride = request.selectedModel.thinkingMode,
+                    enableThinking = false,
                     config = config
                 ).collect { event ->
                     when (event) {
@@ -177,6 +250,8 @@ class GenerateReplyUseCase(
                 personId = request.round.personId,
                 createdAtMillis = now
             )
+        } catch (e: CancellationException) {
+            throw e
         } catch (e: Exception) {
             logParseFailure("01_reply", fullText, e)
             return GenerationOutcome.Failure(
@@ -241,56 +316,41 @@ class GenerateShareUseCase(
             return ShareGenerationOutcome.Failure(e.message ?: "请先填写素材或选择标签", ReplyFailureKind.Parse)
         }
 
-        val startedMs = clock.epochMs()
-        val raw = try {
-            gateway.generateRawWithMetadata(payload.system, payload.user, config)
-        } catch (e: CancellationException) {
-            throw e
-        } catch (e: Exception) {
-            val failure = ProviderFailure.fromThrowable(e)
-            return ShareGenerationOutcome.Failure(failure.message, failure.kind)
-        }
-
-        if (!raw.isSuccess) {
-            val failure = raw.error?.let { ProviderFailure.fromThrowable(it) }
-                ?: ProviderFailure(ReplyFailureKind.Parse)
-            return ShareGenerationOutcome.Failure(failure.message, failure.kind)
-        }
-
-        val results = try {
-            promptComposer.parseShareResults(raw.content)
-        } catch (e: Exception) {
-            logParseFailure("02_share", raw.content, e)
-            return ShareGenerationOutcome.Failure(ReplyFailureKind.Parse.userMessage, ReplyFailureKind.Parse)
-        }
-
-        val now = clock.epochMs()
-        val usage = UsageEntry(
-            id = request.id.value,
+        val outcome = executeRawAiTask(
+            task = "02_share",
+            gateway = gateway,
+            clock = clock,
+            config = config,
+            systemPrompt = payload.system,
+            userPrompt = payload.user,
+            enableThinking = false,
+            usageId = request.id.value,
             personId = request.personId,
             providerId = request.selectedModel.providerId,
-            providerName = config.providerName,
             modelName = request.selectedModel.modelName,
             kind = UsageKind.SHARE,
-            source = UsageSource.MODEL_RESPONSE,
-            epochMillis = now,
-            amountMicros = raw.usage.amountMicros,
-            currency = raw.usage.currency,
-            firstTokenMillis = (now - startedMs).coerceAtLeast(0L)
-        )
-        val result = ShareGenerationResult(
-            generationId = request.id,
-            results = results,
-            usage = usage
-        )
-        return when (val committed = commits.completeShare(request, result)) {
-            CommitResult.Success -> ShareGenerationOutcome.Completed(result)
-            is CommitResult.Failure -> ShareGenerationOutcome.Failure(committed.message, ReplyFailureKind.Storage)
+            trackElapsedAsFirstToken = true
+        ) { content, _ ->
+            promptComposer.parseShareResults(content)
+        }
+        return when (outcome) {
+            is RawAiTaskOutcome.Failure -> ShareGenerationOutcome.Failure(outcome.message, outcome.kind)
+            is RawAiTaskOutcome.Success -> {
+                val result = ShareGenerationResult(
+                    generationId = request.id,
+                    results = outcome.value,
+                    usage = outcome.usage
+                )
+                when (val committed = commits.completeShare(request, result)) {
+                    CommitResult.Success -> ShareGenerationOutcome.Completed(result)
+                    is CommitResult.Failure -> ShareGenerationOutcome.Failure(committed.message, ReplyFailureKind.Storage)
+                }
+            }
         }
     }
 }
 
-/** 场景 3（03_guide）：后台低频刷新初始态建议/话题/分享词并本地缓存；依决策 5A 计费归入 UsageKind.MEMORY */
+/** 场景 3（03_guide）：后台低频刷新初始态建议/话题/分享词并本地缓存；计费归入 UsageKind.MEMORY */
 class RefreshGuideUseCase(
     private val gateway: AiGateway,
     private val promptComposer: PromptComposer,
@@ -321,43 +381,27 @@ class RefreshGuideUseCase(
             return CommitResult.Failure(ReplyFailureKind.PromptRead.userMessage)
         }
 
-        val raw = try {
-            gateway.generateRawWithMetadata(payload.system, payload.user, config)
-        } catch (e: CancellationException) {
-            throw e
-        } catch (e: Exception) {
-            return CommitResult.Failure(ProviderFailure.fromThrowable(e).message)
+        val outcome = executeRawAiTask(
+            task = "03_guide",
+            gateway = gateway,
+            clock = clock,
+            config = config,
+            systemPrompt = payload.system,
+            userPrompt = payload.user,
+            enableThinking = true,
+            usageId = "guide_${UUID.randomUUID()}",
+            personId = personId,
+            personDisplayLabel = detail.summary.name
+        ) { content, now ->
+            promptComposer.parseGuideCache(content, personId, now)
         }
-        if (!raw.isSuccess) {
-            return CommitResult.Failure(raw.error?.message ?: ReplyFailureKind.Parse.userMessage)
+        return when (outcome) {
+            is RawAiTaskOutcome.Failure -> CommitResult.Failure(outcome.message)
+            is RawAiTaskOutcome.Success -> {
+                val saveRes = guideCache.save(outcome.value)
+                if (saveRes is CommitResult.Failure) saveRes else usageRepository.record(outcome.usage)
+            }
         }
-
-        val now = clock.epochMs()
-        val parsed: GuideCache = try {
-            promptComposer.parseGuideCache(raw.content, personId, now)
-        } catch (e: Exception) {
-            logParseFailure("03_guide", raw.content, e)
-            return CommitResult.Failure(ReplyFailureKind.Parse.userMessage)
-        }
-
-        val saveRes = guideCache.save(parsed)
-        if (saveRes is CommitResult.Failure) return saveRes
-        return usageRepository.record(
-            UsageEntry(
-                id = "guide_${UUID.randomUUID()}",
-                personId = personId,
-                personDisplayLabel = detail.summary.name,
-                providerId = ProviderId(config.ticketId),
-                providerName = config.providerName,
-                modelName = config.model,
-                kind = UsageKind.MEMORY,
-                source = UsageSource.MODEL_RESPONSE,
-                epochMillis = now,
-                amountMicros = raw.usage.amountMicros,
-                currency = raw.usage.currency,
-                firstTokenMillis = null
-            )
-        )
     }
 }
 
@@ -378,19 +422,32 @@ class BackgroundKnowledgeCoordinator(
         personLocks.computeIfAbsent(personId.value) { Mutex() }
 
     suspend fun onRoundArchivedOrSupplementAdded(personId: PersonId, forceFacts: Boolean = false) {
-        lockFor(personId).withLock {
-            val facts = knowledge.getUnprocessedEventsForFacts(personId)
-            val shouldRunFacts = facts.events.isNotEmpty() &&
-                (forceFacts || facts.pendingRoundCount >= PromptComposer.BG_FACTS_INTERVAL_ROUNDS)
-            val factsUpdated = shouldRunFacts && runBgFactsLocked(personId, facts) is CommitResult.Success
+        try {
+            lockFor(personId).withLock {
+                val facts = knowledge.getUnprocessedEventsForFacts(personId)
+                val shouldRunFacts = facts.events.isNotEmpty() &&
+                    (forceFacts || facts.pendingRoundCount >= PromptComposer.BG_FACTS_INTERVAL_ROUNDS)
+                val factsUpdated = shouldRunFacts && runBgFactsLocked(personId, facts).isSuccessLogged("04_bg_facts")
 
-            val profile = knowledge.getWindowEventsForProfile(personId, PromptComposer.BG_PROFILE_INTERVAL_ROUNDS)
-            val shouldRunProfile = profile.pendingRoundCount >= PromptComposer.BG_PROFILE_INTERVAL_ROUNDS
-            val profileUpdated = shouldRunProfile && runBgProfileLocked(personId, profile) is CommitResult.Success
-            if (factsUpdated || profileUpdated) {
-                refreshGuide(personId)
+                val profile = knowledge.getWindowEventsForProfile(personId, PromptComposer.BG_PROFILE_INTERVAL_ROUNDS)
+                val shouldRunProfile = profile.pendingRoundCount >= PromptComposer.BG_PROFILE_INTERVAL_ROUNDS
+                val profileUpdated = shouldRunProfile && runBgProfileLocked(personId, profile).isSuccessLogged("05_bg_profile")
+                if (factsUpdated || profileUpdated) {
+                    refreshGuide(personId).isSuccessLogged("03_guide")
+                }
             }
+        } catch (e: CancellationException) {
+            throw e
+        } catch (e: Exception) {
+            L.w("bg task failed task=coordinator cause=${e.javaClass.simpleName}")
         }
+    }
+
+    private fun CommitResult.isSuccessLogged(task: String): Boolean {
+        if (this is CommitResult.Failure) {
+            L.w("bg task failed task=$task reason=$message")
+        }
+        return this is CommitResult.Success
     }
 
     private suspend fun runBgFactsLocked(personId: PersonId, input: FactsInput): CommitResult {
@@ -411,44 +468,33 @@ class BackgroundKnowledgeCoordinator(
             return CommitResult.Failure(ReplyFailureKind.PromptRead.userMessage)
         }
 
-        val raw = try {
-            gateway.generateRawWithMetadata(payload.system, payload.user, config)
-        } catch (e: CancellationException) {
-            throw e
-        } catch (e: Exception) {
-            return CommitResult.Failure(ProviderFailure.fromThrowable(e).message)
+        return when (
+            val outcome = executeRawAiTask(
+                task = "04_bg_facts",
+                gateway = gateway,
+                clock = clock,
+                config = config,
+                systemPrompt = payload.system,
+                userPrompt = payload.user,
+                enableThinking = true,
+                usageId = "bg_facts_${UUID.randomUUID()}",
+                personId = personId,
+                personDisplayLabel = detail.summary.name
+            ) { content, _ ->
+                promptComposer.parseBgFacts(content)
+            }
+        ) {
+            is RawAiTaskOutcome.Failure -> CommitResult.Failure(outcome.message)
+            is RawAiTaskOutcome.Success -> knowledge.applyBgFactsResult(personId, outcome.value, input, outcome.usage)
         }
-        if (!raw.isSuccess) return CommitResult.Failure(raw.error?.message ?: ReplyFailureKind.Parse.userMessage)
-
-        val output = try {
-            promptComposer.parseBgFacts(raw.content)
-        } catch (e: Exception) {
-            logParseFailure("04_bg_facts", raw.content, e)
-            return CommitResult.Failure(ReplyFailureKind.Parse.userMessage)
-        }
-
-        val usage = UsageEntry(
-            id = "bg_facts_${UUID.randomUUID()}",
-            personId = personId,
-            personDisplayLabel = detail.summary.name,
-            providerId = ProviderId(config.ticketId),
-            providerName = config.providerName,
-            modelName = config.model,
-            kind = UsageKind.MEMORY,
-            source = UsageSource.MODEL_RESPONSE,
-            epochMillis = clock.epochMs(),
-            amountMicros = raw.usage.amountMicros,
-            currency = raw.usage.currency,
-            firstTokenMillis = null
-        )
-        return knowledge.applyBgFactsResult(personId, output, input, usage)
     }
 
     private suspend fun runBgProfileLocked(personId: PersonId, input: ProfileInput): CommitResult {
         val config = gateway.snapshotProviderConfig()
             ?: return CommitResult.Failure(ReplyFailureKind.ProviderMissing.userMessage)
         val detail = knowledge.getDetail(personId) ?: return CommitResult.Failure("人物不存在")
-        val latestRoundId = checkNotNull(input.latestRoundId) { "有待处理的画像轮次，但没有归档游标" }
+        val latestRoundId = input.latestRoundId
+            ?: return CommitResult.Failure("有待处理的画像轮次，但没有归档游标")
 
         // 与前台 <profile> 同源：过滤已取消、取最新 N 条并带状态词，否则已取消的约定会被当成既成事实去评估信任维
         val memories = PromptComposer.activeMemories(detail.memories, PromptComposer.BG_PROFILE_MEMORY_LIMIT)
@@ -485,36 +531,24 @@ class BackgroundKnowledgeCoordinator(
             return CommitResult.Failure(ReplyFailureKind.PromptRead.userMessage)
         }
 
-        val raw = try {
-            gateway.generateRawWithMetadata(payload.system, payload.user, config)
-        } catch (e: CancellationException) {
-            throw e
-        } catch (e: Exception) {
-            return CommitResult.Failure(ProviderFailure.fromThrowable(e).message)
+        return when (
+            val outcome = executeRawAiTask(
+                task = "05_bg_profile",
+                gateway = gateway,
+                clock = clock,
+                config = config,
+                systemPrompt = payload.system,
+                userPrompt = payload.user,
+                enableThinking = true,
+                usageId = "bg_profile_${UUID.randomUUID()}",
+                personId = personId,
+                personDisplayLabel = detail.summary.name
+            ) { content, _ ->
+                promptComposer.parseBgProfile(content)
+            }
+        ) {
+            is RawAiTaskOutcome.Failure -> CommitResult.Failure(outcome.message)
+            is RawAiTaskOutcome.Success -> knowledge.applyBgProfileResult(personId, outcome.value, latestRoundId, outcome.usage)
         }
-        if (!raw.isSuccess) return CommitResult.Failure(raw.error?.message ?: ReplyFailureKind.Parse.userMessage)
-
-        val output = try {
-            promptComposer.parseBgProfile(raw.content)
-        } catch (e: Exception) {
-            logParseFailure("05_bg_profile", raw.content, e)
-            return CommitResult.Failure(ReplyFailureKind.Parse.userMessage)
-        }
-
-        val usage = UsageEntry(
-            id = "bg_profile_${UUID.randomUUID()}",
-            personId = personId,
-            personDisplayLabel = detail.summary.name,
-            providerId = ProviderId(config.ticketId),
-            providerName = config.providerName,
-            modelName = config.model,
-            kind = UsageKind.MEMORY,
-            source = UsageSource.MODEL_RESPONSE,
-            epochMillis = clock.epochMs(),
-            amountMicros = raw.usage.amountMicros,
-            currency = raw.usage.currency,
-            firstTokenMillis = null
-        )
-        return knowledge.applyBgProfileResult(personId, output, latestRoundId, usage)
     }
 }

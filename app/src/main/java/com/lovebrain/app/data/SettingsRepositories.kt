@@ -72,7 +72,6 @@ class SettingsProviderRepository(
         if (modelNames.isEmpty()) return CommitResult.Failure("请至少配置一个模型名称")
         val activeModel = config.models.firstOrNull { it.id == config.activeModelId }?.name?.trim()
             ?.takeIf { it in modelNames } ?: modelNames.first()
-        val thinking = config.models.firstOrNull { it.name.trim() == activeModel }?.thinking == true
         val timeout = GenerationTimeoutTier.fromSecondsOrDefault(config.timeoutSeconds).seconds
 
         val updatedTicket = ProviderTicket(
@@ -82,7 +81,6 @@ class SettingsProviderRepository(
             baseUrl = OpenAiChatEndpointResolver.resolve(config.endpoint),
             model = activeModel,
             models = modelNames,
-            thinkingMode = if (thinking) 1 else 0,
             generateTimeoutSec = timeout
         )
         val current = settings.getWorkerTickets().toMutableList()
@@ -140,8 +138,7 @@ class SettingsProviderRepository(
             val models = modelList.map { mName ->
                 ModelConfig(
                     id = ModelId(mName),
-                    name = mName,
-                    thinking = (t.thinkingMode ?: settings.thinkingMode) == 1
+                    name = mName
                 )
             }
             val activeModelId = ModelId(t.model.ifBlank { modelList.firstOrNull().orEmpty() })

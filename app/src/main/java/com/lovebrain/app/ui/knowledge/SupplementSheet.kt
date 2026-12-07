@@ -55,7 +55,7 @@ fun isValidSupplementDate(raw: String): Boolean =
     runCatching { LocalDate.parse(raw.trim()) }.isSuccess
 
 /**
- * 补充互动抽屉（对齐原型 `openSupplement`）：日期 + 5 类 + 文本 + 60 秒录音 / 上传音频。
+ * 补充互动抽屉：日期 + 5 类 + 文本 + 60 秒录音 / 上传音频。
  *
  * 生命周期不变量：**离开组合必停录**。录音会话由本抽屉独占，[DisposableEffect] 的 `onDispose` 调
  * [RecordingSession.abort]——释放麦克风、删掉半成品、不回调。
@@ -208,8 +208,7 @@ fun SupplementSheet(
         closeLabel = "关闭补充互动",
         onDismiss = callbacks.onDismiss,
         tag = KnowledgeTags.SUPPLEMENT_SHEET,
-        // 原型 `.suppsheet .sheet-head{margin-bottom:7px}` 与 `.suppsheet .sheet-footer{padding-top:10px}`：
-        // 这张抽屉的头距与页脚顶距比通用值更紧
+        // 这张抽屉的头距（7dp）与页脚顶距（10dp）比通用值更紧凑
         headBottom = KnowledgeSpec.SUPP_SHEET_HEAD_BOTTOM,
         footerTop = KnowledgeSpec.SUPP_SHEET_FOOTER_TOP,
         footer = {
@@ -253,7 +252,7 @@ fun SupplementSheet(
             }
         }
     ) {
-        // 原型把引言放在标题下方（`.introline`），与通用抽屉的副标不是同一行样式
+        // 引言放在标题下方，与通用抽屉的副标区分样式
         Text(
             text = "记下微信聊天之外发生的事。",
             style = KnowledgeSpec.INTRO_LINE,

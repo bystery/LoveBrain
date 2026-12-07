@@ -14,8 +14,8 @@ object AppConfig {
     const val GENERATE_TIMEOUT_MS = 120_000L
     // 主生成总超时的可选档位住在本文件尾部的 [GenerationTimeoutTier]：
     // 默认档就是上面的 GENERATE_TIMEOUT_MS，逐工单可调，连接/写超时不跟着放开。
-    // 三条生成链路（主回复 / 谈心 / 主动开场）**共用**这一张快照上的预算，
-    // 也就是共用 [GenerationTimeoutTier] 这一把尺——不再有任何一条留自己的固定秒数。
+    // 生成链路（主回复 / 主动开场）共用这一张快照上的超时预算，
+    // 也就是共用 [GenerationTimeoutTier] 这一把尺，不再各自保留固定秒数。
 
     // ═══ 模型参数 ═══
     const val TEMPERATURE_MAIN = 0.7
@@ -60,14 +60,14 @@ object AppConfig {
 
 /**
  * 生成总超时的**有界白名单**：只有这四档，用户填不进别的数。
- * 主回复、谈心、主动开场三条链路共用它，谁的秒数都不另立一颗。
+ * 主回复与主动开场链路共用它，谁的秒数都不另立一颗。
  *
  * 为什么要档位而不是一个自由输入框：用户反馈的是非官方 OpenAI-compatible 服务
  * 的速度与内容长度都超过固定 120 秒；但把总超时交给用户随手写一个数，
  * 就等于允许"卡死的请求变成无限等待"。
  *
  * 这一档**只放开读的那一侧**：
- * - 三条生成链路的总超时（主回复、谈心、主动开场的 `withTimeout`）都按档位取；
+ * - 各生成链路的总超时（主回复、主动开场的 `withTimeout`）都按档位取；
  *   它们吃的是同一份请求快照里的 `ProviderRequestConfig.generateTimeoutMs`，
  *   所以"这一张工单等多久"在全局只有一份答案，不存在按屏另配一套秒数的第二条尺；
  * - 流式 SSE 的读超时（[AppConfig.STREAM_READ_TIMEOUT_SEC]）跟着同一档走，
@@ -179,7 +179,6 @@ object PanelBackdropOpacity {
      * - `null`（这台机器从没滑过 / 升级前的老数据里根本没这一项）⇒ [DEFAULT_PERCENT]；
      * - 越界的脏值 ⇒ 钳到最近的合法端点，而不是照抄出去。区间的两端本身就是
      *   "看得见"与"读得清"那两条线，所以钳到端点永远比原样用一个非法值安全；
-     *   这一格与本仓 `thinkingMode` 读写两侧都 `coerceIn` 是同一个形状。
      * - 区间内的非刻度值 ⇒ 就近对齐到 [STEP_PERCENT]。
      *
      * 无论进来的是什么，出去的值一定落在 `steps` 里：0 与负数不可能变成"面板看不见"。

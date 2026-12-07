@@ -92,8 +92,8 @@ class AudioPlayback(private val media: PrivateMediaStorePort) {
 }
 
 /**
- * 音频播放条（原型是浏览器原生 `<audio controls>`，34px 高整宽；Android 无等价控件，落为同高的自绘条）：
- * 左侧播放/停止图标钮，右侧是「播放中 / 播放录音」或错误原因。整条可点，切播放与停止。
+ * 音频播放条（34dp 高整宽自绘条）：
+ * 左侧播放/停止图标钮，右侧是「播放中 / 播放录音」或错误原因。整条可点，切换播放与停止。
  */
 @Composable
 fun AudioBar(audioPath: String, modifier: Modifier = Modifier) {

@@ -178,7 +178,7 @@ internal class OverlayBubbleWindow(
         bubbleView = null
     }
 
-    /** LB-LIFE-02：统一取消吸边动画——先清引用再 cancel，防 listener 操作已失效引用 */
+    /** 统一取消吸边动画——先清引用再 cancel，防 listener 操作已失效引用 */
     fun cancelAnimation() {
         val anim = bubbleAnim ?: return
         bubbleAnim = null
@@ -194,8 +194,8 @@ internal class OverlayBubbleWindow(
     fun refreshDisplaySettings(): Boolean {
         val cv = bubbleView ?: return false
         val p = bubbleParams ?: return false
-        // 与拖动那一支同一颗防护（LB-LIFE-02，见 [onBubbleDrag]）：**先取消在飞的吸边动画**再改宽高与位置，
-        // 否则动画会在换档之后把它那份旧 target 提交回来，球会跳回按 56dp 算出来的落点上。
+        // 先取消在飞的吸边动画再改宽高与位置，
+        // 否则动画会在换档之后把旧 target 提交回来，球会跳回按旧档位算出来的落点上。
         cancelAnimation()
         bubbleUi.value = bubbleUi.value.copy(
             sizeDp = bubbleSizeDp(),
@@ -217,7 +217,7 @@ internal class OverlayBubbleWindow(
 
     /** 捕获消息已入库：亮红点 */
     fun markCaptured() {
-        //  修复：只在消息真正入库时才亮红点（去重丢弃时不亮）——判"要不要亮"归调用方
+        // 仅在消息真正入库时才亮红点（去重丢弃时不亮）——判"要不要亮"归调用方
         bubbleUi.value = bubbleUi.value.copy(badgeCount = bubbleUi.value.badgeCount + 1)
     }
 
@@ -276,7 +276,7 @@ internal class OverlayBubbleWindow(
 
     private fun onBubbleTap() {
         L.w("bubble: onBubbleTap panel=${isPanelShowing()}")
-        //  修复：点击唤醒必须复位 idleDimmed，否则松手后球立刻又暗回去
+        // 点击唤醒必须复位 idleDimmed，否则松手后球立刻又暗回去
         bubbleUi.value = bubbleUi.value.copy(idleDimmed = false)
         onUserInteraction()
         // 点击小球 → 直接出现悬浮窗（完整展示）
@@ -286,7 +286,7 @@ internal class OverlayBubbleWindow(
     // ═══════════ 拖拽与边缘吸附 ═══════════
 
     private fun onBubbleDrag(dx: Float, dy: Float) {
-        // LB-LIFE-02：用户开始新拖动时立即取消旧吸边动画，防旧 target 被提交
+        // 用户开始新拖动时立即取消旧吸边动画，防旧 target 被提交
         cancelAnimation()
         val cv = bubbleView ?: return
         val p = bubbleParams ?: return
@@ -328,7 +328,7 @@ internal class OverlayBubbleWindow(
         val cv = bubbleView ?: return
         val p = bubbleParams ?: return
 
-        // LB-LIFE-02：先取消旧动画，再读取当前位置作为新动画起点
+        // 先取消旧动画，再读取当前位置作为新动画起点
         cancelAnimation()
 
         val startX = p.x
@@ -355,7 +355,7 @@ internal class OverlayBubbleWindow(
             }
 
             override fun onAnimationEnd(animation: Animator) {
-                // LB-LIFE-02：取消导致的 onAnimationEnd 不允许提交旧 target
+                // 取消导致的 onAnimationEnd 不允许提交旧 target
                 if (cancelled) return
                 // 实例身份保护：避免旧 animation callback 清掉后来创建的新 animation 引用
                 if (bubbleAnim === animation) {

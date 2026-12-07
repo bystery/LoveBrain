@@ -29,9 +29,7 @@ import kotlin.coroutines.resumeWithException
 internal object CancellableHttpTransport {
 
     /**
-     * 一个只有超时档、不设 proxy 的客户端（设备侧真链路证据依赖这个形状：
-     * 它走 `ProxySelector.getDefault()`，任何代理改写都会让 androidTest
-     * `MainChainHarness.providerDiagnosis` 那套 loopback 证据失真）。
+     * 仅配置超时档位、不覆盖 proxy 的客户端（走系统默认 `ProxySelector.getDefault()`）。
      */
     fun client(readTimeoutSec: Long): OkHttpClient = OkHttpClient.Builder()
         .connectTimeout(AppConfig.CONNECT_TIMEOUT_SEC, TimeUnit.SECONDS)

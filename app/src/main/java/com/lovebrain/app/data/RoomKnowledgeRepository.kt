@@ -179,7 +179,7 @@ class RoomKnowledgeRepository(
     }
 
     /**
-     * 依决策 1A：级联删除人物、详情、聊天、补充互动、归档候选、GuideCache 及活动记录；
+     * 级联删除人物、详情、聊天、补充互动、归档候选、GuideCache 及活动记录；
      * 使用账本（usage_events）匿名化保留（personId 置 null，标「已删除人物」），不断账。
      */
     override suspend fun deletePerson(id: PersonId): CommitResult = safeCommit {
@@ -293,7 +293,7 @@ class RoomKnowledgeRepository(
     }
 
     /**
-     * 依决策 2A 双轨落地：
+     * 双轨归档：
      * 1. 校验人物仍存在，防删人物后孤儿归档；
      * 2. 选中候选标记为 archived=true 保留在 ReplyCandidate 表；
      * 3. 本轮捕获消息与选中候选（作为 USER 回复）一并写入 chat_messages 真实对话流水并递增 archivedRoundCount。
@@ -414,7 +414,10 @@ class RoomKnowledgeRepository(
         val index = keys.indexOf(cursor)
         // 旧版本仅在没有聊天游标时写入补充 ID。
         if (index < 0 && cursor.startsWith("sup_")) return values.toList()
-        check(index >= 0) { "对话游标未找到对应归档轮次" }
+        if (index < 0) {
+            L.w("cursor not found in rounds, recovering from full archive")
+            return values.toList()
+        }
         return values.drop(index + 1)
     }
 
@@ -431,13 +434,13 @@ class RoomKnowledgeRepository(
         usage: UsageEntry
     ): CommitResult = safeCommit {
         val now = clock.epochMs()
-        val applied = db.withTransaction {
+        db.withTransaction {
             val entity = db.personDao().getById(personId.value) ?: error("提取完成前人物已删除")
-            db.usageEventDao().insert(usage.toEntity(entity.name))
             val supplementsUnchanged = input.supplements.all { cursor ->
                 db.supplementDao().getById(cursor.id)?.let { it.personId == entity.id && it.factsPendingToken == cursor.token } == true
             }
-            if (!supplementsUnchanged) return@withTransaction false
+            check(supplementsUnchanged) { "补充互动已更改，旧提取结果已作废" }
+            db.usageEventDao().insert(usage.toEntity(entity.name))
             val manual = decodeStringSet(entity.manuallyEditedFieldsJson)
 
             // 基础资料仅填补本地为空且未被人工修改的字段
@@ -463,7 +466,7 @@ class RoomKnowledgeRepository(
 
             // 增量应用 life[]
             val lifeList = decodeLife(entity.lifeJson).toMutableList()
-            var lifeSeq = lifeList.size + 1
+            var lifeSeq = nextSequence(lifeList.map { it.id }, "L")
             output.life.forEach { op ->
                 when (op.op) {
                     "add" -> if (!op.content.isNullOrBlank()) {
@@ -484,7 +487,7 @@ class RoomKnowledgeRepository(
 
             // 增量应用 memories[]
             val memList = decodeMemories(entity.memoriesJson).toMutableList()
-            var memSeq = memList.size + 1
+            var memSeq = nextSequence(memList.map { it.id }, "M")
             var addedMemories = 0
             output.memories.forEach { op ->
                 when (op.op) {
@@ -560,9 +563,7 @@ class RoomKnowledgeRepository(
                     )
                 )
             }
-            true
         }
-        check(applied) { "补充互动已更改，旧提取结果已作废" }
     }
 
     override suspend fun applyBgProfileResult(
@@ -666,7 +667,7 @@ class RoomKnowledgeRepository(
                     id = e.id,
                     name = e.name,
                     bio = e.bio,
-                    tags = decodeStringList(e.tagsJson),
+                    tags = decodeStringList("tagsJson", e.tagsJson),
                     phase = e.phase,
                     scores = decodeScores(e.scoresJson)?.toOrderedList(),
                     kind = e.avatarIndex,
@@ -904,7 +905,7 @@ class RoomKnowledgeRepository(
         id = PersonId(id),
         name = name,
         bio = bio,
-        tags = decodeStringList(tagsJson),
+        tags = decodeStringList("tagsJson", tagsJson),
         phase = RelationPhase.fromWireOrLegacy(phase),
         mbti = mbti,
         zodiac = zodiac,
@@ -927,7 +928,12 @@ class RoomKnowledgeRepository(
                         id = c.id,
                         personId = PersonId(c.personId),
                         roundId = RoundId(c.roundId),
-                        role = runCatching { MessageRole.valueOf(c.role) }.getOrDefault(MessageRole.OTHER),
+                        role = try {
+                            MessageRole.valueOf(c.role)
+                        } catch (e: IllegalArgumentException) {
+                            L.w("decode ChatMessage role failed cause=${e.javaClass.simpleName}")
+                            MessageRole.OTHER
+                        },
                         text = c.text,
                         epochMillis = c.epochMillis,
                         dayKey = c.dayKey
@@ -983,20 +989,35 @@ class RoomKnowledgeRepository(
         firstTokenMillis = firstTokenMillis
     )
 
-    private fun decodeStringList(raw: String): List<String> =
-        runCatching { json.decodeFromString<List<String>>(raw) }.getOrDefault(emptyList())
+    private fun nextSequence(ids: List<String>, prefix: String): Int =
+        (ids.maxOfOrNull { (it.removePrefix(prefix).toIntOrNull() ?: 0).coerceAtLeast(0) } ?: 0) + 1
 
-    private fun decodeStringSet(raw: String): Set<String> = decodeStringList(raw).toSet()
-    private fun decodeScores(raw: String?): RadarScores? =
-        raw?.let { runCatching { json.decodeFromString<RadarScores>(it) }.getOrNull() }
-    private fun decodeObservation(raw: String?): Observation? =
-        raw?.let { runCatching { json.decodeFromString<Observation>(it) }.getOrNull() }
-    private fun decodeLife(raw: String): List<LifeItem> =
-        runCatching { json.decodeFromString<List<LifeItem>>(raw) }.getOrDefault(emptyList())
-    private fun decodeMemories(raw: String): List<MemoryItem> =
-        runCatching { json.decodeFromString<List<MemoryItem>>(raw) }.getOrDefault(emptyList())
-    private fun decodeRecent(raw: String?): RecentStatus? =
-        raw?.let { runCatching { json.decodeFromString<RecentStatus>(it) }.getOrNull() }
+    private inline fun <reified T> decodeOrNull(field: String, raw: String?): T? {
+        if (raw == null) return null
+        return try {
+            json.decodeFromString<T>(raw)
+        } catch (e: CancellationException) {
+            throw e
+        } catch (e: Exception) {
+            L.w("decode DB JSON failed field=$field cause=${e.javaClass.simpleName} rawLen=${raw.length}")
+            null
+        }
+    }
+
+    private inline fun <reified T> decodeList(field: String, raw: String): List<T> =
+        decodeOrNull<List<T>>(field, raw) ?: emptyList()
+
+    private fun decodeStringList(field: String, raw: String): List<String> =
+        decodeList(field, raw)
+
+    private fun decodeStringSet(raw: String): Set<String> =
+        decodeStringList("manuallyEditedFieldsJson", raw).toSet()
+
+    private fun decodeScores(raw: String?): RadarScores? = decodeOrNull("scoresJson", raw)
+    private fun decodeObservation(raw: String?): Observation? = decodeOrNull("observationJson", raw)
+    private fun decodeLife(raw: String): List<LifeItem> = decodeList("lifeJson", raw)
+    private fun decodeMemories(raw: String): List<MemoryItem> = decodeList("memoriesJson", raw)
+    private fun decodeRecent(raw: String?): RecentStatus? = decodeOrNull("recentJson", raw)
     private fun activeRecent(raw: String?): RecentStatus? {
         val recent = decodeRecent(raw) ?: return null
         val validUntil = recent.validUntil?.takeIf { it.isNotBlank() } ?: return recent
@@ -1017,8 +1038,6 @@ class RoomKnowledgeRepository(
             throw IllegalArgumentException("近况截止日期须采用 YYYY-MM-DD 格式", e)
         }
     }
-    private fun decodeInsight(raw: String?): RelationshipInsight? =
-        raw?.let { runCatching { json.decodeFromString<RelationshipInsight>(it) }.getOrNull() }
-    private fun decodeTrend(raw: String): List<TrendPoint> =
-        runCatching { json.decodeFromString<List<TrendPoint>>(raw) }.getOrDefault(emptyList())
+    private fun decodeInsight(raw: String?): RelationshipInsight? = decodeOrNull("insightJson", raw)
+    private fun decodeTrend(raw: String): List<TrendPoint> = decodeList("trendJson", raw)
 }

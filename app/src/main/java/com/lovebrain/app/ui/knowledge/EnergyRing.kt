@@ -21,10 +21,10 @@ import com.lovebrain.app.core.designsystem.LoveBrainTheme
 import com.lovebrain.app.core.designsystem.PersonPalette
 
 /**
- * 互动能量环（原型 `.kb-cover-energy`）：一整圈 conic 环，我方占 [ratio]% 用主题强调色，其余用人物墨色。
+ * 互动能量环：一整圈环形图，我方占 [ratio]% 用主题强调色，其余用人物墨色。
  * [ratio] 为 null 时整环是分割线色，数值显「—」、结论显「待积累」。
  *
- * @param tone 人物配色：环上「对方」那一段用它的 [PersonPalette.ink]（原型内联 `--kb-person`）。
+ * @param tone 人物配色：环上「对方」那一段用它的 [PersonPalette.ink]。
  */
 @Composable
 fun EnergyRing(
@@ -34,7 +34,7 @@ fun EnergyRing(
     side: Dp = KnowledgeSpec.RING_SIZE
 ) {
     val palette = LoveBrainTheme.colors
-    // 原型径向遮罩 `transparent 82.5%, #000 83.5%`：环带占半径最外侧的 16.5%（直径的 8.25%）
+    // 环带占半径最外侧的 16.5%（直径的 8.25%）
     val ringWidth = side * (1f - KnowledgeSpec.RING_INNER_FRACTION) / 2f
     Box(
         modifier = modifier
@@ -71,7 +71,7 @@ fun EnergyRing(
                 )
             }
         }
-        // 原型 `.kb-ring-text{flex-direction:column;gap:2px}`：数值与结论两行之间留 2
+        // 数值与结论两行之间留 2dp 间距
         Column(
             horizontalAlignment = Alignment.CenterHorizontally,
             verticalArrangement = Arrangement.spacedBy(KnowledgeSpec.RING_TEXT_GAP)

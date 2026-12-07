@@ -2,7 +2,7 @@ package com.lovebrain.app.model
 
 import kotlinx.serialization.Serializable
 
-/** 「我的」资料六大分组（对齐 Phase 7.8 profile-v3.schema.json） */
+/** 「我的」资料六大分组（对齐 profile-v3.schema.json） */
 @Serializable
 enum class ProfileCategory(val wireKey: String, val title: String) {
     INTERESTS("interests", "兴趣爱好"),

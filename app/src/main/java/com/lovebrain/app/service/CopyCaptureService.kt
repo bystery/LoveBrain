@@ -53,7 +53,7 @@ class CopyCaptureService : AccessibilityService() {
         /**
          * 事件源子树里是否存在凭据输入节点。只看 isPassword 布尔位与 className，绝不读节点正文。
          *
-         * 回收约定与同文件两个 collect*Bounded 一致：入参 [root] 的生命周期归系统，这里不碰；
+         * 回收约定与同文件 [traverseBounded] 一致：入参 [root] 的生命周期归系统，这里不碰；
          * 自己 `getChild(i)` 取出的每一个子节点都必须 `recycle()`——出队的当场还，提前命中或预算耗尽时
          * 队列里剩余的由 finally 一并还。无障碍事件是高频回调，漏还的节点会持续占用系统对象池。
          */
@@ -281,69 +281,59 @@ class CopyCaptureService : AccessibilityService() {
     }
 
     /**
-     * 递归遍历无障碍节点树，收集所有非空文本。
-     * 新版微信消息文本常挂在子节点上，长按的容器节点本身不带字 → 直接取 event.text 取不到。
-     * 深度限制 4 层防性能问题，取最长的一条（最可能是完整消息内容）。
-     *
-     * 增加节点数预算（maxNodes）和截止时间（deadline），超限 fail closed。
-     *
-     * 注意：入参 node（通常 = event.source）的生命周期由系统管理，调用方不应 recycle 它。
-     * 本方法只 recycle 自己创建的子节点（node.getChild(i)）。
-     * 本方法仅在 TYPE_VIEW_LONG_CLICKED 事件中调用，与 collectAllTextFromTree（WINDOW 事件）
-     * 不会在同一次事件中执行，不存在对同一子节点重复 recycle 的问题。
+     * 有界前序遍历无障碍节点树：共享深度（4 层）、节点预算（256）与截止时间（100ms），
+     * 并统一回收自己通过 `getChild(i)` 取出的子节点（入参 [node] 归系统管理，不在此回收）。
      */
-    private fun collectTextFromChildren(node: AccessibilityNodeInfo?, depth: Int = 0, maxDepth: Int = 4): String? {
-        return collectTextFromChildrenBounded(node, depth, maxDepth, IntArray(1).apply { this[0] = 256 }, SystemClock.uptimeMillis() + 100L)
+    private fun traverseBounded(
+        node: AccessibilityNodeInfo?,
+        depth: Int = 0,
+        maxDepth: Int = 4,
+        remainingNodes: IntArray = intArrayOf(256),
+        deadlineMs: Long = SystemClock.uptimeMillis() + 100L,
+        onNode: (AccessibilityNodeInfo) -> Unit
+    ) {
+        if (node == null || depth > maxDepth) return
+        if (remainingNodes[0] <= 0 || SystemClock.uptimeMillis() > deadlineMs) return
+        remainingNodes[0]--
+        onNode(node)
+        for (i in 0 until node.childCount) {
+            if (remainingNodes[0] <= 0 || SystemClock.uptimeMillis() > deadlineMs) break
+            val child = runCatching { node.getChild(i) }.getOrNull() ?: continue
+            try {
+                traverseBounded(child, depth + 1, maxDepth, remainingNodes, deadlineMs, onNode)
+            } finally {
+                child.recycle()
+            }
+        }
     }
 
-    private fun collectTextFromChildrenBounded(node: AccessibilityNodeInfo?, depth: Int, maxDepth: Int, nodeCount: IntArray, deadline: Long): String? {
-        if (node == null || depth > maxDepth) return null
-        if (nodeCount[0] <= 0 || SystemClock.uptimeMillis() > deadline) return null
-        nodeCount[0]--
+    /**
+     * 递归遍历无障碍节点树，收集所有非空文本并取最长的一条（适配文本挂在子节点的消息容器）。
+     * 与 [collectAllTextFromTree] 不会在同一次事件中同时调用，避免重复回收同一子节点。
+     */
+    private fun collectTextFromChildren(node: AccessibilityNodeInfo?, maxDepth: Int = 4): String? {
         var best: String? = null
-        node.text?.toString()?.trim()?.let { t ->
-            if (t.isNotEmpty()) best = t
-        }
-        for (i in 0 until node.childCount) {
-            if (nodeCount[0] <= 0 || SystemClock.uptimeMillis() > deadline) break
-            val child = runCatching { node.getChild(i) }.getOrNull() ?: continue
-            val childText = collectTextFromChildrenBounded(child, depth + 1, maxDepth, nodeCount, deadline)
-            if (childText != null) {
-                val currentBest = best
-                if (currentBest == null || childText.length > currentBest.length) {
-                    best = childText
+        traverseBounded(node, maxDepth = maxDepth) { current ->
+            current.text?.toString()?.trim()?.let { t ->
+                if (t.isNotEmpty()) {
+                    val currentBest = best
+                    if (currentBest == null || t.length > currentBest.length) {
+                        best = t
+                    }
                 }
             }
-            child.recycle()
         }
         return best
     }
 
     /**
-     * 递归收集节点树中所有文本（用于弹窗菜单关键词匹配）。
-     * 弹窗菜单项"复制"/"转发"等分散在各子节点，直取 event.text 经常取不到 → 菜单匹配失败。
-     * 返回所有文本用 "|" 拼接，供 contains 关键词校验。
-     *
-     * 注意：入参 node（通常 = event.source）的生命周期由系统管理，调用方不应 recycle 它。
-     * 本方法只 recycle 自己创建的子节点。仅在 TYPE_WINDOW_STATE_CHANGED 事件中调用，
-     * 与 collectTextFromChildren（LONGCLICK 事件）不会在同一次事件中执行。
+     * 递归收集节点树中所有文本（用于弹窗菜单关键词匹配，以 "|" 拼接供 contains 校验）。
      */
-    private fun collectAllTextFromTree(node: AccessibilityNodeInfo?, depth: Int = 0, maxDepth: Int = 4): String {
-        return collectAllTextFromTreeBounded(node, depth, maxDepth, IntArray(1).apply { this[0] = 256 }, SystemClock.uptimeMillis() + 100L)
-    }
-
-    private fun collectAllTextFromTreeBounded(node: AccessibilityNodeInfo?, depth: Int, maxDepth: Int, nodeCount: IntArray, deadline: Long): String {
-        if (node == null || depth > maxDepth) return ""
-        if (nodeCount[0] <= 0 || SystemClock.uptimeMillis() > deadline) return ""
-        nodeCount[0]--
+    private fun collectAllTextFromTree(node: AccessibilityNodeInfo?, maxDepth: Int = 4): String {
         val sb = StringBuilder()
-        node.text?.toString()?.trim()?.let { if (it.isNotEmpty()) sb.append(it).append("|") }
-        node.contentDescription?.toString()?.trim()?.let { if (it.isNotEmpty()) sb.append(it).append("|") }
-        for (i in 0 until node.childCount) {
-            if (nodeCount[0] <= 0 || SystemClock.uptimeMillis() > deadline) break
-            val child = runCatching { node.getChild(i) }.getOrNull() ?: continue
-            sb.append(collectAllTextFromTreeBounded(child, depth + 1, maxDepth, nodeCount, deadline))
-            child.recycle()
+        traverseBounded(node, maxDepth = maxDepth) { current ->
+            current.text?.toString()?.trim()?.let { if (it.isNotEmpty()) sb.append(it).append("|") }
+            current.contentDescription?.toString()?.trim()?.let { if (it.isNotEmpty()) sb.append(it).append("|") }
         }
         return sb.toString()
     }

@@ -5,7 +5,7 @@ import java.util.Date
 import java.util.Locale
 
 /**
- * 统一时间格式工具（DRY：消除各处重复的 SimpleDateFormat("yyyy-MM-dd HH:mm")）。
+ * 统一时间格式工具，封装 `yyyy-MM-dd HH:mm` / `yyyy-MM-dd` 格式化与解析。
  */
 object TimeFmt {
     private const val PATTERN = "yyyy-MM-dd HH:mm"

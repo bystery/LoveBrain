@@ -42,7 +42,7 @@ import com.lovebrain.app.ui.home.HomeSpec as Spec
  * 概览页：封面 → 启动玻璃卡 → 缺项提示 → 双工具条 → 2×2 宫格；只渲染 state 并派发意图。
  *
  * 整页底色是 `wall` 而非 `paper`：封面底部渐变正是融进 `wall`，二者同色才没有那条生硬的水平切线。
- * 玻璃卡半透的 `card` 叠在 `wall` 上才透出墙色——这是原型玻璃质感的来源。
+ * 玻璃卡半透的 `card` 叠在 `wall` 上才透出墙色。
  */
 @Composable
 fun HomeOverviewScreen(state: HomeUiState, onIntent: (HomeIntent) -> Unit) {
@@ -61,7 +61,7 @@ fun HomeOverviewScreen(state: HomeUiState, onIntent: (HomeIntent) -> Unit) {
             CoverSection(state = state, onIntent = onIntent)
             Column(
                 modifier = Modifier
-                    // `.layer{margin-top:-22px}`：启动卡上压封面，封面羽化的底缘藏在卡后
+                    // 启动卡上压封面，封面羽化的底缘藏在卡后
                     .offset(y = -Spec.LAYER_OVERLAP)
                     .padding(horizontal = Spec.LAYER_HORIZONTAL),
                 verticalArrangement = Arrangement.spacedBy(Spacing.md)
@@ -81,8 +81,8 @@ fun HomeOverviewScreen(state: HomeUiState, onIntent: (HomeIntent) -> Unit) {
 }
 
 /**
- * 自绘底部浮层（原型 `.sheet`）：遮罩通顶，纸色圆角大底板 + 顶部把手条。
- * 无 Activity token 的 AlertDialog 会崩，且红线明令内弹窗禁用 AlertDialog。
+ * 自绘底部浮层：遮罩通顶，纸色圆角大底板 + 顶部把手条。
+ * 无 Activity token 的 AlertDialog 会崩，且内弹窗禁用 AlertDialog。
  */
 @Composable
 private fun OverlayPermissionSheet(onIntent: (HomeIntent) -> Unit) {
@@ -91,7 +91,7 @@ private fun OverlayPermissionSheet(onIntent: (HomeIntent) -> Unit) {
     Box(
         modifier = Modifier
             .fillMaxSize()
-            // `.dveil{background:#21191f30}`：与二级页浮层同一层遮罩，透明度统一由 HomeSpec 给出
+            // 与二级页浮层同一层遮罩，透明度统一由 HomeSpec 给出
             .background(palette.dark.copy(alpha = Spec.VEIL_ALPHA))
             .clickable(
                 interactionSource = remember { MutableInteractionSource() },

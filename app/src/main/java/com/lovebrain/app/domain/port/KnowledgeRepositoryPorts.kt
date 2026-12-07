@@ -46,8 +46,8 @@ data class ProfileInput(
  * 知识库全量领域端口（Room 单一权威源）。
  *
  * 契约要点：
- * - 决策 1A：deletePerson 级联删除人物/详情/聊天/补充/归档候选/GuideCache，匿名化保留 UsageEntry；
- * - 决策 2A：commitRoundAndArchive 双轨落地，选中候选归档至 ReplyCandidate 并作为 USER 消息与本轮捕获消息写入真实聊天流水、递增 archivedRoundCount；
+ * - deletePerson 级联删除人物/详情/聊天/补充/归档候选/GuideCache，匿名化保留 UsageEntry；
+ * - commitRoundAndArchive 双轨落地，选中候选归档至 ReplyCandidate 并作为 USER 消息与本轮捕获消息写入真实聊天流水、递增 archivedRoundCount；
  * - 后台 04_bg_facts / 05_bg_profile 维护独立双游标与 manuallyEditedFields 人工保护。
  */
 interface KnowledgeRepository {

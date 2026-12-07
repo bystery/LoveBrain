@@ -24,8 +24,8 @@ import com.lovebrain.app.core.designsystem.LoveBrainTheme
 import com.lovebrain.app.core.designsystem.MotionTokens
 
 /**
- * 原型 `ease-snappy` 按压的唯一实现：`scale(0.975)` 110ms，不叠涟漪；禁用时只摘掉点击与语义，不改外观——
- * 禁用长什么样（换底色、降透明度）由各调用方按原型自己声明，这里不替它们决定。
+ * 轻快缩放射压的唯一实现：`scale(0.975)` 110ms，不叠涟漪；禁用时只摘掉点击与语义，不改外观——
+ * 禁用外观（换底色、降透明度）由各调用方自行声明，这里不替它们决定。
  *
  * 与首页 `PressScaleBox` 同形但独立成一份：跨任务包 import 会制造 home 与 knowledge 的横向耦合。
  * [contentDescription] 落在可点节点自身上，读屏与语义测试定位的都是这块可点区域。
@@ -62,7 +62,7 @@ fun PressScaleBox(
 }
 
 /**
- * 方形图标钮（原型 `.topline .iconbtn` / `.header-actions .add` / `.sheet .x`）：无底色、无描边、无涟漪，
+ * 方形图标钮（顶栏与抽屉关闭按钮共用）：无底色、无描边、无涟漪，
  * [label] 进 contentDescription 供读屏与语义测试定位。尺寸、图标大小与笔触全部由 [KnowledgeSpec] 给出。
  */
 @Composable

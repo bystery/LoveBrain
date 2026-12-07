@@ -27,9 +27,9 @@ import com.lovebrain.app.model.PersonId
 import com.lovebrain.app.model.PersonSummary
 
 /**
- * 人物管理抽屉（原型 `openManage`）：特别关注切换 / 编辑 / 导出单人 / 删除。
+ * 人物管理抽屉：特别关注切换 / 编辑 / 导出单人 / 删除。
  *
- * 删除走居中确认层（原型 `confirmUI`），不用 AlertDialog。
+ * 删除走居中确认层，不用 AlertDialog。
  * [personId] 对应的人物已不在快照里时整张抽屉不渲染——删完人之后抽屉自然消失。
  */
 @Composable
@@ -63,7 +63,7 @@ fun PersonManageSheet(
             )
         }
     ) {
-        // 人物头（原型 `.manage-person`）：51dp 圆角头像 + 衬线名字 + 阶段，底下一根分隔线
+        // 人物头：51dp 圆角头像 + 衬线名字 + 阶段，底下一根分隔线
         Row(
             modifier = Modifier.fillMaxWidth().padding(bottom = KnowledgeSpec.MANAGE_HEAD_BOTTOM),
             verticalAlignment = Alignment.CenterVertically

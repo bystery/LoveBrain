@@ -59,11 +59,11 @@ internal object ClipBurstDedup {
 }
 
 /**
- * 悬浮窗宿主服务（v1.5 端口化实现）。
+ * 悬浮窗宿主服务。
  *
- * 彻底消除 service <-> ui/viewmodel/data 循环依赖：
+ * 通过端口与外围协作，避免与 ui/viewmodel/data 循环依赖：
  * - 偏好读写走 [SettingsStorePort]
- * - 消息与请求订阅走 [CaptureMessageBusPort]
+ * - 消息订阅走 [CaptureMessageBusPort]
  * - Compose 渲染与事件分发走 [OverlayContentRenderer]（由 DI 装配注入）
  */
 class FloatingService : Service(), LifecycleOwner, ViewModelStoreOwner, SavedStateRegistryOwner {
@@ -170,7 +170,7 @@ class FloatingService : Service(), LifecycleOwner, ViewModelStoreOwner, SavedSta
         val sessionStart = SystemClock.uptimeMillis()
         instance = this
         L.init(this)
-        L.w("=== FloatingService onCreate (v1.5 port-based) ===")
+        L.w("=== FloatingService onCreate ===")
 
         ensureNotificationChannel()
         ServiceCompat.startForeground(
@@ -227,16 +227,6 @@ class FloatingService : Service(), LifecycleOwner, ViewModelStoreOwner, SavedSta
             }
         }
 
-        scope.launch {
-            messageBus.panelRequest.collect { req ->
-                if (req != null) {
-                    messageBus.consumePanelRequest()
-                    if (!panel.isShowing) showPanel()
-                    renderer.onPanelModeRequested(req.mode)
-                }
-            }
-        }
-
         showBubble()
         lifecycleRegistry.currentState = Lifecycle.State.STARTED
         lifecycleRegistry.currentState = Lifecycle.State.RESUMED
@@ -279,10 +269,12 @@ class FloatingService : Service(), LifecycleOwner, ViewModelStoreOwner, SavedSta
         if (text.isNullOrEmpty()) return false
         val now = SystemClock.uptimeMillis()
         if (ClipBurstDedup.isBurstDuplicate(text, lastClipText, now, lastClipTime)) return false
-        lastClipText = text
-        lastClipTime = now
-        renderer.onCapturedMessage(text)
-        return true
+        val accepted = renderer.onCapturedMessage(text)
+        if (accepted) {
+            lastClipText = text
+            lastClipTime = now
+        }
+        return accepted
     }
 
     private fun tempHide() {

@@ -57,7 +57,8 @@ import com.lovebrain.app.feature.home.HomeUiState
 import com.lovebrain.app.model.HomePage
 import com.lovebrain.app.model.PersonSummary
 import com.lovebrain.app.ui.home.HomeSpec as Spec
-/** 2×2 杂志宫格（原型 `.maggrid`）：灵感 / 最近人物 / 本周回顾 / 累计使用。 */
+import com.lovebrain.app.util.UsagePricer
+/** 2×2 杂志宫格：灵感 / 最近人物 / 本周回顾 / 累计使用。 */
 @Composable
 internal fun MagazineGrid(state: HomeUiState, onIntent: (HomeIntent) -> Unit) {
     val person = ResolveContext.person(state.knowledge, state.personId)
@@ -110,7 +111,7 @@ internal fun MagazineGrid(state: HomeUiState, onIntent: (HomeIntent) -> Unit) {
 }
 
 /**
- * 宫格卡壳（原型 `.feature.glass`）：22dp 圆角玻璃渐变底 + `card 89% + line` 细边 + 内高光与微投影（08-C），
+ * 宫格卡壳：22dp 圆角玻璃渐变底 + 细边 + 内高光与微投影，
  * 卡头为「线框图标 + 标题 + 右上角轻箭头」；整卡可点。
  */
 @Composable
@@ -135,7 +136,7 @@ private fun GridCard(
             .clip(shape)
             .background(Spec.glassFill(palette))
             .border(1.dp, Spec.cardBorder(palette), shape)
-            // Why 高光画在内容之下、边框之内：原型 `inset 0 1px 1px #fff9` 只提亮上沿
+            // 内高光画在内容之下、边框之内，仅提亮上沿
             .drawBehind {
                 drawLine(
                     color = LoveBrainGlass.InnerHighlight.copy(alpha = 0.60f),
@@ -171,8 +172,8 @@ private fun GridCard(
 // ───────────────────────── 今日灵感 ─────────────────────────
 
 /**
- * 灵感卡（原型 `.quoteCard`，`lb-r2` 定稿）：引语在上、占满卡宽，
- * 底部 60dp 咖啡饰图以 `50% 58%` 为中心的径向蒙版羽化（`#000 29% → #000b 57% → transparent 79%`）。
+ * 灵感卡：引语在上、占满卡宽，
+ * 底部 60dp 咖啡饰图以 `50% 58%` 为中心的径向蒙版羽化。
  */
 @Composable
 private fun InspirationCardContent(state: HomeUiState) {
@@ -256,7 +257,7 @@ private fun RecentPersonCardContent(person: PersonSummary?) {
     }
 }
 
-/** MBTI 与星座两枚原画图鉴（原型 `.lb-mini-arts`）：32dp、22% 圆角、细金边；库内无对应图则不画。 */
+/** MBTI 与星座两枚原画图鉴：32dp、22% 圆角、细金边；库内无对应图则不画。 */
 @Composable
 private fun MiniArts(person: PersonSummary) {
     val arts = listOfNotNull(mbtiArtPath(person.mbti), zodiacArtPath(person.zodiac))
@@ -294,7 +295,7 @@ private fun PersonTag(text: String, emphasized: Boolean) {
 
 // ───────────────────────── 本周回顾 ─────────────────────────
 
-/** 本周回顾卡（原型 `.weekCard`）：一句引语 + 两列等宽统计（accent 24% 细竖线分隔）+ 底部 36dp 回复波形。 */
+/** 本周回顾卡：一句引语 + 两列等宽统计（accent 24% 细竖线分隔）+ 底部 36dp 回复波形。 */
 @Composable
 private fun WeekCardContent(state: HomeUiState) {
     val palette = LoveBrainTheme.colors
@@ -325,8 +326,8 @@ private fun WeekStat(value: Int, label: String, modifier: Modifier = Modifier) {
 }
 
 /**
- * 7 日回复波形（原型 `liveOverviewWeek` 的 `.wave`）：`viewBox 0 0 160 42`，
- * x 均分（`j*160/6`）、y 以 36 为满幅归一；全 0 时贴底，空态就该长得像空态。
+ * 7 日回复波形：按 160×42 坐标系绘制，
+ * x 均分、y 以 36 为满幅归一；全 0 时贴底，保持空态真实。
  */
 @Composable
 private fun WeekWave(values: List<Int>, modifier: Modifier = Modifier) {
@@ -351,7 +352,7 @@ private fun WeekWave(values: List<Int>, modifier: Modifier = Modifier) {
             moveTo(points.first().x, points.first().y)
             points.drop(1).forEach { lineTo(it.x, it.y) }
         }
-        // 原型 stroke-width 1.2（viewBox 160 宽）：按画布宽等比换算，窄卡上不显得过粗
+        // 线宽按画布宽等比换算，窄卡上不显得过粗
         drawPath(line, trace, style = Stroke(width = (1.2f * w / 160f).coerceAtLeast(1f), cap = StrokeCap.Round))
         points.forEach { point ->
             drawCircle(Spec.ON_ACTION, radius = 2f * unit, center = point)
@@ -363,7 +364,7 @@ private fun WeekWave(values: List<Int>, modifier: Modifier = Modifier) {
 // ───────────────────────── 累计使用 ─────────────────────────
 
 /**
- * 累计使用卡（原型 `.r2-usage`）：78dp 双段环（中心主值 + 小副标题）+ 清晰图例。
+ * 累计使用卡：78dp 双段环（中心主值 + 小副标题）+ 清晰图例。
  * 环表示「生成回复 / 记忆更新」的**次数**占比——真实数据只有总额，没有按类拆分的金额，
  * 不拿次数冒充分额去标金额。
  */
@@ -372,7 +373,7 @@ private fun UsageCardContent(state: HomeUiState) {
     val palette = LoveBrainTheme.colors
     val micros = state.usage.measuredAmountMicros
     // 未计费时显示「—」；绝不能把 null 画成 ¥0.00
-    val amount = if (micros == null) stringResource(R.string.cost_unknown) else "¥%.2f".format(micros / 1_000_000.0)
+    val amount = if (micros == null) stringResource(R.string.cost_unknown) else UsagePricer.formatYuanMicros(micros)
     val total = state.usage.replyCount + state.usage.memoryCount
     val replyFraction = if (total == 0) 0f else state.usage.replyCount.toFloat() / total
     Column(modifier = Modifier.fillMaxWidth(), horizontalAlignment = Alignment.CenterHorizontally) {
@@ -405,8 +406,8 @@ private fun UsageLegend(color: Color, label: String, value: Int) {
 }
 
 /**
- * 用量环（原型 `.e3-ring-svg`）：`viewBox 0 0 88 88`、`r=38.5`、`stroke-width=11`、平头端点，起于 12 点方向；
- * 回复段走 accent，记忆段走 `#d4a9b5`（主题 wall 色），两段首尾相接。仅「有记忆、零回复」时是记忆色整环——调用方保证总次数为 0 时不调用。
+ * 用量环：起于 12 点方向；
+ * 回复段走 accent，记忆段走主题 wall 色，两段首尾相接。仅「有记忆、零回复」时是记忆色整环——调用方保证总次数为 0 时不调用。
  */
 @Composable
 private fun UsageRing(replyFraction: Float, modifier: Modifier = Modifier) {

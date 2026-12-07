@@ -2,10 +2,15 @@ package com.lovebrain.app.domain.usecase
 
 import android.util.Log
 import com.lovebrain.app.domain.port.AiGateway
-import com.lovebrain.app.domain.port.Clock
+import com.lovebrain.app.domain.port.FactsInput
 import com.lovebrain.app.domain.port.FixedClock
 import com.lovebrain.app.domain.port.GenerationCommitRepository
+import com.lovebrain.app.domain.port.GuideCacheRepository
+import com.lovebrain.app.domain.port.KnowledgeRepository
+import com.lovebrain.app.domain.port.ProfileInput
+import com.lovebrain.app.domain.port.ProfileRepository
 import com.lovebrain.app.domain.port.PromptSourcePort
+import com.lovebrain.app.domain.port.UsageRepository
 import com.lovebrain.app.domain.prompt.PromptComposer
 import com.lovebrain.app.model.CapturedMessage
 import com.lovebrain.app.model.CommitResult
@@ -15,21 +20,28 @@ import com.lovebrain.app.model.GenerationOutcome
 import com.lovebrain.app.model.GenerationRequest
 import com.lovebrain.app.model.MessageRole
 import com.lovebrain.app.model.ModelId
+import com.lovebrain.app.model.PersonDetail
 import com.lovebrain.app.model.PersonId
+import com.lovebrain.app.model.PersonSummary
 import com.lovebrain.app.model.ProviderId
 import com.lovebrain.app.model.ProviderRequestConfig
+import com.lovebrain.app.model.RawGenerationResult
 import com.lovebrain.app.model.ReplyFailureKind
 import com.lovebrain.app.model.RoundContext
 import com.lovebrain.app.model.RoundId
 import com.lovebrain.app.model.SelectedModel
+import com.lovebrain.app.model.ShareGenerationOutcome
+import com.lovebrain.app.model.ShareGenerationRequest
 import com.lovebrain.app.model.StreamEvent
 import com.lovebrain.app.model.UsageKind
+import com.lovebrain.app.model.UserProfile
 import io.mockk.coEvery
 import io.mockk.coVerify
 import io.mockk.every
 import io.mockk.mockk
 import io.mockk.mockkStatic
 import io.mockk.unmockkStatic
+import io.mockk.verify
 import kotlinx.coroutines.ExperimentalCoroutinesApi
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.flow.Flow
@@ -71,7 +83,7 @@ class GenerateReplyTimeoutTest {
 
     private val config = ProviderRequestConfig(
         ticketId = "t", apiKey = "k", baseUrl = "https://x.example.com/v1/chat/completions",
-        model = "m", thinkingMode = 0, generateTimeoutMs = 60_000L
+        model = "m", generateTimeoutMs = 60_000L
     )
     private val useCase = GenerateReplyUseCase(gateway, composer, commits, FixedClock())
 
@@ -138,6 +150,7 @@ class GenerateReplyTimeoutTest {
 
         assertTrue("预算内结束的流必须正常完成，实到 $outcome", outcome is GenerationOutcome.Completed)
         assertEquals(15, (outcome as GenerationOutcome.Completed).result.candidates.size)
+        verify(exactly = 1) { gateway.generateStream(any(), any(), false, config) }
     }
 
     @Test
@@ -154,5 +167,88 @@ class GenerateReplyTimeoutTest {
 
         assertNull("外部取消后用例不得返回任何结果（取消必须穿透，不能被包装成超时）", returned)
         assertTrue(job.isCancelled)
+    }
+
+    @Test
+    fun `GenerateShareUseCase returns ProviderMissing when unconfigured and disables thinking when configured`() = runTest {
+        val shareRequest = ShareGenerationRequest(
+            id = GenerationId("share_1"),
+            personId = PersonId("p1"),
+            selectedModel = request().selectedModel,
+            material = "今天路过一家老书店"
+        )
+        val shareUseCase = GenerateShareUseCase(gateway, composer, commits, FixedClock())
+
+        every { gateway.configForTicket(any()) } returns null
+        val missingOutcome = shareUseCase(shareRequest)
+        assertEquals(ReplyFailureKind.ProviderMissing, (missingOutcome as ShareGenerationOutcome.Failure).kind)
+        coVerify(exactly = 0) { gateway.generateRawWithMetadata(any(), any(), any(), any()) }
+
+        every { gateway.configForTicket(any()) } returns config
+        coEvery { commits.completeShare(any(), any()) } returns CommitResult.Success
+        val shareJson = buildString {
+            append("""{"results":[""")
+            repeat(8) { idx ->
+                if (idx > 0) append(",")
+                append("""{"text":"开场$idx","path":["A","B","C"]}""")
+            }
+            append("]}")
+        }
+        coEvery { gateway.generateRawWithMetadata(any(), any(), config, false) } returns
+            RawGenerationResult(shareJson, "stop")
+
+        val completed = shareUseCase(shareRequest)
+        assertTrue(completed is ShareGenerationOutcome.Completed)
+        coVerify(exactly = 1) { gateway.generateRawWithMetadata(any(), any(), config, false) }
+    }
+
+    @Test
+    fun `RefreshGuideUseCase and BackgroundKnowledgeCoordinator pass enableThinking true`() = runTest {
+        val pid = PersonId("p1")
+        val knowledge = mockk<KnowledgeRepository>()
+        val profile = mockk<ProfileRepository>()
+        val guideCache = mockk<GuideCacheRepository>()
+        val usageRepo = mockk<UsageRepository>()
+
+        every { gateway.snapshotProviderConfig() } returns config
+        coEvery { knowledge.getDetail(pid) } returns PersonDetail(PersonSummary(pid, "小鹿", ""))
+        coEvery { knowledge.getRecentHistoryLines(pid, any()) } returns emptyList()
+        coEvery { profile.getProfile() } returns UserProfile()
+        coEvery { guideCache.save(any()) } returns CommitResult.Success
+        coEvery { usageRepo.record(any()) } returns CommitResult.Success
+        val guideJson = """{"defaultAdvice":{"title":"轻接当下","text":"自然聊聊"},"topics":[{"label":"近况","steps":["a","b","c"]}],"shareTypes":["日常"]}"""
+        coEvery { gateway.generateRawWithMetadata(any(), any(), config, true) } answers {
+            val user = secondArg<String>()
+            when {
+                "<new_events>" in user -> RawGenerationResult("{}", "stop")
+                "<window_events>" in user -> RawGenerationResult("""{"phase":"暧昧期"}""", "stop")
+                else -> RawGenerationResult(guideJson, "stop")
+            }
+        }
+
+        val refreshGuide = RefreshGuideUseCase(gateway, composer, knowledge, profile, guideCache, usageRepo, FixedClock())
+        assertEquals(CommitResult.Success, refreshGuide(pid))
+        coVerify(exactly = 1) { gateway.generateRawWithMetadata(any(), any(), config, true) }
+
+        coEvery { knowledge.getUnprocessedEventsForFacts(pid) } returns FactsInput(
+            pendingRoundCount = PromptComposer.BG_FACTS_INTERVAL_ROUNDS,
+            latestRoundId = "r_20",
+            events = listOf("[2026-12-06] PARTNER: 你好"),
+            supplements = emptyList()
+        )
+        coEvery { knowledge.getWindowEventsForProfile(pid, any()) } returns ProfileInput(
+            pendingRoundCount = PromptComposer.BG_PROFILE_INTERVAL_ROUNDS,
+            latestRoundId = "r_20",
+            events = listOf("[2026-12-06] PARTNER: 你好")
+        )
+        coEvery { knowledge.applyBgFactsResult(pid, any(), any(), any()) } returns CommitResult.Success
+        coEvery { knowledge.applyBgProfileResult(pid, any(), "r_20", any()) } returns CommitResult.Success
+
+        val coordinator = BackgroundKnowledgeCoordinator(gateway, composer, knowledge, refreshGuide, FixedClock())
+        coordinator.onRoundArchivedOrSupplementAdded(pid)
+
+        // 1 次 03_guide + 1 次 04_bg_facts + 1 次 05_bg_profile + 协调器结束后触发的 1 次 03_guide
+        coVerify(exactly = 4) { gateway.generateRawWithMetadata(any(), any(), config, true) }
+        coVerify(exactly = 0) { gateway.generateRawWithMetadata(any(), any(), config, false) }
     }
 }

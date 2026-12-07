@@ -11,8 +11,7 @@ package com.lovebrain.app.core.testing
  *    而不是 `[^)]*` —— 后者碰到 `if (x) A else B` 会在 `if` 的右括号处断掉（坑表 95）。
  * 3. [enclosingCall]：往回找**包住这个偏移的最内层组合调用**，
  *    用来认"热区与视觉分两层"那种形状（外层可点、里层才涂底色）——
- *    只看 `clickable` 自己那条链的尺会看不见它（`_temp/scan_primary_buttons.py` 就是这么
- *    从 17 掉到 15 的：一处债没还，数字自己降了）。
+ *    只看 `clickable` 自己那条链会漏掉外层可点包装内的底色修饰。
  */
 object SourceScan {
 

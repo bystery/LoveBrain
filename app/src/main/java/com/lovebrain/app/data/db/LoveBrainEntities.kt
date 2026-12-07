@@ -109,7 +109,7 @@ data class ReplyCandidateEntity(
 )
 
 /**
- * 使用与费用账本（依决策 1A：不加 CASCADE 外键，删人物时由事务显式匿名化保留账本，不断账）。
+ * 使用与费用账本（不加 CASCADE 外键，删人物时由事务显式匿名化保留账本，不断账）。
  */
 @Entity(
     tableName = "usage_events",

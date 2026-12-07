@@ -26,7 +26,7 @@ import com.lovebrain.app.model.ChatGroup
 import com.lovebrain.app.model.ChatRecord
 import com.lovebrain.app.model.PersonSummary
 
-/** 一天的聊天（原型 `.chatDay` + 其后的 `.msg`）：居中日期头，下面是这一天的气泡，间隔 8。 */
+/** 一天的聊天：居中日期头，下面是这一天的气泡，间隔 8。 */
 @Composable
 internal fun ChatDayGroup(group: ChatGroup, summary: PersonSummary, tone: PersonPalette) {
     Column(modifier = Modifier.fillMaxWidth()) {
@@ -37,7 +37,7 @@ internal fun ChatDayGroup(group: ChatGroup, summary: PersonSummary, tone: Person
     }
 }
 
-/** 日期头（原型 `.chatDay`）：两侧各一段 22% 宽的细线，文字居中夹在中间。 */
+/** 日期头：两侧各一段 22% 宽的细线，文字居中夹在中间。 */
 @Composable
 private fun ChatDayHeader(day: String) {
     val rule = Modifier
@@ -62,9 +62,9 @@ private fun ChatDayHeader(day: String) {
 }
 
 /**
- * 左「对方」/ 右「我」的气泡（原型 `.msg`）。对方气泡缺左上角，我方缺右上角。
- * 「气泡 + 时间」这一列最宽占行的 76%（原型 `.bubbleWrap{max-width:76%}`，360dp 命中 `@media(max-width:390px)`）。
- * 我方底色 `--person-soft`、描边 `--person-bg`，对应人物配色的 [PersonPalette.bg2] / [PersonPalette.bg]。
+ * 左「对方」/ 右「我」的气泡。对方气泡缺左上角，我方缺右上角。
+ * 「气泡 + 时间」这一列最宽占行的 76%。
+ * 我方底色与描边对应人物配色的 [PersonPalette.bg2] / [PersonPalette.bg]。
  */
 @Composable
 internal fun ChatBubble(message: ChatRecord, summary: PersonSummary, tone: PersonPalette) {

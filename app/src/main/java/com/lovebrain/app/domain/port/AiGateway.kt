@@ -7,7 +7,7 @@ import com.lovebrain.app.model.StreamEvent
 import kotlinx.coroutines.flow.Flow
 
 /**
- * 统一 AI 模型网关端口：彻底隔离 domain/viewmodel 与 data/DeepSeekRepository 具体实现。
+ * 统一 AI 模型网关端口：隔离 domain/viewmodel 与 data 具体实现。
  */
 interface AiGateway {
     fun snapshotProviderConfig(): ProviderRequestConfig?
@@ -16,14 +16,15 @@ interface AiGateway {
     fun generateStream(
         systemPrompt: String,
         userPrompt: String,
-        thinkingOverride: Int? = null,
+        enableThinking: Boolean = false,
         config: ProviderRequestConfig? = null
     ): Flow<StreamEvent>
 
     suspend fun generateRawWithMetadata(
         systemPrompt: String,
         userPrompt: String,
-        config: ProviderRequestConfig? = null
+        config: ProviderRequestConfig,
+        enableThinking: Boolean = false
     ): RawGenerationResult
 
     /**

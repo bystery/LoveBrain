@@ -25,8 +25,8 @@ import com.lovebrain.app.core.designsystem.LoveBrainTheme
 import com.lovebrain.app.model.SupplementKind
 
 /**
- * 活动类型网格（原型 `.kindgrid`）：3 列、间距 6；每格是 14dp 图标 + 文字，选中格换柔色底、加深描边、加粗。
- * 工程有 5 类，比原型的 5 类名目不同，图标按 [supplementIcon] 取最贴近的一枚。
+ * 活动类型网格：3 列、间距 6；每格是 14dp 图标 + 文字，选中格换柔色底、加深描边、加粗。
+ * 图标由 [supplementIcon] 按活动种类映射。
  */
 @Composable
 internal fun KindGrid(selected: SupplementKind, enabled: Boolean, onSelect: (SupplementKind) -> Unit) {
@@ -58,7 +58,7 @@ internal fun KindGrid(selected: SupplementKind, enabled: Boolean, onSelect: (Sup
     }
 }
 
-/** 一格活动类型（原型 `.kindgrid button`）。 */
+/** 一格活动类型。 */
 @Composable
 private fun KindTile(
     icon: ImageVector,
@@ -102,7 +102,7 @@ private fun KindTile(
 }
 
 /**
- * 录音面板（原型 `.voice-panel`）：柔色圆角块里是 动作行（开始/结束录音 + 选择录音）+ 状态行 + 试听条。
+ * 录音面板：柔色圆角块里是 动作行（开始/结束录音 + 选择录音）+ 状态行 + 试听条。
  */
 @Composable
 internal fun VoicePanel(modifier: Modifier = Modifier, content: @Composable () -> Unit) {
@@ -121,7 +121,7 @@ internal fun VoicePanel(modifier: Modifier = Modifier, content: @Composable () -
     }
 }
 
-/** 录音面板里的小按钮（原型 `.voice-actions button`）；录音中换成实心深底白字（`button.recording`）。 */
+/** 录音面板里的小按钮；录音中换成实心深底白字。 */
 @Composable
 internal fun VoiceAction(
     icon: ImageVector,

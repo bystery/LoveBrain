@@ -32,7 +32,7 @@ import androidx.compose.ui.text.style.TextOverflow
 import com.lovebrain.app.core.designsystem.LoveBrainTheme
 
 /**
- * 详情页通用卡（原型 `.content .card`）：卡片底、细描边、15 圆角、13 内边距，卡与卡之间由父容器的
+ * 详情页通用卡：卡片底、细描边、15 圆角、13 内边距，卡与卡之间由父容器的
  * [KnowledgeSpec.CARD_GAP] 分隔。传 [background] 时改用渐变底——人格观察卡是它唯一的变体。
  */
 @Composable
@@ -58,7 +58,7 @@ internal fun DetailCard(
 }
 
 /**
- * 卡头（原型 `cardHead`）：左侧 15dp 强调色图标 + 标题，右侧是「编辑」或一行小注。
+ * 卡头：左侧 15dp 强调色图标 + 标题，右侧是「编辑」或一行小注。
  * 「编辑」的 tag 是 `kb_card_edit` + 卡片标题——语义测试靠它定位到具体哪张卡的编辑入口。
  */
 @Composable
@@ -88,7 +88,7 @@ internal fun CardHeader(title: String, icon: ImageVector, note: String? = null, 
     }
 }
 
-/** 空态块（原型 `emptyBlock`）：31dp 淡图标 + 居中引导语 + 可选的描边小按钮。 */
+/** 空态块：31dp 淡图标 + 居中引导语 + 可选的描边小按钮。 */
 @Composable
 internal fun EmptyBlock(text: String, icon: ImageVector, actionLabel: String? = null, onAction: (() -> Unit)? = null) {
     val palette = LoveBrainTheme.colors
@@ -129,8 +129,8 @@ internal fun EmptyBlock(text: String, icon: ImageVector, actionLabel: String? = 
 }
 
 /**
- * 原型 `briefText`：超过 [limit] 字先显摘要，后面跟一个行内的「展开」；展开后变「收起」。
- * 行内按钮而不是另起一行——原型 `.inline-more{display:inline}`。
+ * 摘要折叠文本：超过 [limit] 字先显摘要，后面跟一个行内的「展开」；展开后变「收起」。
+ * 行内按钮不另起一行。
  */
 @Composable
 internal fun ExpandableText(text: String, limit: Int, modifier: Modifier = Modifier) {

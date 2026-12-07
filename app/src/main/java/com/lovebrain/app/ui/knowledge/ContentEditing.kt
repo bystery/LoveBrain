@@ -9,7 +9,7 @@ import com.lovebrain.app.model.RecentStatus
 import com.lovebrain.app.model.RelationshipInsight
 
 /**
- * 内容编辑抽屉的文本解析（对齐原型 `DetailUseCase.edit`）：每行一条，竖线分隔字段。
+ * 内容编辑抽屉的文本解析：每行一条，竖线分隔字段。
  *
  * 抽成纯函数是为了让「多行文本 → 结构化数据」这条转换能被直接断言，
  * 也让 Compose 层只负责收集输入、不掺业务规则。

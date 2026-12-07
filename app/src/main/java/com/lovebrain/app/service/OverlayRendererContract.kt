@@ -21,7 +21,7 @@ data class OverlayPanelCallbacks(
 )
 
 /**
- * 悬浮窗内容渲染与事件桥接契约（由 ui/di 装配层提供实现，彻底打破 service <-> ui/viewmodel 循环依赖）。
+ * 悬浮窗内容渲染与事件桥接契约（由 ui/di 装配层提供实现，避免 service 与 ui/viewmodel 循环依赖）。
  */
 interface OverlayContentRenderer {
     @Composable
@@ -35,9 +35,8 @@ interface OverlayContentRenderer {
     @Composable
     fun PanelContent(callbacks: OverlayPanelCallbacks)
 
-    fun onCapturedMessage(text: String)
+    fun onCapturedMessage(text: String): Boolean
     fun onPanelOpened()
-    fun onPanelModeRequested(mode: Int)
     fun onServiceDestroyed()
     fun mainActivityIntent(context: Context): Intent
     fun providerSettingsIntent(context: Context): Intent

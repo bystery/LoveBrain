@@ -28,11 +28,11 @@ import androidx.compose.ui.text.style.TextOverflow
 import com.lovebrain.app.core.designsystem.LoveBrainTheme
 
 /**
- * 通栏动作行（原型 `.action`）：19dp 图标 + 标题 + 可选小注，底下一条分隔线，无底色。
+ * 通栏动作行：19dp 图标 + 标题 + 可选小注，底下一条分隔线，无底色。
  * 人物管理与迁移两个抽屉共用；[tag] 落在可点节点上，语义测试靠它找「导入知识库」这类入口。
  *
- * [danger] 为真时整行用危险色（原型 `.action.delete{color:#a64e58}`），小注取其弱化档。
- * 禁用时整体降到 45%（原型 `.action:disabled{opacity:.45}`）——[PressScaleBox] 不替调用方决定禁用外观。
+ * [danger] 为真时整行用危险色，小注取其弱化档。
+ * 禁用时整体降到 45% 不透明度——[PressScaleBox] 不替调用方决定禁用外观。
  */
 @Composable
 internal fun ActionRow(
@@ -86,7 +86,7 @@ internal fun ActionRow(
     }
 }
 
-/** 一根 1dp 分隔线（原型各处的 `border-bottom:1px solid`）。 */
+/** 一根 1dp 分隔线。 */
 @Composable
 internal fun HorizontalRule(modifier: Modifier = Modifier) {
     Box(
@@ -97,7 +97,7 @@ internal fun HorizontalRule(modifier: Modifier = Modifier) {
     )
 }
 
-/** 柔色提示块（原型 `.transfer-note` / `.guide`）：`card 48% + soft` 的底、细描边、10 圆角。 */
+/** 柔色提示块：`card 48% + soft` 的底、细描边、10 圆角。 */
 @Composable
 internal fun NoteBox(modifier: Modifier = Modifier, content: @Composable () -> Unit) {
     val palette = LoveBrainTheme.colors
@@ -114,7 +114,7 @@ internal fun NoteBox(modifier: Modifier = Modifier, content: @Composable () -> U
     }
 }
 
-/** 可滚动的名单（原型 `.import-preview{max-height:180px;overflow:auto}`）：每行「姓名 … 阶段」，底下分隔线。 */
+/** 可滚动的名单（最高 180dp）：每行「姓名 … 阶段」，底下分隔线。 */
 @Composable
 internal fun PreviewList(modifier: Modifier = Modifier, content: @Composable () -> Unit) {
     Column(
@@ -127,7 +127,7 @@ internal fun PreviewList(modifier: Modifier = Modifier, content: @Composable () 
     }
 }
 
-/** 名单里的一行：姓名在左、阶段在右（原型 `.import-preview div`）。 */
+/** 名单里的一行：姓名在左、阶段在右。 */
 @Composable
 internal fun PreviewRow(name: String, phase: String) {
     val palette = LoveBrainTheme.colors

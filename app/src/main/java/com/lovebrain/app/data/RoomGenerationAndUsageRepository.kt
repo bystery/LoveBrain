@@ -38,6 +38,7 @@ import com.lovebrain.app.model.UsageSummary
 import com.lovebrain.app.model.UserProfile
 import com.lovebrain.app.model.WeeklyDayPoint
 import com.lovebrain.app.model.WeeklySummary
+import com.lovebrain.app.util.L
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.flow.Flow
 import kotlinx.coroutines.flow.combine
@@ -115,7 +116,7 @@ class RoomGenerationAndUsageRepository(
                     tone = e.tone,
                     text = e.text,
                     createdAtMillis = e.createdAtMillis,
-                    feedback = runCatching { CandidateFeedback.valueOf(e.feedback) }.getOrDefault(CandidateFeedback.NONE)
+                    feedback = decodeEnumOrDefault("reply_candidates.feedback", e.feedback, CandidateFeedback.NONE)
                 )
             }
         }
@@ -163,7 +164,7 @@ class RoomGenerationAndUsageRepository(
             var currency: String? = null
 
             rows.forEach { r ->
-                when (runCatching { UsageKind.valueOf(r.kind) }.getOrNull()) {
+                when (decodeEnumOrNull<UsageKind>("usage_events.kind", r.kind)) {
                     UsageKind.REPLY -> replyCount++
                     UsageKind.MEMORY -> memoryCount++
                     UsageKind.SHARE -> shareCount++
@@ -228,7 +229,9 @@ class RoomGenerationAndUsageRepository(
                         id = a.id,
                         personId = a.personId?.let(::PersonId),
                         personName = a.personName,
-                        kind = ActivityKind.entries.firstOrNull { it.wireValue == a.kind } ?: ActivityKind.MEMORY,
+                        kind = ActivityKind.entries.firstOrNull { it.wireValue == a.kind } ?: ActivityKind.MEMORY.also {
+                            L.w("decode DB enum failed field=profile_activities.kind")
+                        },
                         title = a.title,
                         createdAtMillis = a.createdAtMillis
                     )
@@ -275,7 +278,7 @@ class RoomGenerationAndUsageRepository(
         }
     }
 
-    private fun GuideCacheEntity.toModel(): GuideCache? = runCatching {
+    private fun GuideCacheEntity.toModel(): GuideCache? = try {
         GuideCache(
             personId = PersonId(personId),
             defaultAdvice = json.decodeFromString<GuideAdvice>(defaultAdviceJson),
@@ -283,7 +286,12 @@ class RoomGenerationAndUsageRepository(
             shareTypes = json.decodeFromString<List<String>>(shareTypesJson),
             updatedAtMillis = updatedAtMillis
         )
-    }.getOrNull()
+    } catch (e: CancellationException) {
+        throw e
+    } catch (e: Exception) {
+        L.w("decode GuideCache JSON failed cause=${e.javaClass.simpleName}")
+        null
+    }
 
     private fun UsageEventEntity.toModel(): UsageEntry = UsageEntry(
         id = id,
@@ -292,8 +300,8 @@ class RoomGenerationAndUsageRepository(
         providerId = providerId?.let(::ProviderId),
         providerName = providerName,
         modelName = modelName,
-        kind = runCatching { UsageKind.valueOf(kind) }.getOrDefault(UsageKind.REPLY),
-        source = runCatching { UsageSource.valueOf(source) }.getOrDefault(UsageSource.MODEL_RESPONSE),
+        kind = decodeEnumOrDefault("usage_events.kind", kind, UsageKind.REPLY),
+        source = decodeEnumOrDefault("usage_events.source", source, UsageSource.MODEL_RESPONSE),
         epochMillis = epochMillis,
         amountMicros = amountMicros,
         currency = currency,
@@ -325,11 +333,28 @@ class RoomGenerationAndUsageRepository(
         intro = intro,
         photoPath = photoPath,
         avatarIndex = avatarIndex,
-        customOptions = runCatching { json.decodeFromString<Map<String, List<String>>>(customOptionsJson) }
-            .getOrDefault(emptyMap()),
-        choices = runCatching { json.decodeFromString<Map<String, Map<String, List<String>>>>(choicesJson) }
-            .getOrDefault(emptyMap())
+        customOptions = decodeOrDefault("customOptionsJson", customOptionsJson, emptyMap()),
+        choices = decodeOrDefault("choicesJson", choicesJson, emptyMap())
     )
+
+    private inline fun <reified T> decodeOrDefault(field: String, raw: String, default: T): T = try {
+        json.decodeFromString<T>(raw)
+    } catch (e: CancellationException) {
+        throw e
+    } catch (e: Exception) {
+        L.w("decode DB JSON failed field=$field cause=${e.javaClass.simpleName} rawLen=${raw.length}")
+        default
+    }
+
+    private inline fun <reified E : Enum<E>> decodeEnumOrNull(field: String, raw: String): E? = try {
+        enumValueOf<E>(raw)
+    } catch (e: IllegalArgumentException) {
+        L.w("decode DB enum failed field=$field cause=${e.javaClass.simpleName}")
+        null
+    }
+
+    private inline fun <reified E : Enum<E>> decodeEnumOrDefault(field: String, raw: String, default: E): E =
+        decodeEnumOrNull<E>(field, raw) ?: default
 
     private suspend fun safeCommit(block: suspend () -> Unit): CommitResult = try {
         block()

@@ -35,7 +35,7 @@ import com.lovebrain.app.feature.knowledge.KnowledgeTab
 import kotlin.math.roundToInt
 
 /**
- * 详情页纸色顶栏（原型 `.topline`，终态见 `05-cover-alignment.css`）：36 / 1fr / 36 三栏网格——
+ * 详情页纸色顶栏：36 / 1fr / 36 三栏网格——
  * 左返回、中标题「人物志」、右「更多」，下方 1dp 分割线。纸色实底通到状态栏，状态栏图标用深色。
  */
 @Composable
@@ -109,7 +109,7 @@ private fun Modifier.stickyWithin(scrollState: ScrollState, anchor: StickyTop): 
         }
     }
 
-/** 一个 Tab：图标 + 文案。图标与文案的映射是原型 `dicon(i)` 的固定搭配。 */
+/** 一个 Tab：图标 + 文案，使用各页签固定图标映射。 */
 internal data class DetailTabChip(val tab: KnowledgeTab, val label: String, val icon: ImageVector)
 
 internal val DETAIL_TABS = listOf(
@@ -119,10 +119,10 @@ internal val DETAIL_TABS = listOf(
 )
 
 /**
- * Tab 轨道（原型 `.tabrail`）：纸色实底、下沿 1dp 分割线，三颗等宽胶囊。
+ * Tab 轨道：纸色实底、下沿 1dp 分割线，三颗等宽胶囊。
  * 未选中是柔色底 + 描边 + 强调色字；选中是强调色实底 + 白字。
  *
- * 吸顶对应原型 `.tabrail{position:sticky;top:0;z-index:5}`，由两部分组成：
+ * 吸顶效果由两部分组成：
  * [stickyWithin] 负责把滚过顶部的轨道平移回来；[Modifier.zIndex] 负责层级——它必须挂在轨道对父容器暴露的
  * 链上才管得到兄弟节点，否则后画的面板会盖住吸住的轨道并抢走它的点击。
  *

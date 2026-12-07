@@ -7,7 +7,7 @@ import com.lovebrain.app.model.ProviderSnapshot
 import com.lovebrain.app.model.RoundContext
 import com.lovebrain.app.model.SelectedModel
 
-/** 跨模块上下文解析纯规则（对齐 Phase6BusinessContracts.kt） */
+/** 跨模块上下文解析纯规则 */
 object ResolveContext {
     /** 优先级：有效最近选择 -> 有效特别关注 -> 首个人物 -> null */
     fun person(knowledge: KnowledgeSnapshot, recent: PersonId?): PersonSummary? =
@@ -26,7 +26,6 @@ object ResolveContext {
             modelName = model.name,
             credentialRef = credential,
             endpoint = provider.endpoint,
-            thinkingMode = if (model.thinking) 1 else 0,
             timeoutSeconds = provider.timeoutSeconds
         )
     }

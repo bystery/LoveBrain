@@ -3,8 +3,7 @@ package com.lovebrain.app.model
 /**
  * 供应商 / 网络错误的一次性分类结果。
  *
- * 分类只发生在供应商边界的唯一出口
- * （[com.lovebrain.app.data.DeepSeekRepository.classifyApiError]），
+ * 分类只发生在供应商边界的唯一出口（`OpenAiChatWire.classifyApiError`），
  * 下游拿到 [kind] 决定控制流、[message] 决定展示文案，
  * 不再从 `CONFIG_ERROR:` / `PARAM_UNSUPPORTED:` 这类字符串前缀反推错误类型。
  *

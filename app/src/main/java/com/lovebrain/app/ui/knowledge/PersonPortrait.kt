@@ -10,7 +10,7 @@ import com.lovebrain.app.ui.media.rememberPrivateAvatar
 /**
  * 画人物立绘或自定义照片：[photoFileName] 非空且读得出来时用照片，否则用第 [avatarIndex] 套立绘。
  *
- * [alignment] 是裁切时的锚点（CSS `object-position`），默认居中；详情封面按原型取偏上 25%。
+ * [alignment] 是裁切时的锚点，默认居中；详情封面传偏上 25% 以保留人脸区域。
  * 它排在参数表末尾并带默认值，既有调用的位置与具名两种写法都不受影响。
  */
 @Composable

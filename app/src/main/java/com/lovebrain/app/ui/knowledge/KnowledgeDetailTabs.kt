@@ -35,7 +35,7 @@ class DetailEditCallbacks(
 )
 
 /**
- * Tab「人物」（原型 `personPanel`）：人格观察 → 生活切片 → 共同记忆。
+ * Tab「人物」：人格观察 → 生活切片 → 共同记忆。
  * 前两张卡可整卡编辑；共同记忆卡里另挂「补充互动」小节，最多 3 条，点一条跳到纪事并定位到它。
  */
 @Composable
@@ -132,7 +132,7 @@ private fun PersonaBody(title: String, label: String, description: String, trait
     }
 }
 
-/** 人格小项：两列信息胶囊（原型 `.infoGrid` / `.infoPill`），每枚是图标底板 + 标签 / 内容。 */
+/** 人格小项：两列信息胶囊，每枚是图标底板 + 标签 / 内容。 */
 @Composable
 private fun TraitGrid(traits: List<Pair<String, String>>) {
     val palette = LoveBrainTheme.colors
@@ -181,7 +181,7 @@ private fun TraitGrid(traits: List<Pair<String, String>>) {
     }
 }
 
-/** 「相处指南」柔色框（原型 `.guide`）。 */
+/** 「相处指南」柔色框。 */
 @Composable
 private fun Guide(advice: String) {
     TileBox(modifier = Modifier.fillMaxWidth().padding(top = KnowledgeSpec.GUIDE_TOP), radius = KnowledgeSpec.GUIDE_RADIUS) {

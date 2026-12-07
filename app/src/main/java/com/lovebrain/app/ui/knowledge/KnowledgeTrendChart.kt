@@ -20,8 +20,8 @@ import com.lovebrain.app.model.TrendPoint
 import kotlin.math.roundToInt
 
 /**
- * 图表本体（原型 `trendChart`）：画布 + 焦点行。不足 2 点时显「继续积累」空态，不画图。
- * 标题行与翻页钮在 [TrendHeadingRow]——原型把洞察标题夹在标题行与图之间，三者不能封在同一个组件里。
+ * 图表本体：画布 + 焦点行。不足 2 点时显「继续积累」空态，不画图。
+ * 标题行与翻页钮在 [TrendHeadingRow]——洞察标题夹在标题行与图之间，三者不能封在同一个组件里。
  */
 @Composable
 internal fun TrendChart(trend: List<TrendPoint>, viewport: TrendViewport, modifier: Modifier = Modifier) {
@@ -43,7 +43,7 @@ internal fun TrendChart(trend: List<TrendPoint>, viewport: TrendViewport, modifi
     }
 }
 
-/** 焦点行（原型 `.trendFocus`）：圆点 + 完整日期 + 分值在左，「聊天活跃度」在右。 */
+/** 焦点行：圆点 + 完整日期 + 分值在左，「聊天活跃度」在右。 */
 @Composable
 private fun TrendFocusRow(focused: TrendPoint) {
     Row(

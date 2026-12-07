@@ -44,7 +44,7 @@ import com.lovebrain.app.core.designsystem.LoveBrainType
 import com.lovebrain.app.core.designsystem.MotionTokens
 import com.lovebrain.app.ui.home.HomeSpec as Spec
 
-/** 原型 `ease-snappy` 按压：`scale(0.975)` 110ms，不叠涟漪；禁用时整体降透明且不吃点击。 */
+/** 轻按微缩反馈：`scale(0.975)` 110ms，不叠涟漪；禁用时整体降透明且不吃点击。 */
 @Composable
 private fun Modifier.pressScale(enabled: Boolean, role: Role?, onClick: () -> Unit): Modifier {
     val interaction = remember { MutableInteractionSource() }
@@ -96,7 +96,7 @@ fun PressScaleBoxScope(
     }
 }
 
-/** 主按钮（原型 `.dprimary`，`lb-v32` 钉为主题 accent 实底 + 白字）。 */
+/** 主按钮：主题 accent 实底 + 暖白文字。 */
 @Composable
 fun PrimaryButton(
     text: String,
@@ -126,7 +126,7 @@ fun PrimaryButton(
     }
 }
 
-/** 次按钮（原型 `.dsecondary`，`lb-v32` 钉为 card 底 + line 边 + ink 字）。 */
+/** 次按钮：card 底 + line 边 + ink 文字。 */
 @Composable
 fun SecondaryButton(
     text: String,
@@ -147,7 +147,7 @@ fun SecondaryButton(
             .heightIn(min = if (small) Spec.SMALL_BUTTON_MIN_HEIGHT else Spec.BUTTON_MIN_HEIGHT)
             .clip(shape)
             .background(container)
-            // Why 高光画在边框之内：原型 `inset 0 1px 0 #fffdfa` 只提亮上沿
+            // 高光画在边框之内，只提亮上沿
             .drawBehind { drawLine(LoveBrainGlass.InnerHighlight.copy(alpha = 0.65f), Offset(Spec.BUTTON_RADIUS.toPx(), 1.dp.toPx()), Offset(size.width - Spec.BUTTON_RADIUS.toPx(), 1.dp.toPx()), strokeWidth = 1.dp.toPx()) }
             .border(1.dp, palette.line, shape)
             .padding(
@@ -159,7 +159,7 @@ fun SecondaryButton(
     }
 }
 
-/** 按钮内容：可选 13dp 线框图标 + 单行文字（`.dprimary,.dsecondary{gap:6px;font-size:12px}`，小按钮 10px）。 */
+/** 按钮内容：可选线框图标 + 单行文字。 */
 @Composable
 private fun ActionLabel(text: String, icon: ImageVector?, color: Color, small: Boolean) {
     Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(6.dp)) {
@@ -174,7 +174,7 @@ private fun ActionLabel(text: String, icon: ImageVector?, color: Color, small: B
     }
 }
 
-/** 危险动作链接（原型 `.dangerlink`）：error 色文字 + 底部细线。 */
+/** 危险动作链接：error 色文字 + 底部细线。 */
 @Composable
 fun DangerLink(text: String, onClick: () -> Unit, modifier: Modifier = Modifier, icon: ImageVector? = null) {
     val palette = LoveBrainTheme.colors
@@ -194,7 +194,7 @@ fun DangerLink(text: String, onClick: () -> Unit, modifier: Modifier = Modifier,
 }
 
 /**
- * 圆形/圆角线框图标钮（原型 37×37）：[label] 进 contentDescription，供读屏与语义测试定位。
+ * 圆形/圆角线框图标钮：[label] 进 contentDescription，供读屏与语义测试定位。
  * 默认是二级页顶栏的浅底样式；封面主题钮这类压在深色图上的，由调用方传入暗底 / 白边 / 白图标。
  */
 @Composable

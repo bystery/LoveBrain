@@ -31,7 +31,7 @@ class ContentField(val label: String, val initial: String, val maxLines: Int = 1
 class ContentEditorResult(val values: List<String>)
 
 /**
- * 内容编辑抽屉（对齐原型 `08-detail-editors.js`）：一份骨架承载 5 种卡片的编辑。
+ * 内容编辑抽屉：一份骨架承载 5 种卡片的编辑。
  *
  * 字段初值在进入时从 [detail] 取一次并驻留在本组合里，只在保存时整体提交——
  * 不每敲一个字就派发意图，避免整表替换类意图（生活切片/共同记忆）在输入过程中反复落库。
@@ -75,7 +75,7 @@ fun ContentEditorSheet(
                 placeholder = if (field.maxLines > 1) "每行一条" else "",
                 maxLines = field.maxLines,
                 textStyle = KnowledgeText.FieldInput,
-                // 原型 `.sheet textarea.field-input{min-height:62px}`：多行文本域比单行输入框更高
+                // 多行文本域比单行输入框更高
                 modifier = if (field.maxLines > 1) Modifier.heightIn(min = KnowledgeSpec.TEXTAREA_MIN_HEIGHT) else Modifier
             )
         }

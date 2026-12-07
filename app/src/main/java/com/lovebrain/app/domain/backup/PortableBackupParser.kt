@@ -15,10 +15,10 @@ sealed interface ImportParseResult {
     data class Rejected(val reason: ImportRejection) : ImportParseResult
 }
 
-/** 便携备份的单文件上限（与原型 `parseBackup` 一致）。 */
+/** 便携备份的单文件上限。 */
 const val IMPORT_MAX_BYTES: Long = 64L * 1024 * 1024
 
-/** 原型与仓库共用的便携格式标识。 */
+/** 便携备份格式标识与版本。 */
 const val PORTABLE_FORMAT: String = "persona-album-preview"
 const val PORTABLE_VERSION: Int = 1
 
@@ -26,10 +26,8 @@ const val PORTABLE_VERSION: Int = 1
  * 解析并校验一份便携备份的 JSON 文本。
  *
  * 只回答「这份文件能不能交给 [com.lovebrain.app.domain.port.KnowledgeRepository.importPortable]」：
- * 格式标识、版本、至少一条昵称非空的人物。逐行的长度截断与去重属于仓库的职责，这里不重复一遍，
- * 否则同一套规则会长出两份彼此漂移的实现。
- *
- * 刻意不吞异常以外的任何东西：解析失败就是 [ImportRejection.NotJson]，交给调用方内联显示。
+ * 格式标识、版本、至少一条昵称非空的人物。逐行的长度截断与去重由仓库负责，避免双份校验规则漂移。
+ * 解析失败返回 [ImportRejection.NotJson]，由调用方内联提示。
  */
 object PortableBackupParser {
 

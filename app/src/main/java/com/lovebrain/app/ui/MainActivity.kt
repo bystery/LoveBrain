@@ -38,7 +38,7 @@ import org.koin.android.ext.android.inject
 import kotlinx.coroutines.flow.MutableStateFlow
 
 /**
- * LoveBrain v1.5 单主入口 Activity（替代旧 SetupActivity / KnowledgeBaseActivity / KbEditActivity）。
+ * LoveBrain 单主入口 Activity。
  * 保持 FLAG_SECURE 防聊天与画像截屏泄漏。
  */
 class MainActivity : ComponentActivity() {

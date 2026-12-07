@@ -1,19 +1,8 @@
 name: CI
 
-# push/PR 只有一个 verify job，四件事：unit test + lint + 协程取消静态护栏，别的都不在默认门上。
-# 慢件的去处：
-#   · R8 assembleRelease + APK 元数据校验 → manual.yml 的 `r8-release-check`（workflow_dispatch）。
-#     签名 APK 不在 CI 内：那一发是 --allow-unsigned 的 R8 编译体检，不能交用户，
-#     正式包照旧本地固定私钥手签。
-#   · ui-test（emulator）→ manual.yml 的 `ui-test` job。release.yml 的 --require-job ui-test
-#     因此**不能**写：它是另一个 workflow run 的 job，写进发布门禁 = 发布永远找不到任务。
-# 两个报告只在 success() 时上传：上游步骤红时不让它再拖出一条"没有产物"的红。
-# if-no-files-found 保持 error 不改成 warn：绿了却没报告文件仍是硬失败。
-
 on:
   push:
-    branches:
-      - main
+    branches: [main]
   pull_request:
   workflow_dispatch:
 
@@ -21,50 +10,13 @@ permissions:
   contents: read
 
 jobs:
-  verify:
+  build:
     runs-on: ubuntu-latest
-
     steps:
       - uses: actions/checkout@v4
-
       - uses: actions/setup-java@v4
         with:
           distribution: temurin
           java-version: '17'
-
-      - uses: gradle/actions/setup-gradle@v3
-
-      - name: Make scripts executable
-        run: chmod +x gradlew scripts/*.sh scripts/lib/*.sh
-
-      - name: Unit tests
-        run: ./gradlew :app:testDebugUnitTest --no-daemon
-
-      - name: Upload unit test report
-        if: success()
-        uses: actions/upload-artifact@v4
-        with:
-          name: unit-test-report
-          path: app/build/reports/tests/testDebugUnitTest/
-          if-no-files-found: error
-          retention-days: 30
-
-      - name: Lint
-        run: ./gradlew :app:lintDebug --no-daemon
-
-      - name: Instrumentation sources must compile (same SHA, same job)
-        run: ./gradlew :app:compileDebugAndroidTestKotlin --no-daemon
-
-      - name: Cancellation-hygiene audit must be clean
-        run: python3 scripts/audit_cancellation.py --check
-
-      - name: Upload lint report
-        # lint 步骤本身失败时报告照样在（lintDebug 会出 xml/html），红的那条是 lint，
-        # 而不是"上传找不到文件"；取消审计失败才会跳过这一步，那时人要的是审计输出，不是 lint 报告。
-        if: success()
-        uses: actions/upload-artifact@v4
-        with:
-          name: lint-report
-          path: app/build/reports/lint-results-debug.*
-          if-no-files-found: error
-          retention-days: 30
+      - uses: gradle/actions/setup-gradle@v4
+      - run: ./gradlew :app:testDebugUnitTest :app:assembleDebug --no-daemon

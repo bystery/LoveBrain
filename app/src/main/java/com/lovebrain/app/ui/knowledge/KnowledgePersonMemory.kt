@@ -36,7 +36,7 @@ import com.lovebrain.app.model.LifeItem
 import com.lovebrain.app.model.MemoryItem
 import com.lovebrain.app.model.MemoryStatus
 
-/** 原型里生活切片的类别 → 图标：日常猫、兴趣音符、饮食咖啡、近期日历，其余一律叶子。 */
+/** 生活切片的类别 → 图标：日常猫、兴趣音符、饮食咖啡、近期日历，其余一律叶子。 */
 internal fun lifeIcon(category: String): ImageVector = when (category) {
     "日常" -> LbIcons.Cat
     "兴趣" -> LbIcons.Music
@@ -45,7 +45,7 @@ internal fun lifeIcon(category: String): ImageVector = when (category) {
     else -> LbIcons.Leaf
 }
 
-/** 原型里人格小项的图标循环：沟通 / 守时 / 用心 / 靠谱。 */
+/** 人格小项的图标循环：沟通 / 守时 / 用心 / 靠谱。 */
 internal fun traitIcon(index: Int): ImageVector = when (index % 4) {
     0 -> KnowledgeIcons.Chat
     1 -> LbIcons.Clock
@@ -68,7 +68,7 @@ internal fun TileBox(modifier: Modifier, radius: Dp, content: @Composable () -> 
     }
 }
 
-/** 「相处指南」式的小节标题（原型 `.guidetitle`）：14dp 强调色图标 + 12sp 粗体标题。 */
+/** 「相处指南」式的小节标题：14dp 强调色图标 + 12sp 粗体标题。 */
 @Composable
 internal fun GuideTitleRow(title: String, icon: ImageVector, modifier: Modifier = Modifier) {
     val palette = LoveBrainTheme.colors
@@ -82,7 +82,7 @@ internal fun GuideTitleRow(title: String, icon: ImageVector, modifier: Modifier 
     }
 }
 
-/** 生活切片：两列等高磁贴（原型 `.lifegrid` / `.lifetile`），112dp 高，类别图标随文字走。 */
+/** 生活切片：两列等高磁贴，112dp 高，类别图标随文字走。 */
 @Composable
 internal fun LifeGrid(life: List<LifeItem>) {
     val palette = LoveBrainTheme.colors
@@ -118,7 +118,7 @@ internal fun LifeGrid(life: List<LifeItem>) {
     }
 }
 
-/** 共同记忆列表（原型 `.memoryList`）。 */
+/** 共同记忆列表。 */
 @Composable
 internal fun MemoryList(memories: List<MemoryItem>) {
     Column(
@@ -130,8 +130,8 @@ internal fun MemoryList(memories: List<MemoryItem>) {
 }
 
 /**
- * 一条共同记忆（原型 `.memoryItem` + `.memoryCard`）：左侧 1dp 竖线 + 日期列，右侧是点开才展开正文的卡。
- * 箭头随展开转 90°——原型没有过渡动画，这里也直接切。
+ * 一条共同记忆：左侧 1dp 竖线 + 日期列，右侧是点开才展开正文的卡。
+ * 箭头随展开直接切换 90°。
  */
 @Composable
 private fun MemoryRow(memory: MemoryItem) {
@@ -146,7 +146,7 @@ private fun MemoryRow(memory: MemoryItem) {
             color = KnowledgeInk.ink(palette, KnowledgeInk.SUB),
             modifier = Modifier
                 .width(lead)
-                // 原型 `border-left:1px solid var(--line); padding-left:9px`：竖线画在日期列的左缘
+                // 1dp 竖线画在日期列的左缘
                 .drawBehind {
                     drawLine(palette.line, Offset(0f, 0f), Offset(0f, size.height), strokeWidth = 1.dp.toPx())
                 }
@@ -195,7 +195,7 @@ private fun MemoryRow(memory: MemoryItem) {
     }
 }
 
-/** 记忆状态：原型没有这枚标签；数据模型里有「计划中 / 已发生 / 已取消」，沿用工程既有的语义色。 */
+/** 记忆状态：「计划中 / 已发生 / 已取消」沿用工程既有的语义色。 */
 @Composable
 private fun MemoryStatusPill(status: MemoryStatus) {
     val palette = LoveBrainTheme.colors

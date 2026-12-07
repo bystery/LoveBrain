@@ -8,8 +8,8 @@ import java.util.Date
 import java.util.Locale
 
 /**
- * 隐私红线：release 不落文件（已关闭，曾全量沉淀事件文本）。
- * 调用方另须遵守（聊天内容/Key/画像禁止入日志，只记长度/类型）。
+ * 统一日志工具：仅 Debug 模式落盘，Release 不写入本地文件。
+ * 调用方须遵守隐私红线：聊天内容、API Key、人物画像禁止入日志，仅允许记录长度或类型。
  */
 object L {
     private const val TAG = "LoveBrain"

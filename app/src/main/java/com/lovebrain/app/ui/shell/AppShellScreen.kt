@@ -52,7 +52,7 @@ import com.lovebrain.app.viewmodel.KnowledgeViewModel
 import com.lovebrain.app.viewmodel.ProfileViewModel
 
 /**
- * 统一三 Tab 主壳（对齐 Phase 7.8 shell-navigation-tokens.json）：
+ * 统一三 Tab 主壳：
  * 弹窗打开时只禁用导航点击，绝不隐藏或重排底部栏。
  */
 @Composable
@@ -116,7 +116,7 @@ fun AppShellScreen(
     }
 }
 
-/** 底部导航条目：图标与标签一一对应原型 `.app-nav` 的三个按钮。 */
+/** 底部导航条目：对应底部栏的三个主目的地。 */
 private data class NavItem(
     val destination: MainDestination,
     val label: String,
@@ -130,8 +130,8 @@ private val NAV_ITEMS = listOf(
 )
 
 /**
- * 悬浮圆角胶囊底栏（严格对齐 shell-navigation-tokens.json）：
- * 条高 66 = 胶囊 52（内含上下各 3px 内边距）+ 手势条区 13 + 顶部余量 1；
+ * 悬浮圆角胶囊底栏：
+ * 条高 66 = 胶囊 52（内含上下各 3dp 内边距）+ 手势条区 13 + 顶部余量 1；
  * 胶囊 radius 26、左右外边距 9、水平内边距 8、按钮 43/radius 21。
  */
 @Composable
@@ -141,14 +141,14 @@ private fun BottomNavigationBar(
     onSelect: (MainDestination) -> Unit
 ) {
     val palette = LoveBrainTheme.colors
-    // Why: 底部占位取 max(系统导航栏 inset, 原型手势条区 13dp)——手势/三键机型用系统 inset、不与 13dp 叠加；
+    // Why: 底部占位取 max(系统导航栏 inset, 13dp 保底)——手势/三键机型用系统 inset、不与保底高度叠加；
     //      无导航栏或预览环境下以 13dp 保底。外层不再用 navigationBarsPadding()，避免双重留白。
     val bottomInset = WindowInsets.navigationBars.asPaddingValues().calculateBottomPadding()
     val bottomSpace = if (bottomInset > ShellNavTokens.INDICATOR_AREA_HEIGHT) bottomInset else ShellNavTokens.INDICATOR_AREA_HEIGHT
     Column(
         modifier = Modifier
             .fillMaxWidth()
-            // Why: 原型 `.app-bottom` linear-gradient(0deg, paper, paper 91% + wall)：0deg 向上，底为 paper、顶为 wall 混色。
+            // 底栏从上至下由 wall 混色过渡到 paper
             .background(
                 Brush.verticalGradient(
                     0f to palette.navStripTop,
@@ -167,7 +167,7 @@ private fun BottomNavigationBar(
                     elevation = ShellNavTokens.BAR_SHADOW_ELEVATION,
                     shape = RoundedCornerShape(ShellNavTokens.BAR_RADIUS),
                     clip = false,
-                    // Why: 原型阴影为 accent 12% 的极淡投影，这里用低透明度黑近似，避免 accent 污染色偏。
+                    // Why: 用低透明度黑近似阴影，避免 accent 污染色偏。
                     ambientColor = ShellNavTokens.BAR_SHADOW_COLOR,
                     spotColor = ShellNavTokens.BAR_SHADOW_COLOR
                 )
@@ -193,7 +193,7 @@ private fun BottomNavigationBar(
                 )
             }
         }
-        // 手势条留白区（原型 `.app-indicator`）：系统手势条画在这里，不再自绘；高度取 max(导航栏 inset, 13dp)。
+        // 手势条留白区：系统手势条画在这里，不再自绘；高度取 max(导航栏 inset, 13dp)。
         Box(
             modifier = Modifier
                 .fillMaxWidth()
@@ -204,7 +204,7 @@ private fun BottomNavigationBar(
 
 /**
  * 单个导航按钮：20dp 线框图标 + 10sp 标签；选中态为主题 accent 径向淡光晕 + accent 加粗。
- * Why: 选中态必须是径向渐变而非实色块——原型 `.app-nav button.on` 为 radial-gradient(accent 22% → transparent 75%)。
+ * Why: 选中态使用径向渐变而非实色块，向四周自然淡出。
  */
 @Composable
 private fun NavButton(
@@ -216,7 +216,7 @@ private fun NavButton(
 ) {
     val palette = LoveBrainTheme.colors
     val contentColor = if (selected) palette.accent else palette.navBarLabel
-    // Why: indication 与 interactionSource 必须成对出现；原型 `.app-nav button` 无 ripple，故关闭指示器。
+    // Why: indication 与 interactionSource 必须成对出现；底栏按钮不叠 ripple。
     val interaction = remember { MutableInteractionSource() }
     // Why: radial-gradient(ellipse, accent 22%, transparent 75%)，向四周淡出的光晕而非实色块；
     //      未选中态不加背景修饰符（background 的 Brush / Color 重载不能在同一表达式里混用）。
