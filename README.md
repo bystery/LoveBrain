@@ -6,7 +6,7 @@
 
 <p>
   <a href="https://github.com/bystery/LoveBrain/releases/latest">
-    <img src="https://img.shields.io/github/v/release/bystery/LoveBrain?label=下载%20Android%20APK&style=for-the-badge&color=4f7754" alt="下载 Android APK" />
+    <img src="https://img.shields.io/github/v/release/bystery/LoveBrain?label=%E4%B8%8B%E8%BD%BD%20Android%20APK&style=for-the-badge&color=4f7754" alt="下载 Android APK" />
   </a>
   <img src="https://img.shields.io/badge/Android-8.0%2B-3DDC84?style=for-the-badge&logo=android&logoColor=white" alt="Android 8.0+" />
   <a href="LICENSE">
@@ -53,7 +53,7 @@
 
 ---
 
-## LoveBrian是怎么工作的？
+## LoveBrain是怎么工作的？
 
 ![LoveBrain 本地回流闭环架构](images/lovebrain-pipeline.svg)
 
