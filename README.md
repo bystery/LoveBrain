@@ -2,9 +2,7 @@
 
 # LoveBrain
 
-**想好下一句，再发出去。**
-
-Android 悬浮窗 AI 聊天助手，内置本地关系记忆库，认真对待每一次聊天。
+**认真对待每一次聊天**
 
 <p>
   <a href="https://github.com/bystery/LoveBrain/releases/latest">
@@ -22,7 +20,7 @@ Android 悬浮窗 AI 聊天助手，内置本地关系记忆库，认真对待�
 
 > <sub>P.S. v1.5.0 测试得比较少，有bug直接提 [Issues](https://github.com/bystery/LoveBrain/issues) 每一条我都会看，有时间都会改！后面也会继续往里加新功能，比如引入图片和表情包的解析（毕竟现在聊天一半的信息都在表情包里）。</sub>
 
-### 场景一：晚上 23:15，她突然发来一句「好无聊啊」
+### 晚上 23:15，她突然发来一句「好无聊啊」
 
 回一句“早点睡”太把天聊死，发个表情包又接不下去，想顺势约点什么又怕显得太刻意。
 
@@ -30,12 +28,13 @@ Android 悬浮窗 AI 聊天助手，内置本地关系记忆库，认真对待�
 
 
 <p align="center">
-  <img src="images/demo.gif" width="290" alt="LoveBrain 悬浮窗聊天演示" />
-  <br />
-  <sub>悬浮窗聊天演示（早期版本录制，v1.5 界面已重绘）</sub>
+  <img src="images/01_share.png" width="23.5%" alt="悬浮窗聊天演示" />
+  <img src="images/02_messages.png" width="23.5%" alt="悬浮窗聊天演示" />
+  <img src="images/03_replies.png" width="23.5%" alt="悬浮窗聊天演示" />
 </p>
 
-### 场景二：三个月前她随口提过的小事，你还记得吗？
+
+### 她随口提过的小事，你能记住吗？
 
 聊天记录每天都在往下刷，一起吃过的店、她最近的工作压力、随口提过的小约定，光靠脑子记总会忘。
 
@@ -48,7 +47,7 @@ Android 悬浮窗 AI 聊天助手，内置本地关系记忆库，认真对待�
   <img src="images/04_profile.jpg" width="23.5%" alt="我的个人资料" />
 </p>
 
-### 场景三：今天遇到件挺好玩的事，想找 TA 聊聊但不知道怎么起头
+### 遇到好玩的事，想找分享但不知道怎么开头
 
 打开 **「有事分享」**，随手写下那件小事或者选几个想要的语气，不用对着输入框纠结第一句怎么发才不尴尬。它会结合你们最近的聊天状态，给出 8 种不同切入角度的开场白，每条下面还顺带列了 3 个可以继续往下聊的方向，防止发完第一句又冷场。
 
@@ -103,7 +102,7 @@ Android 悬浮窗 AI 聊天助手，内置本地关系记忆库，认真对待�
 编译产物位于 `app/build/outputs/apk/debug/`。
 
 <details>
-<summary><sub>✉️ 为什么做 LoveBrain</sub></summary>
+<summary><sub>为什么做 LoveBrain</sub></summary>
 
 <br />
 
