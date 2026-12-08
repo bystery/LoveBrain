@@ -1,13 +1,51 @@
+<?xml version="1.0" encoding="utf-8"?>
+<!-- 前台服务通知栏小图标：纯白剪影版 I09 引力图标（心形 + 双轨道 + 双卫星） -->
 <vector xmlns:android="http://schemas.android.com/apk/res/android"
     android:width="24dp"
     android:height="24dp"
-    android:viewportWidth="24"
-    android:viewportHeight="24">
-    <!-- 简约对话气泡 + 心形，代表LoveBrain -->
-    <path
-        android:fillColor="#4D6BFE"
-        android:pathData="M20,2H4C2.9,2 2,2.9 2,4v18l4,-4h14c1.1,0 2,-0.9 2,-2V4C22,2.9 21.1,2 20,2z" />
-    <path
-        android:fillColor="#FFFFFF"
-        android:pathData="M12,14.5l-1.2,-1.1C8.4,11.2 7,9.9 7,8.4C7,7.1 8,6 9.3,6c0.7,0 1.4,0.3 1.8,0.9L12,8l0.9,-1.1C13.3,6.3 14,6 14.7,6C16,6 17,7.1 17,8.4c0,1.5 -1.4,2.8 -3.8,5L12,14.5z" />
+    android:viewportWidth="720"
+    android:viewportHeight="720">
+    <group
+        android:translateX="-152"
+        android:translateY="-150">
+        <!-- 后轨道 (+31deg) -->
+        <group
+            android:pivotX="512"
+            android:pivotY="510"
+            android:rotation="31">
+            <path
+                android:pathData="M191,510 A321,158 0 1,0 833,510 A321,158 0 1,0 191,510 Z"
+                android:strokeAlpha="0.6"
+                android:strokeColor="#FFFFFF"
+                android:strokeWidth="26" />
+        </group>
+        <!-- 心形主体 -->
+        <group
+            android:pivotX="512"
+            android:pivotY="510"
+            android:scaleX="1.12"
+            android:scaleY="1.12">
+            <path
+                android:fillColor="#FFFFFF"
+                android:pathData="M512,603 C485,579 400,523 400,470 C400,435 424,417 456,417 C480,417 498,430 512,449 C526,430 544,417 568,417 C600,417 624,435 624,470 C624,523 539,579 512,603 Z" />
+        </group>
+        <!-- 前轨道 (-31deg) -->
+        <group
+            android:pivotX="512"
+            android:pivotY="510"
+            android:rotation="-31">
+            <path
+                android:pathData="M191,510 A321,158 0 1,0 833,510 A321,158 0 1,0 191,510 Z"
+                android:strokeColor="#FFFFFF"
+                android:strokeWidth="34" />
+        </group>
+        <!-- 右上卫星 -->
+        <path
+            android:fillColor="#FFFFFF"
+            android:pathData="M702,358 A44,44 0 1,0 790,358 A44,44 0 1,0 702,358 Z" />
+        <!-- 左下卫星 -->
+        <path
+            android:fillColor="#FFFFFF"
+            android:pathData="M254,653 A33,33 0 1,0 320,653 A33,33 0 1,0 254,653 Z" />
+    </group>
 </vector>

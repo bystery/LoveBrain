@@ -429,6 +429,7 @@ class FloatingService : Service(), LifecycleOwner, ViewModelStoreOwner, SavedSta
         )
         val builder = NotificationCompat.Builder(this, OVERLAY_CHANNEL_ID)
             .setSmallIcon(R.drawable.ic_bubble)
+            .setColor(0xFF12434C.toInt())
             .setContentTitle("LoveBrain 悬浮助手正在运行")
             .setContentText(statusText ?: "悬浮球已开启，点此返回设置")
             .setContentIntent(contentIntent)
