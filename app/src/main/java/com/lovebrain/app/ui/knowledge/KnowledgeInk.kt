@@ -18,7 +18,7 @@ internal object KnowledgeInk {
     const val COUNT = 0.45f
     /** 空库引导 `.empty-state`、确认框正文 `.confirmbox p`、迁移说明 `.transfer-intro`：五主题拟合 dark 占比 62%，最大通道误差 9/255。 */
     const val MUTED = 0.62f
-    /** 补充互动副文 `.suppbutton small`、生活切片类别 `.lifekey`、录音状态 `.voice-status`：五主题拟合 dark 占比 67%，最大通道误差 14/255。 */
+    /** 补充互动副文 `.suppbutton small`、生活切片类别 `.lifekey`：五主题拟合 dark 占比 67%，最大通道误差 14/255。 */
     const val CAPTION = 0.67f
     /** 表单提示 `.field small`、动作行附注 `.action small`、补充条目脚注与顶行：五主题拟合 dark 占比 62%，最大通道误差 26/255。 */
     const val HINT = 0.62f

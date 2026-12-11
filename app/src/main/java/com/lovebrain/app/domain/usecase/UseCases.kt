@@ -24,6 +24,7 @@ import com.lovebrain.app.model.ProviderFailure
 import com.lovebrain.app.model.ProviderId
 import com.lovebrain.app.model.ProviderRequestConfig
 import com.lovebrain.app.model.ReplyFailureKind
+import com.lovebrain.app.model.ReplyCandidate
 import com.lovebrain.app.model.ShareGenerationOutcome
 import com.lovebrain.app.model.ShareGenerationRequest
 import com.lovebrain.app.model.ShareGenerationResult
@@ -34,11 +35,13 @@ import com.lovebrain.app.model.UsageEntry
 import com.lovebrain.app.model.UsageKind
 import com.lovebrain.app.model.UsageSource
 import com.lovebrain.app.util.L
+import com.lovebrain.app.util.IncrementalJsonCandidates
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.flow.collect
 import kotlinx.coroutines.sync.Mutex
 import kotlinx.coroutines.sync.withLock
 import kotlinx.coroutines.withTimeoutOrNull
+import kotlinx.serialization.SerializationException
 import java.util.UUID
 import java.util.concurrent.ConcurrentHashMap
 import kotlin.math.roundToLong
@@ -60,7 +63,7 @@ private fun logParseFailure(task: String, raw: String, e: Exception) {
 private data class StreamOutcome(
     val firstTokenMs: Long?,
     val fullText: String,
-    val costYuan: Double?,
+    val usage: StreamUsage?,
     val streamFailure: ProviderFailure?
 )
 
@@ -85,6 +88,7 @@ private suspend fun <T> executeRawAiTask(
     modelName: String = config.model,
     kind: UsageKind = UsageKind.MEMORY,
     trackElapsedAsFirstToken: Boolean = false,
+    usageRepository: UsageRepository,
     parse: (rawContent: String, nowMs: Long) -> T
 ): RawAiTaskOutcome<T> {
     val startedMs = clock.epochMs()
@@ -106,20 +110,7 @@ private suspend fun <T> executeRawAiTask(
     if (raw == null) {
         return RawAiTaskOutcome.Failure(ReplyFailureKind.Timeout.userMessage, ReplyFailureKind.Timeout)
     }
-    if (!raw.isSuccess) {
-        val failure = raw.error?.let { ProviderFailure.fromThrowable(it) }
-            ?: ProviderFailure(ReplyFailureKind.Parse)
-        return RawAiTaskOutcome.Failure(failure.message, failure.kind)
-    }
     val now = clock.epochMs()
-    val parsed = try {
-        parse(raw.content, now)
-    } catch (e: CancellationException) {
-        throw e
-    } catch (e: Exception) {
-        logParseFailure(task, raw.content, e)
-        return RawAiTaskOutcome.Failure(ReplyFailureKind.Parse.userMessage, ReplyFailureKind.Parse)
-    }
     val usage = UsageEntry(
         id = usageId,
         personId = personId,
@@ -134,6 +125,32 @@ private suspend fun <T> executeRawAiTask(
         currency = raw.usage.currency,
         firstTokenMillis = if (trackElapsedAsFirstToken) (now - startedMs).coerceAtLeast(0L) else null
     )
+    suspend fun fail(failure: ProviderFailure): RawAiTaskOutcome.Failure {
+        if (raw.usage != null) {
+            val recorded = usageRepository.record(usage)
+            if (recorded is CommitResult.Failure) {
+                return RawAiTaskOutcome.Failure(recorded.message, ReplyFailureKind.Storage)
+            }
+        }
+        return RawAiTaskOutcome.Failure(failure.message, failure.kind)
+    }
+
+    val failure = when {
+        raw.error is CancellationException -> throw raw.error
+        raw.error != null -> ProviderFailure.fromThrowable(raw.error)
+        raw.isContentFiltered -> ProviderFailure(ReplyFailureKind.ContentFiltered)
+        !raw.isSuccess || raw.isTruncatedByTokenLimit -> ProviderFailure(ReplyFailureKind.Parse)
+        else -> null
+    }
+    if (failure != null) return fail(failure)
+    val parsed = try {
+        parse(raw.content, now)
+    } catch (e: CancellationException) {
+        throw e
+    } catch (e: Exception) {
+        logParseFailure(task, raw.content, e)
+        return fail(ProviderFailure(ReplyFailureKind.Parse))
+    }
     return RawAiTaskOutcome.Success(parsed, usage)
 }
 
@@ -157,14 +174,18 @@ class SavePersonUseCase(private val repository: KnowledgeRepository) {
     }
 }
 
-/** 场景 1（01_reply）：一次生成 15 条候选并原子提交账本，供前端每批 3 条本地 0 费翻页 */
+/** 场景 1（01_reply）：逐条发布候选，完整校验后原子提交候选与账本。 */
 class GenerateReplyUseCase(
     private val gateway: AiGateway,
     private val promptComposer: PromptComposer,
     private val commits: GenerationCommitRepository,
-    private val clock: Clock
+    private val clock: Clock,
+    private val usageRepository: UsageRepository
 ) {
-    suspend operator fun invoke(request: GenerationRequest): GenerationOutcome {
+    suspend operator fun invoke(
+        request: GenerationRequest,
+        onCandidate: suspend (ReplyCandidate) -> Unit = {}
+    ): GenerationOutcome {
         require(request.kind == UsageKind.REPLY)
         if (request.messages.isEmpty()) {
             return GenerationOutcome.Failure("请先添加对方消息再生成", ReplyFailureKind.Parse)
@@ -186,7 +207,8 @@ class GenerateReplyUseCase(
                 recentContext = request.recentContextSummary,
                 historyLines = request.historyLines,
                 remark = request.advisorNote,
-                intention = request.persistentIntention
+                intention = request.persistentIntention,
+                supplementLines = request.supplementLines
             )
         } catch (e: PromptAssetMissingException) {
             return GenerationOutcome.Failure(ReplyFailureKind.PromptRead.userMessage, ReplyFailureKind.PromptRead)
@@ -195,6 +217,11 @@ class GenerateReplyUseCase(
         }
 
         val startedMs = clock.epochMs()
+        val parser = IncrementalJsonCandidates(PromptComposer.REPLY_TONE_LABELS.keys)
+        val streamed = mutableListOf<ReplyCandidate>()
+        val streamedKeys = mutableSetOf<String>()
+        val streamedTexts = mutableSetOf<String>()
+        var invalidChunk: SerializationException? = null
 
         // Why withTimeoutOrNull 而不是 withTimeout + catch：外部取消与整轮超时都抛
         // TimeoutCancellationException 的近亲，靠异常类型分不开；返回 null 只对应超时这一种结果，
@@ -205,7 +232,7 @@ class GenerateReplyUseCase(
             withTimeoutOrNull(config.generateTimeoutMs) {
                 var firstTokenMs: Long? = null
                 var fullText = ""
-                var costYuan: Double? = null
+                var usage: StreamUsage? = null
                 var streamFailure: ProviderFailure? = null
                 gateway.generateStream(
                     systemPrompt = payload.system,
@@ -216,10 +243,31 @@ class GenerateReplyUseCase(
                     when (event) {
                         is StreamEvent.Chunk -> {
                             if (firstTokenMs == null) firstTokenMs = (clock.epochMs() - startedMs).coerceAtLeast(0L)
+                            if (invalidChunk == null) {
+                                val firstNewCard = streamed.size
+                                try {
+                                    parser.append(event.text) { key, text ->
+                                        if (text.isNotBlank() && streamedKeys.add(key) &&
+                                            streamedTexts.add(PromptComposer.normalizedReplyText(text))
+                                        ) {
+                                            val candidate = promptComposer.replyCandidate(
+                                                key, text, request.id, request.round.personId, startedMs
+                                            )
+                                            streamed.add(candidate)
+                                        }
+                                    }
+                                } catch (e: SerializationException) {
+                                    // 收完响应以取得计费帧，再按解析失败结束本次生成。
+                                    invalidChunk = e
+                                }
+                                for (index in firstNewCard until streamed.size) {
+                                    onCandidate(streamed[index])
+                                }
+                            }
                         }
                         is StreamEvent.Complete -> {
                             fullText = event.fullText
-                            costYuan = event.usage?.costYuan
+                            usage = event.usage
                             if (firstTokenMs == null) firstTokenMs = event.usage?.firstTokenMillis
                         }
                         is StreamEvent.Error -> {
@@ -227,7 +275,7 @@ class GenerateReplyUseCase(
                         }
                     }
                 }
-                StreamOutcome(firstTokenMs, fullText, costYuan, streamFailure)
+                StreamOutcome(firstTokenMs, fullText, usage, streamFailure)
             }
         } catch (e: CancellationException) {
             throw e
@@ -238,41 +286,49 @@ class GenerateReplyUseCase(
         if (collected == null) {
             return GenerationOutcome.Failure(ReplyFailureKind.Timeout.userMessage, ReplyFailureKind.Timeout)
         }
-        val (firstTokenMs, fullText, costYuan, streamFailure) = collected
+        val (firstTokenMs, fullText, streamUsage, streamFailure) = collected
 
         streamFailure?.let { return GenerationOutcome.Failure(it.message, it.kind) }
 
         val now = clock.epochMs()
+        val usage = UsageEntry(
+            id = request.id.value,
+            personId = request.round.personId,
+            providerId = request.selectedModel.providerId,
+            providerName = config.providerName,
+            modelName = config.model,
+            kind = UsageKind.REPLY,
+            source = UsageSource.MODEL_RESPONSE,
+            epochMillis = now,
+            amountMicros = streamUsage.amountMicros,
+            currency = streamUsage.currency,
+            firstTokenMillis = firstTokenMs
+        )
         val candidates = try {
+            invalidChunk?.let { throw it }
             promptComposer.parseAndFlattenReplyCandidates(
                 rawJson = fullText,
                 generationId = request.id,
                 personId = request.round.personId,
-                createdAtMillis = now
+                createdAtMillis = startedMs,
+                streamed = streamed
             )
         } catch (e: CancellationException) {
             throw e
         } catch (e: Exception) {
             logParseFailure("01_reply", fullText, e)
+            if (streamUsage != null) {
+                val recorded = usageRepository.record(usage)
+                if (recorded is CommitResult.Failure) {
+                    return GenerationOutcome.Failure(recorded.message, ReplyFailureKind.Storage)
+                }
+            }
             return GenerationOutcome.Failure(
                 ReplyFailureKind.Parse.userMessage,
                 ReplyFailureKind.Parse
             )
         }
 
-        val usage = UsageEntry(
-            id = request.id.value,
-            personId = request.round.personId,
-            providerId = request.selectedModel.providerId,
-            providerName = config.providerName,
-            modelName = request.selectedModel.modelName,
-            kind = UsageKind.REPLY,
-            source = UsageSource.MODEL_RESPONSE,
-            epochMillis = now,
-            amountMicros = costYuan?.toUsageMicros(),
-            currency = if (costYuan != null) "CNY" else null,
-            firstTokenMillis = firstTokenMs
-        )
         val result = GenerationResult(
             generationId = request.id,
             candidates = candidates,
@@ -290,7 +346,8 @@ class GenerateShareUseCase(
     private val gateway: AiGateway,
     private val promptComposer: PromptComposer,
     private val commits: GenerationCommitRepository,
-    private val clock: Clock
+    private val clock: Clock,
+    private val usageRepository: UsageRepository
 ) {
     suspend operator fun invoke(request: ShareGenerationRequest): ShareGenerationOutcome {
         val config = gateway.configForTicket(request.selectedModel.providerId.value)
@@ -308,7 +365,8 @@ class GenerateShareUseCase(
                 selfProfile = request.selfProfileSummary,
                 partnerProfile = request.partnerProfileSummary,
                 recentContext = request.recentContextSummary,
-                historyLines = request.historyLines
+                historyLines = request.historyLines,
+                supplementLines = request.supplementLines
             )
         } catch (e: PromptAssetMissingException) {
             return ShareGenerationOutcome.Failure(ReplyFailureKind.PromptRead.userMessage, ReplyFailureKind.PromptRead)
@@ -320,6 +378,7 @@ class GenerateShareUseCase(
             task = "02_share",
             gateway = gateway,
             clock = clock,
+            usageRepository = usageRepository,
             config = config,
             systemPrompt = payload.system,
             userPrompt = payload.user,
@@ -327,7 +386,6 @@ class GenerateShareUseCase(
             usageId = request.id.value,
             personId = request.personId,
             providerId = request.selectedModel.providerId,
-            modelName = request.selectedModel.modelName,
             kind = UsageKind.SHARE,
             trackElapsedAsFirstToken = true
         ) { content, _ ->
@@ -367,7 +425,7 @@ class RefreshGuideUseCase(
             ?: return CommitResult.Failure("人物不存在")
         val selfSummary = profile.getProfile().toPromptSummary()
         val partnerSummary = promptComposer.formatPartnerProfile(detail)
-        val recentText = detail.recent?.let { "${it.title}：${it.description}" }.orEmpty()
+        val recentText = promptComposer.formatRecentContext(detail)
         val history = knowledge.getRecentHistoryLines(personId, maxRounds = 3)
 
         val payload = try {
@@ -375,7 +433,8 @@ class RefreshGuideUseCase(
                 selfProfile = selfSummary,
                 partnerProfile = partnerSummary,
                 recentContext = recentText,
-                historyLines = history
+                historyLines = history,
+                supplementLines = promptComposer.formatSupplementLines(detail)
             )
         } catch (e: PromptAssetMissingException) {
             return CommitResult.Failure(ReplyFailureKind.PromptRead.userMessage)
@@ -388,10 +447,11 @@ class RefreshGuideUseCase(
             config = config,
             systemPrompt = payload.system,
             userPrompt = payload.user,
-            enableThinking = true,
+            enableThinking = false,
             usageId = "guide_${UUID.randomUUID()}",
             personId = personId,
-            personDisplayLabel = detail.summary.name
+            personDisplayLabel = detail.summary.name,
+            usageRepository = usageRepository
         ) { content, now ->
             promptComposer.parseGuideCache(content, personId, now)
         }
@@ -414,7 +474,8 @@ class BackgroundKnowledgeCoordinator(
     private val promptComposer: PromptComposer,
     private val knowledge: KnowledgeRepository,
     private val refreshGuide: RefreshGuideUseCase,
-    private val clock: Clock
+    private val clock: Clock,
+    private val usageRepository: UsageRepository
 ) {
     private val personLocks = ConcurrentHashMap<String, Mutex>()
 
@@ -424,10 +485,7 @@ class BackgroundKnowledgeCoordinator(
     suspend fun onRoundArchivedOrSupplementAdded(personId: PersonId, forceFacts: Boolean = false) {
         try {
             lockFor(personId).withLock {
-                val facts = knowledge.getUnprocessedEventsForFacts(personId)
-                val shouldRunFacts = facts.events.isNotEmpty() &&
-                    (forceFacts || facts.pendingRoundCount >= PromptComposer.BG_FACTS_INTERVAL_ROUNDS)
-                val factsUpdated = shouldRunFacts && runBgFactsLocked(personId, facts).isSuccessLogged("04_bg_facts")
+                val factsUpdated = runPendingFacts(personId, forceFacts)
 
                 val profile = knowledge.getWindowEventsForProfile(personId, PromptComposer.BG_PROFILE_INTERVAL_ROUNDS)
                 val shouldRunProfile = profile.pendingRoundCount >= PromptComposer.BG_PROFILE_INTERVAL_ROUNDS
@@ -445,9 +503,24 @@ class BackgroundKnowledgeCoordinator(
 
     private fun CommitResult.isSuccessLogged(task: String): Boolean {
         if (this is CommitResult.Failure) {
-            L.w("bg task failed task=$task reason=$message")
+            L.w("bg task failed task=$task")
         }
         return this is CommitResult.Success
+    }
+
+    private suspend fun runPendingFacts(personId: PersonId, forceFacts: Boolean): Boolean {
+        var updated = false
+        repeat(4) {
+            val input = knowledge.getUnprocessedEventsForFacts(personId)
+            if (input.events.isEmpty()) return updated
+            if (!updated && !forceFacts &&
+                input.supplements.isEmpty() && input.pendingRoundCount < PromptComposer.BG_FACTS_INTERVAL_ROUNDS
+            ) return false
+            if (!runBgFactsLocked(personId, input).isSuccessLogged("04_bg_facts")) return updated
+            updated = true
+            if (!input.hasMore) return true
+        }
+        return updated
     }
 
     private suspend fun runBgFactsLocked(personId: PersonId, input: FactsInput): CommitResult {
@@ -458,11 +531,11 @@ class BackgroundKnowledgeCoordinator(
             promptComposer.buildBgFactsPayload(
                 newEvents = input.events,
                 existingIdentity = promptComposer.formatExistingIdentity(detail),
-                existingLife = detail.life.map { "[${it.id}] ${it.category} | ${it.content}" },
-                existingMemories = detail.memories.map {
-                    "[${it.id}] ${it.fullDate} | ${it.status?.wireValue ?: "occurred"} | ${it.title} | ${it.content}"
+                existingLife = detail.life.takeLast(40).map { "[${it.id}] ${it.category} | ${it.content.take(140)}" },
+                existingMemories = detail.memories.takeLast(30).map {
+                    "[${it.id}] ${it.fullDate} | ${it.status?.wireValue ?: "occurred"} | ${it.title} | ${it.content.take(140)}"
                 },
-                existingRecent = detail.recent?.let { "${it.title}：${it.description}" }.orEmpty()
+                existingRecent = detail.recent?.let { "${it.title}：${it.description.take(500)}" }.orEmpty()
             )
         } catch (e: PromptAssetMissingException) {
             return CommitResult.Failure(ReplyFailureKind.PromptRead.userMessage)
@@ -476,10 +549,11 @@ class BackgroundKnowledgeCoordinator(
                 config = config,
                 systemPrompt = payload.system,
                 userPrompt = payload.user,
-                enableThinking = true,
+                enableThinking = false,
                 usageId = "bg_facts_${UUID.randomUUID()}",
                 personId = personId,
-                personDisplayLabel = detail.summary.name
+                personDisplayLabel = detail.summary.name,
+                usageRepository = usageRepository
             ) { content, _ ->
                 promptComposer.parseBgFacts(content)
             }
@@ -501,11 +575,11 @@ class BackgroundKnowledgeCoordinator(
         val factsText = buildString {
             if (detail.life.isNotEmpty()) {
                 appendLine("生活切片：")
-                detail.life.forEach { appendLine("- ${it.category}：${it.content}") }
+                detail.life.takeLast(20).forEach { appendLine("- ${it.category}：${it.content.take(140)}") }
             }
             if (memories.isNotEmpty()) {
                 appendLine("共同记忆（日期 | 状态 | 标题 | 内容）：")
-                memories.forEach { appendLine(PromptComposer.memoryLine(it)) }
+                memories.forEach { appendLine(PromptComposer.memoryLine(it).take(240)) }
             }
         }
         val oldProfile = buildString {
@@ -539,16 +613,18 @@ class BackgroundKnowledgeCoordinator(
                 config = config,
                 systemPrompt = payload.system,
                 userPrompt = payload.user,
-                enableThinking = true,
+                enableThinking = false,
                 usageId = "bg_profile_${UUID.randomUUID()}",
                 personId = personId,
-                personDisplayLabel = detail.summary.name
+                personDisplayLabel = detail.summary.name,
+                usageRepository = usageRepository
             ) { content, _ ->
                 promptComposer.parseBgProfile(content)
             }
         ) {
             is RawAiTaskOutcome.Failure -> CommitResult.Failure(outcome.message)
-            is RawAiTaskOutcome.Success -> knowledge.applyBgProfileResult(personId, outcome.value, latestRoundId, outcome.usage)
+            is RawAiTaskOutcome.Success ->
+                knowledge.applyBgProfileResult(personId, outcome.value, latestRoundId, outcome.usage, input.cursorAtRead)
         }
     }
 }

@@ -46,13 +46,22 @@ class SettingsThemeRepository(
 class SettingsPersonContextRepository(
     private val settings: SettingsStorePort
 ) : PersonContextRepository {
+    private val lock = Any()
     private val _selectedPerson = MutableStateFlow(settings.selectedPersonId?.let(::PersonId))
     override val selectedPerson: StateFlow<PersonId?> = _selectedPerson.asStateFlow()
 
-    override suspend fun remember(id: PersonId?): CommitResult {
+    override suspend fun remember(id: PersonId?): CommitResult = synchronized(lock) {
+        setSelectedPerson(id)
+        CommitResult.Success
+    }
+
+    internal fun rememberLegacyIfUnset(id: PersonId) = synchronized(lock) {
+        if (_selectedPerson.value == null) setSelectedPerson(id)
+    }
+
+    private fun setSelectedPerson(id: PersonId?) {
         settings.selectedPersonId = id?.value
         _selectedPerson.value = id
-        return CommitResult.Success
     }
 }
 

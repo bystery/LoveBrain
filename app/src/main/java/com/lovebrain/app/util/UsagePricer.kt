@@ -9,8 +9,8 @@ import java.util.Locale
  * 用量计价器与金额格式化工具（纯 JVM，无 Android 依赖）。
  *
  * 计费口径：
- * - 双条件计费：工单地址含 deepseek.com 且 API 返回的 usage 带缓存命中/未命中字段；
- * - 档位按工单模型名含 flash / pro 匹配（flash 判定优先）；
+ * - 双条件计费：工单主机属于 deepseek.com 且 API 返回的 usage 带缓存命中/未命中字段；
+ * - 档位按工单模型名匹配，旧 deepseek-chat / deepseek-reasoner 按官方 V4 Flash 别名计价；
  * - 高峰时段 = 北京时间周一至周五 9:00-12:00、14:00-18:00（左闭右开），其余为低谷；
  * - 价格表单位 = 元/百万 tokens；其他模型（UNKNOWN 档）不计费返回 0。
  *
@@ -39,6 +39,7 @@ internal object UsagePricer {
     fun priceTier(model: String): PriceTier {
         val s = model.lowercase()
         return when {
+            s == "deepseek-chat" || s == "deepseek-reasoner" -> PriceTier.FLASH
             s.contains("flash") -> PriceTier.FLASH
             s.contains("pro") -> PriceTier.PRO
             else -> PriceTier.UNKNOWN
@@ -69,9 +70,16 @@ internal object UsagePricer {
         return (cacheHitTokens * hit + cacheMissTokens * miss + outputTokens * out) / PER_MILLION
     }
 
-    /** 计费双条件：地址含 deepseek.com 且 usage 带缓存字段 */
-    fun shouldBill(baseUrl: String, usageHasCacheFields: Boolean): Boolean =
-        baseUrl.contains("deepseek.com") && usageHasCacheFields
+    /** 计费双条件：DeepSeek 主机且 usage 带缓存字段。 */
+    fun shouldBill(baseUrl: String, usageHasCacheFields: Boolean): Boolean {
+        if (!usageHasCacheFields) return false
+        val host = try {
+            java.net.URI(baseUrl).host?.lowercase() ?: return false
+        } catch (_: java.net.URISyntaxException) {
+            return false
+        }
+        return host == "deepseek.com" || host.endsWith(".deepseek.com")
+    }
 
     /** 将元金额格式化为两位小数的人民币展示串（如 "¥1.23"）。 */
     fun formatYuan(amount: Double): String = String.format(Locale.ROOT, AMOUNT_FORMAT, amount)

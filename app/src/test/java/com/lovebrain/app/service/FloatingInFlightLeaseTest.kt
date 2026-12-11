@@ -204,7 +204,7 @@ class FloatingInFlightLeaseTest {
             settingsStore = mockk<SettingsStorePort>(relaxed = true),
             assistantService = mockk<AssistantServicePort>(relaxed = true),
             promptComposer = promptComposer,
-            generateReply = GenerateReplyUseCase(gateway, promptComposer, commits, clock),
+            generateReply = GenerateReplyUseCase(gateway, promptComposer, commits, clock, usageRepo),
             generateShare = share,
             backgroundCoordinator = mockk<BackgroundKnowledgeCoordinator>(relaxed = true),
             coordinator = ForegroundOperationCoordinator(CoroutineScope(SupervisorJob() + Dispatchers.Default))

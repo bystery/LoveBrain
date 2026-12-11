@@ -105,6 +105,7 @@ class FloatingServiceChainUsabilityTest {
             calls++
             if (calls == 1) {
                 flow {
+                    emit(StreamEvent.Chunk("{\"recommended\":\"先展示这条\""))
                     entered.complete(Unit)
                     gate.await()
                 }
@@ -163,6 +164,7 @@ class FloatingServiceChainUsabilityTest {
         every { candRepo.observeForPerson(any()) } returns flowOf(emptyList())
 
         val settings = mockk<SettingsStorePort>(relaxed = true)
+        val usageRepo = mockk<UsageRepository> { every { usage } returns flowOf(UsageSummary()) }
         val coordinator = ForegroundOperationCoordinator(CoroutineScope(SupervisorJob() + Dispatchers.Default))
 
         val vm = FloatingWindowViewModel(
@@ -173,11 +175,11 @@ class FloatingServiceChainUsabilityTest {
             providerRepository = providers,
             guideCacheRepository = guideRepo,
             candidateRepository = candRepo,
-            usageRepository = mockk<UsageRepository> { every { usage } returns flowOf(UsageSummary()) },
+            usageRepository = usageRepo,
             settingsStore = settings,
             assistantService = mockk<AssistantServicePort>(relaxed = true),
             promptComposer = promptComposer,
-            generateReply = GenerateReplyUseCase(aiGateway, promptComposer, commits, clock),
+            generateReply = GenerateReplyUseCase(aiGateway, promptComposer, commits, clock, usageRepo),
             generateShare = mockk<GenerateShareUseCase>(relaxed = true),
             backgroundCoordinator = mockk<BackgroundKnowledgeCoordinator>(relaxed = true),
             coordinator = coordinator
@@ -187,12 +189,15 @@ class FloatingServiceChainUsabilityTest {
         vm.dispatch(FloatingIntent.GenerateReply)
         entered.await()
         assertTrue(vm.uiState.value.generating)
+        val preview = vm.uiState.value.round as RoundState.Results
+        assertEquals("先展示这条", preview.visibleCandidates.single().text)
 
         // 停止第一次请求并释放旧 gate
         vm.dispatch(FloatingIntent.StopGeneration)
         gate.complete(Unit)
         delay(100)
         assertFalse(vm.uiState.value.generating)
+        assertTrue(vm.uiState.value.round is RoundState.Editing)
 
         // 再次发起生成必须成功返回 15 条并按 3 条/批本地翻页
         vm.dispatch(FloatingIntent.GenerateReply)
@@ -203,6 +208,11 @@ class FloatingServiceChainUsabilityTest {
         assertEquals(5, results.totalBatches)
         assertEquals("推荐", results.visibleCandidates[0].tone)
         assertTrue(results.hasNextLocalBatch)
+        val firstChoice = results.visibleCandidates[0].id
+        val secondChoice = results.visibleCandidates[1].id
+        vm.dispatch(FloatingIntent.ToggleSelectCandidate(firstChoice))
+        vm.dispatch(FloatingIntent.ToggleSelectCandidate(secondChoice))
+        assertEquals(setOf(secondChoice), (vm.uiState.value.round as RoundState.Results).selectedIds)
 
         // 本地翻页 0 模型调用
         vm.dispatch(FloatingIntent.NextLocalBatch)

@@ -35,6 +35,7 @@ import com.lovebrain.app.model.MessageRole
 import com.lovebrain.app.model.PersistentIntention
 import com.lovebrain.app.model.PersonId
 import com.lovebrain.app.model.ProviderSnapshot
+import com.lovebrain.app.model.ReplyCandidate
 import com.lovebrain.app.model.RoundContext
 import com.lovebrain.app.model.RoundId
 import com.lovebrain.app.model.ShareGenerationOutcome
@@ -44,6 +45,7 @@ import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.Job
+import kotlinx.coroutines.NonCancellable
 import kotlinx.coroutines.SupervisorJob
 import kotlinx.coroutines.cancel
 import kotlinx.coroutines.flow.MutableSharedFlow
@@ -55,6 +57,7 @@ import kotlinx.coroutines.flow.asStateFlow
 import kotlinx.coroutines.flow.combine
 import kotlinx.coroutines.flow.update
 import kotlinx.coroutines.launch
+import kotlinx.coroutines.withContext
 import java.util.UUID
 
 /**
@@ -99,6 +102,9 @@ class FloatingWindowViewModel(
     private var latestProviderSnapshot: ProviderSnapshot = ProviderSnapshot()
     private var personScopedJob: Job? = null
     private var screenBeforeSettings = PanelScreen.INITIAL
+    private var replyPreview: ReplyPreview? = null
+
+    private data class ReplyPreview(val id: GenerationId, val originalRound: RoundState, val originalScreen: PanelScreen)
 
     init {
         scope.launch {
@@ -153,7 +159,7 @@ class FloatingWindowViewModel(
 
     /** 取消在途的 REPLY / SHARE 并清掉分享态——人物的在途上下文已不再可信。 */
     private fun stopForegroundOperations() {
-        coordinator.stopCurrent(ForegroundOperationCoordinator.OperationType.REPLY)
+        stopReplyGeneration()
         coordinator.stopCurrent(ForegroundOperationCoordinator.OperationType.SHARE)
         _uiState.update { it.copy(sharePhase = SharePhase.IDLE, shareResults = emptyList()) }
     }
@@ -251,19 +257,20 @@ class FloatingWindowViewModel(
             FloatingIntent.NextLocalBatch -> advanceLocalBatch()
             FloatingIntent.RegenerateReply -> launchReplyGeneration(isRegenerate = true)
             FloatingIntent.StopGeneration -> {
-                coordinator.stopCurrent(ForegroundOperationCoordinator.OperationType.REPLY)
+                stopReplyGeneration()
                 coordinator.stopCurrent(ForegroundOperationCoordinator.OperationType.SHARE)
             }
             is FloatingIntent.ToggleSelectCandidate -> _uiState.update { state ->
                 val r = state.round as? RoundState.Results ?: return@update state
-                val next = if (intent.id in r.selectedIds) r.selectedIds - intent.id else r.selectedIds + intent.id
+                if (r.allCandidates.none { it.id == intent.id }) return@update state
+                val next = if (intent.id in r.selectedIds) emptySet() else setOf(intent.id)
                 state.copy(round = r.copy(selectedIds = next))
             }
             is FloatingIntent.ToggleCandidateFeedback -> toggleCandidateFeedback(intent.id, intent.feedback)
             FloatingIntent.NextRound -> commitNextRound()
             FloatingIntent.DiscardRound -> {
                 // 放弃本轮：在途的回复生成一并作废，否则回包会把已放弃的轮次重新立起来
-                coordinator.stopCurrent(ForegroundOperationCoordinator.OperationType.REPLY)
+                stopReplyGeneration()
                 _uiState.update {
                     it.copy(
                         round = RoundState.Empty,
@@ -340,6 +347,7 @@ class FloatingWindowViewModel(
             _effects.tryEmit(FloatingEffect.ShowMessage("请先在知识库中创建或选择人物"))
             return false
         }
+        stopReplyGeneration()
         val msg = CapturedMessage(id = "msg_${UUID.randomUUID().toString().take(8)}", role = role, text = text)
         _uiState.update { state ->
             val nextRound = when (val r = state.round) {
@@ -387,6 +395,7 @@ class FloatingWindowViewModel(
     }
 
     private fun advanceLocalBatch() {
+        if (replyPreview != null) return
         _uiState.update { state ->
             val r = state.round as? RoundState.Results ?: return@update state
             if (r.hasNextLocalBatch) {
@@ -432,7 +441,7 @@ class FloatingWindowViewModel(
                 val detail = knowledge.getDetail(context.personId)
                 val selfProfile = profileRepository.getProfile().toPromptSummary()
                 val partnerProfile = detail?.let { promptComposer.formatPartnerProfile(it) }.orEmpty()
-                val recentContext = detail?.recent?.let { "${it.title}：${it.description}" }.orEmpty()
+                val recentContext = detail?.let { promptComposer.formatRecentContext(it) }.orEmpty()
                 val historyLines = knowledge.getRecentHistoryLines(context.personId, maxRounds = 3)
                 val intentionText = settingsStore.persistentIntention.effectiveText
 
@@ -447,37 +456,84 @@ class FloatingWindowViewModel(
                     selfProfileSummary = selfProfile,
                     partnerProfileSummary = partnerProfile,
                     recentContextSummary = recentContext,
-                    historyLines = historyLines
+                    historyLines = historyLines,
+                    supplementLines = detail?.let { promptComposer.formatSupplementLines(it) }.orEmpty()
                 )
 
-                val outcome = generateReply(request)
-                // 租约有效 ≠ 人物没换：取消是异步的，回包与切换可能同拍到达，必须再核一次人物
-                if (!coordinator.isCurrent(lease) || _uiState.value.activePerson?.id != context.personId) return@start
-
-                when (outcome) {
-                    is GenerationOutcome.Completed -> {
-                        _uiState.update { cur ->
-                            if (cur.activePerson?.id != context.personId) return@update cur
-                            cur.copy(
-                                round = RoundState.Results(
-                                    context = context,
-                                    capturedMessages = messages,
-                                    allCandidates = outcome.result.candidates,
-                                    batchIndex = 0,
-                                    advisorNote = advisorNote
-                                ),
-                                screen = PanelScreen.RESULTS,
-                                lastError = null
-                            )
+                val outcome = generateReply(request) { candidate ->
+                    withContext(Dispatchers.Main.immediate) {
+                        if (!coordinator.isCurrent(lease) || _uiState.value.activePerson?.id != context.personId) {
+                            return@withContext
                         }
-                    }
-                    is GenerationOutcome.Failure -> {
-                        _uiState.update { it.copy(lastError = outcome.message) }
+                        val current = _uiState.value
+                        if (replyPreview == null) {
+                            val originalScreen = if (current.screen == PanelScreen.SETTINGS) screenBeforeSettings else current.screen
+                            replyPreview = ReplyPreview(request.id, current.round, originalScreen)
+                        }
+                        val partial = current.round.previewFor(request.id)?.allCandidates.orEmpty()
+                        publishReplyResults(request, partial + candidate)
                     }
                 }
-            } catch (e: CancellationException) {
-                throw e
+                withContext(Dispatchers.Main.immediate) {
+                    if (!coordinator.isCurrent(lease) || _uiState.value.activePerson?.id != context.personId) {
+                        return@withContext
+                    }
+                    when (outcome) {
+                        is GenerationOutcome.Completed -> {
+                            publishReplyResults(request, outcome.result.candidates)
+                            replyPreview = null
+                        }
+                        is GenerationOutcome.Failure -> {
+                            clearReplyPreview(request.id)
+                            _uiState.update { it.copy(lastError = outcome.message) }
+                        }
+                    }
+                }
+            } finally {
+                withContext(NonCancellable + Dispatchers.Main.immediate) {
+                    clearReplyPreview(GenerationId(requestId))
+                }
             }
+        }
+    }
+
+    private fun publishReplyResults(request: GenerationRequest, candidates: List<ReplyCandidate>) {
+        if (_uiState.value.screen == PanelScreen.SETTINGS) screenBeforeSettings = PanelScreen.RESULTS
+        _uiState.update { state ->
+            val current = state.round.previewFor(request.id)
+            state.copy(
+                round = current?.copy(allCandidates = candidates) ?: RoundState.Results(
+                    context = request.round,
+                    capturedMessages = request.messages,
+                    allCandidates = candidates,
+                    advisorNote = request.advisorNote
+                ),
+                screen = if (state.screen == PanelScreen.SETTINGS) state.screen else PanelScreen.RESULTS,
+                lastError = null
+            )
+        }
+    }
+
+    private fun RoundState.previewFor(id: GenerationId): RoundState.Results? =
+        (this as? RoundState.Results)?.takeIf { it.allCandidates.firstOrNull()?.generationId == id }
+
+    private fun stopReplyGeneration() {
+        coordinator.stopCurrent(ForegroundOperationCoordinator.OperationType.REPLY)
+        replyPreview?.let { clearReplyPreview(it.id) }
+    }
+
+    private fun clearReplyPreview(id: GenerationId) {
+        val preview = replyPreview?.takeIf { it.id == id } ?: return
+        replyPreview = null
+        if (_uiState.value.screen == PanelScreen.SETTINGS && screenBeforeSettings == PanelScreen.RESULTS) {
+            screenBeforeSettings = preview.originalScreen
+        }
+        _uiState.update { state ->
+            if (state.round.previewFor(id) == null) return@update state
+            state.copy(
+                round = preview.originalRound,
+                screen = if (state.screen == PanelScreen.RESULTS) preview.originalScreen else state.screen
+            )
         }
     }
 
@@ -506,8 +562,9 @@ class FloatingWindowViewModel(
                     shareGoals = state.selectedShareGoals.toList(),
                     selfProfileSummary = profileRepository.getProfile().toPromptSummary(),
                     partnerProfileSummary = detail?.let { promptComposer.formatPartnerProfile(it) }.orEmpty(),
-                    recentContextSummary = detail?.recent?.let { "${it.title}：${it.description}" }.orEmpty(),
-                    historyLines = personId?.let { knowledge.getRecentHistoryLines(it, maxRounds = 3) }.orEmpty()
+                    recentContextSummary = detail?.let { promptComposer.formatRecentContext(it) }.orEmpty(),
+                    historyLines = personId?.let { knowledge.getRecentHistoryLines(it, maxRounds = 3) }.orEmpty(),
+                    supplementLines = detail?.let { promptComposer.formatSupplementLines(it) }.orEmpty()
                 )
                 val outcome = generateShare(request)
                 // 与回复生成同一道复核：租约有效之外，人物也必须还是发起时的那一个
@@ -536,6 +593,7 @@ class FloatingWindowViewModel(
 
     private fun toggleCandidateFeedback(id: com.lovebrain.app.model.CandidateId, target: CandidateFeedback) {
         val r = _uiState.value.round as? RoundState.Results ?: return
+        if (replyPreview != null || r.allCandidates.none { it.id == id }) return
         val current = r.feedbackMap[id] ?: CandidateFeedback.NONE
         val next = if (current == target) CandidateFeedback.NONE else target
         _uiState.update { state ->
@@ -546,12 +604,17 @@ class FloatingWindowViewModel(
     }
 
     private fun commitNextRound() {
+        if (coordinator.isBusy(ForegroundOperationCoordinator.OperationType.REPLY)) return
         val r = _uiState.value.round as? RoundState.Results ?: return
         scope.launch {
             when (val res = knowledge.commitRoundAndArchive(r.context, r.capturedMessages, r.selectedIds.toList())) {
                 CommitResult.Success -> {
-                    _uiState.update {
-                        it.copy(
+                    _uiState.update { state ->
+                        val current = state.round as? RoundState.Results
+                        if (current?.context != r.context || state.activePerson?.id != r.context.personId) {
+                            return@update state
+                        }
+                        state.copy(
                             round = RoundState.Empty,
                             screen = PanelScreen.INITIAL,
                             advisorNoteDraft = "",
@@ -568,7 +631,11 @@ class FloatingWindowViewModel(
                         }
                     }
                 }
-                is CommitResult.Failure -> _uiState.update { it.copy(lastError = res.message) }
+                is CommitResult.Failure -> _uiState.update { state ->
+                    if ((state.round as? RoundState.Results)?.context == r.context) {
+                        state.copy(lastError = res.message)
+                    } else state
+                }
             }
         }
     }

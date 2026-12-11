@@ -128,7 +128,8 @@ data class GenerationRequest(
     val selfProfileSummary: String = "",
     val partnerProfileSummary: String = "",
     val recentContextSummary: String = "",
-    val historyLines: List<String> = emptyList()
+    val historyLines: List<String> = emptyList(),
+    val supplementLines: List<String> = emptyList()
 )
 
 /** 02_share 生成请求快照 */
@@ -143,7 +144,8 @@ data class ShareGenerationRequest(
     val selfProfileSummary: String = "",
     val partnerProfileSummary: String = "",
     val recentContextSummary: String = "",
-    val historyLines: List<String> = emptyList()
+    val historyLines: List<String> = emptyList(),
+    val supplementLines: List<String> = emptyList()
 )
 
 data class GenerationResult(
@@ -283,12 +285,12 @@ data class BgProfilePromptOutput(
 
 @Serializable
 data class BgObservationOutput(
-    val trait: String,
-    val label: String,
-    val title: String,
-    val description: String,
-    val traits: List<ObservationTrait>,
-    val advice: String
+    val trait: String? = null,
+    val label: String? = null,
+    val title: String? = null,
+    val description: String? = null,
+    val traits: List<ObservationTrait>? = null,
+    val advice: String? = null
 )
 
 @Serializable

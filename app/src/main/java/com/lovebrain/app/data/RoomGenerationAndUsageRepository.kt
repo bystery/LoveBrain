@@ -40,8 +40,13 @@ import com.lovebrain.app.model.WeeklyDayPoint
 import com.lovebrain.app.model.WeeklySummary
 import com.lovebrain.app.util.L
 import kotlinx.coroutines.CancellationException
+import kotlinx.coroutines.ExperimentalCoroutinesApi
+import kotlinx.coroutines.delay
 import kotlinx.coroutines.flow.Flow
 import kotlinx.coroutines.flow.combine
+import kotlinx.coroutines.flow.distinctUntilChanged
+import kotlinx.coroutines.flow.flatMapLatest
+import kotlinx.coroutines.flow.flow
 import kotlinx.coroutines.flow.flowOf
 import kotlinx.coroutines.flow.map
 import kotlinx.serialization.encodeToString
@@ -199,13 +204,22 @@ class RoomGenerationAndUsageRepository(
         return source.map { rows -> rows.map { it.toModel() } }
     }
 
-    override fun weeklySummary(): Flow<WeeklySummary> {
-        val sevenDaysAgo = clock.epochMs() - 7L * 24L * 3600L * 1000L
-        return combine(
-            db.usageEventDao().observeSince(sevenDaysAgo),
-            db.activityDao().observeSince(sevenDaysAgo)
+    @OptIn(ExperimentalCoroutinesApi::class)
+    override fun weeklySummary(): Flow<WeeklySummary> = flow {
+        while (true) {
+            val now = clock.epochMs()
+            val day = Instant.ofEpochMilli(now).atZone(zone).toLocalDate()
+            emit(day)
+            delay(day.plusDays(1).atStartOfDay(zone).toInstant().toEpochMilli() - now)
+        }
+    }.distinctUntilChanged().flatMapLatest { today ->
+        val firstDay = today.minusDays(6)
+        val since = firstDay.atStartOfDay(zone).toInstant().toEpochMilli()
+        val until = today.plusDays(1).atStartOfDay(zone).toInstant().toEpochMilli()
+        combine(
+            db.usageEventDao().observeWindow(since, until),
+            db.activityDao().observeWindow(since, until)
         ) { events, activities ->
-            val today = Instant.ofEpochMilli(clock.epochMs()).atZone(zone).toLocalDate()
             val days = (6 downTo 0).map { offset -> today.minusDays(offset.toLong()) }
             val byDay = events.groupBy { dayFmt.format(Instant.ofEpochMilli(it.epochMillis)) }
             val dailyPoints = days.map { date: LocalDate ->
@@ -241,7 +255,14 @@ class RoomGenerationAndUsageRepository(
     }
 
     override suspend fun record(entry: UsageEntry): CommitResult = safeCommit {
-        db.usageEventDao().insert(entry.toEntity(entry.personDisplayLabel))
+        db.withTransaction {
+            val personId = entry.personId
+            val person = personId?.let { db.personDao().getById(it.value) }
+            val event = if (personId != null && person == null) {
+                entry.copy(personId = null, personDisplayLabel = "已删除人物")
+            } else entry
+            db.usageEventDao().insert(event.toEntity(person?.name.orEmpty()))
+        }
     }
 
     // ═══════════ ProfileRepository ═══════════

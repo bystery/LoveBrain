@@ -123,7 +123,7 @@ class FakeKnowledgeRepository(
         return CommitResult.Success
     }
     override suspend fun saveSupplement(item: SupplementItem): CommitResult {
-        writes += "saveSupplement:${item.audioPath}"
+        writes += "saveSupplement:${item.text}"
         if (nextSupplementResult is CommitResult.Failure) return nextSupplementResult
         mutate(item.personId) { person ->
             person.copy(supplements = person.supplements.filter { it.id != item.id } + item)
@@ -153,7 +153,8 @@ class FakeKnowledgeRepository(
         personId: PersonId,
         output: BgProfilePromptOutput,
         newProfileCursorRoundId: String,
-        usage: UsageEntry
+        usage: UsageEntry,
+        cursorAtRead: com.lovebrain.app.domain.port.ArchiveCursor?
     ): CommitResult = CommitResult.Success
     override suspend fun exportPortable(personIds: List<PersonId>?): KnowledgeExportEnvelope = KnowledgeExportEnvelope()
     override suspend fun importPortable(envelope: KnowledgeExportEnvelope): CommitResult = CommitResult.Success

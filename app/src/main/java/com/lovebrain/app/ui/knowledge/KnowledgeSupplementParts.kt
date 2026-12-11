@@ -29,7 +29,7 @@ import com.lovebrain.app.model.SupplementKind
  * 图标由 [supplementIcon] 按活动种类映射。
  */
 @Composable
-internal fun KindGrid(selected: SupplementKind, enabled: Boolean, onSelect: (SupplementKind) -> Unit) {
+internal fun KindGrid(selected: SupplementKind, onSelect: (SupplementKind) -> Unit) {
     val columns = KnowledgeSpec.KIND_COLUMNS
     val rows = SupplementKind.entries.chunked(columns)
     // tag 落在整张网格的唯一节点上：它是「类型选择区」这个结构的锚点，分行各挂一个会让语义树里出现重名
@@ -46,7 +46,6 @@ internal fun KindGrid(selected: SupplementKind, enabled: Boolean, onSelect: (Sup
                         icon = supplementIcon(option),
                         label = option.label,
                         selected = option == selected,
-                        enabled = enabled,
                         onClick = { onSelect(option) },
                         modifier = Modifier.weight(1f)
                     )
@@ -64,7 +63,6 @@ private fun KindTile(
     icon: ImageVector,
     label: String,
     selected: Boolean,
-    enabled: Boolean,
     onClick: () -> Unit,
     modifier: Modifier = Modifier
 ) {
@@ -72,7 +70,6 @@ private fun KindTile(
     val shape = RoundedCornerShape(KnowledgeSpec.KIND_RADIUS)
     PressScaleBox(
         onClick = onClick,
-        enabled = enabled,
         role = Role.RadioButton,
         modifier = modifier
             .heightIn(min = KnowledgeSpec.KIND_MIN_HEIGHT)
@@ -97,55 +94,6 @@ private fun KindTile(
                 maxLines = 1,
                 overflow = TextOverflow.Ellipsis
             )
-        }
-    }
-}
-
-/**
- * 录音面板：柔色圆角块里是 动作行（开始/结束录音 + 选择录音）+ 状态行 + 试听条。
- */
-@Composable
-internal fun VoicePanel(modifier: Modifier = Modifier, content: @Composable () -> Unit) {
-    val palette = LoveBrainTheme.colors
-    val shape = RoundedCornerShape(KnowledgeSpec.VOICE_PANEL_RADIUS)
-    Column(
-        modifier = modifier
-            .fillMaxWidth()
-            .padding(top = KnowledgeSpec.VOICE_PANEL_TOP)
-            .clip(shape)
-            .background(KnowledgeSpec.tile(palette))
-            .border(KnowledgeSpec.CARD_BORDER_WIDTH, palette.line, shape)
-            .padding(KnowledgeSpec.VOICE_PANEL_PADDING)
-    ) {
-        content()
-    }
-}
-
-/** 录音面板里的小按钮；录音中换成实心深底白字。 */
-@Composable
-internal fun VoiceAction(
-    icon: ImageVector,
-    text: String,
-    recording: Boolean,
-    enabled: Boolean,
-    onClick: () -> Unit,
-    modifier: Modifier = Modifier
-) {
-    val palette = LoveBrainTheme.colors
-    val shape = RoundedCornerShape(KnowledgeSpec.VOICE_ACTION_RADIUS)
-    PressScaleBox(
-        onClick = onClick,
-        enabled = enabled,
-        role = Role.Button,
-        modifier = modifier
-            .clip(shape)
-            .background(if (recording) KnowledgeSpec.VOICE_RECORDING else palette.card)
-            .border(KnowledgeSpec.CARD_BORDER_WIDTH, if (recording) KnowledgeSpec.VOICE_RECORDING else palette.line, shape)
-            .padding(horizontal = KnowledgeSpec.VOICE_ACTION_PADDING_H, vertical = KnowledgeSpec.VOICE_ACTION_PADDING_V)
-    ) {
-        Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(KnowledgeSpec.KIND_ICON_GAP)) {
-            KnowledgeIcon(imageVector = icon, tint = if (recording) palette.paper else palette.accent, modifier = Modifier.size(KnowledgeSpec.VOICE_ACTION_ICON))
-            Text(text, style = KnowledgeSpec.VOICE_ACTION, color = if (recording) palette.paper else palette.dark, maxLines = 1)
         }
     }
 }

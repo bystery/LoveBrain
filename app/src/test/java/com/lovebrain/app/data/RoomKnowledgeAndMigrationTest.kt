@@ -4,6 +4,7 @@ import android.content.Context
 import androidx.room.Room
 import androidx.test.core.app.ApplicationProvider
 import com.lovebrain.app.core.testing.UiProbeApplication
+import com.lovebrain.app.data.db.ChatMessageEntity
 import com.lovebrain.app.data.db.LoveBrainDatabase
 import com.lovebrain.app.domain.port.AiGateway
 import com.lovebrain.app.domain.port.Clock
@@ -14,6 +15,7 @@ import com.lovebrain.app.domain.port.SettingsStorePort
 import com.lovebrain.app.domain.prompt.PromptComposer
 import com.lovebrain.app.domain.usecase.BackgroundKnowledgeCoordinator
 import com.lovebrain.app.domain.usecase.RefreshGuideUseCase
+import com.lovebrain.app.feature.profile.ProfileCatalog
 import com.lovebrain.app.model.BgFactsPromptOutput
 import com.lovebrain.app.model.BgIdentityPatch
 import com.lovebrain.app.model.BgLifeOp
@@ -27,13 +29,13 @@ import com.lovebrain.app.model.CredentialRef
 import com.lovebrain.app.model.GenerationId
 import com.lovebrain.app.model.GenerationRequest
 import com.lovebrain.app.model.GenerationResult
-import com.lovebrain.app.model.LifeItem
 import com.lovebrain.app.model.MessageRole
 import com.lovebrain.app.model.MemoryItem
 import com.lovebrain.app.model.MemoryStatus
 import com.lovebrain.app.model.ModelId
 import com.lovebrain.app.model.PersonDraft
 import com.lovebrain.app.model.PersonId
+import com.lovebrain.app.model.ProfileCategory
 import com.lovebrain.app.model.ProviderId
 import com.lovebrain.app.model.ProviderRequestConfig
 import com.lovebrain.app.model.RawGenerationResult
@@ -48,6 +50,7 @@ import com.lovebrain.app.model.UsageEntry
 import com.lovebrain.app.model.UsageFilter
 import com.lovebrain.app.model.UsageKind
 import com.lovebrain.app.model.UsageSource
+import com.lovebrain.app.model.UserProfile
 import io.mockk.coEvery
 import io.mockk.every
 import io.mockk.mockk
@@ -70,13 +73,15 @@ import org.junit.runner.RunWith
 import org.robolectric.RobolectricTestRunner
 import org.robolectric.annotation.Config
 import java.io.File
+import java.time.LocalDateTime
+import java.time.ZoneId
 
 /**
  * 覆盖 v1.5 核心数据与拍板决议：
  * - 决策 1A：删人物级联删资料/聊天/候选，匿名化保留 UsageEvent 账本；
  * - 决策 2A：commitRoundAndArchive 双轨落库（归档候选 + 写入真实对话流水 + 递增 archivedRoundCount）；
  * - 04_bg_facts 人工编辑字段保护；
- * - 05_bg_profile 五维全非 null 才更新；
+ * - 05_bg_profile 将非空雷达分数与已有维度合并；
  * - LegacyV142Migrator 老库迁移（8 阶段 -> 7 阶段，旧五维置 null 禁错位硬塞）。
  */
 @RunWith(RobolectricTestRunner::class)
@@ -183,7 +188,7 @@ class RoomKnowledgeAndMigrationTest {
     }
 
     @Test
-    fun `bg_facts respects manually edited fields and bg_profile requires all 5 non-null scores`() = runBlocking {
+    fun `bg_facts respects manually edited fields and profile merges partial scores`() = runBlocking {
         val pid = PersonId("p_bob")
         knowledgeRepo.savePerson(PersonDraft(id = pid, name = "林小鹿", city = "杭州"), markManual = true)
 
@@ -206,7 +211,6 @@ class RoomKnowledgeAndMigrationTest {
         assertEquals("未人工填写的空字段允许 AI 补漏", "设计师", afterFacts.job)
         assertEquals(1, afterFacts.life.size)
 
-        // 部分 null 分数不得写入雷达
         knowledgeRepo.applyBgProfileResult(
             personId = pid,
             output = BgProfilePromptOutput(
@@ -218,19 +222,21 @@ class RoomKnowledgeAndMigrationTest {
         )
         val partial = knowledgeRepo.getDetail(pid)!!
         assertEquals(RelationPhase.AMBIGUOUS, partial.summary.phase)
-        assertNull("任一维度为 null 时雷达应保持 null", partial.summary.scores)
+        assertNull(partial.summary.scores)
+        val savedPartial = Json.decodeFromString<BgScoresOutput>(db.personDao().getById(pid.value)!!.scoresJson!!)
+        assertEquals(BgScoresOutput(intimacy = 70, trust = 60, safety = 55, initiative = 65), savedPartial)
 
-        // 5 维全非 null 时正常写入
         knowledgeRepo.applyBgProfileResult(
             personId = pid,
             output = BgProfilePromptOutput(
-                scores = BgScoresOutput(intimacy = 70, emotion = 75, trust = 60, safety = 55, initiative = 65)
+                scores = BgScoresOutput(emotion = 75)
             ),
             newProfileCursorRoundId = "r_40",
             usage = dummyUsage.copy(id = "u_bg3")
         )
         val full = knowledgeRepo.getDetail(pid)!!
         assertEquals(75, full.summary.scores?.emotion)
+        assertEquals(70, full.summary.scores?.intimacy)
     }
 
     @Test
@@ -248,7 +254,7 @@ class RoomKnowledgeAndMigrationTest {
         File(kbDir, "moment/recent.md").writeText("HER: 今天好累\nME: 辛苦了早点休息")
 
         val settings = mockk<SettingsStorePort>(relaxed = true)
-        val migrator = LegacyV142Migrator(kbRoot, db, settings, fixedClock)
+        val migrator = migrator(kbRoot, settings)
         val count = migrator.migrateIfNeeded()
         assertEquals(1, count)
 
@@ -275,8 +281,8 @@ class RoomKnowledgeAndMigrationTest {
         every { settings.v15MigrationCompleted } answers { completed }
         every { settings.v15MigrationCompleted = any() } answers { completed = firstArg() }
 
-        val migrator = LegacyV142Migrator(root, db, settings, fixedClock)
-        assertEquals(1, migrator.migrateIfNeeded())
+        val migrator = migrator(root, settings)
+        assertEquals(2, migrator.migrateIfNeeded())
         assertFalse(completed)
         assertEquals(0, migrator.migrateIfNeeded())
         val migrated = knowledgeRepo.getDetail(PersonId("legacy_good")) ?: error("有效人物未迁移")
@@ -297,15 +303,359 @@ class RoomKnowledgeAndMigrationTest {
         assertEquals("27", self.ageText)
         assertEquals("苏州", self.city)
         assertEquals("教师", self.job)
-        assertTrue(self.choices["interests"]?.get("life")?.contains("阅读") == true)
+        assertEquals(listOf("阅读", "摄影"), self.choices["interests"]?.get("culture"))
+        assertTrue(self.customOptions.isEmpty())
+        assertNull(knowledgeRepo.getDetail(PersonId("legacy_missing"))!!.insight)
 
-        File(good, "understand/warmth.md").copyTo(File(missing, "understand/warmth.md"))
         File(good, "understand/her.md").copyTo(File(corrupt, "understand/her.md"), overwrite = true)
-        assertEquals(2, migrator.migrateIfNeeded())
+        assertEquals(1, migrator.migrateIfNeeded())
         assertTrue(completed)
         assertEquals(0, migrator.migrateIfNeeded())
         assertEquals(3, db.personDao().getAll().size)
     }
+
+    @Test
+    fun `v2 merges four legacy sources without touching current data or skipping pending native rounds`() = runBlocking {
+        val root = tmp.newFolder("legacy_incremental")
+        val legacy = legacyPerson(root, "active")
+        legacyPerson(root, "already_deleted")
+        File(legacy, "kb.json").writeText("""{"name":"active","active":true}""")
+        assertTrue(File(legacy, "memory").mkdir())
+        assertTrue(File(legacy, "recent").mkdir())
+        val duplicateRound = """
+            - [2026-10-08 10:30]
+            <!-- round:msgIds:abc -->
+            她：归档问题
+            #线下约定
+
+            补充第二段
+            我：归档回答
+            我：归档回答
+        """.trimIndent()
+        File(legacy, "memory/raw_topic.md").writeText(
+            """
+            # [2026-10-09 11:00] 旧话题
+            ## [2026-10-09 11:00] 状态变化
+            她：这行只是状态注记
+            ### [2026-10-09 11:00] 对话记录
+            """.trimIndent() + "\n" + duplicateRound
+        )
+        File(legacy, "memory/raw_chat.md").writeText(
+            duplicateRound + "\n\n" + """
+            - [2026-10-09 10:30]
+            HER: 暂存问题
+            ME: 暂存回答
+            """.trimIndent()
+        )
+        File(legacy, "moment/recent.md").writeText(
+            """
+            - [2026-10-10 10:30]
+            她：旧版已写入这条
+            我（确认已发送）：本轮新增的确认
+            """.trimIndent()
+        )
+        File(legacy, "recent/chatlog.md").writeText(
+            """
+            <!-- sent:2026-10-11 10:30 linked:null version:fixture candidate:null -->
+            我（确认已发送）：独立确认
+            """.trimIndent()
+        )
+
+        val pid = PersonId("legacy_active")
+        assertEquals(CommitResult.Success, knowledgeRepo.savePerson(PersonDraft(id = pid, name = "新版手改", city = "长沙"), markManual = true))
+        val originalId = "${pid.value}_legacy_4"
+        val originalRound = "${pid.value}_round_2"
+        val epoch = LocalDateTime.of(2026, 10, 10, 10, 30).atZone(ZoneId.systemDefault()).toInstant().toEpochMilli()
+        val original = ChatMessageEntity(originalId, pid.value, originalRound, MessageRole.OTHER.name, "旧版已写入这条", epoch + 4, "2026-10-10")
+        db.chatDao().insertAll(listOf(original))
+        assertEquals(
+            CommitResult.Success,
+            knowledgeRepo.commitRoundAndArchive(
+                RoundContext(RoundId("native_round"), pid),
+                listOf(CapturedMessage("native_message", MessageRole.OTHER, "新版原有对话")),
+                emptyList()
+            )
+        )
+        val settings = mockk<SettingsStorePort>(relaxed = true)
+        every { settings.v15MigrationCompleted } returns true
+        every { settings.selectedPersonId } returns null
+        var completed = false
+        every { settings.v15MigrationV2Completed } answers { completed }
+        every { settings.v15MigrationV2Completed = any() } answers { completed = firstArg() }
+        val personContext = SettingsPersonContextRepository(settings)
+        val migrator = migrator(root, settings, personContext)
+
+        assertEquals(1, migrator.migrateIfNeeded())
+        assertTrue(completed)
+        assertNull(db.personDao().getById("legacy_already_deleted"))
+        assertEquals(pid, personContext.selectedPerson.value)
+        assertEquals(0, migrator.migrateIfNeeded())
+        completed = false // 模拟数据事务成功之后、偏好标记持久化之前中断。
+        assertEquals(0, migrator.migrateIfNeeded())
+        assertTrue(completed)
+
+        val archived = db.chatDao().getInArchiveOrder(pid.value)
+        assertEquals(
+            listOf(
+                "归档问题\n#线下约定\n\n补充第二段", "归档回答", "归档回答",
+                "暂存问题", "暂存回答", "旧版已写入这条", "本轮新增的确认", "独立确认", "新版原有对话"
+            ),
+            archived.map { it.text }
+        )
+        assertEquals(original, archived.single { it.id == originalId })
+        assertEquals(originalRound, archived.single { it.text == "本轮新增的确认" }.roundId)
+        val detail = knowledgeRepo.getDetail(pid)!!
+        assertEquals("新版手改", detail.summary.name)
+        assertEquals("长沙", detail.city)
+        assertEquals(5, detail.archivedRoundCount)
+        assertEquals(55, detail.ratio)
+        assertEquals(5, detail.trend.size)
+        assertEquals(archived[7].roundId, detail.factsCursorRoundId)
+        val pending = knowledgeRepo.getUnprocessedEventsForFacts(pid)
+        assertEquals(1, pending.pendingRoundCount)
+        assertEquals("native_round", pending.latestRoundId)
+        assertTrue(pending.events.single().endsWith("新版原有对话"))
+    }
+
+    @Test
+    fun `same minute historical supplement keeps the facts cursor at the last grouped round`() = runBlocking {
+        val root = tmp.newFolder("same_minute_history")
+        val legacy = legacyPerson(root, "same_minute")
+        val memory = File(legacy, "memory").also { check(it.mkdir()) }
+        File(memory, "raw_topic.md").writeText(
+            """
+            - [2026-10-10 10:30]
+            她：第一轮
+            - [2026-10-10 10:30]
+            她：第二轮
+            """.trimIndent()
+        )
+        File(legacy, "moment/recent.md").writeText(
+            """
+            - [2026-10-10 10:30]
+            她：第一轮
+            我：补回第一轮的回复
+            """.trimIndent()
+        )
+
+        val personId = PersonId("legacy_same_minute")
+        assertEquals(CommitResult.Success, knowledgeRepo.savePerson(PersonDraft(id = personId, name = "同分钟人物")))
+        val nativeRound = RoundId("native_round")
+        assertEquals(CommitResult.Success, knowledgeRepo.commitRoundAndArchive(
+            RoundContext(nativeRound, personId),
+            listOf(CapturedMessage("native_message", MessageRole.OTHER, "新版待抽取")),
+            emptyList()
+        ))
+        val settings = mockk<SettingsStorePort>(relaxed = true)
+        every { settings.v15MigrationCompleted } returns true
+        var completed = false
+        every { settings.v15MigrationV2Completed } answers { completed }
+        every { settings.v15MigrationV2Completed = any() } answers { completed = firstArg() }
+        val migrator = migrator(root, settings)
+
+        assertEquals(1, migrator.migrateIfNeeded())
+        val archive = db.chatDao().getInArchiveOrder(personId.value)
+        assertEquals(listOf("第一轮", "补回第一轮的回复", "第二轮", "新版待抽取"), archive.map { it.text })
+        assertEquals(1, archive.take(3).map { it.epochMillis }.distinct().size)
+        val firstRoundId = archive[0].roundId
+        val secondRoundId = archive[2].roundId
+        assertEquals(listOf(firstRoundId, firstRoundId, secondRoundId, nativeRound.value), archive.map { it.roundId })
+        assertFalse(firstRoundId == secondRoundId)
+
+        repeat(2) { pass ->
+            assertEquals(secondRoundId, knowledgeRepo.getDetail(personId)?.factsCursorRoundId)
+            val facts = knowledgeRepo.getUnprocessedEventsForFacts(personId)
+            assertEquals(1, facts.pendingRoundCount)
+            assertEquals(nativeRound.value, facts.latestRoundId)
+            assertTrue(facts.events.single().endsWith("新版待抽取"))
+            if (pass == 0) {
+                completed = false
+                assertEquals(0, migrator.migrateIfNeeded())
+                assertEquals(archive, db.chatDao().getInArchiveOrder(personId.value))
+            }
+        }
+    }
+
+    @Test
+    fun `v2 persists head and middle supplements in chat order and replays with original timestamps`() = runBlocking {
+        val root = tmp.newFolder("ordered_history")
+        val legacy = legacyPerson(root, "ordered")
+        val memory = File(legacy, "memory").also { check(it.mkdir()) }
+        File(memory, "raw_chat.md").writeText(
+            """
+            - [2026-10-10 10:29]
+            HER: Earlier
+            - [2026-10-10 10:30]
+            HER: Head A
+            ME: Head B
+            - [2026-10-10 10:30]
+            <!-- round:msgIds:middle -->
+            HER: Middle A
+            ME: Middle B
+            HER: Middle C
+            - [2026-10-10 10:31]
+            ME: Later
+            """.trimIndent()
+        )
+        File(legacy, "moment/recent.md").writeText(
+            """
+            - [2026-10-10 10:30]
+            <!-- round:msgIds:middle -->
+            ME: Middle B
+            HER: Middle C
+            HER: Middle C
+            ME: Middle D
+            """.trimIndent()
+        )
+        val pid = PersonId("legacy_ordered")
+        assertEquals(CommitResult.Success, knowledgeRepo.savePerson(PersonDraft(id = pid, name = "Ordered")))
+        val epoch = LocalDateTime.of(2026, 10, 10, 10, 30)
+            .atZone(ZoneId.systemDefault()).toInstant().toEpochMilli()
+        val originals = listOf(
+            ChatMessageEntity("${pid.value}_legacy_4", pid.value, "head", MessageRole.SELF.name, "Head B", epoch + 4, "2026-10-10"),
+            ChatMessageEntity("${pid.value}_legacy_5", pid.value, "middle", MessageRole.OTHER.name, "Middle A", epoch + 5, "2026-10-10"),
+            ChatMessageEntity("${pid.value}_legacy_6", pid.value, "middle", MessageRole.OTHER.name, "Middle C", epoch + 6, "2026-10-10")
+        )
+        db.chatDao().insertAll(originals)
+        val settings = mockk<SettingsStorePort>(relaxed = true)
+        every { settings.v15MigrationCompleted } returns true
+        var completed = false
+        every { settings.v15MigrationV2Completed } answers { completed }
+        every { settings.v15MigrationV2Completed = any() } answers { completed = firstArg() }
+        val migrator = migrator(root, settings)
+
+        assertEquals(1, migrator.migrateIfNeeded())
+        val chat = db.chatDao().getForPerson(pid.value)
+        assertEquals(
+            listOf("Earlier", "Head A", "Head B", "Middle A", "Middle B", "Middle C", "Middle C", "Middle D", "Later"),
+            chat.map { it.text }
+        )
+        assertEquals(
+            listOf("head", "head", "middle", "middle", "middle", "middle", "middle"),
+            chat.subList(1, 8).map { it.roundId }
+        )
+        assertEquals(originals, chat.filter { row -> originals.any { it.id == row.id } })
+        assertEquals(chat, db.chatDao().getInArchiveOrder(pid.value))
+        assertEquals(chat, db.chatDao().observeForPerson(pid.value).first())
+
+        completed = false
+        assertEquals(0, migrator.migrateIfNeeded())
+        assertTrue(completed)
+        assertEquals(chat, db.chatDao().getForPerson(pid.value))
+
+        val backup = knowledgeRepo.exportPreparedArchive(listOf(pid))
+        assertEquals(CommitResult.Success, knowledgeRepo.importPreparedArchive(backup))
+        val restoredId = db.personDao().getAll().single { it.id != pid.value }.id
+        val restored = db.chatDao().getForPerson(restoredId)
+        assertEquals(chat.map { it.text to it.epochMillis }, restored.map { it.text to it.epochMillis })
+        assertEquals(chat.map { it.roundId }, restored.map { it.roundId })
+    }
+
+    @Test
+    fun `self profile starts from active knowledge and discards template text and built in option duplicates`() = runBlocking {
+        val root = tmp.newFolder("legacy_active_profile")
+        legacyPerson(root, "alphabetically_first")
+        val active = legacyPerson(root, "z_active")
+        File(active, "kb.json").writeText("""{"name":"z_active","active":true}""")
+        File(active, "understand/me.md").writeText(
+            """
+            <!-- 模板说明
+            称呼：注释中的名字
+            更新规则：自动重写
+            -->
+            **更新规则**
+            下面是更新规则正文
+            ## 基本信息
+            - 称呼/年龄/职业/城市：活跃库称呼 / （待填写） / 工程师 / 无锡
+            - 兴趣库：阅读、旅行、观鸟、待补充
+            - 家庭背景：与祖辈生活
+            - 雷区：个人空间、过度催促
+            - 核心特质：慢热
+            - MBTI：……
+            自己填写的介绍<!-- 行内模板 -->
+            **更新频率**: per 5 topics
+            """.trimIndent()
+        )
+        val settings = mockk<SettingsStorePort>(relaxed = true)
+        every { settings.selectedPersonId } returns null
+        val personContext = SettingsPersonContextRepository(settings)
+        assertEquals(2, migrator(root, settings, personContext).migrateIfNeeded())
+        assertEquals(PersonId("legacy_z_active"), personContext.selectedPerson.value)
+        val profile = genUsageRepo.getProfile()
+        assertEquals("活跃库称呼", profile.name)
+        assertEquals("", profile.ageText)
+        assertEquals("无锡", profile.city)
+        assertEquals("自己填写的介绍", profile.intro)
+        assertNull(profile.mbti)
+        assertEquals(listOf("阅读"), profile.choices["interests"]?.get("culture"))
+        assertEquals(listOf("旅行", "观鸟"), profile.choices["interests"]?.get("life"))
+        assertEquals(mapOf("interests:life" to listOf("观鸟"), "values:bounds" to listOf("过度催促")), profile.customOptions)
+    }
+
+    @Test
+    fun `v2 cleans stored legacy intro and repairs inverted ratios without an old knowledge directory`() = runBlocking {
+        val existing = UserProfile(
+            name = "新版名字",
+            intro = "写下来的第一行\n<!-- 旧注释\n更新规则：不应显示\n-->\n**更新规则**：旧规则正文\n\n**更新频率**：原有说明\n写下来的第二行",
+            choices = mapOf("interests" to mapOf("culture" to listOf("摄影")))
+        )
+        assertEquals(CommitResult.Success, genUsageRepo.saveProfile(existing))
+        val personId = PersonId("existing")
+        assertEquals(CommitResult.Success, knowledgeRepo.savePerson(PersonDraft(id = personId, name = "现有人物")))
+        val captured = (1..4).map { index ->
+            CapturedMessage("m_$index", if (index == 1) MessageRole.OTHER else MessageRole.SELF, "测试 $index")
+        }
+        assertEquals(CommitResult.Success, knowledgeRepo.commitRoundAndArchive(
+            RoundContext(RoundId("existing_round"), personId), captured, emptyList()
+        ))
+        val person = requireNotNull(db.personDao().getById(personId.value))
+        db.personDao().upsert(person.copy(ratio = 25))
+        val settings = mockk<SettingsStorePort>(relaxed = true)
+        every { settings.v15MigrationCompleted } returns true
+        assertEquals(0, migrator(File(tmp.root, "absent_legacy"), settings).migrateIfNeeded())
+        assertEquals(existing.copy(intro = "写下来的第一行\n\n\n写下来的第二行"), genUsageRepo.getProfile())
+        assertEquals(person, db.personDao().getById(personId.value))
+    }
+
+    @Test
+    fun `stored intro keeps prose after metadata and removes only template placeholders`() = runBlocking {
+        val existing = UserProfile(
+            name = "新版名字",
+            intro = """
+                **更新频率**
+                我喜欢徒步
+                - 职业：待填写
+                **更新规则**
+                也喜欢摄影
+                - 安抚方式：待了解（文字或语音）
+                - 职业：设计师
+                徒步计划：待定
+            """.trimIndent()
+        )
+        assertEquals(CommitResult.Success, genUsageRepo.saveProfile(existing))
+        val settings = mockk<SettingsStorePort>(relaxed = true)
+        every { settings.v15MigrationCompleted } returns true
+        assertEquals(0, migrator(File(tmp.root, "absent_legacy"), settings).migrateIfNeeded())
+        assertEquals(
+            existing.copy(intro = "我喜欢徒步\n也喜欢摄影\n- 职业：设计师\n徒步计划：待定"),
+            genUsageRepo.getProfile()
+        )
+    }
+
+    private fun migrator(
+        root: File,
+        settings: SettingsStorePort,
+        personContext: SettingsPersonContextRepository = SettingsPersonContextRepository(settings)
+    ) = LegacyV142Migrator(
+        root,
+        db,
+        settings,
+        fixedClock,
+        personContext,
+        ProfileCategory.entries.associateWith { category ->
+            ProfileCatalog.groups(category).associate { it.id to it.options }
+        }
+    )
 
     @Test
     fun roomV1UpgradePreservesPersonAudioAndStartsSupplementExtraction() = runBlocking {
@@ -332,7 +682,7 @@ class RoomKnowledgeAndMigrationTest {
             )
             old.execSQL(
                 """INSERT INTO supplements (id,personId,date,kind,text,audioPath,audioMime,createdAtMillis)
-                   VALUES ('sup_v1','v1_person','2026-10-10','note','测试随记','lb_audio_fixture.m4a','audio/mp4',1)"""
+                   VALUES ('sup_v1','v1_person','2026-10-10','voice','测试随记','lb_audio_fixture.m4a','audio/mp4',1)"""
             )
             old.version = 1
         }
@@ -341,7 +691,8 @@ class RoomKnowledgeAndMigrationTest {
         try {
             val repo = RoomKnowledgeRepository(migrated, fixedClock)
             val id = PersonId("v1_person")
-            assertEquals("lb_audio_fixture.m4a", repo.getDetail(id)?.supplements?.single()?.audioPath)
+            assertEquals("lb_audio_fixture.m4a", migrated.supplementDao().getById("sup_v1")?.audioPath)
+            assertEquals(SupplementKind.OTHER, repo.getDetail(id)?.supplements?.single()?.kind)
             val queued = repo.getUnprocessedEventsForFacts(id)
             assertEquals("sup_v1", queued.supplements.single().id)
             assertTrue(queued.events.single().endsWith("测试随记"))
@@ -551,7 +902,7 @@ class RoomKnowledgeAndMigrationTest {
             ticketId = "prov_1", apiKey = "test-key-not-real", baseUrl = "https://api.example.test/v1", model = "m"
         )
         coEvery { gateway.generateRawWithMetadata(any(), any(), any(), any()) } answers {
-            assertTrue("后台任务必须开启思考模式", arg<Boolean>(3))
+            assertFalse("后台抽取默认走直出", arg<Boolean>(3))
             val user = secondArg<String>()
             sentPrompts += user
             // 04_bg_facts 回空操作：不让它的写回改掉本用例摆好的记忆；05_bg_profile 回一份带阶段的真实输出，证明它真的跑完并落库
@@ -567,7 +918,8 @@ class RoomKnowledgeAndMigrationTest {
             knowledge = knowledgeRepo,
             // 两条链路都成功后协调器会刷新 03_guide；它不是本用例的对象，但必须是「成功」，否则等于吞掉一次真实失败
             refreshGuide = mockk<RefreshGuideUseCase>().also { guide -> coEvery { guide(pid) } returns CommitResult.Success },
-            clock = fixedClock
+            clock = fixedClock,
+            usageRepository = genUsageRepo
         )
         coordinator.onRoundArchivedOrSupplementAdded(pid)
 
@@ -606,7 +958,7 @@ class RoomKnowledgeAndMigrationTest {
             id = "sup_atomic",
             personId = pid,
             date = fixedClock.today(),
-            kind = SupplementKind.NOTE,
+            kind = SupplementKind.OTHER,
             text = "初始补充",
             createdAtMillis = fixedClock.epochMs()
         )
@@ -638,9 +990,16 @@ class RoomKnowledgeAndMigrationTest {
         knowledgeRepo.savePerson(PersonDraft(id = pid, name = "林小鹿"), markManual = true)
         assertEquals(
             CommitResult.Success,
-            knowledgeRepo.replaceLifeItems(
-                pid,
-                listOf(LifeItem("L1", "日常", "第一条"), LifeItem("L2", "日常", "第二条"))
+            knowledgeRepo.applyBgFactsResult(
+                personId = pid,
+                output = BgFactsPromptOutput(
+                    life = listOf(
+                        BgLifeOp(op = "add", category = "日常", content = "第一条"),
+                        BgLifeOp(op = "add", category = "日常", content = "第二条")
+                    )
+                ),
+                input = FactsInput(0, null, emptyList(), emptyList()),
+                usage = bgUsage("u_seq_initial", pid)
             )
         )
 

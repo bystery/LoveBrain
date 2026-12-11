@@ -96,16 +96,3 @@ fun DangerButton(text: String, onClick: () -> Unit, modifier: Modifier = Modifie
         outline = palette.error
     )
 }
-
-/** 文字型危险动作（确认框的「放弃修改」等纯文字钮）：无底，仅 error 色文字。 */
-@Composable
-fun PlainDangerButton(text: String, onClick: () -> Unit, modifier: Modifier = Modifier, enabled: Boolean = true) {
-    PressScaleBox(
-        onClick = onClick,
-        enabled = enabled,
-        role = Role.Button,
-        modifier = modifier.padding(horizontal = KnowledgeSpec.BUTTON_PADDING_H, vertical = KnowledgeSpec.BUTTON_PADDING_V)
-    ) {
-        Text(text = text, style = KnowledgeText.Button, color = LoveBrainTheme.colors.error, maxLines = 1, overflow = TextOverflow.Ellipsis)
-    }
-}

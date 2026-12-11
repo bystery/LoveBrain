@@ -26,6 +26,7 @@ import com.lovebrain.app.model.PersonSummary
 import com.lovebrain.app.model.ProviderId
 import com.lovebrain.app.model.ProviderRequestConfig
 import com.lovebrain.app.model.RawGenerationResult
+import com.lovebrain.app.model.ReplyCandidate
 import com.lovebrain.app.model.ReplyFailureKind
 import com.lovebrain.app.model.RoundContext
 import com.lovebrain.app.model.RoundId
@@ -33,6 +34,8 @@ import com.lovebrain.app.model.SelectedModel
 import com.lovebrain.app.model.ShareGenerationOutcome
 import com.lovebrain.app.model.ShareGenerationRequest
 import com.lovebrain.app.model.StreamEvent
+import com.lovebrain.app.model.StreamUsage
+import com.lovebrain.app.model.UsageEntry
 import com.lovebrain.app.model.UsageKind
 import com.lovebrain.app.model.UserProfile
 import io.mockk.coEvery
@@ -42,7 +45,9 @@ import io.mockk.mockk
 import io.mockk.mockkStatic
 import io.mockk.unmockkStatic
 import io.mockk.verify
+import kotlinx.coroutines.CompletableDeferred
 import kotlinx.coroutines.ExperimentalCoroutinesApi
+import kotlinx.coroutines.async
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.flow.Flow
 import kotlinx.coroutines.flow.flow
@@ -79,13 +84,14 @@ class GenerateReplyTimeoutTest {
 
     private val gateway: AiGateway = mockk()
     private val commits: GenerationCommitRepository = mockk()
+    private val usage: UsageRepository = mockk()
     private val composer = PromptComposer(PromptSourcePort { "prompt" })
 
     private val config = ProviderRequestConfig(
         ticketId = "t", apiKey = "k", baseUrl = "https://x.example.com/v1/chat/completions",
         model = "m", generateTimeoutMs = 60_000L
     )
-    private val useCase = GenerateReplyUseCase(gateway, composer, commits, FixedClock())
+    private val useCase = GenerateReplyUseCase(gateway, composer, commits, FixedClock(), usage)
 
     @Before
     fun setUp() {
@@ -154,6 +160,59 @@ class GenerateReplyTimeoutTest {
     }
 
     @Test
+    fun `reply publishes closed candidates before completion and commits the same deduplicated order`() = runTest {
+        val response = REPLY_JSON
+            .replace("终于解放了 先吃口热乎的", "Ａ！ 去吧")
+            .replace("这么拼", "a去吧")
+            .replace("\"tones\":", "\"unknown\":[{\"recommended\":\"忽略\"}],\"tones\":")
+        val next = CompletableDeferred<Unit>()
+        val complete = CompletableDeferred<Unit>()
+        val emitted = mutableListOf<ReplyCandidate>()
+        val split = response.indexOf("\"tones\"")
+        every { gateway.generateStream(any(), any(), any(), any()) } returns flow {
+            response.take(split).forEach { emit(StreamEvent.Chunk(it.toString())) }
+            next.await()
+            response.substring(split).forEach { emit(StreamEvent.Chunk(it.toString())) }
+            complete.await()
+            emit(StreamEvent.Complete(response))
+        }
+
+        val outcome = async { useCase(request()) { emitted.add(it) } }
+        runCurrent()
+        assertEquals(listOf("recommended"), emitted.map { it.key })
+        coVerify(exactly = 0) { commits.completeReply(any(), any()) }
+
+        next.complete(Unit)
+        runCurrent()
+        assertEquals(14, emitted.size)
+        assertEquals("directions.pivot", emitted.last().key)
+        coVerify(exactly = 0) { commits.completeReply(any(), any()) }
+
+        complete.complete(Unit)
+        val result = (outcome.await() as GenerationOutcome.Completed).result
+        assertEquals(emitted, result.candidates)
+        coVerify(exactly = 1) { commits.completeReply(any(), result) }
+    }
+
+    @Test
+    fun `reply with invalid shape still records consumed provider usage`() = runTest {
+        val raw = """{"recommended":"部分回复"}"""
+        val recorded = mutableListOf<UsageEntry>()
+        coEvery { usage.record(capture(recorded)) } returns CommitResult.Success
+        every { gateway.generateStream(any(), any(), any(), any()) } returns flow {
+            emit(StreamEvent.Chunk(raw))
+            emit(StreamEvent.Complete(raw, StreamUsage(promptTokens = 130, completionTokens = 12, costYuan = 0.003)))
+        }
+
+        val result = useCase(request())
+
+        assertEquals(ReplyFailureKind.Parse, (result as GenerationOutcome.Failure).kind)
+        assertEquals(3_000L, recorded.single().amountMicros)
+        assertEquals(request().id.value, recorded.single().id)
+        coVerify(exactly = 0) { commits.completeReply(any(), any()) }
+    }
+
+    @Test
     fun `external cancellation passes through and is never reported as a timeout`() = runTest {
         every { gateway.generateStream(any(), any(), any(), any()) } returns slowDrip(30_000L)
         var returned: GenerationOutcome? = null
@@ -177,7 +236,7 @@ class GenerateReplyTimeoutTest {
             selectedModel = request().selectedModel,
             material = "今天路过一家老书店"
         )
-        val shareUseCase = GenerateShareUseCase(gateway, composer, commits, FixedClock())
+        val shareUseCase = GenerateShareUseCase(gateway, composer, commits, FixedClock(), usage)
 
         every { gateway.configForTicket(any()) } returns null
         val missingOutcome = shareUseCase(shareRequest)
@@ -203,7 +262,7 @@ class GenerateReplyTimeoutTest {
     }
 
     @Test
-    fun `RefreshGuideUseCase and BackgroundKnowledgeCoordinator pass enableThinking true`() = runTest {
+    fun `guide and background tasks start without thinking parameters`() = runTest {
         val pid = PersonId("p1")
         val knowledge = mockk<KnowledgeRepository>()
         val profile = mockk<ProfileRepository>()
@@ -217,7 +276,7 @@ class GenerateReplyTimeoutTest {
         coEvery { guideCache.save(any()) } returns CommitResult.Success
         coEvery { usageRepo.record(any()) } returns CommitResult.Success
         val guideJson = """{"defaultAdvice":{"title":"轻接当下","text":"自然聊聊"},"topics":[{"label":"近况","steps":["a","b","c"]}],"shareTypes":["日常"]}"""
-        coEvery { gateway.generateRawWithMetadata(any(), any(), config, true) } answers {
+        coEvery { gateway.generateRawWithMetadata(any(), any(), config, false) } answers {
             val user = secondArg<String>()
             when {
                 "<new_events>" in user -> RawGenerationResult("{}", "stop")
@@ -228,7 +287,7 @@ class GenerateReplyTimeoutTest {
 
         val refreshGuide = RefreshGuideUseCase(gateway, composer, knowledge, profile, guideCache, usageRepo, FixedClock())
         assertEquals(CommitResult.Success, refreshGuide(pid))
-        coVerify(exactly = 1) { gateway.generateRawWithMetadata(any(), any(), config, true) }
+        coVerify(exactly = 1) { gateway.generateRawWithMetadata(any(), any(), config, false) }
 
         coEvery { knowledge.getUnprocessedEventsForFacts(pid) } returns FactsInput(
             pendingRoundCount = PromptComposer.BG_FACTS_INTERVAL_ROUNDS,
@@ -244,11 +303,37 @@ class GenerateReplyTimeoutTest {
         coEvery { knowledge.applyBgFactsResult(pid, any(), any(), any()) } returns CommitResult.Success
         coEvery { knowledge.applyBgProfileResult(pid, any(), "r_20", any()) } returns CommitResult.Success
 
-        val coordinator = BackgroundKnowledgeCoordinator(gateway, composer, knowledge, refreshGuide, FixedClock())
+        val coordinator = BackgroundKnowledgeCoordinator(gateway, composer, knowledge, refreshGuide, FixedClock(), usageRepo)
         coordinator.onRoundArchivedOrSupplementAdded(pid)
 
         // 1 次 03_guide + 1 次 04_bg_facts + 1 次 05_bg_profile + 协调器结束后触发的 1 次 03_guide
-        coVerify(exactly = 4) { gateway.generateRawWithMetadata(any(), any(), config, true) }
-        coVerify(exactly = 0) { gateway.generateRawWithMetadata(any(), any(), config, false) }
+        coVerify(exactly = 4) { gateway.generateRawWithMetadata(any(), any(), config, false) }
+        coVerify(exactly = 0) { gateway.generateRawWithMetadata(any(), any(), config, true) }
+    }
+
+    @Test
+    fun `malformed guide response records billed usage without replacing the cache`() = runTest {
+        val personId = PersonId("p1")
+        val knowledge = mockk<KnowledgeRepository>()
+        val profile = mockk<ProfileRepository>()
+        val guideCache = mockk<GuideCacheRepository>()
+        val usageRepo = mockk<UsageRepository>()
+        val recorded = mutableListOf<UsageEntry>()
+        every { gateway.snapshotProviderConfig() } returns config
+        coEvery { knowledge.getDetail(personId) } returns PersonDetail(PersonSummary(personId, "小鹿", ""))
+        coEvery { knowledge.getRecentHistoryLines(personId, any()) } returns emptyList()
+        coEvery { profile.getProfile() } returns UserProfile()
+        coEvery { usageRepo.record(capture(recorded)) } returns CommitResult.Success
+        coEvery { gateway.generateRawWithMetadata(any(), any(), config, false) } returns RawGenerationResult(
+            content = "malformed",
+            finishReason = "stop",
+            usage = StreamUsage(promptTokens = 21, completionTokens = 8, costYuan = 0.125)
+        )
+
+        val refresh = RefreshGuideUseCase(gateway, composer, knowledge, profile, guideCache, usageRepo, FixedClock())
+        assertEquals(CommitResult.Failure(ReplyFailureKind.Parse.userMessage), refresh(personId))
+        assertEquals(125_000L, recorded.single().amountMicros)
+        assertEquals(UsageKind.MEMORY, recorded.single().kind)
+        coVerify(exactly = 0) { guideCache.save(any()) }
     }
 }

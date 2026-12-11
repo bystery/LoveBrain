@@ -137,7 +137,7 @@ class BgPipelineAndMediaTest {
         )
         val tasks = mutableListOf<String>()
         coEvery { gateway.generateRawWithMetadata(any(), any(), any(), any()) } answers {
-            assertTrue("后台任务必须开启思考模式", arg<Boolean>(3))
+            assertFalse("后台任务应使用供应商的默认推理档", arg<Boolean>(3))
             val user = secondArg<String>()
             if ("<new_events>" in user) {
                 tasks += "facts"
@@ -150,7 +150,9 @@ class BgPipelineAndMediaTest {
         }
         val refresh = mockk<RefreshGuideUseCase>()
         coEvery { refresh(personId) } returns CommitResult.Success
-        val coordinator = BackgroundKnowledgeCoordinator(gateway, composer(), repo, refresh, clock)
+        val coordinator = BackgroundKnowledgeCoordinator(
+            gateway, composer(), repo, refresh, clock, RoomGenerationAndUsageRepository(db, clock)
+        )
         coordinator.onRoundArchivedOrSupplementAdded(personId)
         coordinator.onRoundArchivedOrSupplementAdded(personId)
 
@@ -196,41 +198,39 @@ class BgPipelineAndMediaTest {
     @Test
     fun cleanupRespectsSharedReferencesAcrossCurrentAndLegacyMediaLocations() = runBlocking {
         val avatar = PrivateMediaKey.avatar("png")
-        val audio = PrivateMediaKey.audio("m4a")
         val avatarFile = File(context.filesDir, avatar).apply { writeBytes(byteArrayOf(1, 2, 3)) }
-        val audioFile = File(context.filesDir, "media/audio/$audio").apply {
+        val currentAvatarFile = File(context.filesDir, "media/avatars/$avatar").apply {
             check(parentFile?.let { it.isDirectory || it.mkdirs() } == true)
             writeBytes(byteArrayOf(1, 2, 3))
         }
         val another = PersonId("another")
         assertEquals(CommitResult.Success, repo.savePerson(PersonDraft(id = personId, name = "甲", photoPath = avatar)))
         assertEquals(CommitResult.Success, repo.savePerson(PersonDraft(id = another, name = "乙", photoPath = avatar)))
-        assertEquals(CommitResult.Success, repo.saveSupplement(supplement("语音").copy(audioPath = audio, audioMime = "audio/mp4")))
+        assertEquals(CommitResult.Success, repo.saveSupplement(supplement("文字随记")))
         val archived = repo.exportPreparedArchive(listOf(personId))
-        assertEquals(2, archived.version)
+        assertEquals(3, archived.version)
         assertTrue(repo.importPortable(archived) is CommitResult.Failure)
         assertEquals(avatar, archived.records.single().photoPath)
-        assertEquals(audio, archived.records.single().supplements.single().audioPath)
-        assertEquals(CommitResult.Success, repo.deleteSupplement(personId, "sup_test"))
-        assertFalse(audioFile.exists())
+        assertEquals("文字随记", archived.records.single().supplements.single().text)
         assertEquals(CommitResult.Success, repo.deletePerson(personId))
         assertTrue(avatarFile.exists())
+        assertTrue(currentAvatarFile.exists())
         assertEquals(CommitResult.Success, repo.savePerson(PersonDraft(id = another, name = "乙", photoPath = null)))
         assertFalse(avatarFile.exists())
+        assertFalse(currentAvatarFile.exists())
     }
 
     @Test
     fun preparedArchiveRestoresAttachmentsWithNewSupplementIds() = runBlocking {
         val photo = PrivateMediaKey.avatar("png")
-        val audio = PrivateMediaKey.audio("m4a")
         val source = ExportedPersonRecord(
             id = personId.value,
             name = "备份人物",
             photoPath = photo,
-            supplements = listOf(ExportedSupplement(today, SupplementKind.VOICE, "留音", audio, "audio/mp4", 1L))
+            supplements = listOf(ExportedSupplement(today, SupplementKind.OTHER, "文字随记", 1L))
         )
         assertTrue(repo.importPortable(KnowledgeExportEnvelope(records = listOf(source))) is CommitResult.Failure)
-        val archive = KnowledgeExportEnvelope(version = 2, records = listOf(source))
+        val archive = KnowledgeExportEnvelope(version = 3, records = listOf(source))
         assertEquals(CommitResult.Success, repo.importPreparedArchive(archive))
         assertEquals(CommitResult.Success, repo.importPreparedArchive(archive))
         val added = db.personDao().getAll().map { person ->
@@ -239,7 +239,7 @@ class BgPipelineAndMediaTest {
         }
         assertEquals(2, added.size)
         assertEquals(2, added.map { it.id }.distinct().size)
-        assertTrue(added.all { it.audioPath == audio && it.audioMime == "audio/mp4" })
+        assertTrue(added.all { it.text == "文字随记" && it.audioPath == null && it.audioMime == null })
     }
 
     private suspend fun seed() {
@@ -250,7 +250,7 @@ class BgPipelineAndMediaTest {
         id = "sup_test",
         personId = personId,
         date = today,
-        kind = SupplementKind.NOTE,
+        kind = SupplementKind.OTHER,
         text = text,
         createdAtMillis = clock.epochMs()
     )

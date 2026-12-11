@@ -49,7 +49,9 @@ import com.lovebrain.app.domain.usecase.GenerateShareUseCase
 import com.lovebrain.app.domain.usecase.RefreshGuideUseCase
 import com.lovebrain.app.domain.usecase.SavePersonUseCase
 import com.lovebrain.app.domain.usecase.SelectThemeUseCase
+import com.lovebrain.app.feature.profile.ProfileCatalog
 import com.lovebrain.app.model.BubbleUiState
+import com.lovebrain.app.model.ProfileCategory
 import com.lovebrain.app.service.AndroidAssistantServicePort
 import com.lovebrain.app.service.AndroidCaptureRuntimePort
 import com.lovebrain.app.service.OverlayContentRenderer
@@ -116,13 +118,18 @@ val appModule = module {
             legacyKnowledgeRoot = File(androidContext().filesDir, "knowledge"),
             db = get(),
             settings = get(),
-            clock = get()
+            clock = get(),
+            personContext = get(),
+            profileOptions = ProfileCategory.entries.associateWith { category ->
+                ProfileCatalog.groups(category).associate { it.id to it.options }
+            }
         )
     }
 
     // ═══ 偏好类领域仓库 ═══
     single<ThemeRepository> { SettingsThemeRepository(get()) }
-    single<PersonContextRepository> { SettingsPersonContextRepository(get()) }
+    single { SettingsPersonContextRepository(get()) }
+    single<PersonContextRepository> { get<SettingsPersonContextRepository>() }
     single<ProviderRepository> { SettingsProviderRepository(get(), get()) }
     single<CaptureRepository> { SettingsCaptureRepository(get()) }
     single<InspirationRepository> { LocalInspirationRepository(get()) }
@@ -136,15 +143,15 @@ val appModule = module {
     single { ForegroundOperationCoordinator(get()) }
     single { SelectThemeUseCase(get()) }
     single { SavePersonUseCase(get()) }
-    single { GenerateReplyUseCase(get(), get(), get(), get()) }
-    single { GenerateShareUseCase(get(), get(), get(), get()) }
+    single { GenerateReplyUseCase(get(), get(), get(), get(), get()) }
+    single { GenerateShareUseCase(get(), get(), get(), get(), get()) }
     single { RefreshGuideUseCase(get(), get(), get(), get(), get(), get(), get()) }
-    single { BackgroundKnowledgeCoordinator(get(), get(), get(), get(), get()) }
+    single { BackgroundKnowledgeCoordinator(get(), get(), get(), get(), get(), get()) }
 
     // ═══ 按业务域拆分的 5 个独立 ViewModel ═══
     viewModel { AppShellViewModel(get(), get(), get()) }
     viewModel { HomeViewModel(get(), get(), get(), get(), get(), get(), get(), get(), get(), get()) }
-    viewModel { KnowledgeViewModel(get(), get(), get(), get(), get(), get()) }
+    viewModel { KnowledgeViewModel(get(), get(), get(), get(), get(), get(), get()) }
     viewModel { ProfileViewModel(get()) }
 
     factory {

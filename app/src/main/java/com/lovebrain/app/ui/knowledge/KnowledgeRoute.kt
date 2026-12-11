@@ -164,7 +164,6 @@ fun KnowledgeRoute(viewModel: KnowledgeViewModel) {
                 chatSearchQuery = state.chatSearchQuery,
                 selectedChatDay = state.selectedChatDay,
                 archivedCandidates = state.archivedCandidates,
-                audio = { path, _ -> AudioBar(audioPath = path) },
                 callbacks = DetailCallbacks(
                     onBack = { viewModel.dispatch(KnowledgeIntent.GoList) },
                     onSelectTab = { viewModel.dispatch(KnowledgeIntent.SelectTab(it)) },
@@ -220,8 +219,7 @@ fun KnowledgeRoute(viewModel: KnowledgeViewModel) {
                                 viewModel.dispatch(KnowledgeIntent.DeleteSupplement(item.personId, item.id))
                                 closeSheet()
                             },
-                            onDismiss = { closeSheet() },
-                            onAudioWritten = stagedMedia
+                            onDismiss = { closeSheet() }
                         )
                     )
                 }

@@ -49,7 +49,6 @@ fun RecordTab(
     selectedDay: String?,
     archivedCandidates: List<ReplyCandidate>,
     focusedSupplementId: String?,
-    audio: @Composable (String, String?) -> Unit,
     callbacks: RecordCallbacks
 ) {
     val palette = LoveBrainTheme.colors
@@ -68,8 +67,7 @@ fun RecordTab(
                     RecordSupplement(
                         item = item,
                         focused = item.id == focusedSupplementId,
-                        onEdit = { callbacks.onEditSupplement(item) },
-                        audio = audio
+                        onEdit = { callbacks.onEditSupplement(item) }
                     )
                 }
             }

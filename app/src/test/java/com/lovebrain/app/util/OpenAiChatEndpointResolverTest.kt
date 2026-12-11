@@ -76,6 +76,19 @@ class OpenAiChatEndpointResolverTest {
     }
 
     @Test
+    fun versioned_provider_paths_keep_their_own_version() {
+        listOf("/api/v3", "/paas/v4", "/v1beta/openai").forEach { path ->
+            val base = "https://provider.example$path"
+            val endpoint = "$base/chat/completions"
+            assertEquals(endpoint, OpenAiChatEndpointResolver.resolve("$base/"))
+            assertEquals(endpoint, OpenAiChatEndpointResolver.resolve(endpoint))
+        }
+        val endpoint = "https://provider.example/v1beta/openai/chat/completions?api-version=preview"
+        assertEquals(endpoint, OpenAiChatEndpointResolver.resolve("https://provider.example/v1beta/openai/?api-version=preview"))
+        assertEquals(endpoint, OpenAiChatEndpointResolver.resolve(endpoint))
+    }
+
+    @Test
     fun localhost_root_converges_to_v1_chat_completions() {
         assertEquals("http://127.0.0.1:8080/v1/chat/completions", OpenAiChatEndpointResolver.resolve("http://127.0.0.1:8080"))
     }

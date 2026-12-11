@@ -145,6 +145,10 @@ class SecurePrefs(context: Context) : SettingsStorePort {
         get() = prefs.getBoolean(KEY_V15_MIGRATION_COMPLETED, false)
         set(value) = prefs.edit().putBoolean(KEY_V15_MIGRATION_COMPLETED, value).apply()
 
+    override var v15MigrationV2Completed: Boolean
+        get() = prefs.getBoolean(KEY_V15_MIGRATION_V2_COMPLETED, false)
+        set(value) = prefs.edit().putBoolean(KEY_V15_MIGRATION_V2_COMPLETED, value).apply()
+
     override fun saveApiStats(json: String) {
         prefs.edit().putString(KEY_API_STATS, json).apply()
     }
@@ -264,6 +268,7 @@ class SecurePrefs(context: Context) : SettingsStorePort {
         private const val KEY_INSPIRATION_CURRENT_ID = "v15_inspiration_current_id"
         private const val KEY_INSPIRATION_SAVED_IDS = "v15_inspiration_saved_ids"
         private const val KEY_V15_MIGRATION_COMPLETED = "v15_legacy_migration_done"
+        private const val KEY_V15_MIGRATION_V2_COMPLETED = "v15_legacy_migration_v2_done"
         private const val KEY_TICKER_LIST_JSON = "worker_tickets_json"
         private const val KEY_ACTIVE_TICKET_ID = "active_ticket_id"
     }

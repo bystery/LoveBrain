@@ -248,10 +248,14 @@ class ThinkingWireShapeTest {
         assertTrue("找不到 $file", file.isFile)
         val code = SourceScan.maskComments(file.readText(Charsets.UTF_8))
         assertEquals(
-            "流式与非流式两条降级循环各调用一次唯一判据",
+            "流式与非流式两条降级循环各调用一次同一缓存会话",
             2,
-            Regex("""OpenAiChatWire\.shouldRetryNextShape\(""").findAll(code).count()
+            Regex("""shape(?:::|\.)advance\b""").findAll(code).count()
         )
+        val cache = file.resolveSibling("ThinkingShapeCache.kt")
+        val cacheCode = SourceScan.maskComments(cache.readText(Charsets.UTF_8))
+        assertTrue(cacheCode.contains("OpenAiChatWire.shouldRetryNextShape("))
+        assertTrue(cacheCode.contains("OpenAiChatWire.isThinkingShapeRejection("))
         assertFalse(
             "降级循环里不许再读裸的 thinkingParamRejected 自己判",
             Regex("""takeIf\s*\{\s*it\.thinkingParamRejected\s*\}""").containsMatchIn(code)

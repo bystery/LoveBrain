@@ -184,6 +184,28 @@ class BidirectionalThinkingFallbackTest {
     }
 
     @Test
+    fun `compatible thinking shape is reused only for the same ticket and model`() = runBlocking {
+        val bodies = stubWire { reqJson, _ ->
+            when {
+                !reqJson.hasThinkingKeys() ->
+                    httpResponse(400, """{"error":{"message":"thinking must be enabled for this model"}}""")
+                reqJson.containsKey("reasoning_effort") ->
+                    httpResponse(400, """{"error":{"message":"Invalid parameter: reasoning_effort"}}""")
+                else ->
+                    httpResponse(200, """{"choices":[{"message":{"content":"ok"},"finish_reason":"stop"}]}""")
+            }
+        }
+
+        assertTrue(repo.generateRawWithMetadata("sys", "usr", config).isSuccess)
+        assertEquals(3, bodies.size)
+        assertTrue(repo.generateRawWithMetadata("sys", "usr", config).isSuccess)
+        assertEquals(bodies[2], bodies[3])
+        assertTrue(repo.generateRawWithMetadata("sys", "usr", config.copy(ticketId = "other")).isSuccess)
+        assertEquals(7, bodies.size)
+        assertFalse(bodies[4].hasThinkingKeys())
+    }
+
+    @Test
     fun `raw direct does not retry unrelated 400 errors`() = runBlocking {
         val bodies = stubWire { _, _ ->
             httpResponse(400, """{"error":{"message":"Unknown parameter: 'response_format'"}}""")

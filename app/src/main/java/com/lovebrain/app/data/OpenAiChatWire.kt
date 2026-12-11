@@ -78,9 +78,9 @@ internal object OpenAiChatWire {
      * 用冻结的 [config] 构建请求体，禁止再读取实时工单。
      *
      * 任务级思考模式控制（支持双向自动兜底）：
-     * - [enableThinking] 为 false（01_reply / 02_share）：首选不发任何 thinking 族字段的直出模式；
+     * - [enableThinking] 为 false：首选不发任何 thinking 族字段的直出模式；
      *   若模型拒收直出并要求思考/推理，调用方自动切入思考参数重试；
-     * - [enableThinking] 为 true（03_guide / 04_bg_facts / 05_bg_profile）：按 [thinkingShapeIndex]
+     * - [enableThinking] 为 true：按 [thinkingShapeIndex]
      *   依次尝试跨厂商 HIGH 档思考参数，全部被拒时自动降级到 `"none"` 直出重发。
      */
     fun buildRequestBody(
@@ -153,9 +153,8 @@ internal object OpenAiChatWire {
         current: ThinkingAttempt,
         failure: ProviderFailure
     ): ThinkingAttempt? {
-        if (failure.isConfigProblem) return null
+        if (!isThinkingShapeRejection(current, failure)) return null
         return if (current.enableThinking) {
-            if (!failure.thinkingParamRejected) return null
             val next = nextThinkingShape(current.shapeIndex) ?: return null
             // 起始就是直出时，直出已失败过，thinking 0..3 试完即止
             if (!initialThinking && next == DIRECT_SHAPE_INDEX) return null
@@ -165,10 +164,14 @@ internal object OpenAiChatWire {
             )
         } else {
             // 仅当任务本就从直出开始时，才允许切入 thinking 链；从 thinking 降级到直出后再败不回头
-            if (initialThinking || !failure.directModeRejected) return null
+            if (initialThinking) return null
             ThinkingAttempt(enableThinking = true, shapeIndex = 0)
         }
     }
+
+    fun isThinkingShapeRejection(current: ThinkingAttempt, failure: ProviderFailure): Boolean =
+        !failure.isConfigProblem &&
+            (if (current.enableThinking) failure.thinkingParamRejected else failure.directModeRejected)
 
     /**
      * 使用冻结的 [config] 构建请求，禁止再读取实时工单。

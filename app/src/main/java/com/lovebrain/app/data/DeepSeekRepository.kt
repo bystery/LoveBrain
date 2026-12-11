@@ -21,7 +21,10 @@ import kotlinx.coroutines.flow.callbackFlow
 import kotlinx.coroutines.flow.flow
 import kotlinx.coroutines.flow.flowOn
 import kotlinx.serialization.json.Json
+import kotlinx.serialization.json.JsonArray
 import kotlinx.serialization.json.JsonNull
+import kotlinx.serialization.json.JsonObject
+import kotlinx.serialization.json.JsonPrimitive
 import kotlinx.serialization.json.jsonArray
 import kotlinx.serialization.json.jsonObject
 import kotlinx.serialization.json.jsonPrimitive
@@ -51,6 +54,7 @@ class DeepSeekRepository(securePrefs: SecurePrefs) : AiGateway {
 
     /** 请求计数、token 用量与双条件计费；构造时即从持久化存储恢复统计 */
     private val usageTracker = ApiUsageTracker(securePrefs)
+    private val thinkingShapes = ThinkingShapeCache()
 
     /** 连接探测客户端（读超时保持固定 [AppConfig.READ_TIMEOUT_SEC]，避免探测长挂）。 */
     private val client = CancellableHttpTransport.client(AppConfig.READ_TIMEOUT_SEC)
@@ -142,7 +146,7 @@ class DeepSeekRepository(securePrefs: SecurePrefs) : AiGateway {
             return@flow
         }
 
-        var attempt = OpenAiChatWire.initialThinkingAttempt(enableThinking)
+        val shape = thinkingShapes.session(resolvedConfig, enableThinking, stream = true)
         var firstAttempt = true
         while (true) {
             // 降级/切换重试是同一次生成内的续发，不是一次新的用户请求：只记一次请求
@@ -150,7 +154,8 @@ class DeepSeekRepository(securePrefs: SecurePrefs) : AiGateway {
                 usageTracker.startRequest()
                 firstAttempt = false
             }
-            var nextAttempt: OpenAiChatWire.ThinkingAttempt? = null
+            val attempt = shape.current
+            var retry = false
             streamOnce(
                 resolvedConfig,
                 systemPrompt,
@@ -158,23 +163,20 @@ class DeepSeekRepository(securePrefs: SecurePrefs) : AiGateway {
                 attempt.enableThinking,
                 attempt.shapeIndex
             ).collect { event ->
-                val next = (event as? StreamEvent.Error)
+                retry = (event as? StreamEvent.Error)
                     ?.takeIf { it.partialText.isEmpty() }
                     ?.failure
-                    ?.let { OpenAiChatWire.shouldRetryNextShape(enableThinking, attempt, it) }
-                if (next == null) {
+                    ?.let(shape::advance) == true
+                if (!retry) {
                     if (event is StreamEvent.Error) {
                         usageTracker.recordFailure()
                     }
+                    if (event is StreamEvent.Complete) shape.accepted()
                     emit(event)
-                } else {
-                    // 这个错误不外发：切换 thinking/直出形态重发，对调用方而言生成仍在进行
-                    nextAttempt = next
                 }
             }
-            val next = nextAttempt ?: return@flow
-            attempt = next
-            L.w("请求形态不兼容，自动切换重试: thinking=${attempt.enableThinking} shape=${attempt.shapeIndex}")
+            if (!retry) return@flow
+            L.w("请求形态不兼容，自动切换重试: thinking=${shape.current.enableThinking} shape=${shape.current.shapeIndex}")
         }
     }.flowOn(Dispatchers.IO)
 
@@ -285,16 +287,18 @@ class DeepSeekRepository(securePrefs: SecurePrefs) : AiGateway {
                             // 流结束发射完整文本和 usage，同样用 trySendBlocking 防背压丢字
                             trySendBlocking(StreamEvent.Complete(accumulated.toString(), streamUsage))
                         }
+                    } catch (e: CancellationException) {
+                        close(e)
+                        return
                     } catch (e: Exception) {
                         if (!call.isCanceled()) {
                             // 日志脱敏，只记消息长度
                             L.w("API stream error msgLen=${e.message?.length}")
-                            trySend(StreamEvent.Error(
+                            trySendBlocking(StreamEvent.Error(
                                 OpenAiChatWire.classifyApiError(e.message ?: ""),
                                 accumulated.toString()
                             ))
                         }
-                        streamUsage = null
                     }
                     close()
                 }
@@ -318,8 +322,9 @@ class DeepSeekRepository(securePrefs: SecurePrefs) : AiGateway {
     ): RawGenerationResult {
         // 降级/切换重试是同一次生成内的续发，不是一次新的用户请求：只记一次请求
         usageTracker.countRequest()
-        var attempt = OpenAiChatWire.initialThinkingAttempt(enableThinking)
+        val shape = thinkingShapes.session(config, enableThinking, stream = false)
         while (true) {
+            val attempt = shape.current
             val request = requestFor(
                 config, systemPrompt, userPrompt, AppConfig.TEMPERATURE_RAW,
                 stream = false, attempt.enableThinking, attempt.shapeIndex
@@ -333,27 +338,23 @@ class DeepSeekRepository(securePrefs: SecurePrefs) : AiGateway {
                 val root = json.parseToJsonElement(respBody).jsonObject
                 // 统计 token 用量 + 计费使用请求开始时冻结的 config + BACKGROUND scope
                 val usage = usageTracker.logUsage(root, config, CostScope.BACKGROUND)
-                val choices = root["choices"]?.takeIf { it !is JsonNull }?.jsonArray
-                val choice = choices?.firstOrNull()?.takeIf { it !is JsonNull }?.jsonObject
+                shape.accepted()
+                val choices = root["choices"] as? JsonArray
+                val choice = choices?.firstOrNull() as? JsonObject
                 if (choice == null) {
                     usageTracker.recordFailure()
                     return RawGenerationResult(
                         content = "",
                         finishReason = null,
-                        error = IllegalStateException("响应体缺少 choices")
+                        error = ProviderFailureException(ProviderFailure(ReplyFailureKind.Parse)),
+                        usage = usage
                     )
                 }
-                val contentElement = choice["message"]
-                    ?.takeIf { it !is JsonNull }?.jsonObject
-                    ?.get("content")
-                val content = if (contentElement == null || contentElement is JsonNull) {
-                    ""
-                } else {
-                    contentElement.jsonPrimitive.content
-                }
-                val finishReason = choice["finish_reason"]?.let {
-                    if (it is JsonNull) null else it.jsonPrimitive.content
-                }
+                val message = choice["message"] as? JsonObject
+                val content = (message?.get("content") as? JsonPrimitive)
+                    ?.takeUnless { it is JsonNull }?.content.orEmpty()
+                val finishReason = (choice["finish_reason"] as? JsonPrimitive)
+                    ?.takeUnless { it is JsonNull }?.content
                 usageTracker.recordSuccess()
                 return RawGenerationResult(content = content, finishReason = finishReason, usage = usage)
             } catch (e: CancellationException) {
@@ -361,9 +362,8 @@ class DeepSeekRepository(securePrefs: SecurePrefs) : AiGateway {
             } catch (e: Exception) {
                 ProviderFailure.fromThrowable(e)
             }
-            val next = OpenAiChatWire.shouldRetryNextShape(enableThinking, attempt, attemptFailure)
             // 所有可切换形态均已尝试完毕或无需切换：记一次失败并把分类后的失败原样交给调用方
-            if (next == null) {
+            if (!shape.advance(attemptFailure)) {
                 usageTracker.recordFailure()
                 return RawGenerationResult(
                     content = "",
@@ -371,8 +371,7 @@ class DeepSeekRepository(securePrefs: SecurePrefs) : AiGateway {
                     error = ProviderFailureException(attemptFailure)
                 )
             }
-            attempt = next
-            L.w("请求形态不兼容，自动切换重试: thinking=${attempt.enableThinking} shape=${attempt.shapeIndex}")
+            L.w("请求形态不兼容，自动切换重试: thinking=${shape.current.enableThinking} shape=${shape.current.shapeIndex}")
         }
     }
 

@@ -34,6 +34,15 @@ class UsagePricerTest {
     }
 
     @Test
+    fun legacy_deepseek_aliases_use_flash_pricing() {
+        listOf("deepseek-chat", "deepseek-reasoner").forEach { model ->
+            val tier = UsagePricer.priceTier(model)
+            assertEquals(PriceTier.FLASH, tier)
+            assertEquals(0.025, UsagePricer.costYuan(500_000, 0, 0, tier, false), 1e-9)
+        }
+    }
+
+    @Test
     fun tier_unknown_for_other_models() {
         assertEquals(PriceTier.UNKNOWN, UsagePricer.priceTier("gpt-x"))
         assertEquals(PriceTier.UNKNOWN, UsagePricer.priceTier(""))
@@ -108,5 +117,6 @@ class UsagePricerTest {
         assertTrue(UsagePricer.shouldBill("https://api.deepseek.com/chat/completions", true))
         assertFalse(UsagePricer.shouldBill("https://api.example.com/chat/completions", true))
         assertFalse(UsagePricer.shouldBill("https://api.deepseek.com/chat/completions", false))
+        assertFalse(UsagePricer.shouldBill("https://other.example/deepseek.com/chat/completions", true))
     }
 }

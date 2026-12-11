@@ -7,17 +7,24 @@ import com.lovebrain.app.data.db.PersonEntity
 import com.lovebrain.app.data.db.ProfileActivityEntity
 import com.lovebrain.app.data.db.SupplementEntity
 import com.lovebrain.app.data.db.UsageEventEntity
+import com.lovebrain.app.data.db.UserProfileEntity
+import com.lovebrain.app.domain.backup.ARCHIVE_VERSION
+import com.lovebrain.app.domain.backup.LEGACY_ARCHIVE_VERSION
+import com.lovebrain.app.domain.backup.PORTABLE_FORMAT
+import com.lovebrain.app.domain.backup.PORTABLE_VERSION
 import com.lovebrain.app.domain.port.Clock
 import com.lovebrain.app.domain.port.FactsInput
+import com.lovebrain.app.domain.port.ArchiveCursor
 import com.lovebrain.app.domain.port.KnowledgeRepository
 import com.lovebrain.app.domain.port.ProfileInput
-import com.lovebrain.app.domain.port.PrivateMediaFormat
 import com.lovebrain.app.domain.port.PrivateMediaKey
 import com.lovebrain.app.domain.port.PrivateMediaStorePort
 import com.lovebrain.app.domain.port.SupplementFactsCursor
 import com.lovebrain.app.model.ActivityKind
 import com.lovebrain.app.model.BgFactsPromptOutput
 import com.lovebrain.app.model.BgProfilePromptOutput
+import com.lovebrain.app.model.BgObservationOutput
+import com.lovebrain.app.model.BgScoresOutput
 import com.lovebrain.app.model.CandidateId
 import com.lovebrain.app.model.CapturedMessage
 import com.lovebrain.app.model.ChatGroup
@@ -25,6 +32,7 @@ import com.lovebrain.app.model.ChatRecord
 import com.lovebrain.app.model.CommitResult
 import com.lovebrain.app.model.ExportedPersonRecord
 import com.lovebrain.app.model.ExportedSupplement
+import com.lovebrain.app.model.ExportedUserProfile
 import com.lovebrain.app.model.KnowledgeExportEnvelope
 import com.lovebrain.app.model.KnowledgeSnapshot
 import com.lovebrain.app.model.LifeItem
@@ -46,6 +54,7 @@ import com.lovebrain.app.model.SupplementItem
 import com.lovebrain.app.model.SupplementKind
 import com.lovebrain.app.model.TrendPoint
 import com.lovebrain.app.model.UsageEntry
+import com.lovebrain.app.model.UserProfile
 import com.lovebrain.app.util.L
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.flow.Flow
@@ -54,6 +63,7 @@ import kotlinx.coroutines.flow.map
 import kotlinx.serialization.encodeToString
 import kotlinx.serialization.json.Json
 import java.time.Instant
+import java.time.Duration
 import java.time.LocalDate
 import java.time.ZoneId
 import java.time.format.DateTimeFormatter
@@ -68,6 +78,7 @@ class RoomKnowledgeRepository(
 
     private val json = Json { ignoreUnknownKeys = true; encodeDefaults = true }
     private val dayFmt = DateTimeFormatter.ofPattern("yyyy-MM-dd").withZone(ZoneId.systemDefault())
+    private val candidateRetentionMillis = Duration.ofDays(1).toMillis()
 
     override fun observeSnapshot(): Flow<KnowledgeSnapshot> =
         db.personDao().observeAll().map { entities ->
@@ -185,7 +196,7 @@ class RoomKnowledgeRepository(
     override suspend fun deletePerson(id: PersonId): CommitResult = safeCommit {
         val removed = db.withTransaction {
             val person = db.personDao().getById(id.value) ?: return@withTransaction emptyList()
-            val keys = listOfNotNull(person.photoPath) + db.supplementDao().getForPerson(id.value).mapNotNull { it.audioPath }
+            val keys = listOfNotNull(person.photoPath)
             db.usageEventDao().anonymizeForPerson(id.value, "已删除人物")
             db.activityDao().deleteForPerson(id.value)
             db.personDao().deleteById(id.value)
@@ -202,6 +213,7 @@ class RoomKnowledgeRepository(
         entity.copy(
             trait = trait.trim().take(60),
             observationJson = observation?.let { json.encodeToString(it) },
+            manuallyEditedFieldsJson = entity.markManual("observation"),
             updatedAtMillis = clock.epochMs()
         )
     }
@@ -209,7 +221,8 @@ class RoomKnowledgeRepository(
     override suspend fun replaceLifeItems(personId: PersonId, items: List<LifeItem>): CommitResult =
         updatePersonEntity(personId) { entity ->
             entity.copy(
-                lifeJson = json.encodeToString(items.take(200)),
+                lifeJson = json.encodeToString(items.takeLast(200)),
+                manuallyEditedFieldsJson = entity.markManual("life"),
                 updatedAtMillis = clock.epochMs()
             )
         }
@@ -218,6 +231,7 @@ class RoomKnowledgeRepository(
         updatePersonEntity(personId) { entity ->
             entity.copy(
                 memoriesJson = json.encodeToString(items.take(200)),
+                manuallyEditedFieldsJson = entity.markManual("memories"),
                 updatedAtMillis = clock.epochMs()
             )
         }
@@ -226,6 +240,7 @@ class RoomKnowledgeRepository(
         updatePersonEntity(personId) { entity ->
             entity.copy(
                 recentJson = recent?.let { json.encodeToString(it.copy(validUntil = normalizeExpiry(it.validUntil))) },
+                manuallyEditedFieldsJson = entity.markManual("recent"),
                 updatedAtMillis = clock.epochMs()
             )
         }
@@ -234,20 +249,23 @@ class RoomKnowledgeRepository(
         updatePersonEntity(personId) { entity ->
             entity.copy(
                 insightJson = insight?.let { json.encodeToString(it) },
+                manuallyEditedFieldsJson = entity.markManual("insight"),
                 updatedAtMillis = clock.epochMs()
             )
         }
 
     override suspend fun saveSupplement(item: SupplementItem): CommitResult = safeCommit {
-        require(item.audioPath == null || PrivateMediaKey.isAudio(item.audioPath)) { "补充录音键不合法" }
+        require(item.text.isNotBlank()) { "补充互动正文不能为空" }
         val now = clock.epochMs()
-        val replaced = db.withTransaction {
+        db.withTransaction {
             val person = db.personDao().getById(item.personId.value)
                 ?: throw IllegalStateException("人物不存在，无法保存补充互动")
             val id = item.id.ifBlank { "sup_${UUID.randomUUID()}" }
             val previous = db.supplementDao().getById(id)
             require(previous == null || previous.personId == person.id) { "补充互动不属于当前人物" }
-            val date = item.date.ifBlank { clock.today() }
+            val date = requireNotNull(parseExpiry(item.date.trim().ifEmpty { clock.today() })) {
+                "补充互动日期须采用 YYYY-MM-DD 格式"
+            }
             val kind = item.kind.wireValue
             val text = item.text.trim()
             val factsToken = when {
@@ -261,8 +279,8 @@ class RoomKnowledgeRepository(
                 date = date,
                 kind = kind,
                 text = text,
-                audioPath = item.audioPath,
-                audioMime = item.audioMime,
+                audioPath = null,
+                audioMime = null,
                 createdAtMillis = previous?.createdAtMillis ?: item.createdAtMillis.takeIf { it > 0L } ?: now,
                 factsPendingToken = factsToken
             )
@@ -277,19 +295,11 @@ class RoomKnowledgeRepository(
                     createdAtMillis = now
                 )
             )
-            previous?.audioPath?.takeUnless { it == entity.audioPath }
         }
-        if (replaced != null) media?.discardUnreferenced(listOf(replaced))
     }
 
     override suspend fun deleteSupplement(personId: PersonId, supplementId: String): CommitResult = safeCommit {
-        val removed = db.withTransaction {
-            val previous = db.supplementDao().getById(supplementId)
-                ?.takeIf { it.personId == personId.value } ?: return@withTransaction null
-            db.supplementDao().deleteById(personId.value, supplementId)
-            previous.audioPath
-        }
-        if (removed != null) media?.discardUnreferenced(listOf(removed))
+        db.supplementDao().deleteById(personId.value, supplementId)
     }
 
     /**
@@ -308,18 +318,19 @@ class RoomKnowledgeRepository(
         db.withTransaction {
             val person = db.personDao().getById(round.personId.value)
                 ?: throw IllegalStateException("当前人物已删除，无法归档本轮对话")
-            if (db.chatDao().containsRound(person.id, round.roundId.value)) return@withTransaction
+            val candidateDao = db.replyCandidateDao()
+            val expiredBefore = now - candidateRetentionMillis
+            if (db.chatDao().containsRound(person.id, round.roundId.value)) {
+                candidateDao.deleteUnarchivedBefore(person.id, expiredBefore)
+                return@withTransaction
+            }
 
-            val selectedEntities = if (selectedCandidateIds.isNotEmpty()) {
-                val ids = selectedCandidateIds.map { it.value }
-                val fetched = db.replyCandidateDao().getByIds(ids)
-                require(fetched.all { it.personId == round.personId.value }) {
-                    "候选不属于当前人物，拒绝归档"
-                }
-                db.replyCandidateDao().markArchived(ids)
-                fetched
-            } else {
-                emptyList()
+            val ids = selectedCandidateIds.map { it.value }.distinct()
+            require(ids.size <= 1) { "每轮最多归档一条选中候选" }
+            val selected = if (ids.isEmpty()) null else {
+                candidateDao.getByIds(ids).singleOrNull()?.takeIf {
+                    it.personId == person.id && !it.archived && it.text.isNotBlank()
+                } ?: throw IllegalArgumentException("选中候选不可归档")
             }
 
             val rows = mutableListOf<ChatMessageEntity>()
@@ -339,7 +350,7 @@ class RoomKnowledgeRepository(
                     )
                 }
             }
-            selectedEntities.forEach { cand ->
+            selected?.let { cand ->
                 rows.add(
                     ChatMessageEntity(
                         id = "${round.roundId.value}_u_${seq++}",
@@ -351,7 +362,9 @@ class RoomKnowledgeRepository(
                         dayKey = dayKey
                     )
                 )
+                candidateDao.markArchived(ids)
             }
+            candidateDao.deleteUnarchivedBefore(person.id, expiredBefore)
 
             if (rows.isNotEmpty()) {
                 db.chatDao().insertAll(rows)
@@ -382,14 +395,42 @@ class RoomKnowledgeRepository(
 
     override suspend fun getUnprocessedEventsForFacts(personId: PersonId): FactsInput = db.withTransaction {
         val person = db.personDao().getById(personId.value) ?: return@withTransaction FactsInput(0, null, emptyList(), emptyList())
-        val rounds = db.chatDao().getInArchiveOrder(person.id).groupBy { it.roundId }
+        val rounds = db.chatDao().getInArchiveOrder(person.id).groupByArchiveRound()
         val pending = rounds.afterCursor(person.factsCursorRoundId)
         val supplements = db.supplementDao().getPendingFacts(person.id)
+        val events = mutableListOf<String>()
+        val totalBudget = 12_000
+        val supplementReserve = if (supplements.isEmpty()) 0 else 2_500
+        var remaining = totalBudget - supplementReserve
+        var lastRound: String? = null
+        var includedRounds = 0
+        for (round in pending) {
+            val lines = round.map { it.asPromptEvent().take(2_000) }
+            val size = lines.sumOf { it.length + 1 }
+            if (size > remaining && includedRounds > 0) break
+            // 超长单轮只限制模型输入，完整对话仍保存在 chat_messages。
+            val included = boundedPromptLines(lines, remaining)
+            events += included
+            remaining -= included.sumOf { it.length + 1 }
+            lastRound = round.first().roundId
+            includedRounds++
+        }
+        remaining += supplementReserve
+        val includedSupplements = mutableListOf<SupplementFactsCursor>()
+        for (supplement in supplements) {
+            val line = supplement.asPromptEvent().take(2_000)
+            if (line.length + 1 > remaining) break
+            events += line
+            remaining -= line.length + 1
+            includedSupplements += SupplementFactsCursor(supplement.id, checkNotNull(supplement.factsPendingToken))
+        }
         FactsInput(
             pendingRoundCount = pending.size,
-            latestRoundId = rounds.keys.lastOrNull(),
-            events = pending.flatMap { round -> round.map { it.asPromptEvent() } } + supplements.map { it.asPromptEvent() },
-            supplements = supplements.map { SupplementFactsCursor(it.id, checkNotNull(it.factsPendingToken)) }
+            latestRoundId = lastRound ?: person.factsCursorRoundId?.takeIf { it in rounds },
+            events = events,
+            supplements = includedSupplements,
+            hasMore = includedRounds < pending.size || includedSupplements.size < supplements.size,
+            cursorAtRead = ArchiveCursor(person.factsCursorRoundId)
         )
     }
 
@@ -399,14 +440,26 @@ class RoomKnowledgeRepository(
     ): ProfileInput = db.withTransaction {
         require(maxRounds > 0) { "画像窗口轮数必须大于零" }
         val person = db.personDao().getById(personId.value) ?: return@withTransaction ProfileInput(0, null, emptyList())
-        val rounds = db.chatDao().getInArchiveOrder(person.id).groupBy { it.roundId }
+        val rounds = db.chatDao().getInArchiveOrder(person.id).groupByArchiveRound()
         val windowEvents = rounds.values.toList().takeLast(maxRounds).flatten().map { it.asPromptEvent() }
         val supplements = db.supplementDao().getForPerson(person.id).filter { it.text.isNotBlank() }.takeLast(15)
         ProfileInput(
             pendingRoundCount = rounds.afterCursor(person.profileCursorRoundId).size,
             latestRoundId = rounds.keys.lastOrNull(),
-            events = windowEvents + supplements.map { it.asPromptEvent() }
+            events = boundedPromptLines(windowEvents.asReversed(), 9_000).asReversed() +
+                boundedPromptLines(supplements.asReversed().map { it.asPromptEvent() }, 3_000).asReversed(),
+            cursorAtRead = ArchiveCursor(person.profileCursorRoundId)
         )
+    }
+
+    private fun boundedPromptLines(lines: List<String>, charBudget: Int): List<String> = buildList {
+        var remaining = charBudget
+        for (line in lines) {
+            if (remaining <= 1) break
+            val bounded = line.take(minOf(2_000, remaining - 1))
+            add(bounded)
+            remaining -= bounded.length + 1
+        }
     }
 
     private fun Map<String, List<ChatMessageEntity>>.afterCursor(cursor: String?): List<List<ChatMessageEntity>> {
@@ -436,6 +489,9 @@ class RoomKnowledgeRepository(
         val now = clock.epochMs()
         db.withTransaction {
             val entity = db.personDao().getById(personId.value) ?: error("提取完成前人物已删除")
+            check(input.cursorAtRead == null || input.cursorAtRead.roundId == entity.factsCursorRoundId) {
+                "归档游标已变化，旧提取结果已作废"
+            }
             val supplementsUnchanged = input.supplements.all { cursor ->
                 db.supplementDao().getById(cursor.id)?.let { it.personId == entity.id && it.factsPendingToken == cursor.token } == true
             }
@@ -467,7 +523,7 @@ class RoomKnowledgeRepository(
             // 增量应用 life[]
             val lifeList = decodeLife(entity.lifeJson).toMutableList()
             var lifeSeq = nextSequence(lifeList.map { it.id }, "L")
-            output.life.forEach { op ->
+            output.life.takeUnless { "life" in manual }.orEmpty().forEach { op ->
                 when (op.op) {
                     "add" -> if (!op.content.isNullOrBlank()) {
                         lifeList.add(LifeItem("L${lifeSeq++}", op.category?.ifBlank { "日常" } ?: "日常", op.content.trim()))
@@ -489,7 +545,7 @@ class RoomKnowledgeRepository(
             val memList = decodeMemories(entity.memoriesJson).toMutableList()
             var memSeq = nextSequence(memList.map { it.id }, "M")
             var addedMemories = 0
-            output.memories.forEach { op ->
+            output.memories.takeUnless { "memories" in manual }.orEmpty().forEach { op ->
                 when (op.op) {
                     "add" -> if (!op.title.isNullOrBlank() && !op.content.isNullOrBlank()) {
                         memList.add(
@@ -519,7 +575,7 @@ class RoomKnowledgeRepository(
             }
 
             // 应用 recent
-            val nextRecentJson = when (output.recent?.op) {
+            val nextRecentJson = when (output.recent?.op?.takeUnless { "recent" in manual }) {
                 "clear" -> null
                 "update" -> if (!output.recent.title.isNullOrBlank() && !output.recent.description.isNullOrBlank()) {
                     json.encodeToString(
@@ -527,7 +583,7 @@ class RoomKnowledgeRepository(
                             title = output.recent.title.trim(),
                             description = output.recent.description.trim(),
                             highlights = output.recent.highlights.map { it.trim().take(22) }.filter { it.isNotEmpty() }.take(6),
-                            validUntil = normalizeExpiry(output.recent.validUntil)
+                            validUntil = output.recent.validUntil?.let(::parseExpiry)
                         )
                     )
                 } else entity.recentJson
@@ -543,8 +599,8 @@ class RoomKnowledgeRepository(
                     job = nextJob,
                     mbti = nextMbti,
                     zodiac = nextZodiac,
-                    lifeJson = json.encodeToString(lifeList.take(200)),
-                    memoriesJson = json.encodeToString(memList.take(200)),
+                    lifeJson = if ("life" in manual) entity.lifeJson else json.encodeToString(lifeList.takeLast(200)),
+                    memoriesJson = if ("memories" in manual) entity.memoriesJson else json.encodeToString(memList.takeLast(200)),
                     recentJson = nextRecentJson,
                     factsCursorRoundId = input.latestRoundId ?: entity.factsCursorRoundId?.takeUnless { it.startsWith("sup_") },
                     updatedAtMillis = now
@@ -570,11 +626,17 @@ class RoomKnowledgeRepository(
         personId: PersonId,
         output: BgProfilePromptOutput,
         newProfileCursorRoundId: String,
-        usage: UsageEntry
+        usage: UsageEntry,
+        cursorAtRead: ArchiveCursor?
     ): CommitResult = safeCommit {
         val now = clock.epochMs()
         db.withTransaction {
             val entity = db.personDao().getById(personId.value) ?: error("画像更新完成前人物已删除")
+            check(cursorAtRead == null ||
+                cursorAtRead.roundId == entity.profileCursorRoundId &&
+                db.chatDao().containsRound(entity.id, newProfileCursorRoundId)
+            ) { "归档游标已变化，旧画像结果已作废" }
+            val manual = decodeStringSet(entity.manuallyEditedFieldsJson)
 
             val nextTagsJson = output.tags
                 ?.map { it.trim().take(20) }
@@ -584,37 +646,28 @@ class RoomKnowledgeRepository(
                 ?.let { json.encodeToString(it) }
                 ?: entity.tagsJson
 
-            val nextTrait = output.observation?.trait?.trim()?.take(60)?.takeIf { it.isNotEmpty() } ?: entity.trait
-            val nextObservationJson = output.observation?.let { obs ->
-                json.encodeToString(
-                    Observation(
-                        label = obs.label.trim(),
-                        title = obs.title.trim(),
-                        description = obs.description.trim(),
-                        traits = obs.traits.take(4),
-                        advice = obs.advice.trim()
-                    )
+            val observationPatch = output.observation?.takeUnless { "observation" in manual }
+            val nextTrait = observationPatch?.trait.clean()?.take(60) ?: entity.trait
+            val nextObservationJson = observationPatch
+                ?.mergeWith(decodeObservationPatch(entity.observationJson))
+                ?.let { json.encodeToString(it) } ?: entity.observationJson
+
+            val nextPhase = RelationPhase.entries.firstOrNull { it.wireValue == output.phase.clean() }?.wireValue
+                ?: entity.phase
+
+            val nextScoresJson = output.scores?.let { patch ->
+                val old = decodeScorePatch(entity.scoresJson)
+                val merged = BgScoresOutput(
+                    intimacy = patch.intimacy?.coerceIn(0, 100) ?: old?.intimacy,
+                    emotion = patch.emotion?.coerceIn(0, 100) ?: old?.emotion,
+                    trust = patch.trust?.coerceIn(0, 100) ?: old?.trust,
+                    safety = patch.safety?.coerceIn(0, 100) ?: old?.safety,
+                    initiative = patch.initiative?.coerceIn(0, 100) ?: old?.initiative
                 )
-            } ?: entity.observationJson
-
-            val nextPhase = output.phase?.let { RelationPhase.fromWireOrLegacy(it).wireValue } ?: entity.phase
-
-            // 仅当 5 个维度全部非 null 时更新雷达，否则维持旧值（无旧值保持 null 显示「待分析」）
-            val nextScoresJson = output.scores?.let { s ->
-                if (s.intimacy != null && s.emotion != null && s.trust != null && s.safety != null && s.initiative != null) {
-                    json.encodeToString(
-                        RadarScores(
-                            intimacy = s.intimacy.coerceIn(0, 100),
-                            emotion = s.emotion.coerceIn(0, 100),
-                            trust = s.trust.coerceIn(0, 100),
-                            safety = s.safety.coerceIn(0, 100),
-                            initiative = s.initiative.coerceIn(0, 100)
-                        )
-                    )
-                } else null
+                merged.takeUnless { it == BgScoresOutput() }?.let { json.encodeToString(it) }
             } ?: entity.scoresJson
 
-            val nextInsightJson = output.insight?.let { ins ->
+            val nextInsightJson = output.insight?.takeUnless { "insight" in manual }?.let { ins ->
                 json.encodeToString(
                     RelationshipInsight(
                         title = ins.title.trim().take(100),
@@ -653,23 +706,27 @@ class RoomKnowledgeRepository(
 
     suspend fun exportPreparedArchive(personIds: List<PersonId>? = null): KnowledgeExportEnvelope = exportRecords(personIds, true)
 
-    private suspend fun exportRecords(personIds: List<PersonId>?, withMedia: Boolean): KnowledgeExportEnvelope = db.withTransaction {
+    private suspend fun exportRecords(personIds: List<PersonId>?, full: Boolean): KnowledgeExportEnvelope = db.withTransaction {
         val all = db.personDao().getAll()
         val filterSet = personIds?.map { it.value }?.toSet()
         val selected = if (filterSet == null) all else all.filter { it.id in filterSet }
         val pinned = selected.firstOrNull { it.pinned }?.id
         KnowledgeExportEnvelope(
-            format = "persona-album-preview",
-            version = if (withMedia) 2 else 1,
+            format = PORTABLE_FORMAT,
+            version = if (full) ARCHIVE_VERSION else PORTABLE_VERSION,
             avatarLibrary = "roles12",
             records = selected.map { e ->
+                val life = decodeLife(e.lifeJson)
+                val memories = decodeMemories(e.memoriesJson)
                 ExportedPersonRecord(
                     id = e.id,
                     name = e.name,
                     bio = e.bio,
                     tags = decodeStringList("tagsJson", e.tagsJson),
                     phase = e.phase,
-                    scores = decodeScores(e.scoresJson)?.toOrderedList(),
+                    scores = if (full) decodeScorePatch(e.scoresJson)?.let {
+                        listOf(it.intimacy, it.emotion, it.trust, it.safety, it.initiative)
+                    } else decodeScores(e.scoresJson)?.toOrderedList(),
                     kind = e.avatarIndex,
                     palette = e.paletteIndex,
                     age = e.ageText,
@@ -679,31 +736,66 @@ class RoomKnowledgeRepository(
                     zodiac = e.zodiac.orEmpty(),
                     trait = e.trait,
                     ratio = e.ratio,
-                    observation = decodeObservation(e.observationJson),
-                    life = decodeLife(e.lifeJson).map { listOf(it.category, it.content) },
-                    // knowledge-v1 三元组不带状态，已取消的约定导出再导回会被当成「已发生」复活，故不导出
-                    memories = decodeMemories(e.memoriesJson)
-                        .filter { it.status != MemoryStatus.CANCELLED }
+                    observation = if (full) null else decodeObservation(e.observationJson),
+                    life = if (full) emptyList() else life.map { listOf(it.category, it.content) },
+                    memories = if (full) emptyList() else memories.filter { it.status != MemoryStatus.CANCELLED }
                         .map { listOf(it.fullDate, it.title, it.content) },
-                    recent = activeRecent(e.recentJson),
+                    recent = if (full) e.recentJson?.let { json.decodeFromString<RecentStatus>(it) }
+                    else activeRecent(e.recentJson),
                     insight = decodeInsight(e.insightJson),
                     trend = decodeTrend(e.trendJson),
-                    photoPath = e.photoPath.takeIf { withMedia },
-                    supplements = if (withMedia) db.supplementDao().getForPerson(e.id).map { it.exportRecord() } else emptyList()
+                    photoPath = e.photoPath.takeIf { full },
+                    supplements = if (full) db.supplementDao().getForPerson(e.id).map { it.exportRecord() } else emptyList(),
+                    chatMessages = if (full) db.chatDao().getInArchiveOrder(e.id).map { it.exportRecord() } else emptyList(),
+                    archivedRoundCount = if (full) e.archivedRoundCount else 0,
+                    manuallyEditedFields = if (full) decodeStringSet(e.manuallyEditedFieldsJson) else emptySet(),
+                    memoryItems = memories.takeIf { full },
+                    lifeItems = life.takeIf { full },
+                    observationPatch = if (full) decodeObservationPatch(e.observationJson) else null,
+                    factsCursorRoundId = e.factsCursorRoundId.takeIf { full },
+                    profileCursorRoundId = e.profileCursorRoundId.takeIf { full },
+                    updatedAtMillis = e.updatedAtMillis.takeIf { full }
                 )
             },
             pinned = pinned,
-            exportedAt = Instant.ofEpochMilli(clock.epochMs()).toString()
+            exportedAt = Instant.ofEpochMilli(clock.epochMs()).toString(),
+            userProfile = if (full && personIds == null) db.userProfileDao().getSelf()?.exportRecord() else null
         )
     }
+
+    private fun ChatMessageEntity.exportRecord() = ChatRecord(
+        id = id,
+        personId = PersonId(personId),
+        roundId = RoundId(roundId),
+        role = MessageRole.valueOf(role),
+        text = text,
+        epochMillis = epochMillis,
+        dayKey = dayKey
+    )
+
+    private fun UserProfileEntity.exportRecord() = ExportedUserProfile(
+        profile = UserProfile(
+            name = name,
+            ageText = ageText,
+            city = city,
+            job = job,
+            mbti = mbti,
+            zodiac = zodiac,
+            intro = intro,
+            photoPath = photoPath,
+            avatarIndex = avatarIndex,
+            customOptions = json.decodeFromString(customOptionsJson),
+            choices = json.decodeFromString(choicesJson)
+        ),
+        updatedAtMillis = updatedAtMillis
+    )
 
     private fun SupplementEntity.exportRecord() = ExportedSupplement(
         date = date,
         kind = SupplementKind.fromWire(kind),
         text = text,
-        audioPath = audioPath,
-        audioMime = audioMime,
-        createdAtMillis = createdAtMillis
+        createdAtMillis = createdAtMillis,
+        factsPending = factsPendingToken != null && text.isNotBlank()
     )
 
     /** 便携增量导入（不覆盖已有同 ID 人物） */
@@ -712,17 +804,32 @@ class RoomKnowledgeRepository(
     suspend fun importPreparedArchive(envelope: KnowledgeExportEnvelope): CommitResult = importRecords(envelope, true)
 
     private suspend fun importRecords(envelope: KnowledgeExportEnvelope, withMedia: Boolean): CommitResult = safeCommit {
-        require(envelope.format == "persona-album-preview" && envelope.version == (if (withMedia) 2 else 1)) {
+        val full = envelope.version == ARCHIVE_VERSION
+        val supportedVersion = if (withMedia) full || envelope.version == LEGACY_ARCHIVE_VERSION
+        else envelope.version == PORTABLE_VERSION
+        require(envelope.format == PORTABLE_FORMAT && supportedVersion) {
             "不支持的导入格式或版本"
         }
         require(envelope.avatarLibrary in setOf("roles2", "roles12")) { "不支持的头像库版本" }
-        require(envelope.records.isNotEmpty()) { "备份没有人物记录" }
-        val records = envelope.records.mapIndexed { index, record -> record.validated(index + 1, withMedia) }
+        val self = envelope.userProfile
+        require(full || self == null) { "旧版备份不支持个人资料" }
+        require(envelope.records.isNotEmpty() || self != null) { "备份没有人物记录或个人资料" }
+        if (self != null) {
+            require(self.profile.photoPath?.let(PrivateMediaKey::isAvatar) != false) { "个人头像键不合法" }
+            require(self.profile.avatarIndex in 0..11 && self.updatedAtMillis >= 0L) { "个人资料格式无效" }
+        }
+        val records = envelope.records.mapIndexed { index, record -> record.validated(index + 1, withMedia, full) }
         require(records.map { it.id }.distinct().size == records.size) { "备份包含重复人物 ID" }
+        val chatIds = records.flatMap { record -> record.chatMessages.map { it.id } }
+        require(chatIds.toSet().size == chatIds.size) { "备份包含重复聊天 ID" }
         require(envelope.pinned == null || records.any { it.id == envelope.pinned }) { "备份的置顶人物不在人物列表中" }
         val now = clock.epochMs()
         db.withTransaction {
             val restorePin = withMedia && envelope.pinned != null && db.personDao().getAll().none { it.pinned }
+            val existingChatIds = chatIds.chunked(500).flatMap { db.chatDao().getExistingMessageIds(it) }.toSet()
+            if (self != null && db.userProfileDao().getSelf() == null) {
+                db.userProfileDao().upsert(self.toEntity())
+            }
             records.forEach { rec ->
                 val targetId = if (db.personDao().getById(rec.id) == null) {
                     rec.id
@@ -730,19 +837,19 @@ class RoomKnowledgeRepository(
                     "imp_${UUID.randomUUID()}"
                 }
                 val scores = rec.scores?.let {
-                    RadarScores(it[0], it[1], it[2], it[3], it[4])
+                    BgScoresOutput(it[0], it[1], it[2], it[3], it[4])
                 }
-                val lifeItems = rec.life.mapIndexed { idx, pair ->
+                val lifeItems = rec.lifeItems ?: rec.life.mapIndexed { idx, pair ->
                     LifeItem("L${idx + 1}", pair[0], pair[1])
                 }
-                val memItems = rec.memories.mapIndexed { idx, triple ->
+                val memItems = rec.memoryItems ?: rec.memories.mapIndexed { idx, triple ->
                     MemoryItem("M${idx + 1}", triple[0], triple[1], triple[2])
                 }
                 db.personDao().upsert(
                     PersonEntity(
                         id = targetId,
                         name = rec.name,
-                        bio = rec.bio.ifBlank { buildBio(rec.age, rec.city, rec.job) },
+                        bio = if (full) rec.bio else rec.bio.ifBlank { buildBio(rec.age, rec.city, rec.job) },
                         tagsJson = json.encodeToString(rec.tags),
                         phase = RelationPhase.fromWireOrLegacy(rec.phase).wireValue,
                         mbti = rec.mbti.takeIf { it.isNotBlank() },
@@ -757,19 +864,42 @@ class RoomKnowledgeRepository(
                         job = rec.job,
                         trait = rec.trait,
                         ratio = rec.ratio,
-                        observationJson = rec.observation?.let { json.encodeToString(it) },
+                        observationJson = rec.observationPatch?.let { json.encodeToString(it) }
+                            ?: rec.observation?.let { json.encodeToString(it) },
                         lifeJson = json.encodeToString(lifeItems),
                         memoriesJson = json.encodeToString(memItems),
                         recentJson = rec.recent?.let { json.encodeToString(it) },
                         insightJson = rec.insight?.let { json.encodeToString(it) },
                         trendJson = json.encodeToString(rec.trend),
-                        manuallyEditedFieldsJson = "[]",
-                        factsCursorRoundId = null,
-                        profileCursorRoundId = null,
-                        archivedRoundCount = 0,
-                        updatedAtMillis = now
+                        manuallyEditedFieldsJson = json.encodeToString(rec.manuallyEditedFields),
+                        factsCursorRoundId = rec.factsCursorRoundId,
+                        profileCursorRoundId = rec.profileCursorRoundId,
+                        archivedRoundCount = rec.archivedRoundCount,
+                        updatedAtMillis = rec.updatedAtMillis ?: now
                     )
                 )
+                if (rec.chatMessages.isNotEmpty()) {
+                    db.chatDao().insertAll(rec.chatMessages.map { message ->
+                        val legacyPrefix = "${rec.id}_legacy_"
+                        val id = when {
+                            message.id.startsWith(legacyPrefix) && (targetId != rec.id || message.id in existingChatIds) ->
+                                legacySequence(rec.id, message.id)
+                                    ?.let { "${targetId}_legacy_import_${UUID.randomUUID()}_$it" }
+                                    ?: "${targetId}_legacy_${UUID.randomUUID()}"
+                            message.id in existingChatIds -> "imp_${UUID.randomUUID()}"
+                            else -> message.id
+                        }
+                        ChatMessageEntity(
+                            id = id,
+                            personId = targetId,
+                            roundId = message.roundId.value,
+                            role = message.role.name,
+                            text = message.text,
+                            epochMillis = message.epochMillis,
+                            dayKey = message.dayKey
+                        )
+                    })
+                }
                 rec.supplements.forEach { entry ->
                     db.supplementDao().upsert(
                         SupplementEntity(
@@ -778,10 +908,10 @@ class RoomKnowledgeRepository(
                             date = entry.date,
                             kind = entry.kind.wireValue,
                             text = entry.text,
-                            audioPath = entry.audioPath,
-                            audioMime = entry.audioMime,
+                            audioPath = null,
+                            audioMime = null,
                             createdAtMillis = entry.createdAtMillis,
-                            factsPendingToken = null
+                            factsPendingToken = if (entry.factsPending) UUID.randomUUID().toString() else null
                         )
                     )
                 }
@@ -789,19 +919,59 @@ class RoomKnowledgeRepository(
         }
     }
 
-    private fun ExportedPersonRecord.validated(position: Int, withMedia: Boolean): ExportedPersonRecord {
+    private fun ExportedUserProfile.toEntity(): UserProfileEntity = UserProfileEntity(
+        name = profile.name,
+        ageText = profile.ageText,
+        city = profile.city,
+        job = profile.job,
+        mbti = profile.mbti,
+        zodiac = profile.zodiac,
+        intro = profile.intro,
+        photoPath = profile.photoPath,
+        avatarIndex = profile.avatarIndex,
+        customOptionsJson = json.encodeToString(profile.customOptions),
+        choicesJson = json.encodeToString(profile.choices),
+        updatedAtMillis = updatedAtMillis
+    )
+
+    private fun ExportedPersonRecord.validated(position: Int, withMedia: Boolean, full: Boolean): ExportedPersonRecord {
         val prefix = "备份第 $position 个人物："
         require(id.isNotBlank()) { "${prefix}缺少 ID" }
         require(name.isNotBlank()) { "${prefix}昵称不能为空" }
         val cleanAge = age.trim()
         require(cleanAge.isEmpty() || cleanAge.toIntOrNull()?.let { it in 1..120 } == true) { "${prefix}年龄须为 1–120 或留空" }
-        require(scores == null || scores.size == 5 && scores.all { it in 0..100 }) { "${prefix}五维分数无效" }
+        require(scores == null || scores.size == 5 && scores.all { it?.let { score -> score in 0..100 } ?: full }) {
+            "${prefix}五维分数无效"
+        }
         require(ratio == null || ratio in 0..100) { "${prefix}互动比例无效" }
         require(life.all { row -> row.size == 2 && row.all { it.isNotBlank() } }) { "${prefix}生活切片字段不完整" }
         require(memories.all { row -> row.size == 3 && row.all { it.isNotBlank() } }) { "${prefix}共同记忆字段不完整" }
         require(trend.all { it.date.isNotBlank() && it.score in 0..100 }) { "${prefix}互动趋势无效" }
         require(withMedia || photoPath == null && supplements.isEmpty()) { "${prefix}旧版备份不支持附件" }
         require(photoPath == null || PrivateMediaKey.isAvatar(photoPath)) { "${prefix}头像键不合法" }
+        if (full) {
+            require(archivedRoundCount >= 0 && (updatedAtMillis == null || updatedAtMillis >= 0L)) {
+                "${prefix}归档计数或更新时间无效"
+            }
+            require(chatMessages.all {
+                it.personId.value == id && it.id.isNotBlank() && it.roundId.value.isNotBlank() &&
+                    it.text.isNotBlank() && it.dayKey.isNotBlank()
+            }) { "${prefix}聊天记录字段不完整" }
+            require(lifeItems.orEmpty().all { it.id.isNotBlank() && it.category.isNotBlank() && it.content.isNotBlank() }) {
+                "${prefix}生活切片字段不完整"
+            }
+            require(memoryItems.orEmpty().all { it.id.isNotBlank() && it.fullDate.isNotBlank() && it.title.isNotBlank() }) {
+                "${prefix}共同记忆字段不完整"
+            }
+            return copy(supplements = supplements.mapIndexed { index, item ->
+                item.validated("${prefix}补充互动 ${index + 1}", preserveText = true)
+            })
+        }
+        require(chatMessages.isEmpty() && archivedRoundCount == 0 && manuallyEditedFields.isEmpty() &&
+            memoryItems == null && lifeItems == null && observationPatch == null &&
+            factsCursorRoundId == null && profileCursorRoundId == null && updatedAtMillis == null &&
+            supplements.none { it.factsPending }
+        ) { "${prefix}旧版备份包含新版字段" }
         return copy(
             name = name.trim().take(20),
             bio = bio.trim().take(1200),
@@ -837,20 +1007,15 @@ class RoomKnowledgeRepository(
         )
     }
 
-    private fun ExportedSupplement.validated(label: String): ExportedSupplement {
+    private fun ExportedSupplement.validated(label: String, preserveText: Boolean = false): ExportedSupplement {
         val normalizedDate = try {
             LocalDate.parse(date.trim()).toString()
         } catch (e: DateTimeParseException) {
             throw IllegalArgumentException("$label 的日期格式无效", e)
         }
-        val mime = PrivateMediaFormat.audioMime(audioMime)
-        val key = audioPath
-        require(key == null && audioMime == null || key != null && PrivateMediaKey.isAudio(key) && mime != null) {
-            "$label 的音频键或 MIME 无效"
-        }
-        require(text.isNotBlank() || key != null) { "$label 缺少正文与音频" }
+        require(!factsPending || text.isNotBlank()) { "$label 的待抽取正文为空" }
         require(createdAtMillis >= 0L) { "$label 的记录时间无效" }
-        return copy(date = normalizedDate, text = text.trim().take(5000), audioMime = mime)
+        return copy(date = normalizedDate, text = if (preserveText) text else text.trim().take(5000))
     }
 
     private fun List<String>.cleaned(maxItems: Int, maxLength: Int): List<String> =
@@ -883,23 +1048,20 @@ class RoomKnowledgeRepository(
             job.takeIf { it.isNotBlank() }
         ).joinToString(" · ")
 
-    private fun computeLocalRatio(chats: List<ChatMessageEntity>): Int? {
-        if (chats.size < 4) return null
-        val otherCount = chats.count { it.role == MessageRole.OTHER.name }
-        return ((otherCount * 100.0) / chats.size).toInt().coerceIn(0, 100)
-    }
+    private fun PersonEntity.markManual(field: String): String =
+        json.encodeToString((decodeStringSet(manuallyEditedFieldsJson) + field).toList())
 
-    private fun computeLocalTrend(chats: List<ChatMessageEntity>): List<TrendPoint> {
-        val byDay = chats.groupBy { it.dayKey }.toSortedMap()
-        if (byDay.isEmpty()) return emptyList()
-        val maxWeight = byDay.values.maxOf { list -> list.sumOf { 10 + it.text.length.coerceAtMost(80) } }
-            .coerceAtLeast(1)
-        return byDay.entries.map { (day, list) ->
-            val weight = list.sumOf { 10 + it.text.length.coerceAtMost(80) }
-            val normalized = ((weight * 100.0) / maxWeight).toInt().coerceIn(5, 100)
-            TrendPoint(date = day, score = normalized)
-        }
-    }
+    private fun String?.clean(): String? = this?.trim()?.takeIf { it.isNotEmpty() }
+
+    private fun BgObservationOutput.mergeWith(old: BgObservationOutput?): BgObservationOutput? =
+        BgObservationOutput(
+            label = label.clean() ?: old?.label,
+            title = title.clean() ?: old?.title,
+            description = description.clean() ?: old?.description,
+            traits = traits?.filter { it.label.isNotBlank() && it.value.isNotBlank() }
+                ?.take(4)?.takeIf { it.isNotEmpty() } ?: old?.traits,
+            advice = advice.clean() ?: old?.advice
+        ).takeUnless { it == BgObservationOutput() }
 
     private fun PersonEntity.toSummary(): PersonSummary = PersonSummary(
         id = PersonId(id),
@@ -962,8 +1124,6 @@ class RoomKnowledgeRepository(
                     date = s.date,
                     kind = SupplementKind.fromWire(s.kind),
                     text = s.text,
-                    audioPath = s.audioPath,
-                    audioMime = s.audioMime,
                     createdAtMillis = s.createdAtMillis
                 )
             },
@@ -1013,8 +1173,31 @@ class RoomKnowledgeRepository(
     private fun decodeStringSet(raw: String): Set<String> =
         decodeStringList("manuallyEditedFieldsJson", raw).toSet()
 
-    private fun decodeScores(raw: String?): RadarScores? = decodeOrNull("scoresJson", raw)
-    private fun decodeObservation(raw: String?): Observation? = decodeOrNull("observationJson", raw)
+    private fun decodeScorePatch(raw: String?): BgScoresOutput? = decodeOrNull("scoresJson", raw)
+
+    private fun decodeScores(raw: String?): RadarScores? {
+        val scores = decodeScorePatch(raw) ?: return null
+        return RadarScores(
+            scores.intimacy ?: return null,
+            scores.emotion ?: return null,
+            scores.trust ?: return null,
+            scores.safety ?: return null,
+            scores.initiative ?: return null
+        )
+    }
+
+    private fun decodeObservationPatch(raw: String?): BgObservationOutput? = decodeOrNull("observationJson", raw)
+
+    private fun decodeObservation(raw: String?): Observation? {
+        val observation = decodeObservationPatch(raw) ?: return null
+        return Observation(
+            observation.label ?: return null,
+            observation.title ?: return null,
+            observation.description ?: return null,
+            observation.traits ?: return null,
+            observation.advice ?: return null
+        )
+    }
     private fun decodeLife(raw: String): List<LifeItem> = decodeList("lifeJson", raw)
     private fun decodeMemories(raw: String): List<MemoryItem> = decodeList("memoriesJson", raw)
     private fun decodeRecent(raw: String?): RecentStatus? = decodeOrNull("recentJson", raw)
@@ -1030,12 +1213,16 @@ class RoomKnowledgeRepository(
         return recent.takeUnless { expiry.isBefore(LocalDate.parse(clock.today())) }
     }
 
-    private fun normalizeExpiry(value: String?): String? {
-        val date = value?.trim()?.takeIf { it.isNotEmpty() } ?: return null
+    private fun normalizeExpiry(value: String?): String? = value.clean()?.let {
+        requireNotNull(parseExpiry(it)) { "近况截止日期须采用 YYYY-MM-DD 格式" }
+    }
+
+    private fun parseExpiry(date: String): String? {
+        if (!date.matches(Regex("[0-9]{4}-[0-9]{2}-[0-9]{2}"))) return null
         return try {
             LocalDate.parse(date).toString()
-        } catch (e: DateTimeParseException) {
-            throw IllegalArgumentException("近况截止日期须采用 YYYY-MM-DD 格式", e)
+        } catch (_: DateTimeParseException) {
+            null
         }
     }
     private fun decodeInsight(raw: String?): RelationshipInsight? = decodeOrNull("insightJson", raw)

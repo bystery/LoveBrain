@@ -21,23 +21,23 @@
       ],
       "properties": {
         "trait": {
-          "type": "string",
+          "type": ["string", "null"],
           "minLength": 1
         },
         "label": {
-          "type": "string",
+          "type": ["string", "null"],
           "minLength": 1
         },
         "title": {
-          "type": "string",
+          "type": ["string", "null"],
           "minLength": 1
         },
         "description": {
-          "type": "string",
+          "type": ["string", "null"],
           "minLength": 1
         },
         "traits": {
-          "type": "array",
+          "type": ["array", "null"],
           "minItems": 4,
           "maxItems": 4,
           "items": {
@@ -60,18 +60,10 @@
           }
         },
         "advice": {
-          "type": "string",
+          "type": ["string", "null"],
           "minLength": 1
         }
       },
-      "required": [
-        "trait",
-        "label",
-        "title",
-        "description",
-        "traits",
-        "advice"
-      ],
       "additionalProperties": false
     },
     "phase": {

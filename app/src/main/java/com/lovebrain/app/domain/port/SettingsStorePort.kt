@@ -35,6 +35,7 @@ interface SettingsStorePort {
 
     // 一次性 v1.4.2 -> v1.5 迁移完成标记
     var v15MigrationCompleted: Boolean
+    var v15MigrationV2Completed: Boolean
 
     // 统计快照 JSON
     fun saveApiStats(json: String)

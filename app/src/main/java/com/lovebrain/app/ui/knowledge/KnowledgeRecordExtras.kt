@@ -45,11 +45,10 @@ import com.lovebrain.app.model.SupplementItem
 internal fun RecordSupplement(
     item: SupplementItem,
     focused: Boolean,
-    onEdit: () -> Unit,
-    audio: @Composable (String, String?) -> Unit
+    onEdit: () -> Unit
 ) {
     if (!focused) {
-        SupplementRow(item = item, onEdit = onEdit, audio = audio)
+        SupplementRow(item = item, onEdit = onEdit)
         return
     }
 
@@ -68,8 +67,7 @@ internal fun RecordSupplement(
             .bringIntoViewRequester(requester)
             .onGloballyPositioned { size = Rect(0f, 0f, it.size.width.toFloat(), it.size.height.toFloat()) },
         onEdit = onEdit,
-        focused = true,
-        audio = audio
+        focused = true
     )
 }
 

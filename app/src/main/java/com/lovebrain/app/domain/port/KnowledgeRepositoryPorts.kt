@@ -29,17 +29,22 @@ import kotlinx.coroutines.flow.Flow
 
 data class SupplementFactsCursor(val id: String, val token: String)
 
+data class ArchiveCursor(val roundId: String?)
+
 data class FactsInput(
     val pendingRoundCount: Int,
     val latestRoundId: String?,
     val events: List<String>,
-    val supplements: List<SupplementFactsCursor>
+    val supplements: List<SupplementFactsCursor>,
+    val hasMore: Boolean = false,
+    val cursorAtRead: ArchiveCursor? = null
 )
 
 data class ProfileInput(
     val pendingRoundCount: Int,
     val latestRoundId: String?,
-    val events: List<String>
+    val events: List<String>,
+    val cursorAtRead: ArchiveCursor? = null
 )
 
 /**
@@ -87,7 +92,8 @@ interface KnowledgeRepository {
         personId: PersonId,
         output: BgProfilePromptOutput,
         newProfileCursorRoundId: String,
-        usage: UsageEntry
+        usage: UsageEntry,
+        cursorAtRead: ArchiveCursor? = null
     ): CommitResult
 
     suspend fun exportPortable(personIds: List<PersonId>? = null): KnowledgeExportEnvelope

@@ -140,7 +140,8 @@ class KnowledgeShellLockTest {
             personContext = personContext(),
             candidates = FakeReplyCandidateRepository(),
             backgroundCoordinator = backgroundCoordinator(),
-            archive = mockk<KnowledgeArchivePort>()
+            archive = mockk<KnowledgeArchivePort>(),
+            appScope = kotlinx.coroutines.MainScope()
         )
         shellVm = AppShellViewModel(
             themeRepository = themeRepository(),

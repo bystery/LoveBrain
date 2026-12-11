@@ -137,7 +137,8 @@ class KnowledgeRouteFlowTest {
             },
             candidates = FakeReplyCandidateRepository(),
             backgroundCoordinator = mockk<BackgroundKnowledgeCoordinator>(relaxed = true),
-            archive = mockk<KnowledgeArchivePort>()
+            archive = mockk<KnowledgeArchivePort>(),
+            appScope = kotlinx.coroutines.MainScope()
         )
     }
 
@@ -216,7 +217,7 @@ class KnowledgeRouteFlowTest {
     fun `person tab opens and scrolls to the exact supplement in the record tab`() {
         val personId = PersonId("p1")
         val supplements = (1..5).map { index ->
-            SupplementItem("sup_$index", personId, "2026-11-${26 - index}", SupplementKind.NOTE, "互动 $index")
+            SupplementItem("sup_$index", personId, "2026-11-${26 - index}", SupplementKind.OTHER, "互动 $index")
         }
         val memories = (1..20).map { index -> MemoryItem("m_$index", "2026-11-01", "共同记忆 $index", "") }
         val chatDay = "2026-11-26"
@@ -398,7 +399,7 @@ class KnowledgeRouteFlowTest {
     fun `a tap on the sticky rail gap never falls through to the card scrolling underneath`() {
         val personId = PersonId("p1")
         val supplements = (1..12).map { index ->
-            SupplementItem("sup_$index", personId, "2026-11-${26 - index}", SupplementKind.NOTE, "互动 $index")
+            SupplementItem("sup_$index", personId, "2026-11-${26 - index}", SupplementKind.OTHER, "互动 $index")
         }
         val chatDay = "2026-11-20"
         mount(

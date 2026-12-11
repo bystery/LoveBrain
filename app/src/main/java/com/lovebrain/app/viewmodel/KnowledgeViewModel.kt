@@ -20,6 +20,7 @@ import com.lovebrain.app.model.KnowledgeExportEnvelope
 import com.lovebrain.app.model.PersonDraft
 import com.lovebrain.app.model.PersonId
 import com.lovebrain.app.model.SupplementItem
+import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Job
 import kotlinx.coroutines.flow.MutableSharedFlow
 import kotlinx.coroutines.flow.MutableStateFlow
@@ -40,7 +41,8 @@ class KnowledgeViewModel(
     private val personContext: PersonContextRepository,
     private val candidates: ReplyCandidateRepository,
     private val backgroundCoordinator: BackgroundKnowledgeCoordinator,
-    private val archive: KnowledgeArchivePort
+    private val archive: KnowledgeArchivePort,
+    private val appScope: CoroutineScope
 ) : ViewModel() {
 
     private val _uiState = MutableStateFlow(KnowledgeUiState())
@@ -190,7 +192,9 @@ class KnowledgeViewModel(
             when (result) {
                 CommitResult.Success -> {
                     _effects.tryEmit(KnowledgeEffect.ShowMessage("补充互动已保存"))
-                    backgroundCoordinator.onRoundArchivedOrSupplementAdded(item.personId, forceFacts = true)
+                    appScope.launch {
+                        backgroundCoordinator.onRoundArchivedOrSupplementAdded(item.personId, forceFacts = true)
+                    }
                 }
                 is CommitResult.Failure -> _effects.tryEmit(KnowledgeEffect.ShowMessage(result.message))
             }

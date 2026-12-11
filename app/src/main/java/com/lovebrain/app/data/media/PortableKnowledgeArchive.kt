@@ -3,9 +3,13 @@ package com.lovebrain.app.data.media
 import android.content.ContentResolver
 import android.net.Uri
 import com.lovebrain.app.data.RoomKnowledgeRepository
+import com.lovebrain.app.domain.backup.ARCHIVE_VERSION
 import com.lovebrain.app.domain.backup.ImportParseResult
 import com.lovebrain.app.domain.backup.PortableBackupParser
 import com.lovebrain.app.domain.backup.IMPORT_MAX_BYTES
+import com.lovebrain.app.domain.backup.LEGACY_ARCHIVE_VERSION
+import com.lovebrain.app.domain.backup.PORTABLE_FORMAT
+import com.lovebrain.app.domain.backup.PORTABLE_VERSION
 import com.lovebrain.app.domain.backup.readBounded
 import com.lovebrain.app.domain.port.KnowledgeArchivePort
 import com.lovebrain.app.domain.port.PrivateMediaFormat
@@ -13,6 +17,7 @@ import com.lovebrain.app.domain.port.PrivateMediaKey
 import com.lovebrain.app.model.CommitResult
 import com.lovebrain.app.model.KnowledgeExportEnvelope
 import com.lovebrain.app.model.PersonId
+import com.lovebrain.app.model.SupplementKind
 import java.io.IOException
 import java.io.InputStream
 import java.io.OutputStream
@@ -26,9 +31,17 @@ import kotlinx.coroutines.NonCancellable
 import kotlinx.coroutines.currentCoroutineContext
 import kotlinx.coroutines.ensureActive
 import kotlinx.coroutines.withContext
-import kotlinx.serialization.SerializationException
 import kotlinx.serialization.encodeToString
 import kotlinx.serialization.json.Json
+import kotlinx.serialization.json.JsonArray
+import kotlinx.serialization.json.JsonObject
+import kotlinx.serialization.json.JsonPrimitive
+import kotlinx.serialization.json.contentOrNull
+import kotlinx.serialization.json.decodeFromJsonElement
+import kotlinx.serialization.json.intOrNull
+import kotlinx.serialization.json.jsonArray
+import kotlinx.serialization.json.jsonObject
+import kotlinx.serialization.json.jsonPrimitive
 
 class PortableKnowledgeArchive(
     private val resolver: ContentResolver,
@@ -39,6 +52,7 @@ class PortableKnowledgeArchive(
 
     override suspend fun exportTo(targetUri: String, personIds: List<PersonId>?) = io {
         val manifest = repository.exportPreparedArchive(personIds)
+        if (manifest.records.isEmpty() && manifest.userProfile == null) throw IOException("没有可导出的资料")
         val attachments = manifest.attachmentKeys()
         val bytes = json.encodeToString(manifest).toByteArray(Charsets.UTF_8)
         if (bytes.size > MAX_MANIFEST_BYTES) throw IOException("人物档案超出备份大小限制")
@@ -52,15 +66,17 @@ class PortableKnowledgeArchive(
             zip.closeEntry()
             attachments.forEach { key ->
                 context.ensureActive()
-                zip.putNextEntry(ZipEntry("media/$key"))
-                media.openAttachment(key).use { budget.copy(it, zip, limitFor(key)) }
-                zip.closeEntry()
+                media.openAttachment(key)?.use { attachment ->
+                    zip.putNextEntry(ZipEntry("media/$key"))
+                    budget.copy(attachment, zip, PrivateMediaFormat.AVATAR_LIMIT)
+                    zip.closeEntry()
+                }
             }
         }
     }
 
     override suspend fun preview(sourceUri: String): KnowledgeExportEnvelope = io {
-        readSource(sourceUri, onLegacy = { readManifest(it, 1, MAX_ARCHIVE_BYTES) }, onArchive = ::archiveManifest)
+        readSource(sourceUri, onLegacy = ::legacyManifest, onArchive = { archiveManifest(it).envelope })
     }
 
     override suspend fun importFrom(sourceUri: String, preview: KnowledgeExportEnvelope): CommitResult = io {
@@ -69,36 +85,37 @@ class PortableKnowledgeArchive(
             val context = currentCoroutineContext()
             val verified = readSource(
                 sourceUri,
-                onLegacy = { readManifest(it, 1, MAX_ARCHIVE_BYTES).verifiedAgainst(preview) },
+                onLegacy = { legacyManifest(it).verifiedAgainst(preview) },
                 onArchive = { zip ->
-                    val manifest = archiveManifest(zip).verifiedAgainst(preview)
+                    val decoded = archiveManifest(zip)
+                    val manifest = decoded.envelope.verifiedAgainst(preview)
                     val expected = manifest.attachmentKeys()
-                    val manifestSize = json.encodeToString(manifest).toByteArray(Charsets.UTF_8).size
-                    val budget = ArchiveBytes(MAX_ARCHIVE_BYTES - manifestSize) { context.ensureActive() }
+                    val entries = mutableSetOf<String>()
+                    val budget = ArchiveBytes(MAX_ARCHIVE_BYTES - decoded.bytes) { context.ensureActive() }
                     while (true) {
                         context.ensureActive()
                         val entry = zip.nextEntry ?: break
                         val key = entry.name.removePrefix("media/")
-                        if (entry.isDirectory || entry.name != "media/$key" || key !in expected || key in staged) {
+                        if (entry.isDirectory || entry.name != "media/$key" || !entries.add(key)) {
                             throw IOException("备份包含未知或重复附件")
                         }
-                        staged[key] = media.stageAttachment(key) {
-                            budget.copy(zip, it, limitFor(key))
+                        when (key) {
+                            in expected -> staged[key] = media.stageAttachment(key) {
+                                budget.copy(zip, it, PrivateMediaFormat.AVATAR_LIMIT)
+                            }
+                            in decoded.legacyAudioKeys -> budget.copy(zip, null, LEGACY_AUDIO_LIMIT)
+                            else -> throw IOException("备份包含未知或重复附件")
                         }
                         zip.closeEntry()
                     }
-                    if (staged.keys != expected) throw IOException("备份缺少所需的头像或录音")
                     manifest.copy(records = manifest.records.map { record ->
-                        record.copy(
-                            photoPath = record.photoPath?.let(staged::getValue),
-                            supplements = record.supplements.map { supplement ->
-                                supplement.copy(audioPath = supplement.audioPath?.let(staged::getValue))
-                            }
-                        )
+                        record.copy(photoPath = record.photoPath?.let(staged::get))
+                    }, userProfile = manifest.userProfile?.let { self ->
+                        self.copy(profile = self.profile.copy(photoPath = self.profile.photoPath?.let(staged::get)))
                     })
                 }
             )
-            if (verified.version == 1) repository.importPortable(verified)
+            if (verified.version == PORTABLE_VERSION) repository.importPortable(verified)
             else repository.importPreparedArchive(verified)
         } finally {
             withContext(NonCancellable) {
@@ -107,52 +124,72 @@ class PortableKnowledgeArchive(
         }
     }
 
-    private fun archiveManifest(zip: ZipInputStream): KnowledgeExportEnvelope {
+    private data class ArchiveManifest(
+        val envelope: KnowledgeExportEnvelope,
+        val bytes: Int,
+        val legacyAudioKeys: Set<String>
+    )
+
+    private fun archiveManifest(zip: ZipInputStream): ArchiveManifest {
         val entry = zip.nextEntry ?: throw IOException("备份缺少人物清单")
         if (entry.isDirectory || entry.name != MANIFEST) throw IOException("备份的第一项必须是人物清单")
-        return readManifest(zip, 2, MAX_MANIFEST_BYTES.toLong()).also { zip.closeEntry() }
-    }
-
-    private fun readManifest(input: InputStream, version: Int, limit: Long): KnowledgeExportEnvelope {
-        val text = readBounded(input, limit).toString(Charsets.UTF_8)
-        if (version == 1) {
-            return when (val parsed = PortableBackupParser.parse(text)) {
-                is ImportParseResult.Ready -> parsed.envelope
-                is ImportParseResult.Rejected -> throw IOException(parsed.reason.message)
-            }
-        }
+        val bytes = readBounded(zip, MAX_MANIFEST_BYTES.toLong())
+        zip.closeEntry()
+        val legacyAudioKeys = mutableSetOf<String>()
         val manifest = try {
-            json.decodeFromString<KnowledgeExportEnvelope>(text)
-        } catch (e: SerializationException) {
+            val raw = json.parseToJsonElement(bytes.toString(Charsets.UTF_8)).jsonObject
+            val version = raw["version"]?.jsonPrimitive?.intOrNull
+            if (version != LEGACY_ARCHIVE_VERSION && version != ARCHIVE_VERSION) {
+                throw IOException("备份格式或版本无效")
+            }
+            val normalized = if (version == LEGACY_ARCHIVE_VERSION) raw.withoutLegacyAudio(legacyAudioKeys) else raw
+            json.decodeFromJsonElement<KnowledgeExportEnvelope>(normalized)
+        } catch (e: IllegalArgumentException) {
             throw IOException("文件不是有效的知识库备份", e)
         }
-        if (manifest.format != "persona-album-preview" || manifest.version != version ||
-            manifest.records.isEmpty() || manifest.records.any { it.name.isBlank() }
+        if (manifest.format != PORTABLE_FORMAT ||
+            (manifest.records.isEmpty() && manifest.userProfile == null) ||
+            manifest.records.any { it.name.isBlank() } ||
+            (manifest.version == LEGACY_ARCHIVE_VERSION && manifest.userProfile != null)
         ) {
             throw IOException("备份格式或人物列表无效")
         }
         manifest.attachmentKeys()
-        return manifest
+        return ArchiveManifest(manifest, bytes.size, legacyAudioKeys)
     }
 
-    private fun KnowledgeExportEnvelope.attachmentKeys(): Set<String> = buildSet {
-        records.forEach { record ->
-            record.photoPath?.let { key ->
-                if (!PrivateMediaKey.isAvatar(key)) throw IOException("备份头像标识无效")
-                add(key)
-            }
-            record.supplements.forEach supplementLoop@{ supplement ->
-                val key = supplement.audioPath
-                val mime = supplement.audioMime
-                if (key == null && mime == null) return@supplementLoop
-                if (key == null || !PrivateMediaKey.isAudio(key) ||
-                    PrivateMediaFormat.audioExtension(mime) != key.substringAfterLast('.')
-                ) {
-                    throw IOException("备份录音标识或 MIME 无效")
+    private fun JsonObject.withoutLegacyAudio(keys: MutableSet<String>): JsonObject {
+        val records = this["records"]?.jsonArray ?: return this
+        val updated = records.map { item ->
+            val record = item.jsonObject
+            val supplements = record["supplements"]?.jsonArray ?: return@map record
+            val normalized = supplements.map { value ->
+                val supplement = value.jsonObject
+                val key = supplement["audioPath"]?.jsonPrimitive?.contentOrNull
+                if (key != null && LEGACY_AUDIO_KEY.matches(key)) keys += key
+                val textOnly = supplement - setOf("audioPath", "audioMime")
+                when (supplement["kind"]?.jsonPrimitive?.contentOrNull) {
+                    "VOICE", "NOTE" -> JsonObject(textOnly + ("kind" to JsonPrimitive(SupplementKind.OTHER.name)))
+                    else -> JsonObject(textOnly)
                 }
-                add(key)
             }
+            JsonObject(record + ("supplements" to JsonArray(normalized)))
         }
+        return JsonObject(this + ("records" to JsonArray(updated)))
+    }
+
+    private fun legacyManifest(input: InputStream): KnowledgeExportEnvelope {
+        val text = readBounded(input, MAX_ARCHIVE_BYTES).toString(Charsets.UTF_8)
+        return when (val parsed = PortableBackupParser.parse(text)) {
+            is ImportParseResult.Ready -> parsed.envelope
+            is ImportParseResult.Rejected -> throw IOException(parsed.reason.message)
+        }
+    }
+
+    private fun KnowledgeExportEnvelope.attachmentKeys(): Set<String> {
+        val keys = (records.mapNotNull { it.photoPath } + listOfNotNull(userProfile?.profile?.photoPath)).toSet()
+        if (keys.any { !PrivateMediaKey.isAvatar(it) }) throw IOException("备份头像标识无效")
+        return keys
     }
 
     private fun KnowledgeExportEnvelope.verifiedAgainst(expected: KnowledgeExportEnvelope): KnowledgeExportEnvelope {
@@ -196,7 +233,7 @@ class PortableKnowledgeArchive(
     }
 
     private class ArchiveBytes(private var remaining: Long, private val checkActive: () -> Unit) {
-        fun copy(input: InputStream, output: OutputStream, limit: Long) {
+        fun copy(input: InputStream, output: OutputStream?, limit: Long) {
             val buffer = ByteArray(DEFAULT_BUFFER_SIZE)
             var written = 0L
             while (true) {
@@ -206,7 +243,7 @@ class PortableKnowledgeArchive(
                 written += count
                 remaining -= count
                 if (written > limit || remaining < 0) throw IOException("备份或附件大小超出限制")
-                output.write(buffer, 0, count)
+                output?.write(buffer, 0, count)
             }
         }
     }
@@ -215,9 +252,8 @@ class PortableKnowledgeArchive(
         const val MANIFEST = "manifest.json"
         const val MAX_ARCHIVE_BYTES = IMPORT_MAX_BYTES
         const val MAX_MANIFEST_BYTES = 16 * 1024 * 1024
+        const val LEGACY_AUDIO_LIMIT = 2_900_000L
+        val LEGACY_AUDIO_KEY = Regex("lb_audio_[A-Za-z0-9_-]{1,120}\\.[a-z0-9]{1,5}")
         val ZIP_HEADER = byteArrayOf(0x50, 0x4b, 0x03, 0x04)
-
-        fun limitFor(key: String) =
-            if (PrivateMediaKey.isAvatar(key)) PrivateMediaFormat.AVATAR_LIMIT else PrivateMediaFormat.AUDIO_LIMIT
     }
 }

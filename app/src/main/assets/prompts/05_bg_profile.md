@@ -6,7 +6,7 @@
 
 ## 1. 稳定画像
 - `tags`：3 个最有代表性的短标签（如“慢热”“反差感”“悬疑片控”）。
-- `observation`（保留旧画像中仍准确的部分）：
+- `observation`（只填有证据需要更新的字段，其余可省略或填 null）：
   - `trait`：封面姓名下的单行短评（简短一行防截断，如“共鸣倾向 · 慢热细腻”）。
   - `label`：简短倾向词（如“共鸣倾向”）。
   - `title`：一句话相处定调（如“慢热，但愿意分享”）。
@@ -26,3 +26,15 @@
 - `insight`：双方近期互动走势（写关系变化，不写对方个人忙不忙），含 `title` 与 `description`。
 
 **只输出一个合法 JSON 对象**，不要输出任何 JSON 以外的文字或代码块标记。
+
+示例
+
+```json
+{
+  "tags": null,
+  "observation": {"description": "聊到共同兴趣时，会主动分享具体经历。"},
+  "phase": null,
+  "scores": {"intimacy": 55, "emotion": null, "trust": null, "safety": null, "initiative": 65},
+  "insight": null
+}
+```

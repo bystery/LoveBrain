@@ -69,7 +69,6 @@ fun KnowledgeDetailScreen(
     chatSearchQuery: String,
     selectedChatDay: String?,
     archivedCandidates: List<ReplyCandidate>,
-    audio: @Composable (String, String?) -> Unit,
     callbacks: DetailCallbacks
 ) {
     BackHandler(enabled = backEnabled, onBack = callbacks.onBack)
@@ -126,7 +125,6 @@ fun KnowledgeDetailScreen(
                     selectedChatDay = selectedChatDay,
                     archivedCandidates = archivedCandidates,
                     focusedSupplementId = focusedSupplementId,
-                    audio = audio,
                     callbacks = callbacks,
                     edits = edits
                 )
@@ -151,7 +149,6 @@ private fun DetailPanel(
     selectedChatDay: String?,
     archivedCandidates: List<ReplyCandidate>,
     focusedSupplementId: String?,
-    audio: @Composable (String, String?) -> Unit,
     callbacks: DetailCallbacks,
     edits: DetailEditCallbacks
 ) {
@@ -178,7 +175,6 @@ private fun DetailPanel(
                     selectedDay = selectedChatDay,
                     archivedCandidates = archivedCandidates,
                     focusedSupplementId = focusedSupplementId,
-                    audio = audio,
                     callbacks = RecordCallbacks(
                         onSearch = callbacks.onSearch,
                         onSelectDay = callbacks.onSelectDay,
@@ -194,7 +190,7 @@ private fun DetailPanel(
 
 /**
  * 底部通栏「补充互动」条：纸色底 + 1dp 顶线，按钮是白卡底，
- * 里头是 27dp 图标框 + 标题副标 + 麦克风 + 右箭头。整条固定在底部，不随内容滚动。
+ * 里头是 27dp 图标框 + 标题副标 + 右箭头。整条固定在底部，不随内容滚动。
  */
 @Composable
 private fun SupplementBar(enabled: Boolean, onClick: () -> Unit, modifier: Modifier = Modifier) {
@@ -244,7 +240,6 @@ private fun SupplementBar(enabled: Boolean, onClick: () -> Unit, modifier: Modif
                         modifier = Modifier.padding(top = KnowledgeSpec.SUPP_NOTE_TOP)
                     )
                 }
-                KnowledgeIcon(imageVector = LbIcons.Mic, tint = palette.accent, modifier = Modifier.size(KnowledgeSpec.SUPP_TRAILING_ICON))
                 KnowledgeIcon(imageVector = LbIcons.ChevronRight, tint = palette.accent, modifier = Modifier.size(KnowledgeSpec.SUPP_TRAILING_ICON))
             }
         }

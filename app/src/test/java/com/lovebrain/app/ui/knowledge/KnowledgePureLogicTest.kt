@@ -116,20 +116,15 @@ class KnowledgePureLogicTest {
         assertEquals("persona-album-person-2026-12-06.zip", exportFileName(personOnly = true, today = "2026-12-06"))
     }
 
-    // ———————————————— 音频命名 ————————————————
+    // ———————————————— 头像与补充互动 ————————————————
 
     @Test
-    fun `audio file names are flat, owned and unique per write`() {
-        val recorded = PrivateMediaKey.audio("m4a")
-        val uploaded = PrivateMediaKey.audio("mp3")
-        listOf(recorded, uploaded).forEach { name ->
-            assertTrue(PrivateMediaKey.isAudio(name))
-            assertTrue("必须带本层前缀：$name", name.startsWith(PrivateMediaKey.AUDIO_PREFIX))
-        }
-        assertEquals("m4a", recorded.substringAfterLast('.'))
-        assertEquals("mp3", uploaded.substringAfterLast('.'))
-        // 编辑已有互动时重录会再写一次：唯一名才不会覆盖库里正被引用的那份
-        assertTrue("每次写入必须是唯一名", PrivateMediaKey.audio("m4a") != recorded)
+    fun `legacy voice and note kinds map safely to other`() {
+        assertEquals(listOf("MEET", "CALL", "GIFT", "OTHER"), SupplementKind.entries.map { it.name })
+        assertEquals(SupplementKind.OTHER, SupplementKind.fromWire("voice"))
+        assertEquals(SupplementKind.OTHER, SupplementKind.fromWire("note"))
+        assertEquals(SupplementKind.GIFT, SupplementKind.fromWire("gift"))
+        assertEquals(SupplementKind.CALL, SupplementKind.fromWire("通话"))
     }
 
     @Test
@@ -144,27 +139,19 @@ class KnowledgePureLogicTest {
     }
 
     @Test
-    fun `audio mime whitelist maps to extensions and rejects the rest`() {
-        assertEquals("mp3", PrivateMediaFormat.audioExtension("audio/mpeg"))
-        assertEquals("m4a", PrivateMediaFormat.audioExtension("audio/x-m4a"))
-        assertEquals("m4a", PrivateMediaFormat.audioExtension("audio/mp4; codecs=mp4a.40.2"))
-        assertNull(PrivateMediaFormat.audioExtension("text/plain"))
-        assertNull(PrivateMediaFormat.audioExtension(null))
-    }
-
-    @Test
     fun `photo mime whitelist accepts png jpeg webp only`() {
         assertEquals("image/png", PrivateMediaFormat.avatarMime("image/png"))
         assertEquals("image/jpeg", PrivateMediaFormat.avatarMime("image/JPEG"))
         assertEquals("image/webp", PrivateMediaFormat.avatarMime("image/webp; charset=binary"))
         assertNull(PrivateMediaFormat.avatarMime("image/gif"))
         assertNull(PrivateMediaFormat.avatarMime("image/svg+xml"))
+        assertNull(PrivateMediaFormat.avatarMime("audio/mpeg"))
         assertNull(PrivateMediaFormat.avatarMime(null))
     }
 
     @Test
     fun `settling an observed batch keeps files staged during cleanup`() {
-        val before = SessionFileLedger().record("lb_avatar_a.jpg").record("lb_audio_a.m4a")
+        val before = SessionFileLedger().record("lb_avatar_a.jpg").record("lb_avatar_old.png")
         val later = before.record("lb_avatar_b.jpg")
         assertEquals(setOf("lb_avatar_b.jpg"), later.settled(before.written).written)
     }

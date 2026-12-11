@@ -854,7 +854,7 @@ internal object KnowledgeSpec {
     val SUPP_NOTE: TextStyle = TextStyle(fontSize = 10.sp, lineHeight = 14.sp)
     /** `.suppbutton small{margin-top:3px}`。 */
     val SUPP_NOTE_TOP: Dp = 3.dp
-    /** `.suppbutton>.icon{width:16px;height:16px}`（右侧麦克风与箭头）。 */
+    /** `.suppbutton>.icon{width:16px;height:16px}`（右侧箭头）。 */
     val SUPP_TRAILING_ICON: Dp = 16.dp
 
     // ───────────── 补充互动条目 `.suppitem` ─────────────
@@ -874,8 +874,6 @@ internal object KnowledgeSpec {
     val SUPP_KIND_ICON: Dp = 15.dp
     /** `.suppkind{gap:5px}`：种类图标与文字的间距。 */
     val SUPP_KIND_ICON_GAP: Dp = 5.dp
-    /** `.suppitem audio{margin-top:8px}`：语音条与正文的间距。 */
-    val SUPP_AUDIO_TOP: Dp = 8.dp
     /** 从「人物」Tab 跳入纪事时标出目标条的定位高亮描边宽度。 */
     val SUPP_FOCUS_WIDTH: Dp = 1.dp
     /** 定位滚动时保证露出的正文高度上限（工程既有行为值：长记录滚到正文开头，而非只露瓦片顶边）。 */
@@ -892,18 +890,6 @@ internal object KnowledgeSpec {
     val SUPP_SOURCE_TOP: Dp = 7.dp
     /** `.suppitem .source button{font-size:10px;color:var(--accent)}`。 */
     val SUPP_EDIT: TextStyle = TextStyle(fontSize = 10.sp, lineHeight = 14.sp)
-    /** 自绘音频播放条高度（34dp）。 */
-    val SUPP_AUDIO_HEIGHT: Dp = 34.dp
-    /** 自绘播放条的圆角，取同卡输入框一档 `.chatSearch{border-radius:9px}`（落地适配值）。 */
-    val SUPP_AUDIO_RADIUS: Dp = 9.dp
-    /** 自绘播放条的横向内边距，取输入框一档 `.chatSearch{padding:0 9px}`（落地适配值）。 */
-    val SUPP_AUDIO_PADDING_H: Dp = 9.dp
-    /** 自绘播放条的播放/停止图标，取底部补充钮图标一档 `.suppbutton>.icon{width:16px}`（落地适配值）。 */
-    val SUPP_AUDIO_ICON: Dp = 16.dp
-    /** 自绘播放条图标与文字的间距（落地适配值）。 */
-    val SUPP_AUDIO_GAP: Dp = 7.dp
-    /** `.voice-preview button{font-size:11px;color:#95637f}`。 */
-    val SUPP_AUDIO: TextStyle = TextStyle(fontSize = 11.sp, lineHeight = 15.sp)
 
     // ───────────── 抽屉 `.scrim` / `.sheet` ─────────────
     /** `.scrim{background:#30233370;backdrop-filter:blur(2px)}`。 */
@@ -1192,30 +1178,6 @@ internal object KnowledgeSpec {
     val KIND_CHOSEN_EDGE: Color = Color(0xFFBC94AD)
     /** `.sheet textarea.field-input{min-height:62px;line-height:1.6}`：多行输入的最小高。 */
     val TEXTAREA_MIN_HEIGHT: Dp = 62.dp
-    /** `.voice-panel{margin-top:9px}`。 */
-    val VOICE_PANEL_TOP: Dp = 9.dp
-    /** `.voice-panel{padding:10px}`。 */
-    val VOICE_PANEL_PADDING: Dp = 10.dp
-    /** `.voice-panel{border-radius:11px}`。 */
-    val VOICE_PANEL_RADIUS: Dp = 11.dp
-    /** `.voice-actions{gap:6px}`。 */
-    val VOICE_ACTION_GAP: Dp = 6.dp
-    /** `.voice-actions button{padding:8px 9px}`。 */
-    val VOICE_ACTION_PADDING_H: Dp = 9.dp
-    /** `.voice-actions button{padding:8px 9px}`。 */
-    val VOICE_ACTION_PADDING_V: Dp = 8.dp
-    /** `.voice-actions button{border-radius:8px}`。 */
-    val VOICE_ACTION_RADIUS: Dp = 8.dp
-    /** `.voice-actions button .icon{width:15px;height:15px}`。 */
-    val VOICE_ACTION_ICON: Dp = 15.dp
-    /** `.voice-actions button{font-size:11px}`。 */
-    val VOICE_ACTION: TextStyle = TextStyle(fontSize = 11.sp, lineHeight = 15.sp)
-    /** `.voice-actions button.recording{background:#996777;color:white;border-color:#996777}`：录音中按钮的实心底。 */
-    val VOICE_RECORDING: Color = Color(0xFF996777)
-    /** `.voice-status{margin-top:8px}`。 */
-    val VOICE_STATUS_TOP: Dp = 8.dp
-    /** `.voice-status{font-size:11px;line-height:1.55}`。 */
-    val VOICE_STATUS: TextStyle = TextStyle(fontSize = 11.sp, lineHeight = 17.sp)
     /** `.suppsheet .sheet-footer{padding-top:10px}`：保存钮上间距由 12 收到 10。 */
     val SUPP_SHEET_FOOTER_TOP: Dp = 10.dp
 

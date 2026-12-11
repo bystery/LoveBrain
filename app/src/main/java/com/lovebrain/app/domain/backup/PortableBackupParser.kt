@@ -21,6 +21,8 @@ const val IMPORT_MAX_BYTES: Long = 64L * 1024 * 1024
 /** 便携备份格式标识与版本。 */
 const val PORTABLE_FORMAT: String = "persona-album-preview"
 const val PORTABLE_VERSION: Int = 1
+const val LEGACY_ARCHIVE_VERSION: Int = 2
+const val ARCHIVE_VERSION: Int = 3
 
 /**
  * 解析并校验一份便携备份的 JSON 文本。

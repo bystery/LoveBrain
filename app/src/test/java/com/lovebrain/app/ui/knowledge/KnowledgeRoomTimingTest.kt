@@ -153,7 +153,8 @@ class KnowledgeRoomTimingTest {
                 override suspend fun updateFeedback(id: com.lovebrain.app.model.CandidateId, feedback: com.lovebrain.app.model.CandidateFeedback) = CommitResult.Success
             },
             backgroundCoordinator = mockk<BackgroundKnowledgeCoordinator>(relaxed = true),
-            archive = mockk<KnowledgeArchivePort>()
+            archive = mockk<KnowledgeArchivePort>(),
+            appScope = kotlinx.coroutines.MainScope()
         )
         val privateMedia = PrivateMediaStore(app, room.db)
         rule.setContent {

@@ -5,7 +5,10 @@ import androidx.room.Insert
 import androidx.room.OnConflictStrategy
 import androidx.room.Query
 import androidx.room.Upsert
+import com.lovebrain.app.data.isLegacyChat
+import com.lovebrain.app.data.legacyEpoch
 import kotlinx.coroutines.flow.Flow
+import kotlinx.coroutines.flow.map
 
 @Dao
 interface PersonDao {
@@ -38,21 +41,51 @@ interface PersonDao {
 }
 
 @Dao
-interface ChatDao {
-    @Query("SELECT * FROM chat_messages WHERE personId = :personId ORDER BY epochMillis ASC")
-    fun observeForPerson(personId: String): Flow<List<ChatMessageEntity>>
+abstract class ChatDao {
+    @Query("SELECT * FROM chat_messages WHERE personId = :personId ORDER BY rowid")
+    protected abstract fun observeStoredRows(personId: String): Flow<List<ChatMessageEntity>>
 
-    @Query("SELECT * FROM chat_messages WHERE personId = :personId ORDER BY epochMillis ASC")
-    suspend fun getForPerson(personId: String): List<ChatMessageEntity>
+    @Query("SELECT * FROM chat_messages WHERE personId = :personId ORDER BY rowid")
+    protected abstract suspend fun getStoredRows(personId: String): List<ChatMessageEntity>
 
-    @Query("SELECT * FROM chat_messages WHERE personId = :personId ORDER BY rowid ASC")
-    suspend fun getInArchiveOrder(personId: String): List<ChatMessageEntity>
+    fun observeForPerson(personId: String): Flow<List<ChatMessageEntity>> =
+        observeStoredRows(personId).map { orderedRows(it, archive = false) }
+
+    suspend fun getForPerson(personId: String): List<ChatMessageEntity> =
+        orderedRows(getStoredRows(personId), archive = false)
+
+    suspend fun getInArchiveOrder(personId: String): List<ChatMessageEntity> =
+        orderedRows(getStoredRows(personId), archive = true)
+
+    private fun orderedRows(rows: List<ChatMessageEntity>, archive: Boolean): List<ChatMessageEntity> {
+        val legacyRounds = rows.filter { it.isLegacyChat() }.groupBy { it.roundId }.toMutableMap()
+        // Row order records message positions; the first appearance breaks ties between rounds.
+        val blocks = rows.mapNotNull { row ->
+            if (row.isLegacyChat()) legacyRounds.remove(row.roundId) else listOf(row)
+        }
+        if (archive) {
+            val (legacy, native) = blocks.partition { it.first().isLegacyChat() }
+            return legacy.sortedBy { round -> round.minOf { it.legacyEpoch() } }.flatten() + native.flatten()
+        }
+        return blocks.sortedBy { round ->
+            if (round.first().isLegacyChat()) round.minOf { it.legacyEpoch() } else round.first().epochMillis
+        }.flatten()
+    }
+
+    @Query("DELETE FROM chat_messages WHERE personId = :personId AND instr(id, personId || '_legacy_') = 1")
+    abstract suspend fun deleteLegacyRows(personId: String)
 
     @Query("SELECT EXISTS(SELECT 1 FROM chat_messages WHERE personId = :personId AND roundId = :roundId)")
-    suspend fun containsRound(personId: String, roundId: String): Boolean
+    abstract suspend fun containsRound(personId: String, roundId: String): Boolean
+
+    @Query("SELECT id FROM chat_messages WHERE id IN (:ids)")
+    abstract suspend fun getExistingMessageIds(ids: List<String>): List<String>
 
     @Insert(onConflict = OnConflictStrategy.REPLACE)
-    suspend fun insertAll(items: List<ChatMessageEntity>)
+    abstract suspend fun insertAll(items: List<ChatMessageEntity>)
+
+    @Insert
+    abstract suspend fun insertMigrationRows(items: List<ChatMessageEntity>)
 }
 
 @Dao
@@ -68,9 +101,6 @@ interface SupplementDao {
 
     @Query("SELECT * FROM supplements WHERE personId = :personId AND factsPendingToken IS NOT NULL AND TRIM(text) != '' ORDER BY date, createdAtMillis, id")
     suspend fun getPendingFacts(personId: String): List<SupplementEntity>
-
-    @Query("SELECT DISTINCT audioPath FROM supplements WHERE audioPath IN (:keys)")
-    suspend fun referencedAudioKeys(keys: List<String>): List<String>
 
     @Query("UPDATE supplements SET factsPendingToken = NULL WHERE personId = :personId AND id = :id AND factsPendingToken = :token")
     suspend fun markFactsProcessed(personId: String, id: String, token: String)
@@ -96,6 +126,9 @@ interface ReplyCandidateDao {
     @Query("UPDATE reply_candidates SET archived = 1 WHERE id IN (:ids)")
     suspend fun markArchived(ids: List<String>)
 
+    @Query("DELETE FROM reply_candidates WHERE personId = :personId AND archived = 0 AND createdAtMillis < :beforeMillis")
+    suspend fun deleteUnarchivedBefore(personId: String, beforeMillis: Long)
+
     @Query("UPDATE reply_candidates SET feedback = :feedback WHERE id = :id")
     suspend fun updateFeedback(id: String, feedback: String): Int
 }
@@ -108,8 +141,8 @@ interface UsageEventDao {
     @Query("SELECT * FROM usage_events WHERE kind IN (:kinds) ORDER BY epochMillis DESC")
     fun observeByKinds(kinds: List<String>): Flow<List<UsageEventEntity>>
 
-    @Query("SELECT * FROM usage_events WHERE epochMillis >= :sinceMillis ORDER BY epochMillis DESC")
-    fun observeSince(sinceMillis: Long): Flow<List<UsageEventEntity>>
+    @Query("SELECT * FROM usage_events WHERE epochMillis >= :sinceMillis AND epochMillis < :untilMillis ORDER BY epochMillis DESC")
+    fun observeWindow(sinceMillis: Long, untilMillis: Long): Flow<List<UsageEventEntity>>
 
     @Insert(onConflict = OnConflictStrategy.REPLACE)
     suspend fun insert(entity: UsageEventEntity)
@@ -120,8 +153,8 @@ interface UsageEventDao {
 
 @Dao
 interface ActivityDao {
-    @Query("SELECT * FROM profile_activities WHERE createdAtMillis >= :sinceMillis ORDER BY createdAtMillis DESC")
-    fun observeSince(sinceMillis: Long): Flow<List<ProfileActivityEntity>>
+    @Query("SELECT * FROM profile_activities WHERE createdAtMillis >= :sinceMillis AND createdAtMillis < :untilMillis ORDER BY createdAtMillis DESC")
+    fun observeWindow(sinceMillis: Long, untilMillis: Long): Flow<List<ProfileActivityEntity>>
 
     @Insert(onConflict = OnConflictStrategy.REPLACE)
     suspend fun insert(entity: ProfileActivityEntity)

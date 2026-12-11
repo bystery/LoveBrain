@@ -6,18 +6,13 @@ import android.graphics.BitmapFactory
 import android.net.Uri
 import androidx.room.withTransaction
 import com.lovebrain.app.data.db.LoveBrainDatabase
-import com.lovebrain.app.domain.port.ImportedAudio
-import com.lovebrain.app.domain.port.MediaFileHandle
 import com.lovebrain.app.domain.port.MediaImportException
 import com.lovebrain.app.domain.port.PrivateMediaFormat
-import com.lovebrain.app.domain.port.PrivateMediaFormat.AUDIO_LIMIT
 import com.lovebrain.app.domain.port.PrivateMediaFormat.AVATAR_LIMIT
 import com.lovebrain.app.domain.port.PrivateMediaKey
 import com.lovebrain.app.domain.port.PrivateMediaStorePort
-import java.io.Closeable
 import java.io.ByteArrayOutputStream
 import java.io.File
-import java.io.FileDescriptor
 import java.io.IOException
 import java.io.InputStream
 import java.io.OutputStream
@@ -55,82 +50,42 @@ class PrivateMediaStore(
         }
     }
 
-    override suspend fun saveAudio(sourceUri: String): ImportedAudio {
-        var sourceMime: String? = null
-        val key = importFile {
-            val uri = Uri.parse(sourceUri)
-            val mime = PrivateMediaFormat.audioMime(resolver.getType(uri))
-                ?: throw MediaImportException("不支持此录音格式，请选择 MP3、M4A、WAV 或 WebM。")
-            val extension = checkNotNull(PrivateMediaFormat.audioExtension(mime))
-            val bytes = read(uri, AUDIO_LIMIT, "录音需小于 2.9 MB。")
-            PrivateMediaKey.audio(extension).also { target ->
-                write(target, AUDIO_LIMIT) { it.write(bytes) }
-                sourceMime = mime
-            }
-        }
-        return ImportedAudio(key, checkNotNull(sourceMime))
-    }
-
     override fun openAvatar(key: String): InputStream? {
         if (!PrivateMediaKey.isAvatar(key)) return null
         val file = find(key) ?: return null
         return file.takeIf { it.length() <= AVATAR_LIMIT }?.inputStream()
     }
 
-    override fun openAudio(key: String): MediaFileHandle? {
-        if (!PrivateMediaKey.isAudio(key)) return null
-        val file = find(key)?.takeIf { it.length() <= AUDIO_LIMIT } ?: return null
-        val stream = file.inputStream()
-        return DescriptorHandle(stream, stream.fd)
-    }
-
-    override fun createRecording(key: String): MediaFileHandle {
-        require(PrivateMediaKey.isAudio(key)) { "录音键格式无效" }
-        val file = newFile(key)
-        val stream = file.outputStream()
-        return DescriptorHandle(stream, stream.fd)
-    }
-
-    override fun discardRecording(key: String) {
-        require(PrivateMediaKey.isAudio(key)) { "录音键格式无效" }
-        delete(canonical(key))
-    }
-
-    internal fun openAttachment(key: String): InputStream {
-        require(PrivateMediaKey.isAvatar(key) || PrivateMediaKey.isAudio(key)) { "备份附件标识无效" }
-        return find(key)?.inputStream() ?: throw IOException("部分备份附件已丢失")
+    internal fun openAttachment(key: String): InputStream? {
+        require(PrivateMediaKey.isAvatar(key)) { "备份头像标识无效" }
+        return find(key)?.inputStream()
     }
 
     internal fun stageAttachment(sourceKey: String, persist: (OutputStream) -> Unit): String {
-        val avatar = PrivateMediaKey.isAvatar(sourceKey)
-        require(avatar || PrivateMediaKey.isAudio(sourceKey)) { "备份附件标识无效" }
-        val extension = sourceKey.substringAfterLast('.')
-        val key = if (avatar) PrivateMediaKey.avatar(extension) else PrivateMediaKey.audio(extension)
-        val limit = if (avatar) AVATAR_LIMIT else AUDIO_LIMIT
-        write(key, limit) { output ->
-            persist(output)
-        }
-        if (avatar) {
+        require(PrivateMediaKey.isAvatar(sourceKey)) { "备份头像标识无效" }
+        val key = PrivateMediaKey.avatar(sourceKey.substringAfterLast('.'))
+        write(key, AVATAR_LIMIT, persist)
+        var verified = false
+        try {
             val bounds = BitmapFactory.Options().apply { inJustDecodeBounds = true }
             canonical(key).inputStream().use { BitmapFactory.decodeStream(it, null, bounds) }
-            if (bounds.outWidth <= 0 || bounds.outHeight <= 0) {
-                delete(canonical(key))
-                throw IOException("备份包含损坏的头像")
-            }
+            if (bounds.outWidth <= 0 || bounds.outHeight <= 0) throw IOException("备份包含损坏的头像")
+            verified = true
+        } finally {
+            if (!verified) delete(canonical(key))
         }
         return key
     }
 
     override suspend fun discardUnreferenced(keys: Collection<String>) {
         val avatars = keys.filter(PrivateMediaKey::isAvatar).distinct()
-        val audio = keys.filter(PrivateMediaKey::isAudio).distinct()
-        if (avatars.isEmpty() && audio.isEmpty()) return
+        if (avatars.isEmpty()) return
         withContext(Dispatchers.IO) {
             db.withTransaction {
                 val self = db.userProfileDao().getSelf()?.photoPath
                 val keep = avatars.chunked(500).flatMap { db.personDao().referencedPhotoKeys(it) }.toSet() +
-                    audio.chunked(500).flatMap { db.supplementDao().referencedAudioKeys(it) } + listOfNotNull(self)
-                ((avatars + audio) - keep).forEach { key ->
+                    listOfNotNull(self)
+                (avatars - keep).forEach { key ->
                     delete(canonical(key))
                     delete(child(root, key))
                 }
@@ -195,10 +150,7 @@ class PrivateMediaStore(
     private fun find(key: String): File? =
         canonical(key).takeIf { it.isFile } ?: child(root, key).takeIf { it.isFile }
 
-    private fun canonical(key: String): File {
-        val directory = if (PrivateMediaKey.isAvatar(key)) "avatars" else "audio"
-        return child(child(child(root, "media"), directory), key)
-    }
+    private fun canonical(key: String): File = child(child(child(root, "media"), "avatars"), key)
 
     private fun newFile(key: String): File {
         val file = canonical(key)
@@ -218,13 +170,6 @@ class PrivateMediaStore(
 
     private fun delete(file: File) {
         if (file.exists() && !file.delete()) throw IOException("无法移除未引用的私密媒体")
-    }
-
-    private class DescriptorHandle(
-        private val stream: Closeable,
-        override val descriptor: FileDescriptor
-    ) : MediaFileHandle {
-        override fun close() = stream.close()
     }
 
     private companion object {

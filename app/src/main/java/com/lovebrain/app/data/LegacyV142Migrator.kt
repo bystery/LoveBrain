@@ -2,7 +2,6 @@ package com.lovebrain.app.data
 
 import android.database.sqlite.SQLiteConstraintException
 import androidx.room.withTransaction
-import com.lovebrain.app.data.db.ChatMessageEntity
 import com.lovebrain.app.data.db.LoveBrainDatabase
 import com.lovebrain.app.data.db.PersonEntity
 import com.lovebrain.app.data.db.UserProfileEntity
@@ -11,20 +10,17 @@ import com.lovebrain.app.domain.port.SettingsStorePort
 import com.lovebrain.app.model.LifeItem
 import com.lovebrain.app.model.MemoryItem
 import com.lovebrain.app.model.MemoryStatus
-import com.lovebrain.app.model.MessageRole
 import com.lovebrain.app.model.Observation
 import com.lovebrain.app.model.ObservationTrait
+import com.lovebrain.app.model.PersonId
+import com.lovebrain.app.model.ProfileCategory
 import com.lovebrain.app.model.RelationPhase
 import com.lovebrain.app.model.RelationshipInsight
 import com.lovebrain.app.util.L
 import java.io.File
 import java.io.IOException
 import java.io.InputStreamReader
-import java.time.LocalDateTime
-import java.time.ZoneId
-import java.time.format.DateTimeFormatter
 import java.time.format.DateTimeParseException
-import java.time.format.ResolverStyle
 import kotlinx.coroutines.sync.Mutex
 import kotlinx.coroutines.sync.withLock
 import kotlinx.serialization.Serializable
@@ -35,7 +31,9 @@ class LegacyV142Migrator(
     private val legacyKnowledgeRoot: File,
     private val db: LoveBrainDatabase,
     private val settings: SettingsStorePort,
-    private val clock: Clock
+    private val clock: Clock,
+    private val personContext: SettingsPersonContextRepository,
+    private val profileOptions: Map<ProfileCategory, Map<String, List<String>>>
 ) {
     private val json = Json { ignoreUnknownKeys = true }
     private val lock = Mutex()
@@ -48,74 +46,132 @@ class LegacyV142Migrator(
         val active: Boolean = false
     )
 
+    private data class Source(val directory: File, val index: Int, val meta: LegacyKbMeta)
+
     suspend fun migrateIfNeeded(): Int = lock.withLock {
-        if (settings.v15MigrationCompleted) return 0
-        if (!legacyKnowledgeRoot.exists()) {
-            settings.v15MigrationCompleted = true
-            return 0
+        if (settings.v15MigrationV2Completed) return 0
+        repairStoredData()
+        val allowCreate = !settings.v15MigrationCompleted
+        // V1 完成后缺失的 Room 人物可能已被用户删除，旧文件目录仍然存在。
+        val existingIds = if (allowCreate) null else db.personDao().getAll().mapTo(mutableSetOf()) { it.id }
+        val dirs = if (legacyKnowledgeRoot.exists()) {
+            check(legacyKnowledgeRoot.isDirectory) { "旧知识库路径不是目录" }
+            checkNotNull(legacyKnowledgeRoot.listFiles()) { "无法列出旧知识库目录" }
+                .filter { it.isDirectory && !it.name.startsWith(".") }
+                .filter { existingIds == null || "legacy_${it.name}" in existingIds }
+                .sortedBy { it.name }
+        } else {
+            emptyList()
         }
-        check(legacyKnowledgeRoot.isDirectory) { "旧知识库路径不是目录" }
-        val dirs = checkNotNull(legacyKnowledgeRoot.listFiles()) { "无法列出旧知识库目录" }
-            .filter { it.isDirectory && !it.name.startsWith(".") }
-            .sortedBy { it.name }
+        val sources = dirs.mapIndexedNotNull { index, dir ->
+            attempt(index) {
+                val meta = json.decodeFromString<LegacyKbMeta>(File(dir, "kb.json").readUtf8())
+                require(meta.name == dir.name) { "旧知识库元数据与目录不匹配" }
+                Source(dir, index, meta)
+            }
+        }.sortedByDescending { it.meta.active }
 
         var migrated = 0
-        var failed = 0
-        for ((index, dir) in dirs.withIndex()) {
-            val failure = try {
-                if (migratePerson(dir, index)) migrated++
-                null
-            } catch (e: IOException) {
-                e
-            } catch (e: IllegalArgumentException) {
-                e
-            } catch (e: DateTimeParseException) {
-                e
-            } catch (e: SQLiteConstraintException) {
-                e
-            }
-            if (failure != null) {
-                failed++
-                L.w("旧知识库第 " + (index + 1) + " 个目录迁移失败，原因类型为 " + failure.javaClass.simpleName)
+        var failed = dirs.size - sources.size
+        for (source in sources) {
+            when (attempt(source.index) { migratePerson(source, allowCreate) }) {
+                true -> migrated++
+                false -> Unit
+                null -> failed++
             }
         }
-        // 已迁人物靠稳定 ID 跳过。坏目录原样保留，下次启动可重试。
-        if (failed == 0) settings.v15MigrationCompleted = true
+        if (failed == 0) {
+            // V2 独立检查。保留 V1 完成标记供已发布版本识别。
+            settings.v15MigrationCompleted = true
+            settings.v15MigrationV2Completed = true
+        }
         L.w("旧知识库迁移结果为成功 $migrated，失败 $failed")
         migrated
     }
 
-    private suspend fun migratePerson(dir: File, index: Int): Boolean {
-        val meta = json.decodeFromString<LegacyKbMeta>(File(dir, "kb.json").readUtf8())
-        require(meta.name == dir.name) { "旧知识库元数据与目录不匹配" }
-        val id = "legacy_" + dir.name
-        if (db.personDao().getById(id) != null) {
-            selectIfActive(meta, id)
-            return false
+    private suspend fun <T> attempt(index: Int, block: suspend () -> T): T? = try {
+        block()
+    } catch (e: Exception) {
+        if (e !is IOException && e !is IllegalArgumentException &&
+            e !is DateTimeParseException && e !is SQLiteConstraintException
+        ) {
+            throw e
         }
-
-        val oldHer = File(dir, "understand/her.md").takeIf { it.isFile } ?: File(dir, "understand/you.md")
-        val partner = LegacyProfile(oldHer.readUtf8())
-        val self = LegacyProfile(File(dir, "understand/me.md").readUtf8())
-        val warmth = LegacyWarmth(File(dir, "understand/warmth.md").readUtf8())
-        val chats = parseLegacyChats(id, listOf(File(dir, "memory/raw_chat.md"), File(dir, "moment/recent.md")))
-        val now = clock.epochMs()
-        val person = toPerson(id, meta, partner, warmth, chats.distinctBy { it.roundId }.size, index, now)
-
-        db.withTransaction {
-            val canPin = meta.active && db.personDao().getAll().none { it.pinned }
-            db.personDao().upsert(person.copy(pinned = canPin))
-            if (chats.isNotEmpty()) db.chatDao().insertAll(chats)
-            if (db.userProfileDao().getSelf() == null) {
-                self.toUserEntity(now)?.let { db.userProfileDao().upsert(it) }
-            }
-        }
-        selectIfActive(meta, id)
-        return true
+        // 原数据保留，失败目录将在下次启动重试。异常原文可能包含用户正文。
+        L.w("旧知识库第 ${index + 1} 个目录迁移失败，原因类型为 ${e.javaClass.simpleName}")
+        null
     }
 
-    private fun selectIfActive(meta: LegacyKbMeta, id: String) {
-        if (meta.active && settings.selectedPersonId == null) settings.selectedPersonId = id
+    private suspend fun repairStoredData() = db.withTransaction {
+        db.userProfileDao().getSelf()?.let { self ->
+            val cleanIntro = cleanStoredIntro(self.intro)
+            if (cleanIntro != self.intro) db.userProfileDao().upsert(self.copy(intro = cleanIntro))
+        }
+        for (person in db.personDao().getAll()) {
+            val ratio = computeLocalRatio(db.chatDao().getForPerson(person.id))
+            if (ratio != null && ratio != person.ratio) db.personDao().upsert(person.copy(ratio = ratio))
+        }
+    }
+
+    private suspend fun migratePerson(source: Source, allowCreate: Boolean): Boolean {
+        val (dir, _, meta) = source
+        val id = "legacy_" + dir.name
+        val history = chatFiles.mapNotNull { path ->
+            File(dir, path).readIfPresent()?.let { parseLegacyChatRounds(it, path == "memory/raw_topic.md") }
+        }
+        val now = clock.epochMs()
+
+        val changed = db.withTransaction {
+            val stored = db.personDao().getById(id)
+            if (stored == null && !allowCreate) return@withTransaction null
+            val person = stored ?: createPerson(source, id, now)
+            if (stored == null) db.personDao().upsert(person)
+
+            val chats = db.chatDao().getInArchiveOrder(id)
+            val previousLegacy = chats.filter { it.isLegacyChat() }
+            val legacy = mergeLegacyChats(id, history, chats)
+            val historyChanged = legacy != previousLegacy
+            if (historyChanged) {
+                // Persist logical positions in row order while keeping original IDs and timestamps.
+                db.chatDao().deleteLegacyRows(id)
+                db.chatDao().insertMigrationRows(legacy)
+            }
+            val merged = if (historyChanged) db.chatDao().getInArchiveOrder(id) else chats
+            val rounds = merged.groupByArchiveRound()
+            val nativeCursor = person.factsCursorRoundId?.takeIf { cursor ->
+                rounds[cursor]?.any { !it.isLegacyChat() } == true
+            }
+            val historicalCursor = rounds.entries.lastOrNull { (_, rows) -> rows.any { it.isLegacyChat() } }?.key
+            if (merged.isNotEmpty()) {
+                val updated = person.copy(
+                    ratio = computeLocalRatio(merged),
+                    trendJson = json.encodeToString(computeLocalTrend(merged)),
+                    archivedRoundCount = rounds.size,
+                    factsCursorRoundId = nativeCursor ?: historicalCursor ?: person.factsCursorRoundId
+                )
+                if (updated != person) db.personDao().upsert(updated)
+            }
+
+            if (db.userProfileDao().getSelf() == null) {
+                dir.readLegacyProfile("understand/me.md", "global/me.md")
+                    ?.let { LegacyProfile(cleanLegacyProfile(it)).toUserEntity(now) }
+                    ?.let { db.userProfileDao().upsert(it) }
+            }
+            stored == null || historyChanged
+        } ?: return false
+
+        if (meta.active) personContext.rememberLegacyIfUnset(PersonId(id))
+        return changed
+    }
+
+    private suspend fun createPerson(source: Source, id: String, now: Long): PersonEntity {
+        val (dir, index, meta) = source
+        val partner = LegacyProfile(
+            dir.readLegacyProfile("understand/her.md", "understand/you.md", "global/her.md").orEmpty()
+        )
+        val warmth = LegacyWarmth(dir.readLegacyProfile("understand/warmth.md", "global/status.md").orEmpty())
+        val canPin = meta.active && db.personDao().getAll().none { it.pinned }
+        return toPerson(id, meta, partner, warmth, index, now).copy(pinned = canPin)
     }
 
     private fun toPerson(
@@ -123,7 +179,6 @@ class LegacyV142Migrator(
         meta: LegacyKbMeta,
         profile: LegacyProfile,
         warmth: LegacyWarmth,
-        rounds: Int,
         index: Int,
         now: Long
     ): PersonEntity {
@@ -157,7 +212,7 @@ class LegacyV142Migrator(
             manuallyEditedFieldsJson = "[]",
             factsCursorRoundId = null,
             profileCursorRoundId = null,
-            archivedRoundCount = rounds,
+            archivedRoundCount = 0,
             updatedAtMillis = now
         )
     }
@@ -169,22 +224,37 @@ class LegacyV142Migrator(
     }
 
     private fun LegacyProfile.toUserEntity(now: Long): UserProfileEntity? {
-        val groups = mapOf(
-            "family:raised" to fields["家庭背景"]?.let(::listOf),
-            "interests:life" to fields["兴趣库"]?.split(listSeparator),
-            "values:bounds" to fields["雷区"]?.split(listSeparator),
-            "tags:traits" to fields["核心特质"]?.split(listSeparator)
-        ).mapNotNull { (key, values) ->
-            values?.map(String::trim)?.filter(String::isNotEmpty)?.distinct()?.takeIf { it.isNotEmpty() }?.let { key to it }
-        }.toMap()
-        val choices = groups.entries.groupBy({ it.key.substringBefore(':') }) { it.key.substringAfter(':') to it.value }
-            .mapValues { (_, rows) -> rows.toMap() }
+        val choices = mutableMapOf<String, Map<String, List<String>>>()
+        val customOptions = mutableMapOf<String, List<String>>()
+        val categories = listOf(
+            Triple(ProfileCategory.FAMILY, "raised", fields["家庭背景"]?.let(::listOf)),
+            Triple(ProfileCategory.INTERESTS, "life", fields["兴趣库"]?.split(listSeparator)),
+            Triple(ProfileCategory.VALUES, "bounds", fields["雷区"]?.split(listSeparator)),
+            Triple(ProfileCategory.TAGS, "traits", fields["核心特质"]?.split(listSeparator))
+        )
+        for ((category, defaultGroup, options) in categories) {
+            val cleaned = options.orEmpty().mapNotNull(::meaningful).distinct()
+            if (cleaned.isEmpty()) continue
+            val builtIn = profileOptions.getValue(category)
+            val selected = cleaned.groupBy { option ->
+                if (option in builtIn.getValue(defaultGroup)) {
+                    defaultGroup
+                } else {
+                    builtIn.entries.firstOrNull { (_, values) -> option in values }?.key ?: defaultGroup
+                }
+            }
+            choices[category.wireKey] = selected
+            for ((group, values) in selected) {
+                val custom = values.filterNot { it in builtIn.getValue(group) }
+                if (custom.isNotEmpty()) customOptions["${category.wireKey}:$group"] = custom
+            }
+        }
         val notes = markdown.lineSequence().mapNotNull { line ->
             val field = fieldPattern.matchEntire(line.trim())
             when {
                 line.trim().startsWith('#') -> null
                 field == null -> meaningful(line.trim())
-                field.groupValues[1].trim('*', ' ').replace('／', '/') in movedSelfKeys -> null
+                field.profileFieldKey() in movedSelfKeys -> null
                 meaningful(field.groupValues[2].trim()) != null -> line.trim().removePrefix("- ")
                 else -> null
             }
@@ -203,13 +273,14 @@ class LegacyV142Migrator(
             intro = intro,
             photoPath = null,
             avatarIndex = 0,
-            customOptionsJson = json.encodeToString(groups),
+            customOptionsJson = json.encodeToString(customOptions),
             choicesJson = json.encodeToString(choices),
             updatedAtMillis = now
         )
     }
 
-    private class LegacyProfile(val markdown: String) {
+    private class LegacyProfile(raw: String) {
+        val markdown = stripComments(raw)
         val fields = fieldsOf(markdown)
         private val basics = fields["称呼/年龄/职业/城市"]?.split(Regex("[/／|｜]"), limit = 4).orEmpty()
         val name = fields["称呼"] ?: fields["姓名"] ?: fields["昵称"] ?: meaningful(basics.getOrNull(0))
@@ -235,7 +306,8 @@ class LegacyV142Migrator(
         }
     }
 
-    private class LegacyWarmth(private val markdown: String) {
+    private class LegacyWarmth(raw: String) {
+        private val markdown = stripComments(raw)
         val fields = fieldsOf(markdown)
 
         fun insight(): RelationshipInsight? {
@@ -258,77 +330,75 @@ class LegacyV142Migrator(
             }.toList()
     }
 
-    private class LegacyMessage(val role: MessageRole, val text: StringBuilder, val round: Int, val time: LocalDateTime?)
-
-    private fun parseLegacyChats(id: String, files: List<File>): List<ChatMessageEntity> {
-        val messages = mutableListOf<LegacyMessage>()
-        var round = 0
-        for (file in files.filter(File::exists)) {
-            var time: LocalDateTime? = null
-            var previous: LegacyMessage? = null
-            round++
-            for (raw in file.readUtf8().lineSequence()) {
-                val line = raw.trim()
-                val dated = chatTimestamp.matchEntire(line)
-                val body = if (dated == null) line else {
-                    time = LocalDateTime.parse(dated.groupValues[1], timestampFormat)
-                    round++
-                    previous = null
-                    dated.groupValues[2].trim()
-                }
-                val dialog = chatSpeaker.matchEntire(body)
-                val final = finalReply.matchEntire(body)
-                val role = when {
-                    final != null || dialog?.groupValues?.get(1) in setOf("ME", "我") -> MessageRole.SELF
-                    dialog != null -> MessageRole.OTHER
-                    else -> null
-                }
-                if (role != null) {
-                    val text = (final?.groupValues?.get(1) ?: checkNotNull(dialog).groupValues[2]).trim()
-                    previous = LegacyMessage(role, StringBuilder(text), round, time).also { messages += it }
-                } else if (body.startsWith('#') || body.startsWith("<!--") || body.startsWith("我的想法：") || body.startsWith("（用户偏好")) {
-                    previous = null
-                } else if (body.isNotEmpty()) {
-                    previous?.text?.append('\n')?.append(body)
-                }
-            }
-        }
-        val zone = ZoneId.systemDefault()
-        return messages.filter { it.text.isNotBlank() }.mapIndexed { index, msg ->
-            ChatMessageEntity(
-                id = id + "_legacy_$index",
-                personId = id,
-                roundId = id + "_round_" + msg.round,
-                role = msg.role.name,
-                text = msg.text.toString().trim(),
-                epochMillis = (msg.time?.atZone(zone)?.toInstant()?.toEpochMilli() ?: 0L) + index,
-                dayKey = msg.time?.toLocalDate()?.toString() ?: "日期未记录"
-            )
-        }
-    }
-
     private fun File.readUtf8(): String =
         InputStreamReader(inputStream(), Charsets.UTF_8.newDecoder()).buffered().use { it.readText().removePrefix("\uFEFF") }
 
+    private fun File.readIfPresent(): String? = if (exists()) readUtf8() else null
+
+    private fun File.readLegacyProfile(vararg paths: String): String? =
+        paths.firstNotNullOfOrNull { path -> File(this, path).readIfPresent()?.takeIf(String::isNotBlank) }
+
     private companion object {
+        val chatFiles = listOf("memory/raw_topic.md", "memory/raw_chat.md", "moment/recent.md", "recent/chatlog.md")
         val fieldPattern = Regex("^(?:[-*]\\s+)?([^：:]+)[：:]\\s*(.*)$")
         val listSeparator = Regex("[、，,；;]")
         val numberedItem = Regex("^\\d+[.)、]\\s*(.+)$")
         val eventDate = Regex("\\b\\d{4}-\\d{2}-\\d{2}\\b")
-        val chatTimestamp = Regex("^(?:-\\s+)?\\[(\\d{4}-\\d{2}-\\d{2} \\d{2}:\\d{2})]\\s*(.*)$")
-        val chatSpeaker = Regex("^(ME|HER|我|她)\\s*[:：]\\s*(.*)$")
-        val finalReply = Regex("^我[（(]最终回复[:：].*?[）)]\\s*[:：]\\s*(.*)$")
-        val timestampFormat = DateTimeFormatter.ofPattern("uuuu-MM-dd HH:mm").withResolverStyle(ResolverStyle.STRICT)
-        val placeholder = Regex("^(?:待了解|待积累|待排查|待观察|待评估|待定|待补充|未知|未填写)(?:\\s*[（(].*|[;；].*|/100)?$")
+        val htmlComment = Regex("""<!--.*?(?:-->|\z)""", RegexOption.DOT_MATCHES_ALL)
+        val closedHtmlComment = Regex("""<!--.*?-->""", RegexOption.DOT_MATCHES_ALL)
+        val updateMetadata = Regex("""^(?:#{1,6}\s+)?(?:[-*]\s+)?\**更新(规则|频率)\**\s*(?:[:：]\**.*)?$""")
+        val placeholder = Regex("""^(?:待了解|待积累|待排查|待观察|待评估|待定|待补充|待填写|未知|未填写)(?:\s*[（(].*|[;；].*|/100)?$""")
+        val historyPlaceholder = Regex("""\s*[;；]\s*过去曾(?:经是)?\s*(?:\.{2,}|…+)\s*$""")
         val movedSelfKeys = setOf("称呼/年龄/职业/城市", "姓名", "昵称", "称呼", "年龄", "城市", "职业", "家庭背景", "兴趣库", "雷区", "核心特质", "MBTI", "星座")
+        val selfTemplateKeys = movedSelfKeys + setOf("依恋类型", "安抚方式")
 
-        fun meaningful(value: String?): String? = value?.trim()?.takeUnless { it.isBlank() || it == "..." || it == "…" || placeholder.matches(it) }
+        fun stripComments(value: String): String = htmlComment.replace(value, "")
+
+        fun meaningful(value: String?): String? {
+            val clean = value?.trim()?.replace(historyPlaceholder, "") ?: return null
+            val unwrapped = clean.trim('*', ' ', '（', '）', '(', ')', '[', ']', '【', '】')
+            return clean.takeUnless {
+                unwrapped.isEmpty() || unwrapped.all { it in ".…-—" } ||
+                    placeholder.matches(clean) || placeholder.matches(unwrapped)
+            }
+        }
+
+        // 存量简介没有模板的章节边界，只删除可辨认的元数据和占位行。
+        fun cleanStoredIntro(raw: String): String = filterProfileLines(raw, closedHtmlComment.replace(raw, "")) { line ->
+            !updateMetadata.matches(line) && !isProfilePlaceholder(line)
+        }
+
+        fun cleanLegacyProfile(raw: String): String {
+            var rulesSection = false
+            return filterProfileLines(raw, stripComments(raw)) { line ->
+                if (line.startsWith('#')) rulesSection = false
+                val metadata = updateMetadata.matchEntire(line)
+                if (metadata?.groupValues?.get(1) == "规则" && (line.startsWith('#') || ':' !in line && '：' !in line)) {
+                    rulesSection = true
+                }
+                !rulesSection && metadata == null && !isProfilePlaceholder(line)
+            }
+        }
+
+        fun filterProfileLines(raw: String, uncommented: String, keep: (String) -> Boolean): String {
+            val lines = uncommented.lines()
+            val cleaned = lines.filter { keep(it.trim()) }
+            return if (uncommented == raw && cleaned.size == lines.size) raw else cleaned.joinToString("\n").trim()
+        }
+
+        fun isProfilePlaceholder(line: String): Boolean {
+            if (line.isEmpty()) return false
+            val field = fieldPattern.matchEntire(line)
+            if (field == null) return meaningful(line.removePrefix("- ")) == null
+            return field.profileFieldKey() in selfTemplateKeys && meaningful(field.groupValues[2]) == null
+        }
+
+        fun MatchResult.profileFieldKey(): String = groupValues[1].trim('*', ' ').replace('／', '/')
 
         fun fieldsOf(text: String): Map<String, String> = text.lineSequence().mapNotNull { line ->
             val match = fieldPattern.matchEntire(line.trim()) ?: return@mapNotNull null
-            val key = match.groupValues[1].trim('*', ' ').replace('／', '/')
             val value = meaningful(match.groupValues[2]) ?: return@mapNotNull null
-            key to value
+            match.profileFieldKey() to value
         }.toMap()
     }
 }

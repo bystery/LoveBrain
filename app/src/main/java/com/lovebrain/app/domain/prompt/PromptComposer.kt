@@ -18,12 +18,15 @@ import com.lovebrain.app.model.ReplyCandidate
 import com.lovebrain.app.model.ReplyPromptOutput
 import com.lovebrain.app.model.SharePromptOutput
 import com.lovebrain.app.model.ShareResult
+import com.lovebrain.app.model.SupplementItem
 import com.lovebrain.app.util.Jsons
 import kotlinx.serialization.json.Json
 import kotlinx.serialization.json.JsonObject
 import kotlinx.serialization.json.JsonPrimitive
 import kotlinx.serialization.json.buildJsonObject
 import kotlinx.serialization.json.put
+import java.text.Normalizer
+import java.util.Locale
 
 data class ComposedPromptPayload(
     val task: PromptTask,
@@ -47,6 +50,8 @@ class PromptComposer(
         isLenient = false
         coerceInputValues = false
     }
+
+    private val replyJson = Json(strictJson) { ignoreUnknownKeys = true }
 
     private val lenientJson = Json {
         ignoreUnknownKeys = true
@@ -73,7 +78,8 @@ class PromptComposer(
         recentContext: String = "",
         historyLines: List<String> = emptyList(),
         remark: String = "",
-        intention: String = ""
+        intention: String = "",
+        supplementLines: List<String> = emptyList()
     ): ComposedPromptPayload {
         val sanitizedChat = chatMessages.map { sanitizeLine(it) }.filter { it.isNotEmpty() }.toMutableList()
         require(sanitizedChat.isNotEmpty()) { "chatMessages 为空时应由业务层拦截，不调用模型" }
@@ -95,6 +101,7 @@ class PromptComposer(
                 recentContext.trim().takeIf { it.isNotEmpty() }?.let { "对方近况：${sanitizeBlock(it)}" }.orEmpty()
             ),
             xmlBlock("history", historyLines.map { sanitizeLine(it) }),
+            xmlBlock("supplements", supplementLines.map { sanitizeLine(it) }),
             xmlBlock("chat", sanitizedChat)
         )
         return ComposedPromptPayload(
@@ -112,7 +119,8 @@ class PromptComposer(
         selfProfile: String = "",
         partnerProfile: String = "",
         recentContext: String = "",
-        historyLines: List<String> = emptyList()
+        historyLines: List<String> = emptyList(),
+        supplementLines: List<String> = emptyList()
     ): ComposedPromptPayload {
         val cleanMaterial = sanitizeLine(material)
         val types = shareTypes.map { sanitizeLine(it) }.filter { it.isNotEmpty() }
@@ -136,6 +144,7 @@ class PromptComposer(
                 recentContext.trim().takeIf { it.isNotEmpty() }?.let { "对方近况：${sanitizeBlock(it)}" }.orEmpty()
             ),
             xmlBlock("history", historyLines.map { sanitizeLine(it) }),
+            xmlBlock("supplements", supplementLines.map { sanitizeLine(it) }),
             xmlBlock("share_input", shareLines)
         )
         return ComposedPromptPayload(
@@ -149,7 +158,8 @@ class PromptComposer(
         selfProfile: String = "",
         partnerProfile: String = "",
         recentContext: String = "",
-        historyLines: List<String> = emptyList()
+        historyLines: List<String> = emptyList(),
+        supplementLines: List<String> = emptyList()
     ): ComposedPromptPayload {
         val userMsg = joinBlocks(
             xmlBlock("self_profile", sanitizeBlock(selfProfile)),
@@ -158,7 +168,8 @@ class PromptComposer(
                 "context",
                 recentContext.trim().takeIf { it.isNotEmpty() }?.let { "对方近况：${sanitizeBlock(it)}" }.orEmpty()
             ),
-            xmlBlock("history", historyLines.map { sanitizeLine(it) })
+            xmlBlock("history", historyLines.map { sanitizeLine(it) }),
+            xmlBlock("supplements", supplementLines.map { sanitizeLine(it) })
         )
         return ComposedPromptPayload(
             task = PromptTask.GUIDE,
@@ -216,15 +227,16 @@ class PromptComposer(
 
     // ═══════════ 5 任务响应解析与拍平 ═══════════
 
-    /** 解析 01_reply 并按固定 15 项顺序展平为前端可直接每批 3 条翻页的候选列表 */
+    /** Validate all 15 branches and preserve the order of cards already displayed by the stream. */
     fun parseAndFlattenReplyCandidates(
         rawJson: String,
         generationId: GenerationId,
         personId: PersonId,
-        createdAtMillis: Long
+        createdAtMillis: Long,
+        streamed: List<ReplyCandidate> = emptyList()
     ): List<ReplyCandidate> {
         val cleaned = Jsons.extractJsonObject(rawJson) ?: rawJson.trim()
-        val parsed = strictJson.decodeFromString<ReplyPromptOutput>(cleaned)
+        val parsed = replyJson.decodeFromString<ReplyPromptOutput>(cleaned)
         val orderedPairs = listOf(
             "recommended" to parsed.recommended,
             "tones.bad_boy" to parsed.tones.badBoy,
@@ -242,19 +254,31 @@ class PromptComposer(
             "directions.express" to parsed.directions.express,
             "directions.pivot" to parsed.directions.pivot
         )
-        return orderedPairs.mapIndexed { idx, (key, text) ->
-            val trimmed = text.trim()
-            require(trimmed.isNotEmpty()) { "01_reply 分支 $key 不能为空" }
-            ReplyCandidate(
-                id = CandidateId("${generationId.value}:$idx"),
-                generationId = generationId,
-                personId = personId,
-                key = key,
-                tone = REPLY_TONE_LABELS[key] ?: key,
-                text = trimmed,
-                createdAtMillis = createdAtMillis
-            )
+        val all = orderedPairs.associate { (key, text) ->
+            key to replyCandidate(key, text, generationId, personId, createdAtMillis)
         }
+        require(streamed.all { all[it.key] == it }) { "01_reply 流式分支与完整输出不一致" }
+        return (streamed + all.values).distinctBy { normalizedReplyText(it.text) }
+    }
+
+    internal fun replyCandidate(
+        key: String,
+        text: String,
+        generationId: GenerationId,
+        personId: PersonId,
+        createdAtMillis: Long
+    ): ReplyCandidate {
+        val trimmed = text.trim()
+        require(trimmed.isNotEmpty()) { "01_reply 分支 $key 不能为空" }
+        return ReplyCandidate(
+            id = CandidateId("${generationId.value}:${REPLY_TONE_LABELS.keys.indexOf(key)}"),
+            generationId = generationId,
+            personId = personId,
+            key = key,
+            tone = REPLY_TONE_LABELS.getValue(key),
+            text = trimmed,
+            createdAtMillis = createdAtMillis
+        )
     }
 
     fun parseShareResults(rawJson: String): List<ShareResult> {
@@ -326,7 +350,7 @@ class PromptComposer(
             lines.add("标签：${detail.summary.tags.joinToString("、")}")
         }
         if (detail.life.isNotEmpty()) {
-            lines.add("生活切片：" + detail.life.take(8).joinToString("；") { "${it.category}:${it.content}" })
+            lines.add("生活切片：" + detail.life.takeLast(8).joinToString("；") { "${it.category}:${it.content}" })
         }
         val memories = activeMemories(detail.memories, PARTNER_PROFILE_MEMORY_LIMIT)
         if (memories.isNotEmpty()) {
@@ -334,10 +358,33 @@ class PromptComposer(
             memories.forEach { memory -> lines.add(memoryLine(memory)) }
         }
         detail.observation?.let { obs ->
-            lines.add("人格观察：${obs.title}（${obs.advice}）")
+            val observation = listOf(obs.title, obs.description, obs.advice).filter { it.isNotBlank() }
+            if (observation.isNotEmpty()) lines.add("人格观察：${observation.joinToString("；")}")
+            if (obs.traits.isNotEmpty()) {
+                lines.add("特质：" + obs.traits.joinToString("；") { "${it.label}：${it.value}" })
+            }
+        }
+        detail.insight?.let { insight ->
+            val content = listOf(insight.title, insight.description).filter { it.isNotBlank() }
+            if (content.isNotEmpty()) lines.add("关系洞察：${content.joinToString("；")}")
         }
         return lines.joinToString("\n")
     }
+
+    fun formatRecentContext(detail: PersonDetail): String = detail.recent?.let { recent ->
+        buildList {
+            val overview = listOf(recent.title, recent.description).filter { it.isNotBlank() }
+            if (overview.isNotEmpty()) add(overview.joinToString("："))
+            recent.highlights.filter { it.isNotBlank() }.forEach { add("- $it") }
+        }.joinToString("\n")
+    }.orEmpty()
+
+    fun formatSupplementLines(detail: PersonDetail): List<String> = detail.supplements.asSequence()
+        .filter { it.text.isNotBlank() }
+        .sortedWith(compareBy(SupplementItem::date, SupplementItem::createdAtMillis, SupplementItem::id))
+        .toList()
+        .takeLast(PARTNER_SUPPLEMENT_LIMIT)
+        .map { "${it.date} ${it.kind.label}：${it.text.trim()}" }
 
     fun formatExistingIdentity(detail: PersonDetail): JsonObject = buildJsonObject {
         if (detail.summary.name.isNotBlank()) put("name", detail.summary.name)
@@ -377,6 +424,7 @@ class PromptComposer(
         const val REPLY_CANDIDATE_COUNT = 15
         const val REPLY_BATCH_SIZE = 3
         const val PARTNER_PROFILE_MEMORY_LIMIT = 12
+        private const val PARTNER_SUPPLEMENT_LIMIT = 8
         /** 05_bg_profile 评估关系阶段时参考的共同记忆条数上限 */
         const val BG_PROFILE_MEMORY_LIMIT = 20
 
@@ -420,5 +468,12 @@ class PromptComposer(
             "directions.express" to "表达",
             "directions.pivot" to "转场"
         )
+
+        private val replyNoise = Regex("[\\p{P}\\p{Z}\\p{Cf}\\s]+")
+
+        internal fun normalizedReplyText(text: String): String {
+            val normalized = Normalizer.normalize(text.trim(), Normalizer.Form.NFKC).lowercase(Locale.ROOT)
+            return normalized.replace(replyNoise, "").ifEmpty { normalized }
+        }
     }
 }

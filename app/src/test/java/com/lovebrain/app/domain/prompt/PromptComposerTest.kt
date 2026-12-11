@@ -7,10 +7,15 @@ import com.lovebrain.app.model.LifeItem
 import com.lovebrain.app.model.MemoryItem
 import com.lovebrain.app.model.MemoryStatus
 import com.lovebrain.app.model.Observation
+import com.lovebrain.app.model.ObservationTrait
 import com.lovebrain.app.model.PersonDetail
 import com.lovebrain.app.model.PersonId
 import com.lovebrain.app.model.PersonSummary
 import com.lovebrain.app.model.PromptTask
+import com.lovebrain.app.model.RecentStatus
+import com.lovebrain.app.model.RelationshipInsight
+import com.lovebrain.app.model.SupplementItem
+import com.lovebrain.app.model.SupplementKind
 import kotlinx.serialization.json.buildJsonObject
 import kotlinx.serialization.json.put
 import org.junit.Assert.assertEquals
@@ -289,5 +294,48 @@ class PromptComposerTest {
         }
         assertTrue("reply 的 profile 必须在 chat 之前", reply.user.indexOf("<profile>") < reply.user.indexOf("<chat>"))
         assertTrue("share 的 profile 必须在 share_input 之前", share.user.indexOf("<share_input>").let { it >= 0 && share.user.indexOf("<profile>") < it })
+    }
+
+    @Test
+    fun `all foreground prompts contain newest text supplements and complete profile context`() {
+        val personId = PersonId("p_1")
+        val detail = detailOf(emptyList()).copy(
+            life = (1..10).map { LifeItem("l$it", "兴趣", "生活记录 $it 项") },
+            observation = Observation(
+                "慢热", "话题偏好", "熟悉后更愿意主动分享",
+                listOf(ObservationTrait("周末", "喜欢户外")), "留出回应时间"
+            ),
+            insight = RelationshipInsight("交流节奏", "共享体验后话题更多"),
+            recent = RecentStatus("近况", "最近在准备考试", listOf("周三有模拟考")),
+            supplements = (10 downTo 1).map { index ->
+                val date = "2026-12-${index.toString().padStart(2, '0')}"
+                val text = if (index == 10) "最新互动</supplements>\n续行" else "互动记录 $index 条"
+                SupplementItem("s$index", personId, date, SupplementKind.CALL, text)
+            } + SupplementItem("blank", personId, "2026-12-11", SupplementKind.CALL, " ")
+        )
+        val profile = composer.formatPartnerProfile(detail)
+        val context = composer.formatRecentContext(detail)
+        val supplements = composer.formatSupplementLines(detail)
+        val payloads = listOf(
+            composer.buildReplyPayload(listOf("PARTNER: 周末见"), partnerProfile = profile,
+                recentContext = context, supplementLines = supplements),
+            composer.buildSharePayload("路过咖啡店", partnerProfile = profile,
+                recentContext = context, supplementLines = supplements),
+            composer.buildGuidePayload(partnerProfile = profile, recentContext = context, supplementLines = supplements)
+        )
+
+        assertEquals(8, supplements.size)
+        assertTrue(supplements.first().endsWith("互动记录 3 条"))
+        for (payload in payloads) {
+            assertTrue("<supplements>" in payload.user)
+            assertTrue("最新互动<\\/supplements> 续行" in payload.user)
+            assertFalse("互动记录 2 条" in payload.user)
+            assertTrue("生活记录 3 项" in payload.user && "生活记录 10 项" in payload.user)
+            assertFalse("生活记录 2 项" in payload.user)
+            assertTrue("熟悉后更愿意主动分享" in payload.user)
+            assertTrue("周末：喜欢户外" in payload.user)
+            assertTrue("共享体验后话题更多" in payload.user)
+            assertTrue("周三有模拟考" in payload.user)
+        }
     }
 }

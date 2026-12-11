@@ -15,7 +15,24 @@
    - `date` 为 `YYYY-MM-DD`（不确定填 null），`status` 为 `planned` / `occurred` / `cancelled`。
    - 同一事件有新进展（如约定已履约或取消）用 `update` 和原 `target_id` 更新。
 4. `recent`：对方这几天的短期生活/情绪状态。
-   - 包含 `title`、`highlights`（2–4 个短词）、`description`（核心结论放前半句）、`valid_until`（有明确截止日填 `YYYY-MM-DD`，否则 null）。
+   - 有新近况时返回 `"op":"update"`，包含 `title`、`highlights`（2–4 个短词）、`description`（核心结论放前半句）、`valid_until`（有明确截止日填 `YYYY-MM-DD`，否则 null）。
    - 若原状态已明确结束，返回 `op:"clear"`（其余字段填 null 或 []）。
 
 **只输出一个合法 JSON 对象**，不要输出任何 JSON 以外的文字或代码块标记。
+
+示例
+
+```json
+{
+  "identity": null,
+  "life": [],
+  "memories": [],
+  "recent": {
+    "op": "update",
+    "title": "在准备展览",
+    "description": "近几天晚上要排练，白天还有空。",
+    "highlights": ["准备展览", "晚间排练"],
+    "valid_until": null
+  }
+}
+```

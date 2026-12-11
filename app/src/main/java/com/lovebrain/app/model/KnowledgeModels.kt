@@ -50,13 +50,12 @@ enum class MessageRole { SELF, OTHER }
 enum class SupplementKind(val wireValue: String, val label: String) {
     MEET("meet", "见面"),
     CALL("call", "通话"),
-    VOICE("voice", "语音"),
     GIFT("gift", "礼物"),
-    NOTE("note", "随记");
+    OTHER("other", "其他");
 
     companion object {
         fun fromWire(raw: String?): SupplementKind =
-            entries.firstOrNull { it.wireValue.equals(raw, ignoreCase = true) || it.label == raw } ?: NOTE
+            entries.firstOrNull { it.wireValue.equals(raw, ignoreCase = true) || it.label == raw } ?: OTHER
     }
 }
 
@@ -154,8 +153,6 @@ data class SupplementItem(
     val date: String,
     val kind: SupplementKind,
     val text: String,
-    val audioPath: String? = null,
-    val audioMime: String? = null,
     val createdAtMillis: Long = 0L
 )
 
@@ -238,7 +235,14 @@ data class KnowledgeExportEnvelope(
     val avatarLibrary: String = "roles12",
     val records: List<ExportedPersonRecord> = emptyList(),
     val pinned: String? = null,
-    val exportedAt: String = ""
+    val exportedAt: String = "",
+    val userProfile: ExportedUserProfile? = null
+)
+
+@Serializable
+data class ExportedUserProfile(
+    val profile: UserProfile,
+    val updatedAtMillis: Long
 )
 
 @Serializable
@@ -248,7 +252,7 @@ data class ExportedPersonRecord(
     val bio: String = "",
     val tags: List<String> = emptyList(),
     val phase: String = RelationPhase.UNKNOWN.wireValue,
-    val scores: List<Int>? = null,
+    val scores: List<Int?>? = null,
     val kind: Int = 0,
     val palette: Int = 0,
     val age: String = "",
@@ -265,7 +269,16 @@ data class ExportedPersonRecord(
     val insight: RelationshipInsight? = null,
     val trend: List<TrendPoint> = emptyList(),
     val photoPath: String? = null,
-    val supplements: List<ExportedSupplement> = emptyList()
+    val supplements: List<ExportedSupplement> = emptyList(),
+    val chatMessages: List<ChatRecord> = emptyList(),
+    val archivedRoundCount: Int = 0,
+    val manuallyEditedFields: Set<String> = emptySet(),
+    val memoryItems: List<MemoryItem>? = null,
+    val lifeItems: List<LifeItem>? = null,
+    val observationPatch: BgObservationOutput? = null,
+    val factsCursorRoundId: String? = null,
+    val profileCursorRoundId: String? = null,
+    val updatedAtMillis: Long? = null
 )
 
 @Serializable
@@ -273,7 +286,6 @@ data class ExportedSupplement(
     val date: String,
     val kind: SupplementKind,
     val text: String,
-    val audioPath: String? = null,
-    val audioMime: String? = null,
-    val createdAtMillis: Long = 0L
+    val createdAtMillis: Long = 0L,
+    val factsPending: Boolean = false
 )
