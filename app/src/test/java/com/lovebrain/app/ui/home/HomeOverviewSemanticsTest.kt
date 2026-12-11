@@ -96,7 +96,7 @@ class HomeOverviewSemanticsTest {
     }
 
     @Test
-    fun `blocked by overlay permission opens the permission sheet which dispatches toggle`() {
+    fun `overlay permission sheet has a dedicated settings action`() {
         mount(
             HomeUiState(
                 assistant = AssistantState.Blocked(AssistantBlocker.OVERLAY_PERMISSION),
@@ -106,7 +106,7 @@ class HomeOverviewSemanticsTest {
         rule.onNodeWithTag(HomeTags.PERMISSION_SHEET).assertIsDisplayed()
         rule.onNodeWithText(text(R.string.home7_sheet_go_settings)).performClick()
         rule.waitForIdle()
-        assertEquals(listOf<HomeIntent>(HomeIntent.ToggleAssistant), intents.toList())
+        assertEquals(listOf<HomeIntent>(HomeIntent.OpenOverlaySettings), intents.toList())
     }
 
     @Test

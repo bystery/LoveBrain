@@ -7,9 +7,13 @@ import com.lovebrain.app.core.testing.UiProbeApplication
 import com.lovebrain.app.data.db.LoveBrainDatabase
 import com.lovebrain.app.data.db.ReplyCandidateEntity
 import com.lovebrain.app.domain.port.FixedClock
+import com.lovebrain.app.domain.port.PersonCatalogField
 import com.lovebrain.app.domain.port.PromptSourcePort
 import com.lovebrain.app.domain.prompt.PromptComposer
 import com.lovebrain.app.model.BgFactsPromptOutput
+import com.lovebrain.app.model.BgIdentityPatch
+import com.lovebrain.app.model.BgLifeOp
+import com.lovebrain.app.model.BgMemoryOp
 import com.lovebrain.app.model.CandidateId
 import com.lovebrain.app.model.CapturedMessage
 import com.lovebrain.app.model.CommitResult
@@ -171,6 +175,139 @@ class KnowledgeDataContractsTest {
         assertFalse(next.hasMore)
         assertEquals(3, next.pendingRoundCount)
         assertEquals("r7", next.latestRoundId)
+    }
+
+    // ═══════════ 阶段 3 数据层返工：旧快照 → 后台写 → 用户保存 的确定性交错 ═══════════
+
+    @Test
+    fun `stale editor save keeps background identity while explicit catalog clears survive extraction`() = runBlocking {
+        val stale = PersonDraft(id = person, name = "小鹿")
+        assertEquals(
+            CommitResult.Success,
+            repository.applyBgFactsResult(
+                person,
+                BgFactsPromptOutput(identity = BgIdentityPatch(city = "上海", job = "设计师", mbti = "INTJ", zodiac = "天秤")),
+                repository.getUnprocessedEventsForFacts(person),
+                usage("stale-bg")
+            )
+        )
+        assertEquals("INTJ", repository.getDetail(person)?.summary?.mbti)
+        assertEquals("天秤", repository.getDetail(person)?.summary?.zodiac)
+        assertFalse("mbti" in repository.getDetail(person)!!.manuallyEditedFields)
+        assertEquals(
+            CommitResult.Success,
+            repository.savePerson(stale.copy(ageText = "27"), markManual = true, original = stale)
+        )
+        val saved = repository.getDetail(person)!!
+        assertEquals("27", saved.ageText)
+        assertEquals("旧快照保存不得清掉后台城市", "上海", saved.city)
+        assertEquals("旧快照保存不得清掉后台职业", "设计师", saved.job)
+        assertFalse("city" in saved.manuallyEditedFields)
+        assertFalse("job" in saved.manuallyEditedFields)
+
+        assertEquals(CommitResult.Success, repository.updatePersonCatalog(person, PersonCatalogField.MBTI, null))
+        assertEquals(CommitResult.Success, repository.updatePersonCatalog(person, PersonCatalogField.ZODIAC, ""))
+        assertEquals(
+            CommitResult.Success,
+            repository.applyBgFactsResult(
+                person,
+                BgFactsPromptOutput(identity = BgIdentityPatch(mbti = "ENFP", zodiac = "天蝎")),
+                repository.getUnprocessedEventsForFacts(person),
+                usage("catalog-bg")
+            )
+        )
+        val cleared = repository.getDetail(person)!!
+        assertNull(cleared.summary.mbti)
+        assertNull(cleared.summary.zodiac)
+        assertTrue("mbti" in cleared.manuallyEditedFields)
+        assertTrue("zodiac" in cleared.manuallyEditedFields)
+    }
+
+    @Test
+    fun `stale item snapshot keeps background rows and field edits without collision overwrite`() = runBlocking {
+        assertEquals(
+            CommitResult.Success,
+            repository.applyBgFactsResult(
+                person,
+                BgFactsPromptOutput(life = listOf(BgLifeOp(op = "add", category = "日常", content = "原始"))),
+                repository.getUnprocessedEventsForFacts(person),
+                usage("life-seed")
+            )
+        )
+        val originalLife = repository.getDetail(person)!!.life
+        assertEquals(
+            CommitResult.Success,
+            repository.applyBgFactsResult(
+                person,
+                BgFactsPromptOutput(
+                    life = listOf(
+                        BgLifeOp(op = "update", targetId = "L1", content = "后台改内容"),
+                        BgLifeOp(op = "add", category = "日常", content = "后台新增")
+                    )
+                ),
+                repository.getUnprocessedEventsForFacts(person),
+                usage("life-bg")
+            )
+        )
+        assertEquals(
+            CommitResult.Success,
+            repository.editLifeItems(
+                person,
+                originalLife,
+                listOf(originalLife.single().copy(category = "兴趣"), LifeItem("L2", "兴趣", "用户新增"))
+            )
+        )
+        val life = repository.getDetail(person)!!.life
+        assertEquals(3, life.size)
+        assertEquals("兴趣", life.single { it.id == "L1" }.category)
+        assertEquals("后台改内容", life.single { it.id == "L1" }.content)
+        assertEquals("L2", life.single { it.content == "后台新增" }.id)
+        assertFalse(life.single { it.content == "用户新增" }.id == "L2")
+
+        assertEquals(
+            CommitResult.Success,
+            repository.applyBgFactsResult(
+                person,
+                BgFactsPromptOutput(
+                    memories = listOf(BgMemoryOp(op = "add", date = "2026-12-01", title = "看展", content = "原内容"))
+                ),
+                repository.getUnprocessedEventsForFacts(person),
+                usage("mem-seed")
+            )
+        )
+        val originalMemories = repository.getDetail(person)!!.memories
+        assertEquals(
+            CommitResult.Success,
+            repository.applyBgFactsResult(
+                person,
+                BgFactsPromptOutput(
+                    memories = listOf(
+                        BgMemoryOp(op = "update", targetId = "M1", content = "后台补全"),
+                        BgMemoryOp(op = "add", date = "2026-12-02", title = "后台新增", content = "后台内容", status = "occurred")
+                    )
+                ),
+                repository.getUnprocessedEventsForFacts(person),
+                usage("mem-bg")
+            )
+        )
+        assertEquals(
+            CommitResult.Success,
+            repository.editMemories(
+                person,
+                originalMemories,
+                listOf(
+                    originalMemories.single().copy(status = MemoryStatus.OCCURRED),
+                    MemoryItem("M2", "2026-12-03", "用户新增", "用户内容")
+                )
+            )
+        )
+        val memories = repository.getDetail(person)!!.memories
+        assertEquals(3, memories.size)
+        val m1 = memories.single { it.id == "M1" }
+        assertEquals(MemoryStatus.OCCURRED, m1.status)
+        assertEquals("后台补全", m1.content)
+        assertEquals("M2", memories.single { it.content == "后台内容" }.id)
+        assertFalse(memories.single { it.content == "用户内容" }.id == "M2")
     }
 
     private fun usage(id: String) = UsageEntry(

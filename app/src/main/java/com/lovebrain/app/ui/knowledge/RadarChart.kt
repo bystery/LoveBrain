@@ -20,15 +20,17 @@ import androidx.compose.ui.text.drawText
 import androidx.compose.ui.text.rememberTextMeasurer
 import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.sp
+import com.lovebrain.app.core.designsystem.LoveBrainTheme
 import com.lovebrain.app.model.RadarScores
 
 /**
  * 五维雷达图。[scores] 为 null 时画虚线空五边形并显「待分析」——
  * **绝不用 0 假装有值**：「还没分析过」和「五项都是 0 分」在用户眼里是两回事，后者会被读成关系很差。
  *
- * @param tint 数据多边形的颜色（人物 `light` 色）。
+ * @param tint 数据多边形的颜色（深色列表卡取人物 `light`，浅色详情卡取人物 `tone`）。
  * @param frame [RadarFrame.HERO] 标维度名；[RadarFrame.GRID] 只画图形。
- * @param side 画布边长：由调用方按容器指定（大卡 98、网格 42、预览 44），与画法档位无关。
+ * @param side 画布边长：由调用方按容器指定。
+ * @param onDark 是否绘制在深色压暗底图上；浅色卡片（「相处」Tab）传 false 以保证网格与文字可读性。
  */
 @Composable
 internal fun RadarChart(
@@ -36,10 +38,19 @@ internal fun RadarChart(
     tint: Color,
     modifier: Modifier = Modifier,
     frame: RadarFrame = RadarFrame.GRID,
-    side: Dp
+    side: Dp,
+    onDark: Boolean = true
 ) {
+    val palette = LoveBrainTheme.colors
     val measurer = rememberTextMeasurer()
-    val labelStyle = TextStyle(fontSize = KnowledgeSpec.RADAR_LABEL_SIZE.sp, color = KnowledgeSpec.RADAR_LABEL)
+    val gridColor = if (onDark) KnowledgeSpec.RADAR_GRID else palette.dark.copy(alpha = 0.14f)
+    val axisColor = if (onDark) KnowledgeSpec.RADAR_AXIS else palette.dark.copy(alpha = 0.12f)
+    val labelColor = if (onDark) KnowledgeSpec.RADAR_LABEL else KnowledgeInk.ink(palette, KnowledgeInk.SUB)
+    val pendingOuterColor = if (onDark) KnowledgeSpec.RADAR_PENDING else palette.accent.copy(alpha = 0.45f)
+    val pendingInnerColor = if (onDark) KnowledgeSpec.RADAR_PENDING_INNER else palette.dark.copy(alpha = 0.12f)
+    val pendingTextColor = if (onDark) KnowledgeSpec.RADAR_PENDING_TEXT else KnowledgeInk.ink(palette, KnowledgeInk.MUTED)
+    val labelStyle = TextStyle(fontSize = KnowledgeSpec.RADAR_LABEL_SIZE.sp, color = labelColor)
+
     Box(
         modifier = modifier
             .size(side)
@@ -58,17 +69,17 @@ internal fun RadarChart(
             val s: RadarScale = RadarScale.fit(size.width, size.height)
             val r = s * frame.dataRadius
             val ring = { fraction: Float -> radarPolygon(List(RADAR_DIMS.size) { fraction }, r, s.cx, s.cy) }
-            listOf(0.25f, 0.5f, 0.75f, 1f).forEach { drawPath(ring(it), KnowledgeSpec.RADAR_GRID, style = Stroke(s * 1f)) }
+            listOf(0.25f, 0.5f, 0.75f, 1f).forEach { drawPath(ring(it), gridColor, style = Stroke(s * 1f)) }
             RADAR_DIMS.indices.forEach { index ->
-                drawLine(KnowledgeSpec.RADAR_AXIS, Offset(s.cx, s.cy), radarVertex(index, r, s.cx, s.cy), strokeWidth = s * 1f)
+                drawLine(axisColor, Offset(s.cx, s.cy), radarVertex(index, r, s.cx, s.cy), strokeWidth = s * 1f)
             }
             if (scores == null) {
                 // 待分析态：外圈虚线 + 内圈实线淡五边形，不画数据
                 val dash = PathEffect.dashPathEffect(floatArrayOf(s * 3f, s * 3f))
-                drawPath(ring(0.86f), KnowledgeSpec.RADAR_PENDING, style = Stroke(s * 1f, pathEffect = dash))
-                drawPath(ring(0.57f), KnowledgeSpec.RADAR_PENDING_INNER, style = Stroke(s * 1f))
+                drawPath(ring(0.86f), pendingOuterColor, style = Stroke(s * 1f, pathEffect = dash))
+                drawPath(ring(0.57f), pendingInnerColor, style = Stroke(s * 1f))
             } else {
-                val fractions = scores.toOrderedList().map { it / 100f }
+                val fractions = scores.toOrderedList().map { it.coerceIn(0, 100) / 100f }
                 val shape = radarPolygon(fractions, r, s.cx, s.cy)
                 drawPath(shape, tint.copy(alpha = KnowledgeSpec.RADAR_FILL_ALPHA))
                 drawPath(shape, tint, style = Stroke(s * frame.stroke))
@@ -87,7 +98,7 @@ internal fun RadarChart(
             }
         }
         if (scores == null) {
-            Text(text = "待分析", style = KnowledgeText.Pending)
+            Text(text = "待分析", style = KnowledgeText.Pending.copy(color = pendingTextColor))
         }
     }
 }

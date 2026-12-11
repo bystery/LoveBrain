@@ -1,5 +1,6 @@
 package com.lovebrain.app.ui
 
+import android.content.ActivityNotFoundException
 import android.content.Intent
 import android.net.Uri
 import android.os.Bundle
@@ -15,11 +16,14 @@ import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.CompositionLocalProvider
 import androidx.compose.runtime.collectAsState
 import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.remember
+import androidx.compose.runtime.setValue
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.toArgb
 import androidx.compose.ui.platform.LocalView
 import androidx.core.view.WindowCompat
-import com.lovebrain.app.core.designsystem.LoveBrainTheme
+import com.lovebrain.app.R
 import com.lovebrain.app.domain.port.PrivateMediaStorePort
 import com.lovebrain.app.feature.home.HomeEffect
 import com.lovebrain.app.feature.home.HomeIntent
@@ -28,6 +32,7 @@ import com.lovebrain.app.feature.shell.AppIntent
 import com.lovebrain.app.feature.shell.AppRoute
 import com.lovebrain.app.model.HomePage
 import com.lovebrain.app.ui.shell.AppShellScreen
+import com.lovebrain.app.ui.shell.AppShellTheme
 import com.lovebrain.app.ui.media.LocalPrivateMediaStore
 import com.lovebrain.app.viewmodel.AppShellViewModel
 import com.lovebrain.app.viewmodel.HomeViewModel
@@ -51,11 +56,9 @@ class MainActivity : ComponentActivity() {
     private val openProviders = MutableStateFlow(false)
 
     override fun onCreate(savedInstanceState: Bundle?) {
-        // Why: 必须在 super.onCreate 前启用，首帧即沉浸，避免状态栏/导航栏先黑后透的跳变。
-        //      首屏为知识库（纸色顶），故初始取深色外观；之后图标明暗见下方 DisposableEffect 与
-        //      systemBarIconsDark()。导航栏始终浅色系（纸色底栏），三键机型用浅色 scrim。
+        // 首帧显示首页封面。页面接管后按状态栏下方的实际内容更新图标。
         enableEdgeToEdge(
-            statusBarStyle = SystemBarStyle.light(Color.Transparent.toArgb(), Color.Transparent.toArgb()),
+            statusBarStyle = SystemBarStyle.dark(Color.Transparent.toArgb()),
             navigationBarStyle = SystemBarStyle.light(Color.Transparent.toArgb(), EDGE_NAV_SCRIM)
         )
         super.onCreate(savedInstanceState)
@@ -64,14 +67,16 @@ class MainActivity : ComponentActivity() {
 
         setContent {
             val shellState by shellVm.uiState.collectAsState()
-            val homeState by homeVm.uiState.collectAsState()
             val knowledgeState by knowledgeVm.uiState.collectAsState()
             val profileState by profileVm.uiState.collectAsState()
             val providersRequested by openProviders.collectAsState()
+            var homeDarkIcons by remember { mutableStateOf(false) }
+            var profileDarkIcons by remember { mutableStateOf(false) }
             val view = LocalView.current
             val iconsDark = systemBarIconsDark(
                 route = shellState.route,
-                homeModal = homeState.hasOpenModal,
+                homeDarkIcons = homeDarkIcons,
+                profileDarkIcons = profileDarkIcons,
                 knowledgeModal = knowledgeState.hasOpenModal,
                 profileModal = profileState.hasOpenModal
             )
@@ -105,7 +110,9 @@ class MainActivity : ComponentActivity() {
                         HomeEffect.RequestOverlayPermission -> openOverlaySettings()
                         HomeEffect.RequestAccessibilityPermission -> openAccessibilitySettings()
                         is HomeEffect.NavigateToKnowledge ->
-                            shellVm.dispatch(AppIntent.Navigate(AppRoute.Knowledge(effect.personId)))
+                            shellVm.dispatch(AppIntent.OpenKnowledgeFromHome(effect.personId))
+                        HomeEffect.NavigateToKnowledgeList ->
+                            shellVm.dispatch(AppIntent.OpenKnowledgeFromHome(null))
                         is HomeEffect.ShowMessage ->
                             Toast.makeText(this@MainActivity, effect.message, Toast.LENGTH_SHORT).show()
                     }
@@ -113,13 +120,15 @@ class MainActivity : ComponentActivity() {
             }
 
             CompositionLocalProvider(LocalPrivateMediaStore provides privateMedia) {
-                LoveBrainTheme(theme = shellState.theme) {
+                AppShellTheme(theme = shellState.theme) {
                     AppShellScreen(
                         shellState = shellState,
                         onShellIntent = shellVm::dispatch,
                         homeVm = homeVm,
                         knowledgeVm = knowledgeVm,
-                        profileVm = profileVm
+                        profileVm = profileVm,
+                        onHomeStatusBarDarkIconsChange = { homeDarkIcons = it },
+                        onProfileStatusBarDarkIconsChange = { profileDarkIcons = it }
                     )
                 }
             }
@@ -143,20 +152,18 @@ class MainActivity : ComponentActivity() {
         }
     }
 
-    private fun openOverlaySettings() {
-        runCatching {
-            startActivity(
-                Intent(
-                    Settings.ACTION_MANAGE_OVERLAY_PERMISSION,
-                    Uri.parse("package:$packageName")
-                )
-            )
-        }
-    }
+    private fun openOverlaySettings() = openSystemSettings(
+        Intent(Settings.ACTION_MANAGE_OVERLAY_PERMISSION, Uri.parse("package:$packageName"))
+    )
 
-    private fun openAccessibilitySettings() {
-        runCatching {
-            startActivity(Intent(Settings.ACTION_ACCESSIBILITY_SETTINGS))
+    private fun openAccessibilitySettings() =
+        openSystemSettings(Intent(Settings.ACTION_ACCESSIBILITY_SETTINGS))
+
+    private fun openSystemSettings(settings: Intent) {
+        try {
+            startActivity(settings)
+        } catch (_: ActivityNotFoundException) {
+            Toast.makeText(this, R.string.shell_settings_unavailable, Toast.LENGTH_SHORT).show()
         }
     }
 
@@ -168,30 +175,15 @@ class MainActivity : ComponentActivity() {
     }
 }
 
-/**
- * 状态栏图标是否用深色（= 当前页顶色为浅色）。返回 false 表示顶色偏暗、图标应为浅色。
- * Why: 沉浸式下状态栏透明、壳层不再垫安全区，图标明暗必须随当前页顶色逐屏判定，
- *      否则封面或遮罩上方会出现白图标不可见。
- *
- * 顶色偏亮（深图标）：知识库列表与详情（洁净纸色顶栏 / 导航栏，各自让开状态栏）。
- * 顶色偏暗（浅图标）：
- * - 首页：概览是通顶的深色封面；二级页的面板自 `状态栏 + 14dp` 才开始，状态栏下方正对着
- *   「深色封面 + 19% 暗遮罩」。所以无论概览还是二级页一律浅色图标。
- * - 我的页：壁纸通顶、白字带投影。
- * - 任意抽屉打开时：通顶的半透黑遮罩盖住下层页面，优先级高于页面本身的顶色。
- */
+/** 透明状态栏使用所在页面报告的顶部色调，深遮罩显示浅色图标。 */
 internal fun systemBarIconsDark(
     route: AppRoute,
-    homeModal: Boolean,
+    homeDarkIcons: Boolean,
+    profileDarkIcons: Boolean,
     knowledgeModal: Boolean,
     profileModal: Boolean
-): Boolean {
-    // Why: 抽屉的半透黑遮罩盖住整个内容区（含状态栏区域），优先级高于下层页面本身的顶色。
-    if (homeModal || knowledgeModal || profileModal) return false
-    return when (route) {
-        AppRoute.Home -> false
-        // Why: 知识库列表与详情均为纸色顶栏，一律深图标；详情封面卡是内嵌在纸色顶栏之下的。
-        is AppRoute.Knowledge -> true
-        AppRoute.Profile -> false
-    }
+): Boolean = when (route) {
+    AppRoute.Home -> homeDarkIcons
+    is AppRoute.Knowledge -> !knowledgeModal
+    AppRoute.Profile -> profileDarkIcons && !profileModal
 }

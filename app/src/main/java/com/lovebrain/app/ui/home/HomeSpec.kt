@@ -32,7 +32,6 @@ internal object HomeSpec {
     // ───────────── 品牌栏 ─────────────
     val BRAND_BUTTON_SIZE = 31.dp
     /** 主题按钮压在封面深色压暗层上，使用半透深底提升对比度。 */
-    val COVER_BUTTON_BG: Color = Color(0xFF301B2B).copy(alpha = 0.48f)
     const val COVER_BUTTON_BORDER_ALPHA = 0.60f
     val COVER_BUTTON_ELEVATION = 2.dp
     val BRAND_ICON = 17.dp
@@ -430,4 +429,16 @@ internal object HomeSpec {
 
     /** 启动卡状态灯 6dp。 */
     val LAUNCH_LAMP = 6.dp
+
+    // ───────────── 大屏适配 / 动效 /  tactile ─────────────
+    /** 二级页与大底板的最大宽：平板上居中成窄栏，不再把纸色面板拉成一条巨幅。 */
+    val SUBPAGE_MAX_WIDTH = 560.dp
+    /** 首页底部权限引导抽屉的最大宽，避免大屏上铺满整行。 */
+    val SHEET_MAX_WIDTH = 520.dp
+    /** 封面最大宽：超宽屏上保持画报比例，不让房间图横向拉伸。 */
+    val COVER_MAX_WIDTH = 640.dp
+    /** 嵌在滚动区里的列表高度上限：LazyColumn 必须有界约束，不能从父级继承无限高。 */
+    val LIST_MAX_HEIGHT = 360.dp
+    /** 底部抽屉的投影档位（此前误用 25dp 的面板圆角当 elevation，投影糊成一团）。 */
+    val SHEET_ELEVATION = 8.dp
 }

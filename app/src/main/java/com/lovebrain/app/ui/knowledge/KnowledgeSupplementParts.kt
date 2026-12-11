@@ -3,7 +3,6 @@ package com.lovebrain.app.ui.knowledge
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
 import androidx.compose.foundation.layout.Arrangement
-import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.fillMaxWidth
@@ -21,18 +20,16 @@ import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
+import com.lovebrain.app.core.designsystem.AppDimens
 import com.lovebrain.app.core.designsystem.LoveBrainTheme
 import com.lovebrain.app.model.SupplementKind
 
 /**
- * 活动类型网格：3 列、间距 6；每格是 14dp 图标 + 文字，选中格换柔色底、加深描边、加粗。
- * 图标由 [supplementIcon] 按活动种类映射。
+ * 活动类型网格：2×2 均分四档（见面 / 通话 / 礼物 / 其他），保证 48dp 最小触控热区。
  */
 @Composable
-internal fun KindGrid(selected: SupplementKind, onSelect: (SupplementKind) -> Unit) {
-    val columns = KnowledgeSpec.KIND_COLUMNS
-    val rows = SupplementKind.entries.chunked(columns)
-    // tag 落在整张网格的唯一节点上：它是「类型选择区」这个结构的锚点，分行各挂一个会让语义树里出现重名
+internal fun KindGrid(selected: SupplementKind, enabled: Boolean, onSelect: (SupplementKind) -> Unit) {
+    val rows = SupplementKind.entries.chunked(2)
     Column(modifier = Modifier.fillMaxWidth().testTag(KnowledgeTags.SUPPLEMENT_KINDS)) {
         rows.forEachIndexed { rowIndex, rowItems ->
             Row(
@@ -46,12 +43,11 @@ internal fun KindGrid(selected: SupplementKind, onSelect: (SupplementKind) -> Un
                         icon = supplementIcon(option),
                         label = option.label,
                         selected = option == selected,
+                        enabled = enabled,
                         onClick = { onSelect(option) },
                         modifier = Modifier.weight(1f)
                     )
                 }
-                // 最后一行不满 3 格时补空位，保持三列对齐
-                repeat(columns - rowItems.size) { Box(modifier = Modifier.weight(1f)) }
             }
         }
     }
@@ -63,6 +59,7 @@ private fun KindTile(
     icon: ImageVector,
     label: String,
     selected: Boolean,
+    enabled: Boolean,
     onClick: () -> Unit,
     modifier: Modifier = Modifier
 ) {
@@ -70,13 +67,14 @@ private fun KindTile(
     val shape = RoundedCornerShape(KnowledgeSpec.KIND_RADIUS)
     PressScaleBox(
         onClick = onClick,
+        enabled = enabled,
         role = Role.RadioButton,
         modifier = modifier
-            .heightIn(min = KnowledgeSpec.KIND_MIN_HEIGHT)
+            .heightIn(min = AppDimens.TOUCH_TARGET_MIN_DP.dp)
             .clip(shape)
             .background(if (selected) KnowledgeSpec.tile(palette) else palette.card)
-            .border(KnowledgeSpec.CARD_BORDER_WIDTH, if (selected) KnowledgeSpec.KIND_CHOSEN_EDGE else palette.line, shape)
-            .padding(horizontal = KnowledgeSpec.KIND_PADDING_H, vertical = KnowledgeSpec.KIND_PADDING_V)
+            .border(KnowledgeSpec.CARD_BORDER_WIDTH, if (selected) palette.accent else palette.line, shape)
+            .padding(horizontal = 10.dp, vertical = 10.dp)
     ) {
         Row(
             verticalAlignment = Alignment.CenterVertically,

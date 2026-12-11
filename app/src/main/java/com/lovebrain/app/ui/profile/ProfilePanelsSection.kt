@@ -79,43 +79,16 @@ internal fun ProfileIdentity(profile: UserProfile, onIntent: (ProfileIntent) -> 
                 )
             }
         }
-        Row(
-            Modifier.fillMaxWidth(),
-            horizontalArrangement = Arrangement.spacedBy(9.dp),
-            verticalAlignment = Alignment.CenterVertically
-        ) {
-            ProfileIdentityCopy(profile, Modifier.weight(1f))
-            Row(Modifier.width(120.dp), horizontalArrangement = Arrangement.spacedBy(4.dp)) {
-                ProfileIdentityArt(ProfilePicker.MBTI, profile.mbti, Modifier.weight(1f)) {
-                    onIntent(ProfileIntent.OpenMbtiPicker)
-                }
-                ProfileIdentityArt(ProfilePicker.ZODIAC, profile.zodiac, Modifier.weight(1f)) {
-                    onIntent(ProfileIntent.OpenZodiacPicker)
-                }
+        Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+            ProfileIdentityArt(ProfilePicker.MBTI, profile.mbti, Modifier.width(64.dp)) {
+                onIntent(ProfileIntent.OpenMbtiPicker)
             }
-        }
-    }
-}
-
-@OptIn(ExperimentalLayoutApi::class)
-@Composable
-private fun ProfileIdentityCopy(profile: UserProfile, modifier: Modifier) {
-    val tags = profile.selectedChoices(ProfileCategory.TAGS).take(5)
-    Column(modifier, verticalArrangement = Arrangement.spacedBy(9.dp)) {
-        if (tags.isNotEmpty()) {
-            FlowRow(horizontalArrangement = Arrangement.spacedBy(5.dp), verticalArrangement = Arrangement.spacedBy(5.dp)) {
-                tags.forEach {
-                    Text(
-                        it, Modifier.clip(CircleShape).background(Color.White.copy(alpha = 0.10f))
-                            .border(1.dp, Color.White.copy(alpha = 0.18f), CircleShape)
-                            .padding(horizontal = 8.dp, vertical = 4.dp),
-                        color = Color.White, style = LoveBrainType.NavLabel
-                    )
-                }
+            ProfileIdentityArt(ProfilePicker.ZODIAC, profile.zodiac, Modifier.width(64.dp)) {
+                onIntent(ProfileIntent.OpenZodiacPicker)
             }
         }
         if (profile.intro.isNotBlank()) {
-            Box {
+            Box(Modifier.fillMaxWidth().padding(top = 8.dp)) {
                 Text(
                     "“", color = Color.White.copy(alpha = 0.68f),
                     style = LoveBrainType.Body13.copy(fontFamily = LoveBrainType.DisplaySerif, fontSize = 19.sp)
@@ -164,10 +137,12 @@ private fun ProfileIdentityArt(picker: ProfilePicker, value: String?, modifier: 
     }
 }
 
+internal val ProfilePanelFadeDepth = 158.dp
+
 @Composable
 internal fun ProfilePanelsSection(profile: UserProfile, onEdit: (ProfileCategory) -> Unit) {
     val palette = LoveBrainTheme.colors
-    val fadeDepth = with(LocalDensity.current) { 158.dp.toPx() }
+    val fadeDepth = with(LocalDensity.current) { ProfilePanelFadeDepth.toPx() }
     val shape = RoundedCornerShape(22.dp)
     Column(
         Modifier.fillMaxWidth().background(Brush.verticalGradient(
@@ -175,7 +150,7 @@ internal fun ProfilePanelsSection(profile: UserProfile, onEdit: (ProfileCategory
         )).padding(start = 12.dp, end = 12.dp, bottom = 20.dp),
         verticalArrangement = Arrangement.spacedBy(9.dp)
     ) {
-        val categories = ProfileCategory.entries.filterNot { it == ProfileCategory.TAGS }
+        val categories = listOf(ProfileCategory.TAGS) + ProfileCategory.entries.filter { it != ProfileCategory.TAGS }
         listOf(categories.take(3), categories.drop(3)).forEach { group ->
             Column(
                 Modifier.fillMaxWidth().shadow(LoveBrainElevation.Card, shape)

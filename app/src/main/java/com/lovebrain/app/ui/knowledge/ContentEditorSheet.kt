@@ -1,21 +1,55 @@
 package com.lovebrain.app.ui.knowledge
 
+import androidx.compose.foundation.background
+import androidx.compose.foundation.border
+import androidx.compose.foundation.horizontalScroll
+import androidx.compose.foundation.layout.Arrangement
+import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.ExperimentalLayoutApi
+import androidx.compose.foundation.layout.FlowRow
+import androidx.compose.foundation.layout.Row
+import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.heightIn
+import androidx.compose.foundation.layout.padding
+import androidx.compose.foundation.layout.size
+import androidx.compose.foundation.layout.width
+import androidx.compose.foundation.rememberScrollState
+import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
+import androidx.compose.runtime.saveable.Saver
 import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.setValue
+import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.draw.clip
+import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.platform.LocalFocusManager
+import androidx.compose.ui.platform.LocalHapticFeedback
 import androidx.compose.ui.platform.testTag
+import androidx.compose.ui.semantics.Role
+import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.unit.dp
+import androidx.compose.ui.unit.sp
+import com.lovebrain.app.core.designsystem.AppDimens
 import com.lovebrain.app.core.designsystem.LbFieldInput
+import com.lovebrain.app.core.designsystem.LbIcons
+import com.lovebrain.app.core.designsystem.LoveBrainHaptics
+import com.lovebrain.app.core.designsystem.LoveBrainTheme
+import com.lovebrain.app.feature.knowledge.ContentEditorSubmission
+import com.lovebrain.app.model.LifeItem
+import com.lovebrain.app.model.MemoryItem
+import com.lovebrain.app.model.MemoryStatus
 import com.lovebrain.app.model.PersonDetail
-import com.lovebrain.app.model.RecentStatus
-import com.lovebrain.app.model.RelationshipInsight
+import kotlinx.serialization.encodeToString
+import kotlinx.serialization.json.Json
 
-/** 一张内容卡片的编辑种类；每种自带标题与字段定义。 */
+/** 一张内容卡片的编辑种类；每种自带标题。 */
 enum class ContentEditorKind(val title: String) {
     OBSERVATION("编辑人格观察"),
     LIFE("编辑生活切片"),
@@ -24,96 +58,663 @@ enum class ContentEditorKind(val title: String) {
     INSIGHT("编辑近期观察")
 }
 
-/** 一个可编辑字段：[initial] 取自现有数据，[maxLines] 大于 1 时是多行文本域。 */
-class ContentField(val label: String, val initial: String, val maxLines: Int = 1)
+private inline fun <reified T> contentRowsSaver() = Saver<List<T>, String>(
+    save = { Json.encodeToString(it) },
+    restore = { Json.decodeFromString<List<T>>(it) }
+)
 
-/** 保存时交回的字段值，顺序与字段声明一致。 */
-class ContentEditorResult(val values: List<String>)
+private val LIFE_CATEGORY_PRESETS = listOf("日常", "兴趣", "饮食", "近期")
 
 /**
- * 内容编辑抽屉：一份骨架承载 5 种卡片的编辑。
- *
- * 字段初值在进入时从 [detail] 取一次并驻留在本组合里，只在保存时整体提交——
- * 不每敲一个字就派发意图，避免整表替换类意图（生活切片/共同记忆）在输入过程中反复落库。
+ * 结构化内容编辑抽屉：逐条增删改观察小项、生活切片、共同记忆（支持计划中/已发生/已取消三种状态，
+ * 不丢行、不改旧状态）、状态关键词与近期观察，带脏检查防草稿误丢。
  */
+@OptIn(ExperimentalLayoutApi::class)
 @Composable
 fun ContentEditorSheet(
     kind: ContentEditorKind,
     detail: PersonDetail,
-    onSave: (ContentEditorKind, ContentEditorResult) -> Unit,
+    saving: Boolean,
+    onSave: (ContentEditorSubmission) -> Unit,
     onDismiss: () -> Unit
 ) {
-    val fields: List<ContentField> = remember(kind, detail.summary.id.value) { initialFields(kind, detail) }
-    // 输入草稿要挺过旋转：用字段初值做 key，数据换了（比如换人）草稿就重置
-    var values by rememberSaveable(kind, fields.map { it.initial }) {
-        mutableStateOf(fields.map { it.initial })
+    val palette = LoveBrainTheme.colors
+    val haptics = LocalHapticFeedback.current
+    val focusManager = LocalFocusManager.current
+    val personKey = detail.summary.id.value
+    var keyCounter by rememberSaveable(personKey, kind) { mutableIntStateOf(0) }
+    fun nextKey(prefix: String): String = "${prefix}_${keyCounter++}"
+
+    // —— OBSERVATION ——
+    val initialObs = detail.observation
+    var obsLabel by rememberSaveable(personKey, kind) { mutableStateOf(initialObs?.label.orEmpty()) }
+    var obsTitle by rememberSaveable(personKey, kind) { mutableStateOf(initialObs?.title.orEmpty()) }
+    var obsTrait by rememberSaveable(personKey, kind) { mutableStateOf(detail.trait) }
+    var obsDesc by rememberSaveable(personKey, kind) { mutableStateOf(initialObs?.description.orEmpty()) }
+    var obsAdvice by rememberSaveable(personKey, kind) { mutableStateOf(initialObs?.advice.orEmpty()) }
+    val initialTraitRows = remember(personKey, kind) {
+        initialObs?.traits.orEmpty().mapIndexed { idx, t ->
+            EditableTraitRow(key = "trait_init_$idx", label = t.label, value = t.value)
+        }
+    }
+    var obsTraits by rememberSaveable(personKey, kind, stateSaver = contentRowsSaver<EditableTraitRow>()) {
+        mutableStateOf(initialTraitRows)
+    }
+
+    // —— LIFE ——
+    val originalLife by rememberSaveable(personKey, kind, stateSaver = contentRowsSaver<LifeItem>()) {
+        mutableStateOf(if (kind == ContentEditorKind.LIFE) detail.life else emptyList())
+    }
+    val initialLifeRows = remember(originalLife) {
+        originalLife.mapIndexed { idx, item ->
+            EditableLifeRow(key = "life_init_${item.id}_$idx", id = item.id, category = item.category, content = item.content)
+        }
+    }
+    var lifeRows by rememberSaveable(personKey, kind, stateSaver = contentRowsSaver<EditableLifeRow>()) {
+        mutableStateOf(initialLifeRows)
+    }
+
+    // —— MEMORIES ——
+    val originalMemories by rememberSaveable(personKey, kind, stateSaver = contentRowsSaver<MemoryItem>()) {
+        mutableStateOf(if (kind == ContentEditorKind.MEMORIES) detail.memories else emptyList())
+    }
+    val initialMemoryRows = remember(originalMemories) {
+        originalMemories.mapIndexed { idx, item ->
+            EditableMemoryRow(
+                key = "mem_init_${item.id}_$idx",
+                id = item.id,
+                fullDate = item.fullDate,
+                title = item.title,
+                content = item.content,
+                status = item.status,
+                originalDate = item.fullDate
+            )
+        }
+    }
+    var memoryRows by rememberSaveable(personKey, kind, stateSaver = contentRowsSaver<EditableMemoryRow>()) {
+        mutableStateOf(initialMemoryRows)
+    }
+
+    // —— RECENT ——
+    val initialRecent = detail.recent
+    var recentTitle by rememberSaveable(personKey, kind) { mutableStateOf(initialRecent?.title.orEmpty()) }
+    var recentDesc by rememberSaveable(personKey, kind) { mutableStateOf(initialRecent?.description.orEmpty()) }
+    var recentHighlights by rememberSaveable(personKey, kind) { mutableStateOf(initialRecent?.highlights.orEmpty()) }
+    var pendingHighlight by rememberSaveable(personKey, kind) { mutableStateOf("") }
+
+    // —— INSIGHT ——
+    val initialInsight = detail.insight
+    var insightTitle by rememberSaveable(personKey, kind) { mutableStateOf(initialInsight?.title.orEmpty()) }
+    var insightDesc by rememberSaveable(personKey, kind) { mutableStateOf(initialInsight?.description.orEmpty()) }
+
+    var error by remember { mutableStateOf<String?>(null) }
+    var confirmDiscard by remember { mutableStateOf(false) }
+
+    val isDirty = when (kind) {
+        ContentEditorKind.OBSERVATION ->
+            obsLabel != initialObs?.label.orEmpty() ||
+                obsTitle != initialObs?.title.orEmpty() ||
+                obsTrait != detail.trait ||
+                obsDesc != initialObs?.description.orEmpty() ||
+                obsAdvice != initialObs?.advice.orEmpty() ||
+                obsTraits.map { it.label to it.value } != initialTraitRows.map { it.label to it.value }
+        ContentEditorKind.LIFE ->
+            lifeRows.map { Triple(it.id, it.category, it.content) } !=
+                initialLifeRows.map { Triple(it.id, it.category, it.content) }
+        ContentEditorKind.MEMORIES ->
+            memoryRows.map { listOf(it.id, it.fullDate, it.title, it.content, it.status) } !=
+                initialMemoryRows.map { listOf(it.id, it.fullDate, it.title, it.content, it.status) }
+        ContentEditorKind.RECENT ->
+            recentTitle != initialRecent?.title.orEmpty() ||
+                recentDesc != initialRecent?.description.orEmpty() ||
+                recentHighlights != initialRecent?.highlights.orEmpty() ||
+                pendingHighlight.isNotBlank()
+        ContentEditorKind.INSIGHT ->
+            insightTitle != initialInsight?.title.orEmpty() ||
+                insightDesc != initialInsight?.description.orEmpty()
+    }
+
+    val requestClose: () -> Unit = {
+        if (isDirty) confirmDiscard = true else onDismiss()
+    }
+
+    fun submit() {
+        error = null
+        when (kind) {
+            ContentEditorKind.OBSERVATION -> {
+                when (val built = ContentEditing.buildStructuredObservation(obsLabel, obsTitle, obsDesc, obsTraits, obsAdvice)) {
+                    is StructuredBuildResult.Error -> error = built.message
+                    is StructuredBuildResult.Success -> {
+                        LoveBrainHaptics.confirm(haptics)
+                        onSave(ContentEditorSubmission.ObservationResult(obsTrait, built.value))
+                    }
+                }
+            }
+            ContentEditorKind.LIFE -> {
+                when (val built = ContentEditing.buildStructuredLife(lifeRows, originalLife)) {
+                    is StructuredBuildResult.Error -> error = built.message
+                    is StructuredBuildResult.Success -> {
+                        LoveBrainHaptics.confirm(haptics)
+                        onSave(ContentEditorSubmission.LifeResult(originalLife, built.value))
+                    }
+                }
+            }
+            ContentEditorKind.MEMORIES -> {
+                when (val built = ContentEditing.buildStructuredMemories(memoryRows, originalMemories)) {
+                    is StructuredBuildResult.Error -> error = built.message
+                    is StructuredBuildResult.Success -> {
+                        LoveBrainHaptics.confirm(haptics)
+                        onSave(ContentEditorSubmission.MemoriesResult(originalMemories, built.value))
+                    }
+                }
+            }
+            ContentEditorKind.RECENT -> {
+                LoveBrainHaptics.confirm(haptics)
+                onSave(
+                    ContentEditorSubmission.RecentResult(
+                        ContentEditing.buildStructuredRecent(
+                            title = recentTitle,
+                            description = recentDesc,
+                            highlights = recentHighlights,
+                            pendingHighlight = pendingHighlight,
+                            validUntil = initialRecent?.validUntil
+                        )
+                    )
+                )
+            }
+            ContentEditorKind.INSIGHT -> {
+                LoveBrainHaptics.confirm(haptics)
+                onSave(ContentEditorSubmission.InsightResult(ContentEditing.buildInsight(insightTitle, insightDesc)))
+            }
+        }
     }
 
     KnowledgeSheet(
         title = kind.title,
         subtitle = null,
         closeLabel = "关闭编辑",
-        onDismiss = onDismiss,
+        onDismiss = requestClose,
+        dismissEnabled = !saving,
         tag = KnowledgeTags.CONTENT_EDITOR,
         footer = {
             PrimaryButton(
-                text = "保存",
-                onClick = { onSave(kind, ContentEditorResult(values)) },
+                text = if (saving) "保存中…" else "保存",
+                enabled = !saving,
+                onClick = {
+                    focusManager.clearFocus()
+                    submit()
+                },
                 modifier = Modifier
                     .fillMaxWidth()
                     .testTag(KnowledgeTags.CONTENT_EDITOR_SAVE)
             )
         }
     ) {
-        fields.forEachIndexed { index, field ->
-            PersonEditorFieldLabel(text = field.label)
-            LbFieldInput(
-                value = values[index],
-                onValueChange = { text ->
-                    values = values.toMutableList().also { it[index] = text }
-                },
-                placeholder = if (field.maxLines > 1) "每行一条" else "",
-                maxLines = field.maxLines,
-                textStyle = KnowledgeText.FieldInput,
-                // 多行文本域比单行输入框更高
-                modifier = if (field.maxLines > 1) Modifier.heightIn(min = KnowledgeSpec.TEXTAREA_MIN_HEIGHT) else Modifier
+        if (saving) return@KnowledgeSheet
+        when (kind) {
+            ContentEditorKind.OBSERVATION -> {
+                PersonEditorFieldLabel(text = "人格倾向")
+                LbFieldInput(
+                    value = obsLabel,
+                    onValueChange = { obsLabel = it.take(30); error = null },
+                    placeholder = "例如：外冷内热",
+                    textStyle = KnowledgeText.FieldInput
+                )
+                PersonEditorFieldLabel(text = "标题")
+                LbFieldInput(
+                    value = obsTitle,
+                    onValueChange = { obsTitle = it.take(100); error = null },
+                    placeholder = "例如：慢热但真诚",
+                    textStyle = KnowledgeText.FieldInput
+                )
+                PersonEditorFieldLabel(text = "一句话印象")
+                LbFieldInput(
+                    value = obsTrait,
+                    onValueChange = { obsTrait = it.take(60); error = null },
+                    placeholder = "简短概括 TA 的特质",
+                    textStyle = KnowledgeText.FieldInput
+                )
+                PersonEditorFieldLabel(text = "观察描述")
+                LbFieldInput(
+                    value = obsDesc,
+                    onValueChange = { obsDesc = it.take(1200); error = null },
+                    placeholder = "详细描述对方性格与互动感受",
+                    maxLines = 5,
+                    textStyle = KnowledgeText.FieldInput,
+                    modifier = Modifier.heightIn(min = KnowledgeSpec.TEXTAREA_MIN_HEIGHT)
+                )
+                PersonEditorFieldLabel(text = "观察小项", hint = "${obsTraits.size}/4")
+                Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                    obsTraits.forEachIndexed { index, item ->
+                        StructuredItemCard(
+                            title = "小项 ${index + 1}",
+                            onDelete = {
+                                obsTraits = obsTraits.toMutableList().also { it.removeAt(index) }
+                                error = null
+                            }
+                        ) {
+                            LbFieldInput(
+                                value = item.label,
+                                onValueChange = { v ->
+                                    obsTraits = obsTraits.toMutableList().also { it[index] = item.copy(label = v.take(30)) }
+                                    error = null
+                                },
+                                placeholder = "维度（如：沟通）",
+                                textStyle = KnowledgeText.FieldInput
+                            )
+                            LbFieldInput(
+                                value = item.value,
+                                onValueChange = { v ->
+                                    obsTraits = obsTraits.toMutableList().also { it[index] = item.copy(value = v.take(200)) }
+                                    error = null
+                                },
+                                placeholder = "表现内容",
+                                maxLines = 3,
+                                textStyle = KnowledgeText.FieldInput
+                            )
+                        }
+                    }
+                    if (obsTraits.size < 4) {
+                        SecondaryButton(
+                            text = "+ 添加观察小项",
+                            onClick = {
+                                obsTraits = obsTraits + EditableTraitRow(key = nextKey("trait"))
+                                error = null
+                            },
+                            modifier = Modifier.fillMaxWidth()
+                        )
+                    }
+                }
+                PersonEditorFieldLabel(text = "相处指南")
+                LbFieldInput(
+                    value = obsAdvice,
+                    onValueChange = { obsAdvice = it.take(1200); error = null },
+                    placeholder = "给自己的相处提示",
+                    maxLines = 5,
+                    textStyle = KnowledgeText.FieldInput,
+                    modifier = Modifier.heightIn(min = KnowledgeSpec.TEXTAREA_MIN_HEIGHT)
+                )
+            }
+
+            ContentEditorKind.LIFE -> {
+                Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
+                    lifeRows.forEachIndexed { index, item ->
+                        StructuredItemCard(
+                            title = "生活切片 ${index + 1}",
+                            onDelete = {
+                                lifeRows = lifeRows.toMutableList().also { it.removeAt(index) }
+                                error = null
+                            }
+                        ) {
+                            Row(
+                                modifier = Modifier.fillMaxWidth().horizontalScroll(rememberScrollState()),
+                                horizontalArrangement = Arrangement.spacedBy(6.dp)
+                            ) {
+                                LIFE_CATEGORY_PRESETS.forEach { preset ->
+                                    MiniFilterChip(
+                                        label = preset,
+                                        selected = item.category == preset,
+                                        onClick = {
+                                            lifeRows = lifeRows.toMutableList().also { it[index] = item.copy(category = preset) }
+                                            error = null
+                                        }
+                                    )
+                                }
+                            }
+                            LbFieldInput(
+                                value = item.category,
+                                onValueChange = { v ->
+                                    lifeRows = lifeRows.toMutableList().also { it[index] = item.copy(category = v.take(20)) }
+                                    error = null
+                                },
+                                placeholder = "类别（如：日常 / 兴趣 / 饮食）",
+                                textStyle = KnowledgeText.FieldInput
+                            )
+                            LbFieldInput(
+                                value = item.content,
+                                onValueChange = { v ->
+                                    lifeRows = lifeRows.toMutableList().also { it[index] = item.copy(content = v.take(500)) }
+                                    error = null
+                                },
+                                placeholder = "具体内容",
+                                maxLines = 4,
+                                textStyle = KnowledgeText.FieldInput,
+                                modifier = Modifier.heightIn(min = KnowledgeSpec.TEXTAREA_MIN_HEIGHT)
+                            )
+                        }
+                    }
+                    SecondaryButton(
+                        text = "+ 添加生活切片",
+                        onClick = {
+                            lifeRows = lifeRows + EditableLifeRow(key = nextKey("life"), id = null, category = "日常", content = "")
+                            error = null
+                        },
+                        modifier = Modifier.fillMaxWidth()
+                    )
+                }
+            }
+
+            ContentEditorKind.MEMORIES -> {
+                Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
+                    memoryRows.forEachIndexed { index, item ->
+                        StructuredItemCard(
+                            title = "共同记忆 ${index + 1}",
+                            onDelete = {
+                                memoryRows = memoryRows.toMutableList().also { it.removeAt(index) }
+                                error = null
+                            }
+                        ) {
+                            Row(
+                                modifier = Modifier.fillMaxWidth(),
+                                verticalAlignment = Alignment.CenterVertically,
+                                horizontalArrangement = Arrangement.spacedBy(6.dp)
+                            ) {
+                                LbFieldInput(
+                                    value = item.fullDate,
+                                    onValueChange = { v ->
+                                        memoryRows = memoryRows.toMutableList().also { it[index] = item.copy(fullDate = v.take(10)) }
+                                        error = null
+                                    },
+                                    placeholder = "YYYY-MM-DD",
+                                    textStyle = KnowledgeText.FieldInput,
+                                    modifier = Modifier.weight(1f)
+                                )
+                                MiniFilterChip(
+                                    label = "今天",
+                                    selected = item.fullDate == todayIso(),
+                                    onClick = {
+                                        memoryRows = memoryRows.toMutableList().also { it[index] = item.copy(fullDate = todayIso()) }
+                                        error = null
+                                    }
+                                )
+                            }
+                            Row(
+                                modifier = Modifier.fillMaxWidth(),
+                                horizontalArrangement = Arrangement.spacedBy(6.dp)
+                            ) {
+                                MemoryStatusOptionChip(
+                                    label = "计划中",
+                                    selected = item.status == MemoryStatus.PLANNED,
+                                    accentColor = palette.warning,
+                                    onClick = {
+                                        memoryRows = memoryRows.toMutableList().also { it[index] = item.copy(status = MemoryStatus.PLANNED) }
+                                        LoveBrainHaptics.threshold(haptics)
+                                    },
+                                    modifier = Modifier.weight(1f)
+                                )
+                                MemoryStatusOptionChip(
+                                    label = "已发生",
+                                    selected = item.status == MemoryStatus.OCCURRED,
+                                    accentColor = palette.success,
+                                    onClick = {
+                                        memoryRows = memoryRows.toMutableList().also { it[index] = item.copy(status = MemoryStatus.OCCURRED) }
+                                        LoveBrainHaptics.threshold(haptics)
+                                    },
+                                    modifier = Modifier.weight(1f)
+                                )
+                                MemoryStatusOptionChip(
+                                    label = "已取消",
+                                    selected = item.status == MemoryStatus.CANCELLED,
+                                    accentColor = palette.textHint,
+                                    onClick = {
+                                        memoryRows = memoryRows.toMutableList().also { it[index] = item.copy(status = MemoryStatus.CANCELLED) }
+                                        LoveBrainHaptics.threshold(haptics)
+                                    },
+                                    modifier = Modifier.weight(1f)
+                                )
+                            }
+                            LbFieldInput(
+                                value = item.title,
+                                onValueChange = { v ->
+                                    memoryRows = memoryRows.toMutableList().also { it[index] = item.copy(title = v.take(100)) }
+                                    error = null
+                                },
+                                placeholder = "事件标题",
+                                textStyle = KnowledgeText.FieldInput
+                            )
+                            LbFieldInput(
+                                value = item.content,
+                                onValueChange = { v ->
+                                    memoryRows = memoryRows.toMutableList().also { it[index] = item.copy(content = v.take(1000)) }
+                                    error = null
+                                },
+                                placeholder = "详细描述（选填）",
+                                maxLines = 4,
+                                textStyle = KnowledgeText.FieldInput,
+                                modifier = Modifier.heightIn(min = KnowledgeSpec.TEXTAREA_MIN_HEIGHT)
+                            )
+                        }
+                    }
+                    SecondaryButton(
+                        text = "+ 添加共同记忆",
+                        onClick = {
+                            memoryRows = memoryRows + EditableMemoryRow(
+                                key = nextKey("mem"),
+                                id = null,
+                                fullDate = todayIso(),
+                                title = "",
+                                content = "",
+                                status = MemoryStatus.OCCURRED,
+                                originalDate = null
+                            )
+                            error = null
+                        },
+                        modifier = Modifier.fillMaxWidth()
+                    )
+                }
+            }
+
+            ContentEditorKind.RECENT -> {
+                PersonEditorFieldLabel(text = "标题")
+                LbFieldInput(
+                    value = recentTitle,
+                    onValueChange = { recentTitle = it.take(100); error = null },
+                    placeholder = "最近状态一句话概括",
+                    textStyle = KnowledgeText.FieldInput
+                )
+                PersonEditorFieldLabel(text = "内容")
+                LbFieldInput(
+                    value = recentDesc,
+                    onValueChange = { recentDesc = it.take(1200); error = null },
+                    placeholder = "补充近期动态或节奏变化",
+                    maxLines = 5,
+                    textStyle = KnowledgeText.FieldInput,
+                    modifier = Modifier.heightIn(min = KnowledgeSpec.TEXTAREA_MIN_HEIGHT)
+                )
+                PersonEditorFieldLabel(text = "状态关键词", hint = "${recentHighlights.size}/6")
+                if (recentHighlights.isNotEmpty()) {
+                    FlowRow(
+                        modifier = Modifier.fillMaxWidth().padding(bottom = 6.dp),
+                        horizontalArrangement = Arrangement.spacedBy(6.dp),
+                        verticalArrangement = Arrangement.spacedBy(6.dp)
+                    ) {
+                        recentHighlights.forEachIndexed { index, tag ->
+                            val shape = RoundedCornerShape(14.dp)
+                            PressScaleBox(
+                                onClick = {
+                                    recentHighlights = recentHighlights.toMutableList().also { it.removeAt(index) }
+                                },
+                                role = Role.Button,
+                                contentDescription = "移除 $tag",
+                                modifier = Modifier
+                                    .heightIn(min = 36.dp)
+                                    .clip(shape)
+                                    .background(KnowledgeSpec.tile(palette))
+                                    .border(KnowledgeSpec.CARD_BORDER_WIDTH, palette.line, shape)
+                                    .padding(horizontal = 10.dp, vertical = 6.dp)
+                            ) {
+                                Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(4.dp)) {
+                                    Text(tag, style = KnowledgeText.StateChip, color = palette.dark)
+                                    KnowledgeIcon(imageVector = LbIcons.Close, tint = palette.accent, modifier = Modifier.size(12.dp))
+                                }
+                            }
+                        }
+                    }
+                }
+                if (recentHighlights.size < 6) {
+                    Row(
+                        modifier = Modifier.fillMaxWidth(),
+                        verticalAlignment = Alignment.CenterVertically,
+                        horizontalArrangement = Arrangement.spacedBy(6.dp)
+                    ) {
+                        LbFieldInput(
+                            value = pendingHighlight,
+                            onValueChange = { pendingHighlight = it.take(22) },
+                            placeholder = "输入关键词后点添加",
+                            textStyle = KnowledgeText.FieldInput,
+                            modifier = Modifier.weight(1f)
+                        )
+                        SecondaryButton(
+                            text = "添加",
+                            enabled = pendingHighlight.isNotBlank(),
+                            onClick = {
+                                val next = pendingHighlight.trim().take(22)
+                                if (next.isNotEmpty() && next !in recentHighlights) {
+                                    recentHighlights = (recentHighlights + next).take(6)
+                                }
+                                pendingHighlight = ""
+                            }
+                        )
+                    }
+                }
+            }
+
+            ContentEditorKind.INSIGHT -> {
+                PersonEditorFieldLabel(text = "标题")
+                LbFieldInput(
+                    value = insightTitle,
+                    onValueChange = { insightTitle = it.take(100); error = null },
+                    placeholder = "关系走势标题",
+                    textStyle = KnowledgeText.FieldInput
+                )
+                PersonEditorFieldLabel(text = "内容")
+                LbFieldInput(
+                    value = insightDesc,
+                    onValueChange = { insightDesc = it.take(1200); error = null },
+                    placeholder = "近期互动趋势观察",
+                    maxLines = 5,
+                    textStyle = KnowledgeText.FieldInput,
+                    modifier = Modifier.heightIn(min = KnowledgeSpec.TEXTAREA_MIN_HEIGHT)
+                )
+            }
+        }
+
+        error?.let {
+            Text(
+                text = it,
+                style = KnowledgeText.Error,
+                color = palette.error,
+                modifier = Modifier.padding(top = KnowledgeSpec.ERROR_TOP)
             )
         }
     }
+
+    if (confirmDiscard) {
+        ConfirmLayer(
+            title = "放弃未保存的编辑？",
+            body = "尚未保存的改动将丢失。",
+            cancelText = "继续编辑",
+            confirmText = "放弃",
+            danger = true,
+            confirmTag = KnowledgeTags.DISCARD_CONFIRM,
+            onCancel = { confirmDiscard = false },
+            onConfirm = {
+                confirmDiscard = false
+                onDismiss()
+            }
+        )
+    }
 }
 
-/** 每种编辑的字段定义与初值，全部取自现有 [detail]。 */
-internal fun initialFields(kind: ContentEditorKind, detail: PersonDetail): List<ContentField> = when (kind) {
-    ContentEditorKind.OBSERVATION -> {
-        val observation = detail.observation
-        listOf(
-            ContentField("人格倾向", observation?.label.orEmpty()),
-            ContentField("标题", observation?.title.orEmpty()),
-            ContentField("封面摘要", detail.trait),
-            ContentField("观察描述", observation?.description.orEmpty(), maxLines = 5),
-            ContentField("观察小项（每行：名称 | 内容）", ContentEditing.formatTraits(observation?.traits.orEmpty()), maxLines = 5),
-            ContentField("相处指南", observation?.advice.orEmpty(), maxLines = 5)
+@Composable
+private fun StructuredItemCard(
+    title: String,
+    onDelete: () -> Unit,
+    content: @Composable () -> Unit
+) {
+    val palette = LoveBrainTheme.colors
+    val shape = RoundedCornerShape(12.dp)
+    Column(
+        modifier = Modifier
+            .fillMaxWidth()
+            .clip(shape)
+            .background(KnowledgeSpec.tile(palette))
+            .border(KnowledgeSpec.CARD_BORDER_WIDTH, palette.line, shape)
+            .padding(10.dp),
+        verticalArrangement = Arrangement.spacedBy(8.dp)
+    ) {
+        Row(
+            modifier = Modifier.fillMaxWidth(),
+            verticalAlignment = Alignment.CenterVertically,
+            horizontalArrangement = Arrangement.SpaceBetween
+        ) {
+            Text(title, style = KnowledgeText.FieldLabel, color = palette.dark)
+            PressScaleBox(
+                onClick = onDelete,
+                role = Role.Button,
+                contentDescription = "删除$title",
+                modifier = Modifier.heightIn(min = 36.dp).padding(horizontal = 6.dp)
+            ) {
+                Row(verticalAlignment = Alignment.CenterVertically) {
+                    KnowledgeIcon(imageVector = LbIcons.Trash, tint = palette.error, modifier = Modifier.size(14.dp))
+                    Spacer(modifier = Modifier.width(3.dp))
+                    Text("删除", fontSize = 11.sp, color = palette.error)
+                }
+            }
+        }
+        content()
+    }
+}
+
+@Composable
+private fun MiniFilterChip(label: String, selected: Boolean, onClick: () -> Unit) {
+    val palette = LoveBrainTheme.colors
+    val shape = RoundedCornerShape(14.dp)
+    PressScaleBox(
+        onClick = onClick,
+        role = Role.RadioButton,
+        modifier = Modifier
+            .heightIn(min = 36.dp)
+            .clip(shape)
+            .background(if (selected) palette.accent else palette.card)
+            .border(KnowledgeSpec.CARD_BORDER_WIDTH, if (selected) palette.accent else palette.line, shape)
+            .padding(horizontal = 10.dp, vertical = 6.dp)
+    ) {
+        Text(
+            text = label,
+            style = KnowledgeText.ChatDayChip,
+            color = if (selected) KnowledgeSpec.TAB_ACTIVE_INK else palette.dark,
+            maxLines = 1
         )
     }
-    ContentEditorKind.LIFE -> listOf(
-        ContentField("每行：类别 | 内容", ContentEditing.formatLife(detail.life), maxLines = 8)
-    )
-    ContentEditorKind.MEMORIES -> listOf(
-        ContentField("每行：日期 | 标题 | 内容", ContentEditing.formatMemories(detail.memories), maxLines = 8)
-    )
-    ContentEditorKind.RECENT -> {
-        val recent: RecentStatus? = detail.recent
-        listOf(
-            ContentField("标题", recent?.title.orEmpty()),
-            ContentField("内容", recent?.description.orEmpty(), maxLines = 5),
-            ContentField("状态关键词（逗号分隔）", ContentEditing.formatHighlights(recent?.highlights.orEmpty()))
-        )
-    }
-    ContentEditorKind.INSIGHT -> {
-        val insight: RelationshipInsight? = detail.insight
-        listOf(
-            ContentField("标题", insight?.title.orEmpty()),
-            ContentField("内容", insight?.description.orEmpty(), maxLines = 5)
+}
+
+@Composable
+private fun MemoryStatusOptionChip(
+    label: String,
+    selected: Boolean,
+    accentColor: Color,
+    onClick: () -> Unit,
+    modifier: Modifier = Modifier
+) {
+    val palette = LoveBrainTheme.colors
+    val shape = RoundedCornerShape(10.dp)
+    PressScaleBox(
+        onClick = onClick,
+        role = Role.RadioButton,
+        modifier = modifier
+            .heightIn(min = AppDimens.TOUCH_TARGET_MIN_DP.dp)
+            .clip(shape)
+            .background(if (selected) accentColor.copy(alpha = 0.16f) else palette.card)
+            .border(KnowledgeSpec.CARD_BORDER_WIDTH, if (selected) accentColor else palette.line, shape)
+            .padding(horizontal = 8.dp, vertical = 10.dp)
+    ) {
+        Text(
+            text = label,
+            fontSize = 11.sp,
+            fontWeight = if (selected) FontWeight.SemiBold else FontWeight.Normal,
+            color = if (selected) accentColor else KnowledgeInk.ink(palette, KnowledgeInk.SUB),
+            maxLines = 1
         )
     }
 }

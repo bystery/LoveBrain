@@ -1,16 +1,24 @@
 package com.lovebrain.app.ui.knowledge
 
+import androidx.compose.animation.animateContentSize
+import androidx.compose.animation.core.animateFloatAsState
+import androidx.compose.animation.core.tween
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
 import androidx.compose.foundation.layout.Arrangement
+import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.IntrinsicSize
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
+import androidx.compose.foundation.layout.fillMaxHeight
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
+import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
+import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
@@ -31,6 +39,7 @@ import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.dp
 import com.lovebrain.app.core.designsystem.LbIcons
+import com.lovebrain.app.core.designsystem.LoveBrainMotion
 import com.lovebrain.app.core.designsystem.LoveBrainTheme
 import com.lovebrain.app.model.LifeItem
 import com.lovebrain.app.model.MemoryItem
@@ -82,47 +91,79 @@ internal fun GuideTitleRow(title: String, icon: ImageVector, modifier: Modifier 
     }
 }
 
-/** 生活切片：两列等高磁贴，112dp 高，类别图标随文字走。 */
+/** 生活切片：1 条时全宽展示，多条时两列等高网格。 */
 @Composable
 internal fun LifeGrid(life: List<LifeItem>) {
-    val palette = LoveBrainTheme.colors
-    life.chunked(2).forEach { rowItems ->
-        Row(
-            modifier = Modifier.fillMaxWidth().padding(bottom = KnowledgeSpec.LIFE_GRID_GAP),
-            horizontalArrangement = Arrangement.spacedBy(KnowledgeSpec.LIFE_GRID_GAP)
-        ) {
-            rowItems.forEach { item ->
-                TileBox(modifier = Modifier.weight(1f).height(KnowledgeSpec.LIFE_TILE_HEIGHT), radius = KnowledgeSpec.LIFE_TILE_RADIUS) {
-                    Column(modifier = Modifier.padding(KnowledgeSpec.LIFE_TILE_PADDING)) {
-                        Row(
-                            verticalAlignment = Alignment.CenterVertically,
-                            horizontalArrangement = Arrangement.spacedBy(KnowledgeSpec.LIFE_KEY_GAP)
-                        ) {
-                            KnowledgeIcon(imageVector = lifeIcon(item.category), tint = palette.accent, modifier = Modifier.size(KnowledgeSpec.LIFE_KEY_ICON))
-                            Text(item.category, style = KnowledgeText.LifeKey, color = KnowledgeInk.ink(palette, KnowledgeInk.SUB), maxLines = 1)
-                        }
-                        Text(
-                            text = item.content,
-                            style = KnowledgeText.LifeValue,
-                            color = palette.dark,
-                            modifier = Modifier.padding(top = KnowledgeSpec.LIFE_KEY_BOTTOM),
-                            maxLines = 4,
-                            overflow = TextOverflow.Ellipsis
-                        )
-                    }
+    if (life.size == 1) {
+        LifeTile(
+            item = life.first(),
+            modifier = Modifier.fillMaxWidth().heightIn(min = 76.dp)
+        )
+        return
+    }
+    Column(
+        modifier = Modifier.fillMaxWidth(),
+        verticalArrangement = Arrangement.spacedBy(KnowledgeSpec.LIFE_GRID_GAP)
+    ) {
+        life.chunked(2).forEach { rowItems ->
+            Row(
+                modifier = Modifier.fillMaxWidth(),
+                horizontalArrangement = Arrangement.spacedBy(KnowledgeSpec.LIFE_GRID_GAP)
+            ) {
+                rowItems.forEach { item ->
+                    LifeTile(
+                        item = item,
+                        modifier = Modifier.weight(1f).height(KnowledgeSpec.LIFE_TILE_HEIGHT)
+                    )
                 }
+                if (rowItems.size == 1) Spacer(modifier = Modifier.weight(1f))
             }
-            // 奇数条时补一个空位，保持双列对齐
-            if (rowItems.size == 1) Spacer(modifier = Modifier.weight(1f))
         }
     }
 }
 
-/** 共同记忆列表。 */
+@Composable
+private fun LifeTile(item: LifeItem, modifier: Modifier) {
+    val palette = LoveBrainTheme.colors
+    TileBox(modifier = modifier, radius = KnowledgeSpec.LIFE_TILE_RADIUS) {
+        Column(modifier = Modifier.padding(KnowledgeSpec.LIFE_TILE_PADDING)) {
+            Row(
+                verticalAlignment = Alignment.CenterVertically,
+                horizontalArrangement = Arrangement.spacedBy(KnowledgeSpec.LIFE_KEY_GAP)
+            ) {
+                KnowledgeIcon(imageVector = lifeIcon(item.category), tint = palette.accent, modifier = Modifier.size(KnowledgeSpec.LIFE_KEY_ICON))
+                Text(item.category, style = KnowledgeText.LifeKey, color = KnowledgeInk.ink(palette, KnowledgeInk.SUB), maxLines = 1)
+            }
+            Text(
+                text = item.content,
+                style = KnowledgeText.LifeValue,
+                color = palette.dark,
+                modifier = Modifier.padding(top = KnowledgeSpec.LIFE_KEY_BOTTOM),
+                maxLines = 4,
+                overflow = TextOverflow.Ellipsis
+            )
+        }
+    }
+}
+
+/** 共同记忆列表：连续贯穿全高的时间线竖线 + 日期节点圆点。 */
 @Composable
 internal fun MemoryList(memories: List<MemoryItem>) {
+    val palette = LoveBrainTheme.colors
     Column(
-        modifier = Modifier.fillMaxWidth(),
+        modifier = Modifier
+            .fillMaxWidth()
+            .drawBehind {
+                val lineX = 4.dp.toPx()
+                val startY = 16.dp.toPx()
+                val endY = (size.height - 10.dp.toPx()).coerceAtLeast(startY)
+                drawLine(
+                    color = palette.line,
+                    start = Offset(lineX, startY),
+                    end = Offset(lineX, endY),
+                    strokeWidth = 1.5.dp.toPx()
+                )
+            },
         verticalArrangement = Arrangement.spacedBy(KnowledgeSpec.MEMORY_LIST_GAP)
     ) {
         memories.forEach { MemoryRow(it) }
@@ -130,28 +171,43 @@ internal fun MemoryList(memories: List<MemoryItem>) {
 }
 
 /**
- * 一条共同记忆：左侧 1dp 竖线 + 日期列，右侧是点开才展开正文的卡。
- * 箭头随展开直接切换 90°。
+ * 一条共同记忆：左侧节点圆点 + 日期列（对齐全高时间线竖线），右侧点开可展开正文。
  */
 @Composable
 private fun MemoryRow(memory: MemoryItem) {
     val palette = LoveBrainTheme.colors
     var expanded by rememberSaveable(memory.id) { mutableStateOf(false) }
+    val chevronRotation by animateFloatAsState(
+        targetValue = if (expanded) 90f else 0f,
+        animationSpec = tween(LoveBrainMotion.SELECTION_MS),
+        label = "memory chevron"
+    )
     val cardShape = RoundedCornerShape(KnowledgeSpec.MEMORY_CARD_RADIUS)
-    Row(modifier = Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(KnowledgeSpec.MEMORY_GAP)) {
-        val lead = KnowledgeSpec.MEMORY_DATE_WIDTH + KnowledgeSpec.MEMORY_LEAD
-        Text(
-            text = memory.shortDate,
-            style = KnowledgeText.MemoryDate,
-            color = KnowledgeInk.ink(palette, KnowledgeInk.SUB),
+    Row(
+        modifier = Modifier
+            .fillMaxWidth()
+            .height(IntrinsicSize.Min),
+        horizontalArrangement = Arrangement.spacedBy(KnowledgeSpec.MEMORY_GAP)
+    ) {
+        Box(
             modifier = Modifier
-                .width(lead)
-                // 1dp 竖线画在日期列的左缘
-                .drawBehind {
-                    drawLine(palette.line, Offset(0f, 0f), Offset(0f, size.height), strokeWidth = 1.dp.toPx())
-                }
-                .padding(start = KnowledgeSpec.MEMORY_LEAD, top = KnowledgeSpec.MEMORY_DATE_TOP)
-        )
+                .width(KnowledgeSpec.MEMORY_DATE_WIDTH + KnowledgeSpec.MEMORY_LEAD + 4.dp)
+                .fillMaxHeight()
+        ) {
+            Box(
+                modifier = Modifier
+                    .padding(start = 1.dp, top = KnowledgeSpec.MEMORY_DATE_TOP + 4.dp)
+                    .size(6.dp)
+                    .clip(CircleShape)
+                    .background(palette.accent)
+            )
+            Text(
+                text = memory.shortDate,
+                style = KnowledgeText.MemoryDate,
+                color = KnowledgeInk.ink(palette, KnowledgeInk.SUB),
+                modifier = Modifier.padding(start = KnowledgeSpec.MEMORY_LEAD + 4.dp, top = KnowledgeSpec.MEMORY_DATE_TOP)
+            )
+        }
         PressScaleBox(
             onClick = { expanded = !expanded },
             role = Role.Button,
@@ -162,7 +218,7 @@ private fun MemoryRow(memory: MemoryItem) {
                 .border(KnowledgeSpec.CARD_BORDER_WIDTH, palette.line, cardShape)
                 .padding(horizontal = KnowledgeSpec.MEMORY_CARD_PADDING_H, vertical = KnowledgeSpec.MEMORY_CARD_PADDING_V)
         ) {
-            Column {
+            Column(modifier = Modifier.animateContentSize(tween(LoveBrainMotion.COMPONENT_MS))) {
                 Row(verticalAlignment = Alignment.CenterVertically) {
                     Text(
                         text = memory.title,
@@ -179,7 +235,7 @@ private fun MemoryRow(memory: MemoryItem) {
                         modifier = Modifier
                             .padding(start = KnowledgeSpec.MEMORY_SUMMARY_GAP)
                             .size(KnowledgeSpec.MEMORY_CHEVRON)
-                            .rotate(if (expanded) 90f else 0f)
+                            .rotate(chevronRotation)
                     )
                 }
                 if (expanded && memory.content.isNotBlank()) {

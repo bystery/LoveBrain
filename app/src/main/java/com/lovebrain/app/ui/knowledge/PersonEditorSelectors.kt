@@ -1,15 +1,18 @@
 package com.lovebrain.app.ui.knowledge
 
+import androidx.compose.foundation.Image
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
 import androidx.compose.foundation.horizontalScroll
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
+import androidx.compose.foundation.layout.BoxWithConstraints
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
+import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
@@ -22,87 +25,141 @@ import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.Brush
-import androidx.compose.ui.platform.LocalConfiguration
+import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.layout.ContentScale
 import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.semantics.contentDescription
 import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.unit.dp
+import androidx.compose.ui.unit.sp
 import com.lovebrain.app.core.designsystem.LbIcons
 import com.lovebrain.app.core.designsystem.LoveBrainDesignTokens
 import com.lovebrain.app.core.designsystem.LoveBrainTheme
 import com.lovebrain.app.core.designsystem.PersonPalette
 import com.lovebrain.app.domain.prompt.AssetRegistry
+import com.lovebrain.app.ui.media.rememberPrivateAvatar
 
 /**
- * 头像轨道：一屏 4 列 × 2 行、列优先的瓦片网格，74dp 高、9 圆角；
- * 12 张立绘 + 末尾一格「上传照片」共 13 格，横向溢出滚动。
- *
- * 必须是横向滚动的 `Row`：语义测试断言「上传照片」在滚动容器里且初始不可见。
- * 选中格用 2dp 强调描边、未选用 1dp 细线，内边距随之 2 / 3，单元外尺寸不变。
+ * 头像轨道：上传格前置在最左端（选中自定义照片时直接渲染缩略图），随后是 12 张默认立绘，
+ * 一屏 4 列 × 2 行横向溢出滚动，按实际容器宽度计算列宽以适配大屏。
  */
 @Composable
 internal fun AvatarRail(
     selected: Int,
-    photoSet: Boolean,
+    photoPath: String?,
     enabled: Boolean,
     onSelect: (Int) -> Unit,
     onUpload: () -> Unit
 ) {
-    // 列宽 = (轨道宽 − 3 个列间距) / 4
-    val trackWidth = LocalConfiguration.current.screenWidthDp - (KnowledgeSpec.SHEET_PADDING_H * 2).value
-    val tileWidth = (trackWidth - KnowledgeSpec.AVATAR_TILE_GAP.value * (KnowledgeSpec.AVATAR_RAIL_COLUMNS - 1)) / KnowledgeSpec.AVATAR_RAIL_COLUMNS
-    val columnHeight = KnowledgeSpec.AVATAR_TILE_HEIGHT * KnowledgeSpec.AVATAR_RAIL_ROWS + KnowledgeSpec.AVATAR_TILE_GAP
-    val columnModifier = Modifier.width(tileWidth.dp).height(columnHeight)
+    val photoSet = !photoPath.isNullOrBlank()
+    val items: List<Int?> = buildList {
+        add(null) // 上传格前置在第一格
+        addAll(AssetRegistry.ROLE_AVATAR_PATHS.indices)
+    }
 
-    Row(
-        modifier = Modifier
-            .fillMaxWidth()
-            .horizontalScroll(rememberScrollState())
-            .padding(bottom = KnowledgeSpec.AVATAR_RAIL_PAD_BOTTOM),
-        horizontalArrangement = Arrangement.spacedBy(KnowledgeSpec.AVATAR_TILE_GAP)
-    ) {
-        AssetRegistry.ROLE_AVATAR_PATHS.indices.toList().chunked(KnowledgeSpec.AVATAR_RAIL_ROWS).forEach { column ->
-            Column(
-                modifier = columnModifier,
-                verticalArrangement = Arrangement.spacedBy(KnowledgeSpec.AVATAR_TILE_GAP)
-            ) {
-                column.forEach { index ->
-                    AvatarTile(
-                        selected = index == selected && !photoSet,
-                        enabled = enabled,
-                        label = "默认头像 ${index + 1}",
-                        onClick = { onSelect(index) }
-                    ) {
-                        RoleAvatar(
-                            avatarIndex = index,
-                            modifier = Modifier
-                                .fillMaxSize()
-                                .clip(RoundedCornerShape(KnowledgeSpec.AVATAR_PORTRAIT_RADIUS))
-                        )
+    BoxWithConstraints(modifier = Modifier.fillMaxWidth()) {
+        val gap = KnowledgeSpec.AVATAR_TILE_GAP
+        val tileWidth = ((maxWidth - gap * (KnowledgeSpec.AVATAR_RAIL_COLUMNS - 1)) / KnowledgeSpec.AVATAR_RAIL_COLUMNS)
+            .coerceAtLeast(56.dp)
+        val columnHeight = KnowledgeSpec.AVATAR_TILE_HEIGHT * KnowledgeSpec.AVATAR_RAIL_ROWS + gap
+        val columnModifier = Modifier.width(tileWidth).height(columnHeight)
+
+        Row(
+            modifier = Modifier
+                .fillMaxWidth()
+                .horizontalScroll(rememberScrollState())
+                .padding(bottom = KnowledgeSpec.AVATAR_RAIL_PAD_BOTTOM),
+            horizontalArrangement = Arrangement.spacedBy(gap)
+        ) {
+            items.chunked(KnowledgeSpec.AVATAR_RAIL_ROWS).forEach { column ->
+                Column(
+                    modifier = columnModifier,
+                    verticalArrangement = Arrangement.spacedBy(gap)
+                ) {
+                    column.forEach { avatarIndex ->
+                        if (avatarIndex == null) {
+                            UploadAvatarTile(
+                                photoPath = photoPath,
+                                photoSet = photoSet,
+                                enabled = enabled,
+                                onUpload = onUpload
+                            )
+                        } else {
+                            AvatarTile(
+                                selected = avatarIndex == selected && !photoSet,
+                                enabled = enabled,
+                                label = "默认头像 ${avatarIndex + 1}",
+                                onClick = { onSelect(avatarIndex) }
+                            ) {
+                                RoleAvatar(
+                                    avatarIndex = avatarIndex,
+                                    modifier = Modifier
+                                        .fillMaxSize()
+                                        .clip(RoundedCornerShape(KnowledgeSpec.AVATAR_PORTRAIT_RADIUS))
+                                )
+                            }
+                        }
                     }
                 }
             }
         }
-        // 上传格在末尾那一列的顶行：初始不可见，右滑才露出来
-        Column(modifier = columnModifier, verticalArrangement = Arrangement.spacedBy(KnowledgeSpec.AVATAR_TILE_GAP)) {
-            AvatarTile(selected = photoSet, enabled = enabled, label = "上传照片", onClick = onUpload) {
-                // App 一律用矢量图标，不用字符冒充图标
-                Column(
+    }
+}
+
+/** 上传照片瓦片：未传时显示「+ 照片」，已上传时直接展示照片缩略图并带「更换」标识。 */
+@Composable
+private fun UploadAvatarTile(
+    photoPath: String?,
+    photoSet: Boolean,
+    enabled: Boolean,
+    onUpload: () -> Unit
+) {
+    val thumbnail = if (photoSet) rememberPrivateAvatar(photoPath, maxEdge = 256) else null
+    AvatarTile(selected = photoSet, enabled = enabled, label = "上传照片", onClick = onUpload) {
+        if (thumbnail != null) {
+            Box(
+                modifier = Modifier
+                    .fillMaxSize()
+                    .clip(RoundedCornerShape(KnowledgeSpec.AVATAR_PORTRAIT_RADIUS))
+            ) {
+                Image(
+                    bitmap = thumbnail,
+                    contentDescription = null,
                     modifier = Modifier.fillMaxSize(),
-                    horizontalAlignment = Alignment.CenterHorizontally,
-                    verticalArrangement = Arrangement.spacedBy(KnowledgeSpec.SWATCH_NAME_TOP, Alignment.CenterVertically)
+                    contentScale = ContentScale.Crop
+                )
+                Box(
+                    modifier = Modifier
+                        .align(Alignment.BottomCenter)
+                        .fillMaxWidth()
+                        .background(Color.Black.copy(alpha = 0.45f))
+                        .padding(vertical = 2.dp),
+                    contentAlignment = Alignment.Center
                 ) {
-                    KnowledgeIcon(
-                        imageVector = LbIcons.Plus,
-                        tint = LoveBrainTheme.colors.accent,
-                        modifier = Modifier.size(KnowledgeSpec.AVATAR_UPLOAD_ICON)
-                    )
                     Text(
-                        text = if (photoSet) "已选" else "照片",
-                        style = KnowledgeSpec.AVATAR_UPLOAD_TEXT,
-                        color = KnowledgeInk.ink(LoveBrainTheme.colors, KnowledgeInk.MUTED)
+                        text = "更换",
+                        color = Color.White,
+                        fontSize = 9.sp
                     )
                 }
+            }
+        } else {
+            Column(
+                modifier = Modifier.fillMaxSize(),
+                horizontalAlignment = Alignment.CenterHorizontally,
+                verticalArrangement = Arrangement.spacedBy(KnowledgeSpec.SWATCH_NAME_TOP, Alignment.CenterVertically)
+            ) {
+                KnowledgeIcon(
+                    imageVector = LbIcons.Plus,
+                    tint = LoveBrainTheme.colors.accent,
+                    modifier = Modifier.size(KnowledgeSpec.AVATAR_UPLOAD_ICON)
+                )
+                Text(
+                    text = if (photoSet) "已选" else "上传照片",
+                    style = KnowledgeSpec.AVATAR_UPLOAD_TEXT,
+                    color = KnowledgeInk.ink(LoveBrainTheme.colors, KnowledgeInk.MUTED),
+                    maxLines = 1
+                )
             }
         }
     }
@@ -154,7 +211,7 @@ internal fun PaletteSwatches(selected: Int, enabled: Boolean, onSelect: (Int) ->
                 enabled = enabled,
                 role = Role.RadioButton,
                 contentDescription = item.name,
-                modifier = Modifier.weight(1f)
+                modifier = Modifier.weight(1f).heightIn(min = 48.dp)
             ) {
                 Column(horizontalAlignment = Alignment.CenterHorizontally) {
                     Box(
@@ -193,7 +250,6 @@ internal fun PaletteSwatches(selected: Int, enabled: Boolean, onSelect: (Int) ->
 
 /**
  * MBTI / 星座的真实选择：一排可横滑的胶囊，含「未填写」清空项。
- * 这里用胶囊行而不是 Material 下拉菜单，16 型 MBTI 一屏可见、无需二次展开。
  */
 @Composable
 internal fun CatalogPicker(
@@ -223,21 +279,21 @@ internal fun CatalogPicker(
     }
 }
 
-/** 图鉴选择胶囊（与纪事 Tab 的日期胶囊同形：28 高、全圆角、选中实心）。 */
+/** 图鉴选择胶囊（舒适触控高度）。 */
 @Composable
 private fun PickerChip(text: String, selected: Boolean, enabled: Boolean, onClick: () -> Unit, modifier: Modifier = Modifier) {
     val palette = LoveBrainTheme.colors
-    val shape = RoundedCornerShape(KnowledgeSpec.CHAT_DAY_CHIP_RADIUS)
+    val shape = RoundedCornerShape(18.dp)
     PressScaleBox(
         onClick = onClick,
         enabled = enabled,
         role = Role.RadioButton,
         modifier = modifier
-            .height(KnowledgeSpec.CHAT_DAY_CHIP_HEIGHT)
+            .heightIn(min = 36.dp)
             .clip(shape)
             .background(if (selected) palette.accent else palette.card)
             .border(KnowledgeSpec.CARD_BORDER_WIDTH, if (selected) palette.accent else palette.line, shape)
-            .padding(horizontal = KnowledgeSpec.CHAT_DAY_CHIP_PADDING_H)
+            .padding(horizontal = KnowledgeSpec.CHAT_DAY_CHIP_PADDING_H, vertical = 6.dp)
     ) {
         Text(
             text = text,

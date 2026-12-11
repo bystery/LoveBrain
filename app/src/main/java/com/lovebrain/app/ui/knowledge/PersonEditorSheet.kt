@@ -21,9 +21,11 @@ import androidx.compose.runtime.rememberUpdatedState
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.platform.LocalHapticFeedback
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.text.style.TextAlign
 import com.lovebrain.app.core.designsystem.LbFieldInput
+import com.lovebrain.app.core.designsystem.LoveBrainHaptics
 import com.lovebrain.app.core.designsystem.LoveBrainTheme
 import com.lovebrain.app.feature.knowledge.EditorState
 import com.lovebrain.app.feature.knowledge.KnowledgeIntent
@@ -70,6 +72,7 @@ fun PersonEditorSheet(
         EditorState.Closed -> return
     }
     val media = LocalPrivateMediaStore.current
+    val haptics = LocalHapticFeedback.current
     val latestDraft by rememberUpdatedState(draft)
     val scope = rememberCoroutineScope()
     val savingNow = saving || save is SaveStatus.Saving
@@ -134,7 +137,10 @@ fun PersonEditorSheet(
         footer = {
             PrimaryButton(
                 text = if (editor is EditorState.Editing) "保存修改" else "创建人物",
-                onClick = { callbacks.dispatch(KnowledgeIntent.SaveDraft) },
+                onClick = {
+                    LoveBrainHaptics.confirm(haptics)
+                    callbacks.dispatch(KnowledgeIntent.SaveDraft)
+                },
                 enabled = draft.name.isNotBlank() && !savingNow && !photoPending,
                 modifier = Modifier.fillMaxWidth().testTag(KnowledgeTags.EDITOR_SAVE)
             )
@@ -147,9 +153,9 @@ fun PersonEditorSheet(
             )
         }
     ) {
-        // 实时预览：直接复用人物卡片的预览规格（143×158，居中），所见即所得
+        // 实时预览：使用 preview=true 隐藏雷达，所见即所得
         Box(modifier = Modifier.fillMaxWidth().padding(bottom = KnowledgeSpec.PREVIEW_BOTTOM), contentAlignment = Alignment.Center) {
-            PersonCard(summary = draft.toPreviewSummary(), size = PersonCardSize.PREVIEW)
+            PersonCard(summary = draft.toPreviewSummary(), size = PersonCardSize.PREVIEW, preview = true)
         }
 
         PersonEditorFieldLabel(text = "人物昵称", hint = "必填")
@@ -162,14 +168,15 @@ fun PersonEditorSheet(
             textStyle = KnowledgeText.FieldInput
         )
 
-        PersonEditorSectionLabel(text = "人物头像", hint = "左右滑动 · 12 张")
+        PersonEditorSectionLabel(text = "人物头像", hint = "上传照片或左右滑选 12 张")
         AvatarRail(
             selected = draft.avatarIndex,
-            photoSet = !draft.photoPath.isNullOrBlank(),
+            photoPath = draft.photoPath,
             enabled = !savingNow && !photoPending,
             onSelect = { index ->
                 photoEpoch++
                 photoError = null
+                LoveBrainHaptics.threshold(haptics)
                 // 切回默认立绘只清草稿引用；之前暂存的照片由路由层在结算时按引用关系清掉
                 update(draft.copy(avatarIndex = index, photoPath = null))
             },

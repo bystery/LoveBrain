@@ -16,6 +16,7 @@ import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.imePadding
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
+import androidx.compose.foundation.layout.widthIn
 import androidx.compose.foundation.lazy.grid.GridCells
 import androidx.compose.foundation.lazy.grid.GridItemSpan
 import androidx.compose.foundation.lazy.grid.LazyVerticalGrid
@@ -30,6 +31,7 @@ import androidx.compose.ui.draw.clip
 import androidx.compose.ui.layout.ContentScale
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.semantics.Role
+import androidx.compose.ui.semantics.clearAndSetSemantics
 import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
@@ -38,14 +40,8 @@ import com.lovebrain.app.core.designsystem.LoveBrainTheme
 import com.lovebrain.app.feature.knowledge.CatalogKind
 
 /**
- * 图鉴选择器：16 型 MBTI（按四大分组）或 12 星座（按黄道序），
- * 3 列、圆角 24 的浅底瓦片 + 64dp 展牌图；「未填写」清空项独占一行。
- *
- * 选值语义是**即时生效**的：点一张即回调 [onPick] 并由调用方决定去留——它只在编辑抽屉内使用，
- * 选中值直接回写草稿，所以不存在「选了没地方落地」的空回调。
- *
- * 不套通用 [KnowledgeSheet]：它叠在编辑抽屉之上，是一个独立的底部面板；遮罩自己接住触摸，不穿透到下层抽屉。
- * `LazyVerticalGrid` 自带滚动，不嵌套在可滚动正文里（嵌套滚动会抢手势）。
+ * 图鉴选择器：16 型 MBTI 或 12 星座，3 列瓦片 + 「未填写」清空项。
+ * 点选即刻回调 [onPick] 并即时落库保存；大屏宽度约束、48dp 关闭热区与进场动效与 [KnowledgeSheet] 对齐。
  */
 @Composable
 fun AssetPickerSheet(
@@ -54,18 +50,27 @@ fun AssetPickerSheet(
     onPick: (String?) -> Unit,
     onDismiss: () -> Unit
 ) {
-    BackHandler(onBack = onDismiss)
+    // 复用 KnowledgeDrawerLayer 提供的退场态：退场中禁返回、禁遮罩与关闭钮，动画尊重减少动态效果设置。
+    val drawerActive = LocalKnowledgeDrawerMotion.current?.active != false
+    val canDismiss = drawerActive
+    BackHandler(enabled = drawerActive) { if (canDismiss) onDismiss() }
     val palette = LoveBrainTheme.colors
     val entries = KnowledgeCatalog.entries(kind)
     val shape = RoundedCornerShape(topStart = KnowledgeSpec.SHEET_RADIUS, topEnd = KnowledgeSpec.SHEET_RADIUS)
 
     Box(
-        modifier = Modifier
-            .fillMaxSize()
-            .background(KnowledgeSpec.SCRIM)
-            .clickable(interactionSource = remember { MutableInteractionSource() }, indication = null, onClick = onDismiss)
+        modifier = Modifier.fillMaxSize()
+            .testTag(KnowledgeTags.SCRIM)
+            .then(if (drawerActive) Modifier else Modifier.clearAndSetSemantics { })
     ) {
-        // 与 [KnowledgeSheet] 同一套高度规则：面板高度为上限，并扣掉状态栏安全区
+        Box(
+            Modifier.matchParentSize().knowledgeScrimMotion().background(KnowledgeSpec.SCRIM)
+                .clickable(
+                    interactionSource = remember { MutableInteractionSource() },
+                    indication = null,
+                    onClick = { if (canDismiss) onDismiss() }
+                )
+        )
         BoxWithConstraints(modifier = Modifier.fillMaxSize().imePadding()) {
             val sheetMaxHeight = minOf(
                 maxHeight * KnowledgeSpec.SHEET_MAX_FRACTION,
@@ -74,14 +79,15 @@ fun AssetPickerSheet(
             Column(
                 modifier = Modifier
                     .align(Alignment.BottomCenter)
+                    .widthIn(max = KnowledgeSpec.SHEET_MAX_WIDTH)
                     .fillMaxWidth()
                     .heightIn(max = sheetMaxHeight)
+                    .knowledgePanelMotion()
                     .clip(shape)
                     .background(palette.paper)
-                    // 吞掉落在面板自身的点击，绝不下传到遮罩
                     .clickable(interactionSource = remember { MutableInteractionSource() }, indication = null, onClick = {})
                     .testTag(KnowledgeTags.ASSET_PICKER)
-                    .padding(top = KnowledgeSpec.SHEET_PADDING_TOP, start = KnowledgeSpec.SHEET_PADDING_H, end = KnowledgeSpec.SHEET_PADDING_H)
+                    .padding(top = KnowledgeSpec.SHEET_PADDING_TOP, start = KnowledgeSpec.SHEET_PADDING_H, end = KnowledgeSpec.SHEET_PADDING_H, bottom = KnowledgeSpec.SHEET_PADDING_BOTTOM)
             ) {
                 Box(
                     modifier = Modifier
@@ -103,7 +109,7 @@ fun AssetPickerSheet(
                             color = palette.dark
                         )
                         Text(
-                            text = "点击图标即刻应用",
+                            text = "点击图标即刻保存",
                             style = KnowledgeText.SheetNote,
                             color = KnowledgeInk.ink(palette, KnowledgeInk.MUTED),
                             modifier = Modifier.padding(top = KnowledgeSpec.SHEET_NOTE_TOP)
@@ -111,6 +117,7 @@ fun AssetPickerSheet(
                     }
                     PressScaleBox(
                         onClick = onDismiss,
+                        enabled = canDismiss,
                         role = Role.Button,
                         contentDescription = "关闭图鉴",
                         modifier = Modifier.size(KnowledgeSpec.SHEET_CLOSE_SIZE)
@@ -123,8 +130,6 @@ fun AssetPickerSheet(
                     }
                 }
 
-                // 网格吃掉头部以下的全部高度、自己滚动，不与外层嵌套滚动。图鉴的 16 / 12 项必然超一屏，
-                // 所以它撑到高度上限是有意为之；短抽屉按内容收的规则见 [KnowledgeSheet]
                 LazyVerticalGrid(
                     columns = GridCells.Fixed(KnowledgeSpec.ASSET_GRID_COLUMNS),
                     modifier = Modifier
@@ -133,14 +138,12 @@ fun AssetPickerSheet(
                     horizontalArrangement = Arrangement.spacedBy(KnowledgeSpec.ASSET_GRID_GAP),
                     verticalArrangement = Arrangement.spacedBy(KnowledgeSpec.ASSET_GRID_GAP)
                 ) {
-                    // 「未填写」清空项独占一行；不带 tag：契约里只有具体图鉴才有 `kb_asset_option_<value>`
                     item(span = { GridItemSpan(maxLineSpan) }) {
                         AssetClearOption(selected = selected == null, onPick = onPick)
                     }
                     items(entries, key = { it.value }) { entry ->
                         AssetOption(
                             entry = entry,
-                            // 副文取该类型的补充说明：MBTI 是中文 title；星座的 title 与主文同为星座名，改取元素
                             subtitle = if (kind == CatalogKind.MBTI) entry.title else entry.note,
                             selected = entry.value == selected,
                             onPick = onPick
@@ -152,7 +155,6 @@ fun AssetPickerSheet(
     }
 }
 
-/** 「未填写」清空项：独占一行的一枚瓦片。 */
 @Composable
 private fun AssetClearOption(selected: Boolean, onPick: (String?) -> Unit) {
     val palette = LoveBrainTheme.colors
@@ -183,13 +185,6 @@ private fun AssetClearOption(selected: Boolean, onPick: (String?) -> Unit) {
     }
 }
 
-/**
- * 一枚图鉴瓦片：圆角 24 的浅底 + 展牌图 + 名称/说明；选中时 2dp 强调外框。
- *
- * 主文是落盘值，副文取该类型的补充说明：MBTI 的中文名在 [CatalogEntry.title]（「建筑师」），
- * 星座主文已是星座名，副文改取 [CatalogEntry.note] 里的元素（「火象星座」），以免两行重复显示同一个星座名。
- * 原画按 contain 比例完整放进方格，不裁边。
- */
 @Composable
 private fun AssetOption(
     entry: CatalogEntry,
@@ -228,10 +223,6 @@ private fun AssetOption(
     }
 }
 
-/**
- * 图鉴瓦片的公共外壳。[tag] 落在可点节点上（语义测试按 `kb_asset_option_<value>` 找具体一枚）；
- * [label] 进 contentDescription 供读屏与语义测试定位。
- */
 @Composable
 private fun AssetTile(
     selected: Boolean,

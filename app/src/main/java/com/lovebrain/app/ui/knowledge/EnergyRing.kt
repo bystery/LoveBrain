@@ -25,17 +25,24 @@ import com.lovebrain.app.core.designsystem.PersonPalette
  * [ratio] 为 null 时整环是分割线色，数值显「—」、结论显「待积累」。
  *
  * @param tone 人物配色：环上「对方」那一段用它的 [PersonPalette.ink]。
+ * @param onDark 是否画在深色封面底图上；在浅色卡片（「相处」Tab）上取 false 以保证对比度。
  */
 @Composable
 fun EnergyRing(
     ratio: Int?,
     tone: PersonPalette,
     modifier: Modifier = Modifier,
-    side: Dp = KnowledgeSpec.RING_SIZE
+    side: Dp = KnowledgeSpec.RING_SIZE,
+    onDark: Boolean = false
 ) {
     val palette = LoveBrainTheme.colors
     // 环带占半径最外侧的 16.5%（直径的 8.25%）
     val ringWidth = side * (1f - KnowledgeSpec.RING_INNER_FRACTION) / 2f
+    val valueStyle = if (onDark) KnowledgeSpec.RING_VALUE else KnowledgeSpec.RING_VALUE.copy(shadow = null)
+    val noteStyle = if (onDark) KnowledgeSpec.RING_NOTE else KnowledgeSpec.RING_NOTE.copy(shadow = null)
+    val valueColor = if (onDark) KnowledgeSpec.RING_INK else palette.dark
+    val noteColor = if (onDark) KnowledgeSpec.RING_INK else KnowledgeInk.ink(palette, KnowledgeInk.SUB)
+
     Box(
         modifier = modifier
             .size(side)
@@ -76,8 +83,8 @@ fun EnergyRing(
             horizontalAlignment = Alignment.CenterHorizontally,
             verticalArrangement = Arrangement.spacedBy(KnowledgeSpec.RING_TEXT_GAP)
         ) {
-            Text(text = ringValue(ratio), style = KnowledgeSpec.RING_VALUE, color = KnowledgeSpec.RING_INK)
-            Text(text = ringNote(ratio), style = KnowledgeSpec.RING_NOTE, color = KnowledgeSpec.RING_INK)
+            Text(text = ringValue(ratio), style = valueStyle, color = valueColor)
+            Text(text = ringNote(ratio), style = noteStyle, color = noteColor)
         }
     }
 }

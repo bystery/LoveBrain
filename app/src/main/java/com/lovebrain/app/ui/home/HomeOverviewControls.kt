@@ -17,6 +17,10 @@ import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableIntStateOf
+import androidx.compose.runtime.remember
+import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.alpha
@@ -27,6 +31,7 @@ import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.vector.ImageVector
+import androidx.compose.ui.platform.LocalHapticFeedback
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.semantics.Role
@@ -37,7 +42,9 @@ import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import com.lovebrain.app.R
 import com.lovebrain.app.core.designsystem.LbIcons
+import com.lovebrain.app.core.designsystem.LoveBrainCelebration
 import com.lovebrain.app.core.designsystem.LoveBrainElevation
+import com.lovebrain.app.core.designsystem.LoveBrainHaptics
 import com.lovebrain.app.core.designsystem.LoveBrainGlass
 import com.lovebrain.app.core.designsystem.LoveBrainTheme
 import com.lovebrain.app.domain.usecase.ResolveContext
@@ -78,8 +85,16 @@ internal fun LaunchCard(state: HomeUiState, onIntent: (HomeIntent) -> Unit) {
     val face = launchFace(state)
     val idle = state.assistant == AssistantState.Idle
     val shape = RoundedCornerShape(Spec.LAUNCH_RADIUS)
+    val haptics = LocalHapticFeedback.current
+    var celebration by remember { mutableIntStateOf(0) }
+    val needsProvider = ResolveContext.model(state.providers) == null
     PressScaleBoxScope(
-        onClick = { onIntent(HomeIntent.ToggleAssistant) },
+        onClick = {
+            // 阶段2：确认档震动一次 + 波纹粒子只响应主动点击，不在组合期触发
+            LoveBrainHaptics.confirm(haptics)
+            celebration++
+            onIntent(HomeIntent.ToggleAssistant)
+        },
         role = Role.Button,
         modifier = Modifier
             .testTag(HomeTags.LAUNCH_CARD)
@@ -132,6 +147,7 @@ internal fun LaunchCard(state: HomeUiState, onIntent: (HomeIntent) -> Unit) {
                 }
                 .alpha(Spec.LAUNCH_SPRIG_ALPHA)
         )
+        LoveBrainCelebration(celebration, palette.accent, Modifier.matchParentSize().clip(shape))
         // 文案块水平居中于整卡，饰物作为独立图层压在其下
         Column(
             modifier = Modifier
@@ -157,6 +173,24 @@ internal fun LaunchCard(state: HomeUiState, onIntent: (HomeIntent) -> Unit) {
                     maxLines = 1,
                     overflow = TextOverflow.Ellipsis
                 )
+            }
+            // 没有供应商时给一条就地可点的引导；主卡点击行为不变，避免抢走「检查权限/启动」的语义
+            if (needsProvider) {
+                Spacer(Modifier.height(4.dp))
+                PressScaleBox(
+                    onClick = { onIntent(HomeIntent.Open(HomePage.PROVIDERS)) },
+                    role = Role.Button,
+                    modifier = Modifier
+                        .testTag(HomeTags.LAUNCH_GUIDE)
+                        .heightIn(min = 48.dp)
+                        .padding(horizontal = 6.dp, vertical = 2.dp)
+                ) {
+                    Text(
+                        text = stringResource(R.string.home7_go_configure),
+                        style = HomeText.Small.copy(fontWeight = FontWeight.SemiBold),
+                        color = palette.warning
+                    )
+                }
             }
         }
     }

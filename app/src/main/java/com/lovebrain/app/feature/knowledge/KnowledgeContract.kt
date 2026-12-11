@@ -33,6 +33,23 @@ sealed interface SaveStatus {
     data class Failed(val message: String) : SaveStatus
 }
 
+sealed interface FormSaveState {
+    val requestId: String
+
+    data class Saving(override val requestId: String) : FormSaveState
+    data class Saved(override val requestId: String) : FormSaveState
+}
+
+const val MANUAL_RECORD_LIMIT = 200
+
+sealed interface ContentEditorSubmission {
+    data class ObservationResult(val trait: String, val observation: Observation?) : ContentEditorSubmission
+    data class LifeResult(val original: List<LifeItem>, val items: List<LifeItem>) : ContentEditorSubmission
+    data class MemoriesResult(val original: List<MemoryItem>, val items: List<MemoryItem>) : ContentEditorSubmission
+    data class RecentResult(val recent: RecentStatus?) : ContentEditorSubmission
+    data class InsightResult(val insight: RelationshipInsight?) : ContentEditorSubmission
+}
+
 data class KnowledgeUiState(
     val snapshot: KnowledgeSnapshot = KnowledgeSnapshot(),
     val screen: KnowledgeScreenState = KnowledgeScreenState.ListScreen,
@@ -44,7 +61,7 @@ data class KnowledgeUiState(
     val chatSearchQuery: String = "",
     val selectedChatDay: String? = null,
     val save: SaveStatus = SaveStatus.Idle,
-    val savingSupplements: Set<String> = emptySet(),
+    val formSave: FormSaveState? = null,
     /** 人物编辑器之外的本地抽屉（管理 / 图鉴 / 补充 / 导入导出 / 内容编辑）是否有打开的。 */
     val localModalOpen: Boolean = false
 ) {
@@ -57,6 +74,7 @@ sealed interface KnowledgeIntent {
     data class OpenPerson(val id: PersonId) : KnowledgeIntent
     data class SelectTab(val tab: KnowledgeTab) : KnowledgeIntent
     data class SelectCatalog(val kind: CatalogKind) : KnowledgeIntent
+    data class UpdatePersonCatalog(val id: PersonId, val kind: CatalogKind, val value: String?) : KnowledgeIntent
     data class EditPerson(val id: PersonId?) : KnowledgeIntent
     data class UpdateDraft(val draft: PersonDraft) : KnowledgeIntent
     data object SaveDraft : KnowledgeIntent
@@ -67,13 +85,10 @@ sealed interface KnowledgeIntent {
     data class DeletePerson(val id: PersonId) : KnowledgeIntent
     data class UpdateChatSearch(val query: String) : KnowledgeIntent
     data class SelectChatDay(val dayKey: String?) : KnowledgeIntent
-    data class SaveSupplement(val item: SupplementItem) : KnowledgeIntent
+    data class SaveSupplement(val item: SupplementItem, val requestId: String) : KnowledgeIntent
     data class DeleteSupplement(val personId: PersonId, val supplementId: String) : KnowledgeIntent
-    data class UpdateObservation(val personId: PersonId, val trait: String, val observation: Observation?) : KnowledgeIntent
-    data class ReplaceLifeItems(val personId: PersonId, val items: List<LifeItem>) : KnowledgeIntent
-    data class ReplaceMemories(val personId: PersonId, val items: List<MemoryItem>) : KnowledgeIntent
-    data class UpdateRecentStatus(val personId: PersonId, val recent: RecentStatus?) : KnowledgeIntent
-    data class UpdateInsight(val personId: PersonId, val insight: RelationshipInsight?) : KnowledgeIntent
+    data class SaveContent(val personId: PersonId, val submission: ContentEditorSubmission, val requestId: String) : KnowledgeIntent
+    data class AcknowledgeFormSave(val requestId: String) : KnowledgeIntent
     data class ImportPortable(val envelope: KnowledgeExportEnvelope) : KnowledgeIntent
     /** 本地抽屉开关：唯一目的是让 `hasOpenModal` 跟上，从而锁住底栏。 */
     data class SetLocalModalOpen(val open: Boolean) : KnowledgeIntent

@@ -159,7 +159,7 @@ class SelectThemeUseCase(private val repository: ThemeRepository) {
 }
 
 class SavePersonUseCase(private val repository: KnowledgeRepository) {
-    suspend operator fun invoke(draft: PersonDraft): CommitResult {
+    suspend operator fun invoke(draft: PersonDraft, original: PersonDraft? = null): CommitResult {
         val clean = draft.copy(
             name = draft.name.trim(),
             ageText = draft.ageText.trim(),
@@ -170,7 +170,7 @@ class SavePersonUseCase(private val repository: KnowledgeRepository) {
         if (clean.ageText.isNotEmpty() && (clean.ageText.toIntOrNull()?.let { it in 1..120 } != true)) {
             return CommitResult.Failure("请输入 1–120 之间的年龄，或留空。")
         }
-        return repository.savePerson(clean, markManual = true)
+        return repository.savePerson(clean, markManual = true, original = original)
     }
 }
 

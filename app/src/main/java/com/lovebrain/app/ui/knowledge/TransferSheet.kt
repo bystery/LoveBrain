@@ -113,7 +113,7 @@ fun TransferSheet(
         tag = KnowledgeTags.TRANSFER_SHEET
     ) {
         val current = preview
-        if (current != null) {
+        if (current != null && onlyPersonId == null) {
             // —— 导入预览：人数 + 姓名/阶段列表，确认后才派发 ——
             Text(
                 text = "已识别 ${current.envelope.records.size} 位人物",
@@ -165,27 +165,29 @@ fun TransferSheet(
             return@KnowledgeSheet
         }
 
-        // —— 默认态：两行动作 + 提示 ——
-        ActionRow(
-            icon = LbIcons.Import,
-            title = "导入知识库",
-            note = "选择备份文件",
-            enabled = !importing && !exporting,
-            tag = KnowledgeTags.IMPORT_ACTION,
-            onClick = {
-                error = null
-                preview = null
-                importing = true
-                importRequestId++
-                importLauncher.launch(arrayOf("application/zip", "application/json", "text/plain", "application/octet-stream"))
-            }
-        )
+        // —— 默认态：全量迁移含导入与导出；单人迁移仅支持导出 ——
+        if (onlyPersonId == null) {
+            ActionRow(
+                icon = LbIcons.Import,
+                title = "导入知识库",
+                note = "选择备份文件",
+                enabled = !importing && !exporting,
+                tag = KnowledgeTags.IMPORT_ACTION,
+                onClick = {
+                    error = null
+                    preview = null
+                    importing = true
+                    importRequestId++
+                    importLauncher.launch(arrayOf("application/zip", "application/json", "text/plain", "application/octet-stream"))
+                }
+            )
+        }
         ActionRow(
             icon = LbIcons.Export,
             title = if (onlyPersonId != null) "导出这位人物" else "导出全部人物",
             note = if (onlyPersonId != null) null else "$peopleCount 位人物",
             enabled = (onlyPersonId != null || peopleCount > 0) && !exporting && !importing,
-            tag = KnowledgeTags.EXPORT_ALL,
+            tag = if (onlyPersonId != null) KnowledgeTags.EXPORT_PERSON else KnowledgeTags.EXPORT_ALL,
             onClick = {
                 error = null
                 exporting = true
@@ -195,7 +197,11 @@ fun TransferSheet(
         Spacer(modifier = Modifier.height(KnowledgeSpec.TRANSFER_ACTIONS_TOP))
         NoteBox {
             Text(
-                text = "导入将新增人物，不覆盖现有档案。备份可能含私人信息，请妥善保管。",
+                text = if (onlyPersonId != null) {
+                    "将导出该人物的完整档案与聊天记录。备份可能含私人信息，请妥善保管。"
+                } else {
+                    "导入将新增人物，不覆盖现有档案。备份可能含私人信息，请妥善保管。"
+                },
                 style = KnowledgeText.TransferNote,
                 color = palette.dark
             )

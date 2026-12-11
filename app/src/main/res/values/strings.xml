@@ -1,6 +1,10 @@
 <?xml version="1.0" encoding="utf-8"?>
 <resources>
     <string name="app_name">LoveBrain</string>
+    <string name="shell_home">首页</string>
+    <string name="shell_knowledge">知识库</string>
+    <string name="shell_profile">我的</string>
+    <string name="shell_settings_unavailable">找不到系统设置页面</string>
 
     <string name="accessibility_capture_desc">LoveBrain 消息捕获服务：在你开启消息捕获后，监听聊天应用中的长按与窗口变化事件，并读取相关节点文本，用于识别你主动长按且出现"复制"菜单的消息。捕获到的文字会进入 LoveBrain 悬浮窗；当你请求 AI 回复时，相关内容会发送给你配置的模型供应商；当你完成一轮并保存时，部分内容可能写入本地知识库。服务不会自动点击或发送消息。你可以随时关闭消息捕获或在系统设置中撤销无障碍权限。</string>
     <string name="provider_add">＋ 添加供应商</string>
@@ -116,7 +120,8 @@
     <string name="home7_form_key_pending">待配置</string>
     <string name="home7_form_key_placeholder">尚未配置</string>
     <string name="home7_form_key_keep_placeholder">已配置，留空保持不变</string>
-    <string name="home7_form_key_toggle">显示或隐藏密钥</string>
+    <string name="home7_form_key_show">显示密钥</string>
+    <string name="home7_form_key_hide">隐藏密钥</string>
     <string name="home7_form_group_models">模型配置</string>
     <string name="home7_form_models_count">%1$d 个模型</string>
     <string name="home7_form_model_eyebrow">MODEL / %1$02d</string>
@@ -167,6 +172,7 @@
     <string name="home7_perm_a11y_pending">需在系统中授权</string>
     <string name="home7_perm_a11y_badge_granted">已授权</string>
     <string name="home7_perm_a11y_badge_go">去授权</string>
+    <string name="home7_capture_diagnostics">开发者诊断</string>
     <string name="home7_capture_diag_service">服务存活</string>
     <string name="home7_capture_diag_declared">声明包数</string>
     <string name="home7_capture_diag_reject">最近拒因</string>

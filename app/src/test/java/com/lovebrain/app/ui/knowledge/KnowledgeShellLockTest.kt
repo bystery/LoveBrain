@@ -32,6 +32,7 @@ import com.lovebrain.app.domain.port.UsageRepository
 import com.lovebrain.app.domain.usecase.BackgroundKnowledgeCoordinator
 import com.lovebrain.app.domain.usecase.SelectThemeUseCase
 import com.lovebrain.app.domain.usecase.SavePersonUseCase
+import com.lovebrain.app.feature.shell.AppIntent
 import com.lovebrain.app.feature.shell.AppRoute
 import com.lovebrain.app.feature.knowledge.CatalogKind
 import com.lovebrain.app.model.AssistantWindowState
@@ -132,7 +133,7 @@ class KnowledgeShellLockTest {
     private fun backgroundCoordinator(): BackgroundKnowledgeCoordinator =
         mockk<BackgroundKnowledgeCoordinator>(relaxed = true)
 
-    private fun mount(people: List<PersonSummary> = emptyList()) {
+    private fun mount(people: List<PersonSummary> = emptyList(), openKnowledge: Boolean = true) {
         repository = FakeKnowledgeRepository(people)
         knowledgeVm = KnowledgeViewModel(
             repository = repository,
@@ -192,6 +193,7 @@ class KnowledgeShellLockTest {
             }
         }
         drain()
+        if (openKnowledge) tapTab("知识库")
     }
 
     /** viewModelScope 跑在 Main 上；StandardTestDispatcher 不自己出队，操作后必须手动推进。 */
@@ -219,9 +221,10 @@ class KnowledgeShellLockTest {
         assertTrue("底栏必须处于锁定态", shellVm.uiState.value.navigationBlocked)
     }
 
-    private fun assertUnlocked() {
+    private fun assertDrawerClosed() {
         assertFalse("hasOpenModal 必须为假", knowledgeVm.uiState.value.hasOpenModal)
-        assertFalse("底栏必须处于解锁态", shellVm.uiState.value.navigationBlocked)
+        val detailOpen = knowledgeVm.uiState.value.screen is com.lovebrain.app.feature.knowledge.KnowledgeScreenState.Detail
+        assertEquals("只有仍停在人物详情时才锁定底栏", detailOpen, shellVm.uiState.value.navigationBlocked)
     }
 
     private fun openDetailOf(id: String) {
@@ -235,16 +238,47 @@ class KnowledgeShellLockTest {
 
     @Test
     fun `control - without any drawer the bottom bar switches route and comes back`() {
-        mount()
-        assertUnlocked()
-        assertTrue("默认首屏是知识库", shellVm.uiState.value.route is AppRoute.Knowledge)
-
-        tapTab("首页")
-        assertEquals("对照组：无抽屉时点底栏必须切页", AppRoute.Home, shellVm.uiState.value.route)
+        mount(openKnowledge = false)
+        assertDrawerClosed()
+        assertEquals("默认首屏是首页", AppRoute.Home, shellVm.uiState.value.route)
 
         tapTab("知识库")
         assertTrue(shellVm.uiState.value.route is AppRoute.Knowledge)
-        assertUnlocked()
+        rule.activityRule.scenario.onActivity { it.onBackPressedDispatcher.onBackPressed() }
+        drain()
+        assertEquals(AppRoute.Home, shellVm.uiState.value.route)
+        assertDrawerClosed()
+    }
+
+    // ———————————————— 路由回传与重建 ————————————————
+
+    /**
+     * 首页带人物进入知识库 → 详情返回列表：主壳 personId 必须清空、底栏锁必须解除；
+     * 壳层重建后的 effect 只以 route 为输入，此时不会再次 OpenPerson。
+     */
+    @Test
+    fun `returning from the detail clears the routed person and unlocks the bar`() {
+        mount(listOf(person("p1")), openKnowledge = false)
+        val personId = PersonId("p1")
+
+        shellVm.dispatch(AppIntent.OpenKnowledgeFromHome(personId))
+        drain()
+        rule.onNodeWithTag(KnowledgeTags.DETAIL).assertIsDisplayed()
+        assertEquals(AppRoute.Knowledge(personId), shellVm.uiState.value.route)
+
+        rule.onNodeWithTag("${KnowledgeTags.TAB_CHIP}RECORD").performClick()
+        drain()
+        rule.activityRule.scenario.onActivity { it.onBackPressedDispatcher.onBackPressed() }
+        drain()
+
+        rule.onNodeWithTag(KnowledgeTags.LIST).assertIsDisplayed()
+        assertEquals("返回列表后主壳必须清空 personId", AppRoute.Knowledge(null), shellVm.uiState.value.route)
+        assertNull("重建的壳层 effect 不会携带旧人物", (shellVm.uiState.value.route as AppRoute.Knowledge).personId)
+        assertFalse("返回列表后底栏锁必须解除", shellVm.uiState.value.navigationBlocked)
+
+        // 锁必须真的解开：底栏要能切走
+        tapTab("我的")
+        assertEquals(AppRoute.Profile, shellVm.uiState.value.route)
     }
 
     // ———————————————— 列表页抽屉 ————————————————
@@ -273,7 +307,7 @@ class KnowledgeShellLockTest {
         rule.onNodeWithContentDescription("关闭").performClick()
         drain()
 
-        assertUnlocked()
+        assertDrawerClosed()
         // 不只是状态位归零：底栏必须真的重新能切页
         tapTab("首页")
         assertEquals(AppRoute.Home, shellVm.uiState.value.route)
@@ -289,7 +323,7 @@ class KnowledgeShellLockTest {
         tapScrim()
 
         rule.onNodeWithTag(KnowledgeTags.TRANSFER_SHEET).assertDoesNotExist()
-        assertUnlocked()
+        assertDrawerClosed()
     }
 
     @Test
@@ -305,10 +339,10 @@ class KnowledgeShellLockTest {
     // ———————————————— 详情页抽屉 ————————————————
 
     @Test
-    fun `manage drawer locks the bar and the scrim unlocks it`() {
+    fun `dismissing the manage drawer keeps tabs locked until leaving the detail`() {
         mount(listOf(person("p1")))
         openDetailOf("p1")
-        assertUnlocked()
+        assertDrawerClosed()
 
         rule.onNodeWithContentDescription("人物管理").performClick()
         drain()
@@ -319,9 +353,15 @@ class KnowledgeShellLockTest {
 
         tapScrim()
         rule.onNodeWithTag(KnowledgeTags.MANAGE_SHEET).assertDoesNotExist()
-        assertUnlocked()
-        // 仍在详情页：关抽屉不等于返回
+        assertDrawerClosed()
         assertTrue(knowledgeVm.uiState.value.screen is com.lovebrain.app.feature.knowledge.KnowledgeScreenState.Detail)
+        tapTab("我的")
+        assertTrue(shellVm.uiState.value.route is AppRoute.Knowledge)
+        rule.activityRule.scenario.onActivity { it.onBackPressedDispatcher.onBackPressed() }
+        drain()
+        assertDrawerClosed()
+        tapTab("我的")
+        assertEquals(AppRoute.Profile, shellVm.uiState.value.route)
     }
 
     @Test
@@ -344,13 +384,16 @@ class KnowledgeShellLockTest {
         rule.onNodeWithContentDescription("关闭编辑").performClick()
         drain()
         rule.onNodeWithTag(KnowledgeTags.EDITOR_SHEET).assertDoesNotExist()
-        assertUnlocked()
+        assertDrawerClosed()
+        rule.activityRule.scenario.onActivity { it.onBackPressedDispatcher.onBackPressed() }
+        drain()
+        assertDrawerClosed()
         tapTab("我的")
         assertEquals("放弃编辑后底栏必须真的能用", AppRoute.Profile, shellVm.uiState.value.route)
     }
 
     @Test
-    fun `content editor locks the bar and saving unlocks it`() {
+    fun `saving closes the content editor and preserves the detail lock`() {
         mount(listOf(person("p1")))
         openDetailOf("p1")
 
@@ -364,13 +407,15 @@ class KnowledgeShellLockTest {
         rule.onNodeWithTag(KnowledgeTags.CONTENT_EDITOR_SAVE).performClick()
         drain()
         rule.onNodeWithTag(KnowledgeTags.CONTENT_EDITOR).assertDoesNotExist()
-        assertUnlocked()
+        assertDrawerClosed()
     }
 
     @Test
     fun `supplement drawer locks the bar and the back gesture closes only the drawer`() {
         mount(listOf(person("p1")))
         openDetailOf("p1")
+        rule.onNodeWithTag("${KnowledgeTags.TAB_CHIP}RECORD").performClick()
+        drain()
 
         rule.onNodeWithTag(KnowledgeTags.SUPPLEMENT_OPEN).performClick()
         drain()
@@ -383,61 +428,44 @@ class KnowledgeShellLockTest {
 
         rule.onNodeWithTag(KnowledgeTags.SUPPLEMENT_SHEET).assertDoesNotExist()
         assertTrue("返回必须只关抽屉，人还在详情页", knowledgeVm.uiState.value.screen is com.lovebrain.app.feature.knowledge.KnowledgeScreenState.Detail)
-        assertUnlocked()
+        assertDrawerClosed()
     }
 
     @Test
-    fun `asset picker sits above the editor, applies the value and keeps the rest of the draft`() {
+    fun `cover asset picker opens directly without editor, locks the bar, and dismissing saves nothing`() {
         mount(listOf(person("p1")))
         openDetailOf("p1")
 
-        // 从详情展牌进来：编辑抽屉与图鉴选择器同时打开，锁必须只有一份状态且为真
         rule.onNodeWithTag(KnowledgeTags.MBTI_BADGE).performClick()
         drain()
-        rule.onNodeWithTag(KnowledgeTags.EDITOR_SHEET).assertIsDisplayed()
+        rule.onNodeWithTag(KnowledgeTags.ASSET_PICKER).assertIsDisplayed()
+        rule.onNodeWithTag(KnowledgeTags.EDITOR_SHEET).assertDoesNotExist()
+        assertLocked()
+
+        rule.onNodeWithContentDescription("关闭图鉴").performClick()
+        drain()
+        rule.onNodeWithTag(KnowledgeTags.ASSET_PICKER).assertDoesNotExist()
+        assertNull(repository.currentDetail(PersonId("p1"))?.summary?.mbti)
+        assertDrawerClosed()
+    }
+
+    @Test
+    fun `picking a value from the cover badge persists immediately and closes the picker`() {
+        mount(listOf(person("p1")))
+        openDetailOf("p1")
+
+        rule.onNodeWithTag(KnowledgeTags.MBTI_BADGE).performClick()
+        drain()
         rule.onNodeWithTag(KnowledgeTags.ASSET_PICKER).assertIsDisplayed()
         assertLocked()
 
-        // 选择器是后组合的，必须真的在最上层可点——否则用户看得见却点不着
         rule.onNodeWithTag("${KnowledgeTags.ASSET_OPTION}INTJ").performClick()
         drain()
+
         rule.onNodeWithTag(KnowledgeTags.ASSET_PICKER).assertDoesNotExist()
-        // 选值回写草稿，且没有把编辑抽屉关掉：用户还要继续填别的
-        rule.onNodeWithTag(KnowledgeTags.EDITOR_SHEET).assertIsDisplayed()
-        val draft = (knowledgeVm.uiState.value.editor as com.lovebrain.app.feature.knowledge.EditorState.Editing).draft
-        assertEquals("INTJ", draft.mbti)
-        assertEquals("小鹿", draft.name)
-        assertLocked()
-
-        // 选过的值只是草稿：此时关编辑器属于「有未保存修改」，必须走脏检查而不是悄悄关掉
-        rule.onNodeWithContentDescription("关闭编辑").performClick()
-        drain()
-        rule.onNodeWithTag(KnowledgeTags.DISCARD_CONFIRM).assertIsDisplayed()
-        assertLocked()
-
-        rule.onNodeWithText("放弃修改").performClick()
-        drain()
-        rule.onNodeWithTag(KnowledgeTags.EDITOR_SHEET).assertDoesNotExist()
-        assertUnlocked()
-        // 放弃就是放弃：刚选的 MBTI 不能落库
-        assertNull(repository.currentDetail(PersonId("p1"))?.summary?.mbti)
-    }
-
-    @Test
-    fun `picking a value from the cover badge and saving persists it and unlocks the bar`() {
-        mount(listOf(person("p1")))
-        openDetailOf("p1")
-
-        rule.onNodeWithTag(KnowledgeTags.MBTI_BADGE).performClick()
-        drain()
-        rule.onNodeWithTag("${KnowledgeTags.ASSET_OPTION}INTJ").performClick()
-        drain()
-        rule.onNodeWithTag(KnowledgeTags.EDITOR_SAVE).performClick()
-        drain()
-
         rule.onNodeWithTag(KnowledgeTags.EDITOR_SHEET).assertDoesNotExist()
         assertEquals("INTJ", repository.currentDetail(PersonId("p1"))?.summary?.mbti)
-        assertUnlocked()
+        assertDrawerClosed()
     }
 
     @Test
@@ -445,24 +473,18 @@ class KnowledgeShellLockTest {
         mount(listOf(person("p1")))
         openDetailOf("p1")
 
-        // 对照：无抽屉时，对展牌注入一次真实触摸必须弹出图鉴。
-        // 不用 performClick——那点的是语义节点，证明不了「这个坐标能命中」，而它正是下面「没命中」要有意义的前提
         val badge = rule.onNodeWithTag(KnowledgeTags.MBTI_BADGE).fetchSemanticsNode().boundsInRoot
         rule.onNodeWithTag(KnowledgeTags.MBTI_BADGE).performTouchInput { click(center) }
         drain()
         rule.onNodeWithTag(KnowledgeTags.ASSET_PICKER).assertIsDisplayed()
 
-        // 关掉图鉴只留编辑抽屉：此时展牌就在抽屉正下方
-        rule.onNodeWithContentDescription("关闭图鉴").performClick()
-        drain()
-        rule.onNodeWithTag(KnowledgeTags.ASSET_PICKER).assertDoesNotExist()
-        val sheet = rule.onNodeWithTag(KnowledgeTags.EDITOR_SHEET).fetchSemanticsNode().boundsInRoot
-        assertTrue("夹具前提：展牌必须有一段被编辑抽屉盖住", sheet.top < badge.bottom && badge.top < sheet.bottom)
+        val sheet = rule.onNodeWithTag(KnowledgeTags.ASSET_PICKER).fetchSemanticsNode().boundsInRoot
+        assertTrue("夹具前提：图鉴面板必须盖住下方展牌", sheet.top < badge.bottom && badge.top < sheet.bottom)
 
-        // 点编辑抽屉自己的留白（紧贴抽屉顶边）：若穿透，下层的展牌会再次弹出图鉴
-        rule.onNodeWithTag(KnowledgeTags.EDITOR_SHEET).performTouchInput { click(Offset(width / 2f, 2f)) }
+        // 点图鉴面板顶部留白（握手条区）：若穿透，下层按钮或遮罩会被误触
+        rule.onNodeWithTag(KnowledgeTags.ASSET_PICKER).performTouchInput { click(Offset(width / 2f, 2f)) }
         drain()
-        rule.onNodeWithTag(KnowledgeTags.ASSET_PICKER).assertDoesNotExist()
+        rule.onNodeWithTag(KnowledgeTags.ASSET_PICKER).assertIsDisplayed()
         assertLocked()
     }
 }

@@ -23,6 +23,7 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.vector.ImageVector
+import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.unit.dp
@@ -194,7 +195,12 @@ private fun ModelUnit(
             // 检测中在同一行给出状态，按钮禁用本身不足以说明原因
             if (checking) {
                 Spacer(Modifier.width(Spec.FIELD_MARGIN))
-                Text(stringResource(R.string.home7_status_checking), style = HomeText.Small, color = Spec.subText(palette))
+                Text(
+                    stringResource(R.string.home7_status_checking),
+                    style = HomeText.Small,
+                    color = Spec.subText(palette),
+                    modifier = Modifier.testTag(HomeTags.VERIFY_LOADING)
+                )
             }
         }
     }

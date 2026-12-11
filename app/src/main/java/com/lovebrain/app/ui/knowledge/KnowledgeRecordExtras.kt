@@ -1,5 +1,8 @@
 package com.lovebrain.app.ui.knowledge
 
+import androidx.compose.animation.animateContentSize
+import androidx.compose.animation.core.animateFloatAsState
+import androidx.compose.animation.core.tween
 import androidx.compose.foundation.ExperimentalFoundationApi
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
@@ -32,6 +35,7 @@ import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.text.style.TextOverflow
 import com.lovebrain.app.core.designsystem.LbIcons
+import com.lovebrain.app.core.designsystem.LoveBrainMotion
 import com.lovebrain.app.core.designsystem.LoveBrainTheme
 import com.lovebrain.app.model.ReplyCandidate
 import com.lovebrain.app.model.SupplementItem
@@ -76,7 +80,12 @@ internal fun RecordSupplement(
 internal fun ArchivedCandidatesBlock(candidates: List<ReplyCandidate>) {
     val palette = LoveBrainTheme.colors
     var expanded by rememberSaveable { mutableStateOf(false) }
-    DetailCard(modifier = Modifier.padding(top = KnowledgeSpec.ARCHIVED_TOP)) {
+    val chevronRotation by animateFloatAsState(
+        targetValue = if (expanded) 180f else 0f,
+        animationSpec = tween(LoveBrainMotion.SELECTION_MS),
+        label = "archived chevron"
+    )
+    DetailCard(modifier = Modifier.padding(top = KnowledgeSpec.ARCHIVED_TOP).animateContentSize(tween(LoveBrainMotion.COMPONENT_MS))) {
         PressScaleBox(
             onClick = { expanded = !expanded },
             role = Role.Button,
@@ -101,7 +110,7 @@ internal fun ArchivedCandidatesBlock(candidates: List<ReplyCandidate>) {
                     tint = palette.accent,
                     modifier = Modifier
                         .size(KnowledgeSpec.MEMORY_CHEVRON)
-                        .rotate(if (expanded) 180f else 0f)
+                        .rotate(chevronRotation)
                 )
             }
         }

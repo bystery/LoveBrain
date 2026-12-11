@@ -2,6 +2,7 @@ package com.lovebrain.app.ui.knowledge
 
 import com.lovebrain.app.domain.port.KnowledgeRepository
 import com.lovebrain.app.domain.port.FactsInput
+import com.lovebrain.app.domain.port.PersonCatalogField
 import com.lovebrain.app.domain.port.ProfileInput
 import com.lovebrain.app.domain.port.ReplyCandidateRepository
 import com.lovebrain.app.model.BgFactsPromptOutput
@@ -76,16 +77,116 @@ class FakeKnowledgeRepository(
         combine(details, detailGate) { all, _ -> all[id] }
 
     override suspend fun getDetail(id: PersonId): PersonDetail? = details.value[id]
-    override suspend fun savePerson(draft: PersonDraft, markManual: Boolean): CommitResult {
+    override suspend fun savePerson(
+        draft: PersonDraft,
+        markManual: Boolean,
+        original: PersonDraft?
+    ): CommitResult {
         writes += "savePerson:${draft.name}"
         if (nextSaveResult is CommitResult.Failure) return nextSaveResult
         val id = draft.id ?: PersonId("p_new")
-        details.value = details.value +
-            (id to PersonDetail(summary = PersonSummary(
-                id = id, name = draft.name, bio = "",
-                mbti = draft.mbti, zodiac = draft.zodiac,
-                paletteIndex = draft.paletteIndex, avatarIndex = draft.avatarIndex, photoPath = draft.photoPath
-            )))
+        val existing = details.value[id]
+        if (existing != null && original != null) {
+            val cleanName = draft.name.trim()
+            val cleanAge = draft.ageText.trim()
+            val cleanCity = draft.city.trim()
+            val cleanJob = draft.job.trim()
+            val cleanMbti = draft.mbti?.trim()?.takeIf { it.isNotEmpty() }
+            val cleanZodiac = draft.zodiac?.trim()?.takeIf { it.isNotEmpty() }
+            val originalMbti = original.mbti?.trim()?.takeIf { it.isNotEmpty() }
+            val originalZodiac = original.zodiac?.trim()?.takeIf { it.isNotEmpty() }
+            val nameChanged = cleanName != original.name.trim()
+            val ageChanged = cleanAge != original.ageText.trim()
+            val cityChanged = cleanCity != original.city.trim()
+            val jobChanged = cleanJob != original.job.trim()
+            val mbtiChanged = cleanMbti != originalMbti
+            val zodiacChanged = cleanZodiac != originalZodiac
+            val manual = if (markManual) {
+                existing.manuallyEditedFields + buildSet {
+                    if (nameChanged) add("name")
+                    if (ageChanged) add("age")
+                    if (cityChanged) add("city")
+                    if (jobChanged) add("job")
+                    if (mbtiChanged) add("mbti")
+                    if (zodiacChanged) add("zodiac")
+                }
+            } else existing.manuallyEditedFields
+            val nextName = if (nameChanged) cleanName else existing.summary.name
+            val nextAge = if (ageChanged) cleanAge else existing.ageText
+            val nextCity = if (cityChanged) cleanCity else existing.city
+            val nextJob = if (jobChanged) cleanJob else existing.job
+            val bio = if (!ageChanged && !cityChanged && !jobChanged) existing.summary.bio else listOfNotNull(
+                nextAge.takeIf { it.isNotEmpty() }?.let { "${it}岁" },
+                nextCity.takeIf { it.isNotEmpty() },
+                nextJob.takeIf { it.isNotEmpty() }
+            ).joinToString(" · ")
+            val summary = existing.summary.copy(
+                name = nextName,
+                bio = bio,
+                mbti = if (mbtiChanged) cleanMbti else existing.summary.mbti,
+                zodiac = if (zodiacChanged) cleanZodiac else existing.summary.zodiac,
+                paletteIndex = if (draft.paletteIndex != original.paletteIndex) draft.paletteIndex else existing.summary.paletteIndex,
+                avatarIndex = if (draft.avatarIndex != original.avatarIndex) draft.avatarIndex else existing.summary.avatarIndex,
+                photoPath = if (draft.photoPath != original.photoPath) draft.photoPath else existing.summary.photoPath
+            )
+            details.value = details.value + (id to existing.copy(
+                summary = summary,
+                ageText = nextAge,
+                city = nextCity,
+                job = nextJob,
+                manuallyEditedFields = manual
+            ))
+            if (detailEmissionOpen) detailGate.value += 1
+            return CommitResult.Success
+        }
+        val bio = listOfNotNull(
+            draft.ageText.trim().takeIf { it.isNotEmpty() }?.let { "${it}岁" },
+            draft.city.trim().takeIf { it.isNotEmpty() },
+            draft.job.trim().takeIf { it.isNotEmpty() }
+        ).joinToString(" · ").ifBlank { existing?.summary?.bio.orEmpty() }
+        val summary = (existing?.summary ?: PersonSummary(id = id, name = draft.name, bio = bio)).copy(
+            name = draft.name,
+            bio = bio,
+            mbti = draft.mbti,
+            zodiac = draft.zodiac,
+            paletteIndex = draft.paletteIndex,
+            avatarIndex = draft.avatarIndex,
+            photoPath = draft.photoPath
+        )
+        val updated = (existing ?: PersonDetail(summary = summary)).copy(
+            summary = summary,
+            ageText = draft.ageText,
+            city = draft.city,
+            job = draft.job
+        )
+        details.value = details.value + (id to updated)
+        if (detailEmissionOpen) detailGate.value += 1
+        return CommitResult.Success
+    }
+
+    override suspend fun updatePersonCatalog(
+        personId: PersonId,
+        field: PersonCatalogField,
+        value: String?
+    ): CommitResult {
+        writes += "updatePersonCatalog"
+        val cleaned = value?.trim()?.takeIf { it.isNotEmpty() }
+        mutate(personId) { person ->
+            val manual = person.manuallyEditedFields + when (field) {
+                PersonCatalogField.MBTI -> "mbti"
+                PersonCatalogField.ZODIAC -> "zodiac"
+            }
+            when (field) {
+                PersonCatalogField.MBTI -> person.copy(
+                    summary = person.summary.copy(mbti = cleaned),
+                    manuallyEditedFields = manual
+                )
+                PersonCatalogField.ZODIAC -> person.copy(
+                    summary = person.summary.copy(zodiac = cleaned),
+                    manuallyEditedFields = manual
+                )
+            }
+        }
         return CommitResult.Success
     }
     override suspend fun togglePin(id: PersonId): CommitResult {
@@ -110,6 +211,30 @@ class FakeKnowledgeRepository(
     override suspend fun replaceMemories(personId: PersonId, items: List<MemoryItem>): CommitResult {
         writes += "replaceMemories"
         mutate(personId) { it.copy(memories = items) }
+        return CommitResult.Success
+    }
+    override suspend fun editLifeItems(
+        personId: PersonId,
+        original: List<LifeItem>,
+        items: List<LifeItem>
+    ): CommitResult {
+        writes += "editLifeItems"
+        val person = details.value[personId] ?: return CommitResult.Failure("人物不存在")
+        val merged = mergeLife(original, items, person.life)
+        if (merged.size > MANUAL_LIMIT) return CommitResult.Failure("生活切片最多保留 $MANUAL_LIMIT 条")
+        mutate(personId) { it.copy(life = merged, manuallyEditedFields = it.manuallyEditedFields + "life") }
+        return CommitResult.Success
+    }
+    override suspend fun editMemories(
+        personId: PersonId,
+        original: List<MemoryItem>,
+        items: List<MemoryItem>
+    ): CommitResult {
+        writes += "editMemories"
+        val person = details.value[personId] ?: return CommitResult.Failure("人物不存在")
+        val merged = mergeMemories(original, items, person.memories)
+        if (merged.size > MANUAL_LIMIT) return CommitResult.Failure("共同记忆最多保留 $MANUAL_LIMIT 条")
+        mutate(personId) { it.copy(memories = merged, manuallyEditedFields = it.manuallyEditedFields + "memories") }
         return CommitResult.Success
     }
     override suspend fun updateRecentStatus(personId: PersonId, recent: RecentStatus?): CommitResult {
@@ -158,6 +283,111 @@ class FakeKnowledgeRepository(
     ): CommitResult = CommitResult.Success
     override suspend fun exportPortable(personIds: List<PersonId>?): KnowledgeExportEnvelope = KnowledgeExportEnvelope()
     override suspend fun importPortable(envelope: KnowledgeExportEnvelope): CommitResult = CommitResult.Success
+
+    private fun mergeLife(
+        original: List<LifeItem>,
+        edited: List<LifeItem>,
+        current: List<LifeItem>
+    ): List<LifeItem> {
+        val originalById = original.associateBy { it.id }
+        val currentById = current.associateBy { it.id }
+        val editedIds = edited.mapTo(mutableSetOf()) { it.id }
+        val usedIds = mutableSetOf<String>()
+        val result = mutableListOf<LifeItem>()
+        edited.forEach { mine ->
+            val base = originalById[mine.id] ?: return@forEach
+            val theirs = currentById[mine.id]
+            if (theirs == null) {
+                // 后台已删除该行：用户没改就尊重删除；用户改过则恢复用户版本，不能静默丢数据。
+                if (mine != base) {
+                    result += mine
+                    usedIds += mine.id
+                }
+                return@forEach
+            }
+            result += LifeItem(
+                id = mine.id,
+                category = if (mine.category == base.category) theirs.category else mine.category,
+                content = if (mine.content == base.content) theirs.content else mine.content
+            )
+            usedIds += mine.id
+        }
+        current.forEach { row ->
+            if (row.id !in originalById) {
+                result += row
+                usedIds += row.id
+            }
+        }
+        var seq = nextSequence(current.map { it.id } + original.map { it.id } + edited.map { it.id }, "L")
+        edited.forEach { mine ->
+            if (mine.id in originalById) return@forEach
+            val id = if (mine.id !in usedIds) mine.id else {
+                var candidate = "L${seq++}"
+                while (candidate in usedIds || candidate in editedIds) candidate = "L${seq++}"
+                candidate
+            }
+            result += mine.copy(id = id)
+            usedIds += id
+        }
+        return result
+    }
+
+    private fun mergeMemories(
+        original: List<MemoryItem>,
+        edited: List<MemoryItem>,
+        current: List<MemoryItem>
+    ): List<MemoryItem> {
+        val originalById = original.associateBy { it.id }
+        val currentById = current.associateBy { it.id }
+        val editedIds = edited.mapTo(mutableSetOf()) { it.id }
+        val usedIds = mutableSetOf<String>()
+        val result = mutableListOf<MemoryItem>()
+        edited.forEach { mine ->
+            val base = originalById[mine.id] ?: return@forEach
+            val theirs = currentById[mine.id]
+            if (theirs == null) {
+                // 后台已删除该行：用户没改就尊重删除；用户改过则恢复用户版本，不能静默丢数据。
+                if (mine != base) {
+                    result += mine
+                    usedIds += mine.id
+                }
+                return@forEach
+            }
+            result += MemoryItem(
+                id = mine.id,
+                fullDate = if (mine.fullDate == base.fullDate) theirs.fullDate else mine.fullDate,
+                title = if (mine.title == base.title) theirs.title else mine.title,
+                content = if (mine.content == base.content) theirs.content else mine.content,
+                status = if (mine.status == base.status) theirs.status else mine.status
+            )
+            usedIds += mine.id
+        }
+        current.forEach { row ->
+            if (row.id !in originalById) {
+                result += row
+                usedIds += row.id
+            }
+        }
+        var seq = nextSequence(current.map { it.id } + original.map { it.id } + edited.map { it.id }, "M")
+        edited.forEach { mine ->
+            if (mine.id in originalById) return@forEach
+            val id = if (mine.id !in usedIds) mine.id else {
+                var candidate = "M${seq++}"
+                while (candidate in usedIds || candidate in editedIds) candidate = "M${seq++}"
+                candidate
+            }
+            result += mine.copy(id = id)
+            usedIds += id
+        }
+        return result
+    }
+
+    private fun nextSequence(ids: List<String>, prefix: String): Int =
+        (ids.maxOfOrNull { (it.removePrefix(prefix).toIntOrNull() ?: 0).coerceAtLeast(0) } ?: 0) + 1
+
+    private companion object {
+        const val MANUAL_LIMIT = 200
+    }
 }
 
 /** 已归档候选的只读假实现：默认没有任何候选。 */

@@ -9,6 +9,7 @@ import com.lovebrain.app.data.db.LoveBrainDatabase
 import com.lovebrain.app.domain.port.AiGateway
 import com.lovebrain.app.domain.port.Clock
 import com.lovebrain.app.domain.port.FactsInput
+import com.lovebrain.app.domain.port.PersonCatalogField
 import com.lovebrain.app.domain.port.PromptAssetMissingException
 import com.lovebrain.app.domain.port.PromptSourcePort
 import com.lovebrain.app.domain.port.SettingsStorePort
@@ -29,6 +30,7 @@ import com.lovebrain.app.model.CredentialRef
 import com.lovebrain.app.model.GenerationId
 import com.lovebrain.app.model.GenerationRequest
 import com.lovebrain.app.model.GenerationResult
+import com.lovebrain.app.model.LifeItem
 import com.lovebrain.app.model.MessageRole
 import com.lovebrain.app.model.MemoryItem
 import com.lovebrain.app.model.MemoryStatus
@@ -1057,5 +1059,362 @@ class RoomKnowledgeAndMigrationTest {
         assertEquals(1, recovered.pendingRoundCount)
         assertEquals("r_0", recovered.latestRoundId)
         assertTrue(recovered.events.any { "第 1 轮对话" in it })
+    }
+
+    // ═══════════ 阶段 3 数据层返工：旧快照 → 后台写 → 用户保存 的确定性交错 ═══════════
+
+    @Test
+    fun `stale editor snapshot keeps background city job and cover photo`() = runBlocking {
+        val pid = PersonId("p_stale_editor")
+        assertEquals(
+            CommitResult.Success,
+            knowledgeRepo.savePerson(
+                PersonDraft(id = pid, name = "林小鹿", photoPath = "lb_avatar_cover.png"),
+                markManual = true
+            )
+        )
+        val stale = PersonDraft(id = pid, name = "林小鹿", photoPath = "lb_avatar_cover.png")
+
+        // 用户打开编辑器后，后台补全了城市与职业
+        assertEquals(
+            CommitResult.Success,
+            knowledgeRepo.applyBgFactsResult(
+                personId = pid,
+                output = BgFactsPromptOutput(identity = BgIdentityPatch(city = "上海", job = "设计师")),
+                input = FactsInput(0, null, emptyList(), emptyList()),
+                usage = bgUsage("u_stale_identity", pid)
+            )
+        )
+        val afterBg = knowledgeRepo.getDetail(pid)!!
+        assertEquals("上海", afterBg.city)
+        assertEquals("设计师", afterBg.job)
+
+        // 用户只改了年龄；城市/职业/封面并未在旧快照里编辑过，必须保留后台最新值
+        assertEquals(
+            CommitResult.Success,
+            knowledgeRepo.savePerson(stale.copy(ageText = "26"), markManual = true, original = stale)
+        )
+        val saved = knowledgeRepo.getDetail(pid)!!
+        assertEquals("26", saved.ageText)
+        assertEquals("保存旧快照不得清掉后台补充的城市", "上海", saved.city)
+        assertEquals("保存旧快照不得清掉后台补充的职业", "设计师", saved.job)
+        assertEquals("lb_avatar_cover.png", saved.summary.photoPath)
+        assertTrue("age" in saved.manuallyEditedFields)
+        assertFalse("未修改的 city 不应被标记人工保护", "city" in saved.manuallyEditedFields)
+        assertFalse("未修改的 job 不应被标记人工保护", "job" in saved.manuallyEditedFields)
+    }
+
+    @Test
+    fun `explicit catalog clear stays empty and manual after later background extraction`() = runBlocking {
+        val pid = PersonId("p_catalog_clear")
+        assertEquals(
+            CommitResult.Success,
+            knowledgeRepo.savePerson(PersonDraft(id = pid, name = "林小鹿"))
+        )
+        // 后台先填入 MBTI / 星座；此时并没有人工标记
+        assertEquals(
+            CommitResult.Success,
+            knowledgeRepo.applyBgFactsResult(
+                personId = pid,
+                output = BgFactsPromptOutput(identity = BgIdentityPatch(mbti = "INTJ", zodiac = "天秤")),
+                input = FactsInput(0, null, emptyList(), emptyList()),
+                usage = bgUsage("u_catalog_fill", pid)
+            )
+        )
+        assertEquals("INTJ", knowledgeRepo.getDetail(pid)!!.summary.mbti)
+        assertEquals("天秤", knowledgeRepo.getDetail(pid)!!.summary.zodiac)
+        assertFalse("mbti" in knowledgeRepo.getDetail(pid)!!.manuallyEditedFields)
+
+        assertEquals(
+            CommitResult.Success,
+            knowledgeRepo.updatePersonCatalog(pid, PersonCatalogField.MBTI, null)
+        )
+        assertEquals(
+            CommitResult.Success,
+            knowledgeRepo.updatePersonCatalog(pid, PersonCatalogField.ZODIAC, "  ")
+        )
+
+        // 后台随后提取出新的 MBTI / 星座，不得回填用户显式清空的字段
+        assertEquals(
+            CommitResult.Success,
+            knowledgeRepo.applyBgFactsResult(
+                personId = pid,
+                output = BgFactsPromptOutput(identity = BgIdentityPatch(mbti = "ENFP", zodiac = "天蝎")),
+                input = FactsInput(0, null, emptyList(), emptyList()),
+                usage = bgUsage("u_catalog_refill", pid)
+            )
+        )
+        val cleared = knowledgeRepo.getDetail(pid)!!
+        assertNull(cleared.summary.mbti)
+        assertNull(cleared.summary.zodiac)
+        assertTrue("清空 MBTI 也必须留下人工标记", "mbti" in cleared.manuallyEditedFields)
+        assertTrue("清空星座也必须留下人工标记", "zodiac" in cleared.manuallyEditedFields)
+
+        // 单字段写入只影响该字段
+        assertEquals(
+            CommitResult.Success,
+            knowledgeRepo.updatePersonCatalog(pid, PersonCatalogField.MBTI, "ENFP")
+        )
+        val patched = knowledgeRepo.getDetail(pid)!!
+        assertEquals("ENFP", patched.summary.mbti)
+        assertNull("只改 MBTI 不得连带清掉星座", patched.summary.zodiac)
+    }
+
+    @Test
+    fun `editing life items merges around background additions and remaps id collisions`() = runBlocking {
+        val pid = PersonId("p_life_merge")
+        assertEquals(
+            CommitResult.Success,
+            knowledgeRepo.savePerson(PersonDraft(id = pid, name = "林小鹿"), markManual = true)
+        )
+        assertEquals(
+            CommitResult.Success,
+            knowledgeRepo.applyBgFactsResult(
+                personId = pid,
+                output = BgFactsPromptOutput(life = listOf(BgLifeOp(op = "add", category = "日常", content = "原始"))),
+                input = FactsInput(0, null, emptyList(), emptyList()),
+                usage = bgUsage("u_life_seed", pid)
+            )
+        )
+        val original = knowledgeRepo.getDetail(pid)!!.life
+        assertEquals(listOf("L1"), original.map { it.id })
+
+        // 编辑器打开期间：后台更新 L1 的 content，并新增 L2
+        assertEquals(
+            CommitResult.Success,
+            knowledgeRepo.applyBgFactsResult(
+                personId = pid,
+                output = BgFactsPromptOutput(
+                    life = listOf(
+                        BgLifeOp(op = "update", targetId = "L1", content = "后台改内容"),
+                        BgLifeOp(op = "add", category = "日常", content = "后台新增")
+                    )
+                ),
+                input = FactsInput(0, null, emptyList(), emptyList()),
+                usage = bgUsage("u_life_bg", pid)
+            )
+        )
+        assertEquals(listOf("L1", "L2"), knowledgeRepo.getDetail(pid)!!.life.map { it.id })
+
+        // 用户只改 L1 的 category；新增条目的 ID 与后台 L2 撞车
+        assertEquals(
+            CommitResult.Success,
+            knowledgeRepo.editLifeItems(
+                pid,
+                original,
+                listOf(original.single().copy(category = "兴趣"), LifeItem("L2", "兴趣", "用户新增"))
+            )
+        )
+
+        val merged = knowledgeRepo.getDetail(pid)!!.life
+        assertEquals(3, merged.size)
+        val l1 = merged.single { it.id == "L1" }
+        assertEquals("用户改过的 category 采用用户值", "兴趣", l1.category)
+        assertEquals("未改的 content 采用后台最新值", "后台改内容", l1.content)
+        val backgroundAdded = merged.single { it.content == "后台新增" }
+        assertEquals("后台新增条目原样保留", "L2", backgroundAdded.id)
+        val userAdded = merged.single { it.content == "用户新增" }
+        assertFalse("用户新增行不得覆盖后台新增行", userAdded.id == "L2")
+        assertEquals(3, merged.map { it.id }.distinct().size)
+        assertTrue("life" in knowledgeRepo.getDetail(pid)!!.manuallyEditedFields)
+    }
+
+    @Test
+    fun `editing memories merges fields keeps background additions and remaps collisions`() = runBlocking {
+        val pid = PersonId("p_mem_merge")
+        assertEquals(
+            CommitResult.Success,
+            knowledgeRepo.savePerson(PersonDraft(id = pid, name = "林小鹿"), markManual = true)
+        )
+        assertEquals(
+            CommitResult.Success,
+            knowledgeRepo.applyBgFactsResult(
+                personId = pid,
+                output = BgFactsPromptOutput(
+                    memories = listOf(
+                        BgMemoryOp(op = "add", date = "2026-12-01", title = "看展", content = "原内容", status = "planned")
+                    )
+                ),
+                input = FactsInput(0, null, emptyList(), emptyList()),
+                usage = bgUsage("u_mem_seed", pid)
+            )
+        )
+        val original = knowledgeRepo.getDetail(pid)!!.memories
+        assertEquals(listOf("M1"), original.map { it.id })
+
+        assertEquals(
+            CommitResult.Success,
+            knowledgeRepo.applyBgFactsResult(
+                personId = pid,
+                output = BgFactsPromptOutput(
+                    memories = listOf(
+                        BgMemoryOp(op = "update", targetId = "M1", content = "后台补全"),
+                        BgMemoryOp(op = "add", date = "2026-12-02", title = "后台新增", content = "后台内容", status = "occurred")
+                    )
+                ),
+                input = FactsInput(0, null, emptyList(), emptyList()),
+                usage = bgUsage("u_mem_bg", pid)
+            )
+        )
+        assertEquals(listOf("M1", "M2"), knowledgeRepo.getDetail(pid)!!.memories.map { it.id })
+
+        // 用户只改 M1 的 status；新增条目 ID 与后台 M2 撞车
+        assertEquals(
+            CommitResult.Success,
+            knowledgeRepo.editMemories(
+                pid,
+                original,
+                listOf(
+                    original.single().copy(status = MemoryStatus.OCCURRED),
+                    MemoryItem("M2", "2026-12-03", "用户新增", "用户内容")
+                )
+            )
+        )
+
+        val merged = knowledgeRepo.getDetail(pid)!!.memories
+        assertEquals(3, merged.size)
+        val m1 = merged.single { it.id == "M1" }
+        assertEquals("用户改过的 status 采用用户值", MemoryStatus.OCCURRED, m1.status)
+        assertEquals("未改的 content 采用后台最新值", "后台补全", m1.content)
+        assertEquals("看展", m1.title)
+        assertEquals("2026-12-01", m1.fullDate)
+        assertEquals("M2", merged.single { it.content == "后台内容" }.id)
+        assertFalse("用户新增行不得覆盖后台新增行", merged.single { it.content == "用户内容" }.id == "M2")
+        assertEquals(3, merged.map { it.id }.distinct().size)
+        assertTrue("memories" in knowledgeRepo.getDetail(pid)!!.manuallyEditedFields)
+    }
+
+    @Test
+    fun `editing life items restores user edited rows after background deletion and drops untouched ones`() = runBlocking {
+        val pid = PersonId("p_life_bg_delete")
+        assertEquals(
+            CommitResult.Success,
+            knowledgeRepo.savePerson(PersonDraft(id = pid, name = "林小鹿"), markManual = true)
+        )
+        // 铺两行 original，模拟编辑器打开时的快照
+        assertEquals(
+            CommitResult.Success,
+            knowledgeRepo.applyBgFactsResult(
+                personId = pid,
+                output = BgFactsPromptOutput(
+                    life = listOf(
+                        BgLifeOp(op = "add", category = "日常", content = "第一行"),
+                        BgLifeOp(op = "add", category = "日常", content = "第二行")
+                    )
+                ),
+                input = FactsInput(0, null, emptyList(), emptyList()),
+                usage = bgUsage("u_life_del_seed", pid)
+            )
+        )
+        val original = knowledgeRepo.getDetail(pid)!!.life
+        assertEquals(listOf("L1", "L2"), original.map { it.id })
+
+        // 后台删除两行，用户编辑器对此一无所知
+        assertEquals(
+            CommitResult.Success,
+            knowledgeRepo.applyBgFactsResult(
+                personId = pid,
+                output = BgFactsPromptOutput(
+                    life = listOf(
+                        BgLifeOp(op = "remove", targetId = "L1"),
+                        BgLifeOp(op = "remove", targetId = "L2")
+                    )
+                ),
+                input = FactsInput(0, null, emptyList(), emptyList()),
+                usage = bgUsage("u_life_del_apply", pid)
+            )
+        )
+        assertTrue(knowledgeRepo.getDetail(pid)!!.life.isEmpty())
+
+        // 用户只改第一行，第二行保持原样后保存
+        assertEquals(
+            CommitResult.Success,
+            knowledgeRepo.editLifeItems(
+                pid,
+                original,
+                listOf(original[0].copy(content = "用户改过的第一行"), original[1])
+            )
+        )
+
+        // 后台删除：改过的第一行必须恢复，未改的第二行保持删除
+        val merged = knowledgeRepo.getDetail(pid)!!.life
+        assertEquals(listOf("L1"), merged.map { it.id })
+        assertEquals("用户改过的第一行", merged.single().content)
+        assertTrue("life" in knowledgeRepo.getDetail(pid)!!.manuallyEditedFields)
+    }
+
+    @Test
+    fun `editing memories restores only user edited rows after background deletion`() = runBlocking {
+        val pid = PersonId("p_mem_bg_delete")
+        assertEquals(
+            CommitResult.Success,
+            knowledgeRepo.savePerson(PersonDraft(id = pid, name = "林小鹿"), markManual = true)
+        )
+        assertEquals(
+            CommitResult.Success,
+            knowledgeRepo.applyBgFactsResult(
+                personId = pid,
+                output = BgFactsPromptOutput(
+                    memories = listOf(
+                        BgMemoryOp(op = "add", date = "2026-12-01", title = "第一件", content = "第一件内容", status = "planned"),
+                        BgMemoryOp(op = "add", date = "2026-12-02", title = "第二件", content = "第二件内容", status = "planned")
+                    )
+                ),
+                input = FactsInput(0, null, emptyList(), emptyList()),
+                usage = bgUsage("u_mem_del_seed", pid)
+            )
+        )
+        val original = knowledgeRepo.getDetail(pid)!!.memories
+        assertEquals(listOf("M1", "M2"), original.map { it.id })
+
+        // 后台删除两行，用户编辑器对此一无所知
+        assertEquals(
+            CommitResult.Success,
+            knowledgeRepo.applyBgFactsResult(
+                personId = pid,
+                output = BgFactsPromptOutput(
+                    memories = listOf(
+                        BgMemoryOp(op = "remove", targetId = "M1"),
+                        BgMemoryOp(op = "remove", targetId = "M2")
+                    )
+                ),
+                input = FactsInput(0, null, emptyList(), emptyList()),
+                usage = bgUsage("u_mem_del_apply", pid)
+            )
+        )
+        assertTrue(knowledgeRepo.getDetail(pid)!!.memories.isEmpty())
+
+        // 用户只改第一行的标题，第二行保持原样后保存
+        assertEquals(
+            CommitResult.Success,
+            knowledgeRepo.editMemories(
+                pid,
+                original,
+                listOf(original[0].copy(title = "用户改过的标题"), original[1])
+            )
+        )
+
+        // 后台删除：改过的第一行必须恢复，未改的第二行保持删除
+        val merged = knowledgeRepo.getDetail(pid)!!.memories
+        assertEquals(listOf("M1"), merged.map { it.id })
+        assertEquals("用户改过的标题", merged.single().title)
+        assertEquals("第一件内容", merged.single().content)
+        assertTrue("memories" in knowledgeRepo.getDetail(pid)!!.manuallyEditedFields)
+    }
+
+    @Test
+    fun `editLifeItems rejects merged overflow instead of truncating`() = runBlocking {
+        val pid = PersonId("p_life_overflow")
+        assertEquals(
+            CommitResult.Success,
+            knowledgeRepo.savePerson(PersonDraft(id = pid, name = "林小鹿"), markManual = true)
+        )
+        val background = (1..200).map { LifeItem("L$it", "日常", "后台$it") }
+        assertEquals(CommitResult.Success, knowledgeRepo.replaceLifeItems(pid, background))
+        val user = (1..200).map { LifeItem("U$it", "兴趣", "用户$it") }
+
+        val outcome = knowledgeRepo.editLifeItems(pid, emptyList(), user)
+        assertTrue("合并后超过 200 条必须失败而不得截断", outcome is CommitResult.Failure)
+        assertEquals(200, knowledgeRepo.getDetail(pid)!!.life.size)
     }
 }

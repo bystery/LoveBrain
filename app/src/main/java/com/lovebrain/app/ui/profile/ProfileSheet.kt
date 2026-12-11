@@ -21,6 +21,7 @@ import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.imePadding
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
+import androidx.compose.foundation.layout.widthIn
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.verticalScroll
@@ -46,6 +47,7 @@ import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import com.lovebrain.app.core.designsystem.LbIcons
 import com.lovebrain.app.core.designsystem.LoveBrainElevation
+import com.lovebrain.app.core.designsystem.LoveBrainMotion
 import com.lovebrain.app.core.designsystem.LoveBrainTheme
 import com.lovebrain.app.core.designsystem.LoveBrainType
 
@@ -65,8 +67,12 @@ internal fun ProfileSheet(
     val shape = RoundedCornerShape(topStart = 22.dp, topEnd = 22.dp)
     val inset = profileTopInset()
     var entered by remember { mutableStateOf(false) }
-    val scrimAlpha by animateFloatAsState(if (entered) 1f else 0f, tween(160), label = "profile scrim")
-    val sheetProgress by animateFloatAsState(if (entered) 1f else 0f, tween(200), label = "profile drawer")
+    val scrimAlpha by animateFloatAsState(
+        if (entered) 1f else 0f, tween(LoveBrainMotion.SELECTION_MS), label = "profile scrim"
+    )
+    val sheetProgress by animateFloatAsState(
+        if (entered) 1f else 0f, tween(LoveBrainMotion.COMPONENT_MS), label = "profile drawer"
+    )
     LaunchedEffect(Unit) { entered = true }
     BackHandler { if (enabled) onDismiss() }
 
@@ -82,7 +88,7 @@ internal fun ProfileSheet(
         BoxWithConstraints(Modifier.fillMaxSize().imePadding()) {
             val sheetHeight = minOf(maxHeight * 0.94f, (maxHeight - inset).coerceAtLeast(0.dp))
             Column(
-                Modifier.align(Alignment.BottomCenter).fillMaxWidth().heightIn(max = sheetHeight)
+                Modifier.align(Alignment.BottomCenter).widthIn(max = 560.dp).fillMaxWidth().heightIn(max = sheetHeight)
                     .graphicsLayer { translationY = 25.dp.toPx() * (1f - sheetProgress) }
                     .shadow(LoveBrainElevation.SheetUpward, shape)
                     .clip(shape).background(palette.paper).testTag(tag)
@@ -103,7 +109,7 @@ internal fun ProfileSheet(
                         }
                     }
                     Box(
-                        Modifier.size(44.dp).clip(RoundedCornerShape(12.dp))
+                        Modifier.size(48.dp).clip(RoundedCornerShape(12.dp))
                             .clickable(enabled = enabled, role = Role.Button, onClick = onDismiss),
                         contentAlignment = Alignment.Center
                     ) {
@@ -177,7 +183,7 @@ internal fun ProfileSheetAction(
     Box(
         modifier.clip(shape).background(background).border(1.dp, if (primary && enabled) background else palette.line, shape)
             .clickable(enabled = enabled, role = Role.Button, onClick = onClick)
-            .heightIn(min = 42.dp).padding(horizontal = 10.dp, vertical = 7.dp),
+            .heightIn(min = 48.dp).padding(horizontal = 10.dp, vertical = 7.dp),
         contentAlignment = Alignment.Center
     ) {
         Text(label, color = ink, style = LoveBrainType.Button, textAlign = TextAlign.Center)

@@ -1,6 +1,8 @@
 package com.lovebrain.app.ui.knowledge
 
 import androidx.activity.compose.BackHandler
+import androidx.compose.animation.core.animateFloatAsState
+import androidx.compose.animation.core.tween
 import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.interaction.MutableInteractionSource
@@ -11,27 +13,28 @@ import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.padding
-import androidx.compose.foundation.layout.width
+import androidx.compose.foundation.layout.widthIn
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.LaunchedEffect
+import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
+import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.draw.shadow
+import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.text.style.TextAlign
+import androidx.compose.ui.unit.dp
+import com.lovebrain.app.core.designsystem.LoveBrainMotion
 import com.lovebrain.app.core.designsystem.LoveBrainTheme
 
 /**
- * 居中确认层：280 宽的纸色小卡，标题 + 说明 + 两枚等宽按钮。
- *
- * 叠在当前抽屉**之上**而不是替换它——「继续编辑」只撤掉这一层，底下的编辑器与草稿原样还在。
- * 自绘而不用 AlertDialog：它需要 Activity token，且是工程明令禁止的内弹窗形态。
- *
- * @param confirmTag 落在卡片可点节点上，语义测试靠它判断这一层在不在。
- * @param danger 为真时确认钮用危险色。
+ * 居中确认层：自绘 Compose 确认弹窗（禁 AlertDialog），支持大屏宽度约束与轻快进场动效。
  */
 @Composable
 internal fun ConfirmLayer(
@@ -47,17 +50,35 @@ internal fun ConfirmLayer(
     BackHandler(enabled = true, onBack = onCancel)
     val palette = LoveBrainTheme.colors
     val shape = RoundedCornerShape(KnowledgeSpec.CONFIRM_RADIUS)
-    // 遮罩通顶、接住触摸但不自动关闭：误触遮罩不该被当成「确认」或「取消」
+    var entered by remember { mutableStateOf(false) }
+    val alpha by animateFloatAsState(
+        targetValue = if (entered) 1f else 0f,
+        animationSpec = tween(LoveBrainMotion.SELECTION_MS),
+        label = "confirm alpha"
+    )
+    val scale by animateFloatAsState(
+        targetValue = if (entered) 1f else 0.94f,
+        animationSpec = LoveBrainMotion.bounce(),
+        label = "confirm scale"
+    )
+    LaunchedEffect(Unit) { entered = true }
+
     Box(
         modifier = Modifier
             .fillMaxSize()
+            .graphicsLayer { this.alpha = alpha }
             .background(KnowledgeSpec.SCRIM)
-            .clickable(interactionSource = remember { MutableInteractionSource() }, indication = null, onClick = {}),
+            .clickable(interactionSource = remember { MutableInteractionSource() }, indication = null, onClick = {})
+            .padding(horizontal = 24.dp),
         contentAlignment = Alignment.Center
     ) {
         Column(
             modifier = Modifier
-                .width(KnowledgeSpec.CONFIRM_WIDTH)
+                .widthIn(min = KnowledgeSpec.CONFIRM_WIDTH, max = 340.dp)
+                .graphicsLayer {
+                    scaleX = scale
+                    scaleY = scale
+                }
                 .shadow(KnowledgeSpec.CONFIRM_ELEVATION, shape, clip = false, ambientColor = KnowledgeSpec.CONFIRM_SHADOW, spotColor = KnowledgeSpec.CONFIRM_SHADOW)
                 .clip(shape)
                 .background(palette.paper)

@@ -1,7 +1,6 @@
 package com.lovebrain.app.ui.knowledge
 
 import androidx.compose.animation.core.animateFloatAsState
-import androidx.compose.animation.core.tween
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.interaction.MutableInteractionSource
 import androidx.compose.foundation.interaction.collectIsPressedAsState
@@ -20,8 +19,8 @@ import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.semantics.contentDescription
 import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.unit.Dp
+import com.lovebrain.app.core.designsystem.LoveBrainMotion
 import com.lovebrain.app.core.designsystem.LoveBrainTheme
-import com.lovebrain.app.core.designsystem.MotionTokens
 
 /**
  * 轻快缩放射压的唯一实现：`scale(0.975)` 110ms，不叠涟漪；禁用时只摘掉点击与语义，不改外观——
@@ -43,8 +42,8 @@ fun PressScaleBox(
     val interaction = remember { MutableInteractionSource() }
     val pressed by interaction.collectIsPressedAsState()
     val scale by animateFloatAsState(
-        targetValue = if (pressed) MotionTokens.SCALE_PRESS else 1f,
-        animationSpec = tween(MotionTokens.MOTION_PRESS_MS),
+        targetValue = if (pressed) LoveBrainMotion.SCALE_PRESS else 1f,
+        animationSpec = LoveBrainMotion.press(pressed),
         label = "pressScale"
     )
     Box(

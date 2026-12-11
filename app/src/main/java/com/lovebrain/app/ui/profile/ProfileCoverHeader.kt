@@ -52,8 +52,8 @@ import com.lovebrain.app.core.designsystem.LoveBrainGlass
 import com.lovebrain.app.core.designsystem.LoveBrainShadows
 import com.lovebrain.app.core.designsystem.LoveBrainTheme
 import com.lovebrain.app.core.designsystem.LoveBrainType
+import com.lovebrain.app.core.designsystem.loveBrainPress
 import com.lovebrain.app.domain.prompt.AssetRegistry
-import com.lovebrain.app.model.UserProfile
 import com.lovebrain.app.ui.knowledge.KnowledgeImageState
 import com.lovebrain.app.ui.knowledge.rememberKnowledgeImage
 import com.lovebrain.app.ui.media.rememberPrivateAvatar
@@ -63,13 +63,12 @@ import kotlinx.coroutines.launch
 import kotlin.math.roundToInt
 
 @Composable
-internal fun ProfileWallpaper(profile: UserProfile, seam: Dp, topInset: Dp) {
+internal fun ProfileWallpaper(portrait: ImageBitmap?, seam: Dp, coverHeight: Dp, topInset: Dp) {
     val dusk = LoveBrainTheme.colors.dusk
-    val portrait = rememberProfilePortrait(profile.avatarIndex, profile.photoPath)
     Box(Modifier.fillMaxSize().drawWithCache {
         val seamY = seam.toPx()
         val crop = portrait?.takeIf { size.width > 0f }?.let {
-            profileWallpaperCrop(IntSize(it.width, it.height), size.width, seamY)
+            profileWallpaperCrop(IntSize(it.width, it.height), size.width, coverHeight.toPx())
         }
         val fadeEnd = minOf(seamY + 100.dp.toPx(), crop?.drawHeight ?: size.height)
         val fadeStart = minOf(seamY - 55.dp.toPx(), fadeEnd - 55.dp.toPx())
@@ -139,8 +138,9 @@ internal fun ProfileEditPill(modifier: Modifier, onClick: () -> Unit) {
                 palette.dusk.copy(alpha = 0.44f)
             )))
             .border(1.dp, LoveBrainGlass.BorderGlass, CircleShape)
+            .loveBrainPress()
             .clickable(role = Role.Button, onClick = onClick)
-            .heightIn(min = 35.dp).padding(horizontal = 13.dp, vertical = 7.dp),
+            .heightIn(min = 48.dp).padding(horizontal = 13.dp, vertical = 7.dp),
         horizontalArrangement = Arrangement.spacedBy(5.dp),
         verticalAlignment = Alignment.CenterVertically
     ) {

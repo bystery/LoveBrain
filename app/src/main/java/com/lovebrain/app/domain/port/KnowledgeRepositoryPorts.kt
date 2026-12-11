@@ -47,6 +47,9 @@ data class ProfileInput(
     val cursorAtRead: ArchiveCursor? = null
 )
 
+/** 详情页可单独选择的目录型字段；写入时只改对应单列并标记人工保护。 */
+enum class PersonCatalogField { MBTI, ZODIAC }
+
 /**
  * 知识库全量领域端口（Room 单一权威源）。
  *
@@ -59,13 +62,22 @@ interface KnowledgeRepository {
     fun observeSnapshot(): Flow<KnowledgeSnapshot>
     fun observeDetail(id: PersonId): Flow<PersonDetail?>
     suspend fun getDetail(id: PersonId): PersonDetail?
-    suspend fun savePerson(draft: PersonDraft, markManual: Boolean = true): CommitResult
+    suspend fun savePerson(
+        draft: PersonDraft,
+        markManual: Boolean = true,
+        original: PersonDraft? = null
+    ): CommitResult
+    suspend fun updatePersonCatalog(personId: PersonId, field: PersonCatalogField, value: String?): CommitResult
     suspend fun togglePin(id: PersonId): CommitResult
     suspend fun deletePerson(id: PersonId): CommitResult
 
     suspend fun updateObservation(personId: PersonId, trait: String, observation: Observation?): CommitResult
     suspend fun replaceLifeItems(personId: PersonId, items: List<LifeItem>): CommitResult
     suspend fun replaceMemories(personId: PersonId, items: List<MemoryItem>): CommitResult
+
+    /** 三方合并用户编辑：保留打开编辑器后后台新增的条目，未编辑字段沿用库内最新值。 */
+    suspend fun editLifeItems(personId: PersonId, original: List<LifeItem>, items: List<LifeItem>): CommitResult
+    suspend fun editMemories(personId: PersonId, original: List<MemoryItem>, items: List<MemoryItem>): CommitResult
     suspend fun updateRecentStatus(personId: PersonId, recent: RecentStatus?): CommitResult
     suspend fun updateInsight(personId: PersonId, insight: RelationshipInsight?): CommitResult
     suspend fun saveSupplement(item: SupplementItem): CommitResult

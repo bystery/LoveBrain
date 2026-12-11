@@ -36,6 +36,12 @@ internal object TrendLayout {
         return first..last
     }
 
+    /** 翻页或拖拽结束后，将焦点日期同步到当前可见窗口的末点（最新可见日期）。 */
+    fun syncFocusOnScroll(scrollPx: Float, stepPx: Float, count: Int): Int {
+        if (count <= 0) return 0
+        return visibleRange(scrollPx, stepPx, count).last
+    }
+
     /** 日期范围文案：`起 – 止`，短日期用 [shortDate]。 */
     fun rangeLabel(trend: List<TrendPoint>, scrollPx: Float, stepPx: Float): String {
         val range = visibleRange(scrollPx, stepPx, trend.size)

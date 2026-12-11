@@ -38,9 +38,13 @@ fun formatChatTime(epochMillis: Long): String =
         .withZone(ZoneId.systemDefault())
         .format(Instant.ofEpochMilli(epochMillis))
 
-/** 补充互动按日期倒序（最新在前），同日再按 id 倒序。 */
+/** 补充互动按日期倒序（最新在前），同日按创建时间倒序，再按 id 倒序。 */
 fun sortedSupplements(items: List<SupplementItem>): List<SupplementItem> =
-    items.sortedWith(compareByDescending<SupplementItem> { it.date }.thenByDescending { it.id })
+    items.sortedWith(
+        compareByDescending<SupplementItem> { it.date }
+            .thenByDescending { it.createdAtMillis }
+            .thenByDescending { it.id }
+    )
 
 /** 消息是否由「我」发出（右气泡）。 */
 fun ChatRecord.isMine(): Boolean = role == MessageRole.SELF

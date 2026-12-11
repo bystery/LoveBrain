@@ -1,21 +1,24 @@
 package com.lovebrain.app.ui.knowledge
 
+import androidx.compose.animation.animateColorAsState
+import androidx.compose.animation.core.tween
+import androidx.compose.foundation.ScrollState
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
-import androidx.compose.foundation.ScrollState
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.interaction.MutableInteractionSource
 import androidx.compose.foundation.layout.Arrangement
-import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
+import androidx.compose.foundation.layout.widthIn
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.getValue
 import androidx.compose.runtime.remember
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
@@ -30,13 +33,14 @@ import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.zIndex
 import com.lovebrain.app.core.designsystem.LbIcons
+import com.lovebrain.app.core.designsystem.LoveBrainMotion
 import com.lovebrain.app.core.designsystem.LoveBrainTheme
 import com.lovebrain.app.feature.knowledge.KnowledgeTab
 import kotlin.math.roundToInt
 
 /**
- * 详情页纸色顶栏：36 / 1fr / 36 三栏网格——
- * 左返回、中标题「人物志」、右「更多」，下方 1dp 分割线。纸色实底通到状态栏，状态栏图标用深色。
+ * 详情页纸色顶栏：48 / 1fr / 48 三栏网格——
+ * 左返回、中标题「人物志」、右「更多」，去掉多余全宽硬线，保持干净纸面通顶。
  */
 @Composable
 internal fun DetailTopBar(onBack: () -> Unit, onManage: () -> Unit, modifier: Modifier = Modifier) {
@@ -45,10 +49,12 @@ internal fun DetailTopBar(onBack: () -> Unit, onManage: () -> Unit, modifier: Mo
         modifier = modifier
             .fillMaxWidth()
             .background(palette.paper)
-            .padding(top = knowledgeTopInset())
+            .padding(top = knowledgeTopInset()),
+        horizontalAlignment = Alignment.CenterHorizontally
     ) {
         Row(
             modifier = Modifier
+                .widthIn(max = KnowledgeSpec.CONTENT_MAX_WIDTH)
                 .fillMaxWidth()
                 .height(KnowledgeSpec.TOP_BAR_HEIGHT)
                 .padding(horizontal = KnowledgeSpec.TOP_BAR_HORIZONTAL),
@@ -66,12 +72,6 @@ internal fun DetailTopBar(onBack: () -> Unit, onManage: () -> Unit, modifier: Mo
             )
             IconButton(label = "人物管理", icon = LbIcons.More, onClick = onManage, side = KnowledgeSpec.TOP_BAR_SIDE, iconSize = KnowledgeSpec.TOP_BAR_ICON)
         }
-        Box(
-            modifier = Modifier
-                .fillMaxWidth()
-                .height(KnowledgeSpec.TOP_BAR_LINE_HEIGHT)
-                .background(palette.line)
-        )
     }
 }
 
@@ -164,12 +164,6 @@ internal fun DetailTabRail(
                 TabPill(chip = chip, selected = chip.tab == selected, onClick = { onSelect(chip.tab) }, modifier = Modifier.weight(1f))
             }
         }
-        Box(
-            modifier = Modifier
-                .fillMaxWidth()
-                .height(KnowledgeSpec.TOP_BAR_LINE_HEIGHT)
-                .background(palette.line)
-        )
     }
 }
 
@@ -177,14 +171,29 @@ internal fun DetailTabRail(
 private fun TabPill(chip: DetailTabChip, selected: Boolean, onClick: () -> Unit, modifier: Modifier = Modifier) {
     val palette = LoveBrainTheme.colors
     val shape = RoundedCornerShape(KnowledgeSpec.TAB_HEIGHT / 2)
+    val bgColor by animateColorAsState(
+        if (selected) palette.accent else palette.soft,
+        tween(LoveBrainMotion.SELECTION_MS),
+        label = "tab bg"
+    )
+    val borderColor by animateColorAsState(
+        if (selected) palette.accent else palette.line,
+        tween(LoveBrainMotion.SELECTION_MS),
+        label = "tab border"
+    )
+    val inkColor by animateColorAsState(
+        if (selected) KnowledgeSpec.TAB_ACTIVE_INK else palette.accent,
+        tween(LoveBrainMotion.SELECTION_MS),
+        label = "tab ink"
+    )
     PressScaleBox(
         onClick = onClick,
         role = Role.Tab,
         modifier = modifier
             .height(KnowledgeSpec.TAB_HEIGHT)
             .clip(shape)
-            .background(if (selected) palette.accent else palette.soft)
-            .border(KnowledgeSpec.CARD_BORDER_WIDTH, if (selected) palette.accent else palette.line, shape)
+            .background(bgColor)
+            .border(KnowledgeSpec.CARD_BORDER_WIDTH, borderColor, shape)
             .testTag("${KnowledgeTags.TAB_CHIP}${chip.tab.name}")
     ) {
         Row(
@@ -194,13 +203,13 @@ private fun TabPill(chip: DetailTabChip, selected: Boolean, onClick: () -> Unit,
         ) {
             KnowledgeIcon(
                 imageVector = chip.icon,
-                tint = if (selected) KnowledgeSpec.TAB_ACTIVE_INK else palette.accent,
+                tint = inkColor,
                 modifier = Modifier.size(KnowledgeSpec.TAB_ICON)
             )
             Text(
                 text = chip.label,
                 style = KnowledgeText.TabLabel,
-                color = if (selected) KnowledgeSpec.TAB_ACTIVE_INK else palette.accent,
+                color = inkColor,
                 maxLines = 1
             )
         }

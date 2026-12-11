@@ -23,6 +23,10 @@ import com.lovebrain.app.core.designsystem.PersonPalette
  */
 internal object KnowledgeSpec {
     // ───────────── 页面留白与安全区 ─────────────
+    /** 大屏内容最大宽度约束。 */
+    val CONTENT_MAX_WIDTH: Dp = 640.dp
+    /** 抽屉大屏最大宽度约束。 */
+    val SHEET_MAX_WIDTH: Dp = 560.dp
     /** 列表 `.main{padding:10px 13px 20px}` 的上内边距。 */
     val PAGE_TOP: Dp = 10.dp
     /** 列表 `.main` 的左右内边距。 */
@@ -37,8 +41,8 @@ internal object KnowledgeSpec {
     val HEADER_TOP: Dp = 9.dp
     /** `03-lb-v32` 把下边距收到 `margin-bottom:20px!important`。 */
     val HEADER_BOTTOM: Dp = 20.dp
-    /** `.header-actions .add{width:38px;height:38px;border:0;border-radius:12px;background:transparent}`。 */
-    val HEADER_BUTTON: Dp = 38.dp
+    /** 列表顶栏图标钮触控热区（48dp 最小点击目标）。 */
+    val HEADER_BUTTON: Dp = 48.dp
     /** `.header-actions .add{border-radius:12px}`（无边框无底色，圆角只在按压反馈时可见）。 */
     val HEADER_BUTTON_RADIUS: Dp = 12.dp
     /** `.header-actions.naked{gap:2px}`。 */
@@ -304,14 +308,14 @@ internal object KnowledgeSpec {
     val EMPTY_PAPER_BORDER_WIDTH: Dp = 1.dp
 
     // ───────────── 详情顶栏 `.topline`（`05-cover-alignment` 终态） ─────────────
-    /** `.phone.detail-system>.topline{display:grid;grid-template-columns:36px 1fr 36px;height:39px;padding:0 12px;border-bottom:1px solid var(--app-line)}`。 */
-    val TOP_BAR_HEIGHT: Dp = 39.dp
-    /** `.topline{border-bottom:1px solid var(--app-line)}`；Tab 轨道与补充条的上沿线同为此值。 */
+    /** 详情顶栏高（适配 48dp 触控热区）。 */
+    val TOP_BAR_HEIGHT: Dp = 48.dp
+    /** `.topline{border-bottom:1px solid var(--app-line)}`；保留常量供参考。 */
     val TOP_BAR_LINE_HEIGHT: Dp = 1.dp
-    /** `.topline{grid-template-columns:36px 1fr 36px}`：两侧按钮槽宽。 */
-    val TOP_BAR_SIDE: Dp = 36.dp
-    /** `.topline{padding:0 12px}`。 */
-    val TOP_BAR_HORIZONTAL: Dp = 12.dp
+    /** 顶栏两侧按钮槽宽（48dp 触控热区）。 */
+    val TOP_BAR_SIDE: Dp = 48.dp
+    /** `.topline{padding:0 12px}`（扣除按钮内边距后视觉对齐）。 */
+    val TOP_BAR_HORIZONTAL: Dp = 4.dp
     /** `.topline .iconbtn .icon{width:18px;height:18px}`。 */
     val TOP_BAR_ICON: Dp = 18.dp
     /** `.topline span{font-size:13px;color:var(--app-accent);font-weight:400}`（标题「人物志」）。 */
@@ -326,14 +330,14 @@ internal object KnowledgeSpec {
     val COVER_HEIGHT: Dp = 177.dp
     /** `.cover-art{border-radius:14px!important;overflow:hidden}`。 */
     val COVER_RADIUS: Dp = 14.dp
-    /** `.cover-art .artimg{inset:0 0 0 35%!important}`：立绘从 35% 起铺到右缘。 */
-    const val COVER_ART_START: Float = 0.35f
+    /** `.cover-art .artimg{inset:0 0 0 42%}`：立绘铺右侧区域，左缘羽化。 */
+    const val COVER_ART_START: Float = 0.42f
     /** `.artimg{mask-image:linear-gradient(90deg,transparent 0,#000 36%)}`：立绘左缘向左羽化融进房间底图。 */
     const val COVER_ART_MASK_SOLID: Float = 0.36f
     /** `.artimg img{object-position:center 25%!important}`。 */
     const val COVER_ART_ALIGNMENT_Y: Float = 0.25f
-    /** `.cover-art:after{linear-gradient(90deg,var(--app-dark) 0%,transparent 73%),linear-gradient(0deg,#24192355,transparent 75%)}`。 */
-    const val COVER_SHADE_END: Float = 0.73f
+    /** 左侧文字压暗止于 60%，让右侧立绘保持干净通透。 */
+    const val COVER_SHADE_END: Float = 0.60f
     /** `.cover-art:after` 第二层的墨色。 */
     val COVER_BOTTOM_SHADE: Color = Color(0xFF241923).copy(alpha = 0x55 / 255f)
     /** `linear-gradient(0deg,#24192355,transparent 75%)`：自底起 25% 内由墨色渐透明。 */
@@ -444,8 +448,8 @@ internal object KnowledgeSpec {
     val TAB_RAIL_BOTTOM: Dp = 9.dp
     /** `.tabrail .chipTabs{grid-template-columns:repeat(3,minmax(0,1fr));gap:7px}`。 */
     val TAB_GAP: Dp = 7.dp
-    /** `.tabrail .tabChip{height:35px!important}`。 */
-    val TAB_HEIGHT: Dp = 35.dp
+    /** `.tabrail .tabChip{height:40px}`（兼顾胶囊视觉与触控体验）。 */
+    val TAB_HEIGHT: Dp = 40.dp
     /** `.tabrail .tabChip{padding:0 5px}`。 */
     val TAB_PADDING_H: Dp = 5.dp
     /** `.tabrail .tabChip .icon{width:15px;height:15px}`。 */
@@ -924,10 +928,10 @@ internal object KnowledgeSpec {
     val SHEET_NOTE: TextStyle = TextStyle(fontSize = 10.sp, lineHeight = 14.sp)
     /** `.sheet-head p{margin-top:4px}`。 */
     val SHEET_NOTE_TOP: Dp = 4.dp
-    /** `.x{font-size:25px;padding:2px 6px;line-height:1}`：关闭钮热区边长。 */
-    val SHEET_CLOSE_SIZE: Dp = 25.dp
-    /** 关闭「×」字形高 ≈ 25px 字号的 60%。 */
-    val SHEET_CLOSE_ICON: Dp = 15.dp
+    /** `.x` 关闭钮触控热区（48dp 最小点击目标）。 */
+    val SHEET_CLOSE_SIZE: Dp = 48.dp
+    /** 关闭图标大小。 */
+    val SHEET_CLOSE_ICON: Dp = 18.dp
 
     // ───────────── 表单 `.field` / `.field-input` ─────────────
     /** `.field{font-size:11px;font-weight:600;margin:10px 0 5px}`。 */
@@ -958,8 +962,8 @@ internal object KnowledgeSpec {
     val BUTTON_BORDER_WIDTH: Dp = 1.dp
     /** `03`：`.phone .primary{color:#fff!important}` 覆盖了 `01` 的 `#fffaf6`，终态为纯白。 */
     val BUTTON_INK: Color = Color.White
-    /** `.primary,.secondary,.danger{min-height:39px}`。 */
-    val BUTTON_MIN_HEIGHT: Dp = 39.dp
+    /** `.primary,.secondary,.danger{min-height:48dp}`（符合 48dp 最小触控热区）。 */
+    val BUTTON_MIN_HEIGHT: Dp = 48.dp
     /** `.primary,.secondary,.danger{padding:10px 12px}`。 */
     val BUTTON_PADDING_H: Dp = 12.dp
     /** `.primary,.secondary,.danger{padding:10px 12px}`。 */
@@ -1269,4 +1273,9 @@ internal object KnowledgeSpec {
     fun dangerMuted(palette: LoveBrainPalette): Color =
         palette.error.copy(alpha = DANGER_MUTED_ALPHA)
 
+    /** 纪事 Tab 悬浮补充按钮尺寸与留白。 */
+    val FAB_HEIGHT: Dp = 48.dp
+    val FAB_END: Dp = 16.dp
+    val FAB_BOTTOM: Dp = 16.dp
+    val RECORD_FAB_CLEARANCE: Dp = 76.dp
 }

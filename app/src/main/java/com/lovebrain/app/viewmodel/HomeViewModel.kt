@@ -21,6 +21,7 @@ import com.lovebrain.app.feature.home.ProviderEditorState
 import com.lovebrain.app.model.AssistantBlocker
 import com.lovebrain.app.model.AssistantState
 import com.lovebrain.app.model.AssistantWindowState
+import com.lovebrain.app.model.CaptureTab
 import com.lovebrain.app.model.CommitResult
 import com.lovebrain.app.model.ConnectionTestResult
 import com.lovebrain.app.model.ConnectionVerification
@@ -28,6 +29,7 @@ import com.lovebrain.app.model.HomePage
 import com.lovebrain.app.model.InspirationTab
 import com.lovebrain.app.model.ModelConfig
 import com.lovebrain.app.model.ModelId
+import com.lovebrain.app.model.PersonId
 import com.lovebrain.app.model.ProviderConfig
 import com.lovebrain.app.model.ProviderId
 import com.lovebrain.app.model.UsageFilter
@@ -68,6 +70,21 @@ class HomeViewModel(
 
     private var usageEntriesJob: Job? = null
     private var verifyRequestId: String? = null
+    private var assistantStartRevoked = false
+    private var personNavigationRequestId = 0L
+
+    /**
+     * 悬浮窗权限「去系统设置开启」确认的同步门闩（lease）：
+     * 非 null = 本授权回合已拉起过系统设置，连续确认只认第一发；null = 允许新一轮发一次 effect。
+     * Why 同步：判定与置位必须在 dispatch 里一次完成，放进协程会让连点在调度前一起穿过检查。
+     */
+    private var overlaySettingsLease: Long? = null
+    private var overlayAuthRound = 0L
+
+    /** 回合终态统一收口：关 Sheet / 重开 Sheet / 从设置返回（同意或未同意）都走到这里放行下一轮。 */
+    private fun resetOverlayConfirmation() {
+        overlaySettingsLease = null
+    }
 
     init {
         observeCoreStreams()
@@ -96,29 +113,40 @@ class HomeViewModel(
                     diagnostics = captureRuntime.diagnostics()
                 )
             }.collect { captureUi ->
+                val before = _uiState.value
+                val permissionResolved = captureUi.permissions.overlayGranted &&
+                    before.showOverlayPermissionSheet &&
+                    before.assistant == AssistantState.Blocked(AssistantBlocker.OVERLAY_PERMISSION)
+                // 授权后返回本页：引导抽屉自己收起，「等待授权」的临时态复位回空闲——
+                // 弹层文案承诺「去授权后返回本页会自动刷新状态」，状态与真实权限必须一致
                 _uiState.update { state ->
-                    // 授权后返回本页：引导抽屉自己收起，「等待授权」的临时态复位回空闲——
-                    // 弹层文案承诺「去授权后返回本页会自动刷新状态」，状态与真实权限必须一致
-                    val permissionResolved = captureUi.permissions.overlayGranted &&
-                        state.showOverlayPermissionSheet &&
-                        state.assistant == AssistantState.Blocked(AssistantBlocker.OVERLAY_PERMISSION)
                     state.copy(
                         capture = captureUi,
                         showOverlayPermissionSheet = state.showOverlayPermissionSheet && !captureUi.permissions.overlayGranted,
                         assistant = if (permissionResolved) AssistantState.Idle else state.assistant
                     )
                 }
+                if (permissionResolved) {
+                    // 授权成功是明确的回合终态：放行下一轮（普通权限流发射不在此复位）
+                    resetOverlayConfirmation()
+                }
             }
         }
         viewModelScope.launch {
             assistantService.windowState.collect { winState ->
-                val mapped = when (winState) {
-                    AssistantWindowState.STOPPED -> AssistantState.Idle
-                    AssistantWindowState.VISIBLE_BUBBLE,
-                    AssistantWindowState.VISIBLE_PANEL,
-                    AssistantWindowState.TEMP_HIDDEN -> AssistantState.Running
+                if (assistantStartRevoked) {
+                    if (winState != AssistantWindowState.STOPPED) assistantService.stop()
+                    return@collect
                 }
-                _uiState.update { it.copy(assistant = mapped) }
+                _uiState.update { state ->
+                    if (winState != AssistantWindowState.STOPPED) {
+                        state.copy(assistant = AssistantState.Running)
+                    } else if (state.assistant == AssistantState.Running) {
+                        state.copy(assistant = AssistantState.Idle)
+                    } else {
+                        state
+                    }
+                }
             }
         }
         viewModelScope.launch {
@@ -154,16 +182,35 @@ class HomeViewModel(
 
     fun dispatch(intent: HomeIntent) {
         when (intent) {
-            is HomeIntent.Open -> _uiState.update { it.copy(page = intent.page) }
+            is HomeIntent.Open -> {
+                personNavigationRequestId++
+                _uiState.update { it.copy(page = intent.page) }
+            }
             HomeIntent.Back -> {
+                personNavigationRequestId++
                 _uiState.update { it.copy(page = HomePage.OVERVIEW) }
                 closeProviderEditor()
             }
             HomeIntent.ToggleAssistant -> toggleAssistant()
-            HomeIntent.RefreshPermissions -> assistantService.refreshPermissions()
+            HomeIntent.RefreshPermissions -> {
+                // onResume：从系统设置返回。无论用户同意与否，本授权回合到此结束——放行下一次合法重试。
+                // 这里复位的是「已发过设置 effect」的同步门闩，不是把普通 refresh 当成任意时刻可异步解除的开关。
+                resetOverlayConfirmation()
+                assistantService.refreshPermissions()
+            }
             HomeIntent.RequestAccessibilityPermission ->
                 _effects.tryEmit(HomeEffect.RequestAccessibilityPermission)
-            HomeIntent.DismissPermissionSheet -> _uiState.update { it.copy(showOverlayPermissionSheet = false) }
+            HomeIntent.DismissPermissionSheet -> {
+                resetOverlayConfirmation()
+                _uiState.update { it.copy(showOverlayPermissionSheet = false) }
+            }
+            HomeIntent.OpenOverlaySettings -> {
+                // 判闩与置位同步完成：接连点确认只有第一发能穿过，避免重复拉起系统设置页。
+                if (_uiState.value.showOverlayPermissionSheet && overlaySettingsLease == null) {
+                    overlaySettingsLease = ++overlayAuthRound
+                    _effects.tryEmit(HomeEffect.RequestOverlayPermission)
+                }
+            }
             is HomeIntent.EditProvider -> openProviderEditor(intent.id)
             is HomeIntent.UpdateProviderDraft -> _uiState.update { state ->
                 val editor = state.providerEditor as? ProviderEditorState.Editing ?: return@update state
@@ -207,9 +254,11 @@ class HomeViewModel(
                 capture.save(cur.copy(allowedPackageNames = next))
             }
             is HomeIntent.UpdateCaptureSearch -> _uiState.update { it.copy(captureSearch = intent.query) }
-            is HomeIntent.SelectPerson -> viewModelScope.launch {
-                personContext.remember(intent.id)
-                _effects.tryEmit(HomeEffect.NavigateToKnowledge(intent.id))
+            is HomeIntent.SelectPerson -> selectPerson(intent.id)
+            HomeIntent.NavigateToKnowledgeList -> {
+                personNavigationRequestId++
+                _uiState.update { it.copy(page = HomePage.OVERVIEW) }
+                _effects.tryEmit(HomeEffect.NavigateToKnowledgeList)
             }
             is HomeIntent.SelectTheme -> viewModelScope.launch {
                 val res = selectTheme(intent.themeId)
@@ -233,8 +282,32 @@ class HomeViewModel(
         }
     }
 
+    private fun selectPerson(id: PersonId) {
+        val requestId = ++personNavigationRequestId
+        viewModelScope.launch {
+            val result = personContext.remember(id)
+            if (requestId != personNavigationRequestId) return@launch
+            when (result) {
+                CommitResult.Success -> {
+                    _uiState.update { it.copy(page = HomePage.OVERVIEW) }
+                    _effects.tryEmit(HomeEffect.NavigateToKnowledge(id))
+                }
+                is CommitResult.Failure -> _effects.tryEmit(HomeEffect.ShowMessage(result.message))
+            }
+        }
+    }
+
     private fun toggleAssistant() {
         assistantService.refreshPermissions()
+        val ui = _uiState.value
+        // Checking 态再点 = 取消启动。旧实现此刻 windowState 仍是 STOPPED，会再走一次 start() 把在途流程重启。
+        if (ui.assistant == AssistantState.Checking) {
+            assistantStartRevoked = true
+            assistantService.stop()
+            resetOverlayConfirmation()
+            _uiState.update { it.copy(assistant = AssistantState.Idle, showOverlayPermissionSheet = false) }
+            return
+        }
         val current = assistantService.windowState.value
         if (current != AssistantWindowState.STOPPED) {
             assistantService.stop()
@@ -242,15 +315,17 @@ class HomeViewModel(
         }
         val perms = assistantService.permissions.value
         if (!perms.overlayGranted) {
+            // 每次（重新）弹出权限引导都是新一轮授权，门闩必须复位，否则上一轮确认后会挡住后续重试
+            resetOverlayConfirmation()
             _uiState.update {
                 it.copy(
                     assistant = AssistantState.Blocked(AssistantBlocker.OVERLAY_PERMISSION),
                     showOverlayPermissionSheet = true
                 )
             }
-            _effects.tryEmit(HomeEffect.RequestOverlayPermission)
             return
         }
+        assistantStartRevoked = false
         _uiState.update { it.copy(assistant = AssistantState.Checking, showOverlayPermissionSheet = false) }
         val started = assistantService.start()
         if (!started) {
@@ -261,12 +336,24 @@ class HomeViewModel(
 
     private fun toggleCapture() {
         viewModelScope.launch {
-            val cur = _uiState.value.capture.settings
-            val nextEnabled = !cur.requestedEnabled
+            val captureUi = _uiState.value.capture
+            val cur = captureUi.settings
+            val nextEnabled = !captureUi.effectiveEnabled
             if (!nextEnabled) {
                 captureRuntime.discardPendingCapture()
+            } else if (!captureUi.effectiveEnabled) {
+                // 打开但还差授权/范围：直接定位到第一处缺口所在 Tab，不让用户在一堆读数里自己找。
+                val gapTab = if (!captureUi.consentAgreed || !captureUi.permissions.accessibilityGranted) {
+                    CaptureTab.PERMISSIONS
+                } else if (cur.allowedPackageNames.isEmpty()) {
+                    CaptureTab.SCOPE
+                } else null
+                if (gapTab != null) _uiState.update { it.copy(captureTab = gapTab) }
             }
-            capture.save(cur.copy(requestedEnabled = nextEnabled))
+            if (cur.requestedEnabled != nextEnabled) {
+                val result = capture.save(cur.copy(requestedEnabled = nextEnabled))
+                if (result is CommitResult.Failure) _effects.tryEmit(HomeEffect.ShowMessage(result.message))
+            }
         }
     }
 
@@ -404,6 +491,17 @@ class HomeViewModel(
                 )
             } catch (e: CancellationException) {
                 throw e
+            } finally {
+                if (verifyRequestId == reqId) {
+                    verifyRequestId = null
+                    _uiState.update { state ->
+                        if (state.verificationStatus == ConnectionVerification.CHECKING) {
+                            state.copy(verifyingModelId = null, verificationStatus = ConnectionVerification.UNTESTED)
+                        } else {
+                            state
+                        }
+                    }
+                }
             }
         }
     }

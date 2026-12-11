@@ -19,6 +19,7 @@ import com.lovebrain.app.domain.port.ProviderRepository
 import com.lovebrain.app.domain.port.ThemeRepository
 import com.lovebrain.app.domain.port.UsageRepository
 import com.lovebrain.app.domain.usecase.SelectThemeUseCase
+import com.lovebrain.app.feature.home.HomeEffect
 import com.lovebrain.app.feature.home.HomeIntent
 import com.lovebrain.app.feature.home.ProviderEditorState
 import com.lovebrain.app.model.AssistantBlocker
@@ -47,8 +48,11 @@ import io.mockk.coVerify
 import io.mockk.every
 import io.mockk.mockk
 import kotlinx.coroutines.CompletableDeferred
+import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.ExperimentalCoroutinesApi
+import kotlinx.coroutines.SupervisorJob
+import kotlinx.coroutines.launch
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.flowOf
 import kotlinx.coroutines.test.StandardTestDispatcher
@@ -108,6 +112,7 @@ class HomeProviderDraftAndPermissionSheetTest {
         // 权限由用例直接写 permissions 流模拟「去系统设置授权后返回」；refreshPermissions 本身是同步非挂起调用
         every { assistantService.refreshPermissions() } returns Unit
         every { assistantService.start() } answers { starts++; true }
+        every { assistantService.stop() } returns Unit
         viewModel = HomeViewModel(
             knowledge = mockk<KnowledgeRepository> { every { observeSnapshot() } returns flowOf(KnowledgeSnapshot()) },
             personContext = mockk<PersonContextRepository> { every { selectedPerson } returns MutableStateFlow(null) },
@@ -454,5 +459,199 @@ class HomeProviderDraftAndPermissionSheetTest {
         permissions.value = PermissionSnapshot(overlayGranted = true)
         drain()
         rule.onNodeWithTag(HomeTags.PERMISSION_SHEET).assertDoesNotExist()
+    }
+
+    // ═══════════ N17：两步授权 / Checking 取消 ═══════════
+
+    /** 先挂一个 effect 收集器，否则 SharedFlow 的缓冲不会被后来的订阅者看到。 */
+    private fun collectEffects(): Pair<MutableList<HomeEffect>, () -> Unit> {
+        val effects = mutableListOf<HomeEffect>()
+        val job = CoroutineScope(mainDispatcher + SupervisorJob()).launch {
+            viewModel.effects.collect { effects += it }
+        }
+        drain()
+        return effects to { job.cancel() }
+    }
+
+    @Test
+    fun `first start only opens a cancellable sheet and never jumps to system settings`() {
+        val (effects, stopCollecting) = collectEffects()
+        try {
+            viewModel.dispatch(HomeIntent.ToggleAssistant)
+            drain()
+
+            val state = viewModel.uiState.value
+            assertEquals(AssistantState.Blocked(AssistantBlocker.OVERLAY_PERMISSION), state.assistant)
+            assertTrue(state.showOverlayPermissionSheet)
+            assertTrue("缺权限时不得真正启动", starts == 0)
+            assertTrue(
+                "第一次点只弹可返回的 Sheet，不得发跳系统设置的 effect",
+                effects.none { it is HomeEffect.RequestOverlayPermission }
+            )
+        } finally {
+            stopCollecting()
+        }
+    }
+
+    @Test
+    fun `confirming on the sheet actually emits the overlay permission effect`() {
+        val (effects, stopCollecting) = collectEffects()
+        try {
+            blockOnOverlayPermission() // 第一次：只弹 Sheet
+            assertTrue(effects.none { it is HomeEffect.RequestOverlayPermission })
+
+            viewModel.dispatch(HomeIntent.ToggleAssistant)
+            drain()
+            assertTrue(effects.none { it is HomeEffect.RequestOverlayPermission })
+            viewModel.dispatch(HomeIntent.OpenOverlaySettings)
+            drain()
+            assertEquals(1, effects.count { it is HomeEffect.RequestOverlayPermission })
+        } finally {
+            stopCollecting()
+        }
+    }
+
+    @Test
+    fun `cancelling checking stops the service and ignores the in-flight window state`() {
+        permissions.value = PermissionSnapshot(overlayGranted = true)
+        drain()
+        viewModel.dispatch(HomeIntent.ToggleAssistant)
+        drain()
+        assertEquals(AssistantState.Checking, viewModel.uiState.value.assistant)
+        assertEquals(1, starts)
+
+        // 用户在 Checking 态再点一次 = 取消；不得再次 start()
+        viewModel.dispatch(HomeIntent.ToggleAssistant)
+        drain()
+        assertEquals(AssistantState.Idle, viewModel.uiState.value.assistant)
+        assertEquals(1, starts)
+        coVerify(exactly = 1) { assistantService.stop() }
+
+        // 在途 start() 带回的 Running 不得把旧流程复活成 Running
+        windowState.value = AssistantWindowState.VISIBLE_BUBBLE
+        drain()
+        assertEquals(AssistantState.Idle, viewModel.uiState.value.assistant)
+        assertEquals(1, starts)
+        coVerify(exactly = 2) { assistantService.stop() }
+    }
+
+    // ═══════════ 阻塞5：权限设置确认防重（同一回合同步门闩 / lease） ═══════════
+
+    @Test
+    fun `consecutive confirms in one authorization round emit the settings effect only once`() {
+        val (effects, stopCollecting) = collectEffects()
+        try {
+            blockOnOverlayPermission()
+            assertTrue(effects.none { it is HomeEffect.RequestOverlayPermission })
+
+            // 连点 5 次「去系统设置开启」，中间不 drain：门闩必须在 dispatch 里同步挡住后 4 发，
+            // 放到协程里判闩会让这些点击在调度前一起穿过检查。
+            repeat(5) { viewModel.dispatch(HomeIntent.OpenOverlaySettings) }
+            drain()
+
+            assertEquals(1, effects.count { it is HomeEffect.RequestOverlayPermission })
+        } finally {
+            stopCollecting()
+        }
+    }
+
+    @Test
+    fun `a permission stream emission alone does not release the latch`() {
+        val (effects, stopCollecting) = collectEffects()
+        try {
+            blockOnOverlayPermission()
+            viewModel.dispatch(HomeIntent.OpenOverlaySettings)
+            drain()
+            assertEquals(1, effects.count { it is HomeEffect.RequestOverlayPermission })
+
+            // 权限流自发发射但仍未授予：不是明确的回合终态，不得当成异步任意解除把门闩放掉
+            permissions.value = PermissionSnapshot(overlayGranted = false, accessibilityGranted = true)
+            drain()
+            viewModel.dispatch(HomeIntent.OpenOverlaySettings)
+            drain()
+            assertEquals(1, effects.count { it is HomeEffect.RequestOverlayPermission })
+        } finally {
+            stopCollecting()
+        }
+    }
+
+    @Test
+    fun `dismissing and reopening the sheet allows another settings effect`() {
+        val (effects, stopCollecting) = collectEffects()
+        try {
+            blockOnOverlayPermission()
+            viewModel.dispatch(HomeIntent.OpenOverlaySettings)
+            drain()
+            assertEquals(1, effects.count { it is HomeEffect.RequestOverlayPermission })
+
+            // 关闭 Sheet = 一轮结束，门闩复位
+            viewModel.dispatch(HomeIntent.DismissPermissionSheet)
+            drain()
+            assertFalse(viewModel.uiState.value.showOverlayPermissionSheet)
+
+            // 重新启动、权限仍缺 → 重新弹出 Sheet = 新一轮，门闩再次复位
+            viewModel.dispatch(HomeIntent.ToggleAssistant)
+            drain()
+            assertTrue(viewModel.uiState.value.showOverlayPermissionSheet)
+
+            viewModel.dispatch(HomeIntent.OpenOverlaySettings)
+            drain()
+            assertEquals(2, effects.count { it is HomeEffect.RequestOverlayPermission })
+        } finally {
+            stopCollecting()
+        }
+    }
+
+    @Test
+    fun `returning from settings without granting allows a fresh confirm effect`() {
+        val (effects, stopCollecting) = collectEffects()
+        try {
+            blockOnOverlayPermission()
+            viewModel.dispatch(HomeIntent.OpenOverlaySettings)
+            drain()
+            assertEquals(1, effects.count { it is HomeEffect.RequestOverlayPermission })
+
+            // 从系统设置返回但用户没同意：onResume → RefreshPermissions，权限仍为 false
+            permissions.value = PermissionSnapshot(overlayGranted = false, accessibilityGranted = true)
+            viewModel.dispatch(HomeIntent.RefreshPermissions)
+            drain()
+            assertTrue("未同意时 Sheet 保持打开", viewModel.uiState.value.showOverlayPermissionSheet)
+
+            // 合法重试必须放行
+            viewModel.dispatch(HomeIntent.OpenOverlaySettings)
+            drain()
+            assertEquals(2, effects.count { it is HomeEffect.RequestOverlayPermission })
+        } finally {
+            stopCollecting()
+        }
+    }
+
+    @Test
+    fun `granting the permission resets the latch and a later retry still emits`() {
+        val (effects, stopCollecting) = collectEffects()
+        try {
+            blockOnOverlayPermission()
+            viewModel.dispatch(HomeIntent.OpenOverlaySettings)
+            drain()
+            assertEquals(1, effects.count { it is HomeEffect.RequestOverlayPermission })
+
+            // 同意授权：Sheet 自消、阻塞态复位、门闩也复位
+            permissions.value = PermissionSnapshot(overlayGranted = true)
+            drain()
+            assertFalse(viewModel.uiState.value.showOverlayPermissionSheet)
+            assertEquals(AssistantState.Idle, viewModel.uiState.value.assistant)
+
+            // 权限随后又被收回，用户重新走一遍「启动 → 确认」，仍能发 effect
+            permissions.value = PermissionSnapshot(overlayGranted = false)
+            drain()
+            viewModel.dispatch(HomeIntent.ToggleAssistant)
+            drain()
+            assertTrue(viewModel.uiState.value.showOverlayPermissionSheet)
+            viewModel.dispatch(HomeIntent.OpenOverlaySettings)
+            drain()
+            assertEquals(2, effects.count { it is HomeEffect.RequestOverlayPermission })
+        } finally {
+            stopCollecting()
+        }
     }
 }

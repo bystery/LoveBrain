@@ -1,9 +1,13 @@
 package com.lovebrain.app.ui.profile
 
+import android.graphics.Bitmap
 import androidx.activity.ComponentActivity
 import androidx.compose.runtime.CompositionLocalProvider
 import androidx.compose.runtime.mutableStateOf
+import androidx.compose.ui.test.assertHasNoClickAction
 import androidx.compose.ui.test.assertIsDisplayed
+import androidx.compose.ui.test.hasClickAction
+import androidx.compose.ui.test.hasTestTag
 import androidx.compose.ui.test.junit4.createAndroidComposeRule
 import androidx.compose.ui.test.onNodeWithContentDescription
 import androidx.compose.ui.test.onNodeWithTag
@@ -19,6 +23,7 @@ import com.lovebrain.app.core.testing.UiProbeApplication
 import com.lovebrain.app.domain.port.PrivateMediaStorePort
 import com.lovebrain.app.domain.port.ProfileRepository
 import com.lovebrain.app.feature.profile.ProfileCatalog
+import com.lovebrain.app.feature.profile.ProfileIntent
 import com.lovebrain.app.feature.profile.ProfileSheetMode
 import com.lovebrain.app.model.CommitResult
 import com.lovebrain.app.model.ThemeId
@@ -26,7 +31,9 @@ import com.lovebrain.app.model.UserProfile
 import com.lovebrain.app.ui.knowledge.LocalKnowledgeImageDispatcher
 import com.lovebrain.app.ui.media.LocalPrivateMediaStore
 import com.lovebrain.app.viewmodel.ProfileViewModel
+import io.mockk.every
 import io.mockk.mockk
+import java.io.ByteArrayOutputStream
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.ExperimentalCoroutinesApi
 import kotlinx.coroutines.flow.MutableStateFlow
@@ -44,6 +51,7 @@ import org.junit.Test
 import org.junit.runner.RunWith
 import org.robolectric.RobolectricTestRunner
 import org.robolectric.annotation.Config
+import org.robolectric.annotation.GraphicsMode
 
 @OptIn(ExperimentalCoroutinesApi::class)
 @RunWith(RobolectricTestRunner::class)
@@ -74,7 +82,8 @@ class ProfileRouteTest {
         mount()
         ThemeId.entries.forEach { themeId ->
             theme.value = themeId
-            rule.onNodeWithTag("profile_cover").assertIsDisplayed()
+            rule.onNodeWithTag("profile_cover").assertIsDisplayed().assertHasNoClickAction()
+            rule.onNodeWithTag("profile_category_tags").assertIsDisplayed()
             rule.onNodeWithText("我的资料").assertIsDisplayed()
             rule.onNodeWithTag("profile_picker_mbti").assertIsDisplayed()
         }
@@ -87,7 +96,7 @@ class ProfileRouteTest {
         assertModal("profile_base_sheet")
         close()
 
-        rule.onNodeWithTag("profile_category_interests").performScrollTo().performClick()
+        rule.onNodeWithTag("profile_category_tags").performClick()
         assertModal("profile_category_sheet")
         close()
 
@@ -108,7 +117,7 @@ class ProfileRouteTest {
 
         rule.onNodeWithContentDescription("年龄").performScrollTo().performTextReplacement("28")
         rule.onNodeWithTag("profile_intro").performScrollTo()
-        rule.onNodeWithTag("profile_intro_preset_0").performClick()
+        rule.onNodeWithTag("profile_intro_preset_0").assertIsDisplayed().performClick()
         val editor = viewModel.uiState.value.sheet as ProfileSheetMode.BaseEditor
         assertEquals(ProfileCatalog.introPresets.first(), editor.draft.intro)
         rule.onNodeWithTag("profile_save").performClick()
@@ -152,8 +161,9 @@ class ProfileRouteTest {
     }
 
     @Test
-    fun `downward drag on the cover expands it`() {
-        mount()
+    @GraphicsMode(GraphicsMode.Mode.NATIVE)
+    fun `downward drag on the personal cover expands it`() {
+        mountWithPhoto()
         rule.onNodeWithTag("profile_cover").performTouchInput {
             swipeDown(startY = height * 0.1f, endY = height * 0.9f)
         }
@@ -162,15 +172,16 @@ class ProfileRouteTest {
     }
 
     @Test
-    fun `upward drag returns the expanded cover to the identity`() {
-        mount()
+    @GraphicsMode(GraphicsMode.Mode.NATIVE)
+    fun `upward drag returns the expanded personal cover to the identity`() {
+        mountWithPhoto()
         val cover = rule.onNodeWithTag("profile_cover")
         cover.performClick()
         drain()
         assertTrue(viewModel.uiState.value.coverExpanded)
         rule.onNodeWithText("编辑资料").assertIsDisplayed()
 
-        cover.performTouchInput { swipeUp(startY = height * 0.7f, endY = height * 0.54f) }
+        cover.performTouchInput { swipeUp(startY = height * 0.75f, endY = height * 0.35f) }
         drain()
         assertFalse(viewModel.uiState.value.coverExpanded)
         rule.onNodeWithText("我的资料").assertIsDisplayed()
@@ -189,14 +200,66 @@ class ProfileRouteTest {
         assertEquals(route.bottom, tail.bottom, 0f)
     }
 
-    private fun mount() {
+    @Test
+    @Config(qualifiers = "zh-rCN-w360dp-h260dp-normal-notround-any-xhdpi")
+    fun `scrolling into the panels requests dark status bar icons`() {
+        val reports = mutableListOf<Boolean>()
+        mount(onStatusBarDarkIconsChange = { reports.add(it) })
+        assertEquals(false, reports.last())
+
+        rule.onNodeWithTag("profile_category_habits").performScrollTo()
+        rule.waitForIdle()
+        assertEquals(true, reports.last())
+    }
+
+    @Test
+    @Config(qualifiers = "zh-rCN-w900dp-h1000dp-large-notround-any-xhdpi")
+    fun `tablet centers and caps both content and sheet widths`() {
+        mount()
+        val route = rule.onNodeWithTag("profile_route").fetchSemanticsNode().boundsInRoot
+        val cover = rule.onNodeWithTag("profile_cover").fetchSemanticsNode().boundsInRoot
+        assertTrue(cover.width < route.width)
+        assertEquals(route.center.x, cover.center.x, 1f)
+
+        rule.onNodeWithText("编辑资料").performClick()
+        assertModal("profile_base_sheet")
+        val sheet = rule.onNodeWithTag("profile_base_sheet").fetchSemanticsNode().boundsInRoot
+        assertTrue(sheet.width < cover.width)
+        assertEquals(route.center.x, sheet.center.x, 1f)
+    }
+
+    @Test
+    fun `cover intent cannot expand a profile without a photo`() {
+        mount()
+        viewModel.dispatch(ProfileIntent.SetCoverExpanded(true))
+        assertFalse(viewModel.uiState.value.coverExpanded)
+    }
+
+    private fun mountWithPhoto() {
+        val key = "lb_avatar_test.png"
+        val bitmap = Bitmap.createBitmap(32, 48, Bitmap.Config.ARGB_8888)
+        val output = ByteArrayOutputStream()
+        check(bitmap.compress(Bitmap.CompressFormat.PNG, 100, output))
+        bitmap.recycle()
         val media = mockk<PrivateMediaStorePort>()
+        every { media.openAvatar(key) } answers { output.toByteArray().inputStream() }
+        repository.state.value = UserProfile(photoPath = key)
+        mount(media)
+        rule.waitUntil(timeoutMillis = 5_000) {
+            rule.onAllNodes(hasTestTag("profile_cover") and hasClickAction()).fetchSemanticsNodes().isNotEmpty()
+        }
+    }
+
+    private fun mount(
+        media: PrivateMediaStorePort = mockk(),
+        onStatusBarDarkIconsChange: (Boolean) -> Unit = {}
+    ) {
         rule.setContent {
             CompositionLocalProvider(
                 LocalPrivateMediaStore provides media,
                 LocalKnowledgeImageDispatcher provides dispatcher
             ) {
-                LoveBrainTheme(theme.value) { ProfileRoute(viewModel) }
+                LoveBrainTheme(theme.value) { ProfileRoute(viewModel, onStatusBarDarkIconsChange) }
             }
         }
         drain()

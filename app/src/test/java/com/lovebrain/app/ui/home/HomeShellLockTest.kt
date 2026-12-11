@@ -216,9 +216,11 @@ class HomeShellLockTest {
     @Test
     fun `control - without the sheet the bottom bar switches to home and comes back`() {
         mount()
-        assertTrue("默认首屏是知识库", shellVm.uiState.value.route is AppRoute.Knowledge)
+        assertEquals("默认首屏是首页", AppRoute.Home, shellVm.uiState.value.route)
         assertUnlocked()
 
+        tapTab("知识库")
+        assertTrue(shellVm.uiState.value.route is AppRoute.Knowledge)
         tapTab("首页")
         assertEquals("对照组：无弹层时点底栏必须切页", AppRoute.Home, shellVm.uiState.value.route)
 

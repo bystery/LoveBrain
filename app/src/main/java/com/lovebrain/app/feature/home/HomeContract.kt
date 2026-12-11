@@ -87,6 +87,7 @@ sealed interface HomeIntent {
     data object ToggleAssistant : HomeIntent
     data object RefreshPermissions : HomeIntent
     data object DismissPermissionSheet : HomeIntent
+    data object OpenOverlaySettings : HomeIntent
     data object RequestAccessibilityPermission : HomeIntent
     data class EditProvider(val id: ProviderId?) : HomeIntent
     data class UpdateProviderDraft(val draft: ProviderConfig, val apiKeyDraft: String? = null) : HomeIntent
@@ -103,6 +104,8 @@ sealed interface HomeIntent {
     data class SetCaptureScope(val packageName: String, val allowed: Boolean) : HomeIntent
     data class UpdateCaptureSearch(val query: String) : HomeIntent
     data class SelectPerson(val id: PersonId) : HomeIntent
+    /** 切换人物页空态里的「去知识库添加」：没有可选人物，直接把用户送到知识库列表。 */
+    data object NavigateToKnowledgeList : HomeIntent
     data class SelectTheme(val themeId: ThemeId) : HomeIntent
     data object NextInspiration : HomeIntent
     /** 收藏夹点选某条：设为当前条目并回到今日页。 */
@@ -119,5 +122,6 @@ sealed interface HomeEffect {
     data object RequestOverlayPermission : HomeEffect
     data object RequestAccessibilityPermission : HomeEffect
     data class NavigateToKnowledge(val personId: PersonId) : HomeEffect
+    data object NavigateToKnowledgeList : HomeEffect
     data class ShowMessage(val message: String) : HomeEffect
 }

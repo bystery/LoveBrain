@@ -1,7 +1,6 @@
 package com.lovebrain.app.ui.home
 
 import androidx.compose.animation.core.animateFloatAsState
-import androidx.compose.animation.core.tween
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
@@ -24,6 +23,7 @@ import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.draw.drawBehind
+import androidx.compose.ui.draw.drawWithContent
 import androidx.compose.ui.draw.shadow
 import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.graphics.Color
@@ -39,6 +39,7 @@ import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import com.lovebrain.app.core.designsystem.LoveBrainGlass
+import com.lovebrain.app.core.designsystem.LoveBrainMotion
 import com.lovebrain.app.core.designsystem.LoveBrainTheme
 import com.lovebrain.app.core.designsystem.LoveBrainType
 import com.lovebrain.app.core.designsystem.MotionTokens
@@ -51,7 +52,8 @@ private fun Modifier.pressScale(enabled: Boolean, role: Role?, onClick: () -> Un
     val pressed by interaction.collectIsPressedAsState()
     val scale by animateFloatAsState(
         targetValue = if (pressed) MotionTokens.SCALE_PRESS else 1f,
-        animationSpec = tween(MotionTokens.MOTION_PRESS_MS),
+        // 阶段2 动效：按下不回弹、抬起用 bounce 回弹，与悬浮窗/知识库同一套手感
+        animationSpec = LoveBrainMotion.press(pressed),
         label = "pressScale"
     )
     return this
@@ -210,20 +212,35 @@ fun IconButton(
     containerColor: Color = LoveBrainTheme.colors.card.copy(alpha = 0.30f),
     borderColor: Color = LoveBrainGlass.BorderGlass.copy(alpha = 0.83f),
     iconTint: Color = LoveBrainTheme.colors.action,
-    elevation: Dp = 0.dp
+    elevation: Dp = 0.dp,
+    iconCrossedOut: Boolean = false
 ) {
     PressScaleBox(
         onClick = onClick,
         enabled = enabled,
         role = Role.Button,
         modifier = modifier
-            .size(size)
-            .then(if (elevation > 0.dp) Modifier.shadow(elevation, shape, clip = false, ambientColor = Color.Black.copy(alpha = 0.13f), spotColor = Color.Black.copy(alpha = 0.13f)) else Modifier)
-            .clip(shape)
-            .background(containerColor)
-            .border(1.dp, borderColor, shape)
+            .size(maxOf(size, 48.dp))
             .semantics { contentDescription = label }
     ) {
-        HomeIcon(icon, tint = iconTint, modifier = Modifier.size(iconSize))
+        Box(
+            Modifier.size(size)
+                .then(if (elevation > 0.dp) Modifier.shadow(elevation, shape, clip = false, ambientColor = Color.Black.copy(alpha = 0.13f), spotColor = Color.Black.copy(alpha = 0.13f)) else Modifier)
+                .clip(shape)
+                .background(containerColor)
+                .border(1.dp, borderColor, shape),
+            contentAlignment = Alignment.Center
+        ) {
+            HomeIcon(
+                icon,
+                tint = iconTint,
+                modifier = Modifier.size(iconSize).drawWithContent {
+                    drawContent()
+                    if (iconCrossedOut) {
+                        drawLine(iconTint, Offset(0f, 0f), Offset(this.size.width, this.size.height), 1.5.dp.toPx())
+                    }
+                }
+            )
+        }
     }
 }

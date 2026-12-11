@@ -25,6 +25,8 @@ import androidx.compose.ui.graphics.vector.ImageVector
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.text.style.TextOverflow
+import androidx.compose.ui.unit.dp
+import com.lovebrain.app.core.designsystem.AppDimens
 import com.lovebrain.app.core.designsystem.LoveBrainTheme
 
 /**
@@ -62,6 +64,7 @@ internal fun ActionRow(
             Row(
                 modifier = Modifier
                     .fillMaxWidth()
+                    .heightIn(min = AppDimens.TOUCH_TARGET_MIN_DP.dp)
                     .padding(vertical = KnowledgeSpec.ACTION_ROW_PADDING_V, horizontal = KnowledgeSpec.ACTION_ROW_PADDING_H),
                 verticalAlignment = Alignment.CenterVertically
             ) {

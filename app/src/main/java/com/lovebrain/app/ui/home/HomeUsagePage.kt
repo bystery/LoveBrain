@@ -15,6 +15,8 @@ import androidx.compose.foundation.layout.offset
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
+import androidx.compose.foundation.lazy.LazyColumn
+import androidx.compose.foundation.lazy.items
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
@@ -50,6 +52,9 @@ import java.util.Locale
 @Composable
 fun HomeUsagePage(state: HomeUiState, onIntent: (HomeIntent) -> Unit) {
     val usage = state.usage
+    // 顶部与筛选口径一致：回复=REPLY+SHARE，记忆=MEMORY+SUPPLEMENT。明细的 filter 也是按这两组过滤的。
+    val replyTotal = usage.replyCount + usage.shareCount
+    val memoryTotal = usage.memoryCount + usage.supplementCount
     HomeSubPage(
         title = stringResource(R.string.home7_page_usage),
         backLabel = stringResource(R.string.home7_page_close),
@@ -61,15 +66,17 @@ fun HomeUsagePage(state: HomeUiState, onIntent: (HomeIntent) -> Unit) {
             SplitCell(
                 icon = LbIcons.Chat,
                 title = stringResource(R.string.home7_usage_split_replies),
-                value = usage.replyCount.toString(),
-                note = stringResource(R.string.home7_usage_replies_meta, usage.replyCount),
+                value = replyTotal.toString(),
+                note = stringResource(R.string.home7_usage_replies_meta, replyTotal),
+                valueTag = HomeTags.USAGE_SPLIT_REPLY,
                 modifier = Modifier.weight(1f)
             )
             SplitCell(
                 icon = LbIcons.Notebook,
                 title = stringResource(R.string.home7_usage_split_memory),
-                value = usage.memoryCount.toString(),
-                note = stringResource(R.string.home7_usage_memory_meta, usage.memoryCount),
+                value = memoryTotal.toString(),
+                note = stringResource(R.string.home7_usage_memory_meta, memoryTotal),
+                valueTag = HomeTags.USAGE_SPLIT_MEMORY,
                 modifier = Modifier.weight(1f)
             )
         }
@@ -151,9 +158,18 @@ private fun LedgerHero(state: HomeUiState, modifier: Modifier = Modifier) {
                     .padding(top = 4.dp, bottom = 10.dp)
                     .testTag(HomeTags.USAGE_AMOUNT)
             )
+            // 卡片底部的两格小字与两格拆分、筛选明细同一口径
             Row(horizontalArrangement = Arrangement.spacedBy(9.dp), verticalAlignment = Alignment.CenterVertically) {
-                Text(stringResource(R.string.home7_usage_replies_meta, usage.replyCount), style = HomeText.Caption, color = Spec.subText(palette))
-                Text(stringResource(R.string.home7_usage_memory_meta, usage.memoryCount), style = HomeText.Caption, color = Spec.subText(palette))
+                Text(
+                    stringResource(R.string.home7_usage_replies_meta, usage.replyCount + usage.shareCount),
+                    style = HomeText.Caption,
+                    color = Spec.subText(palette)
+                )
+                Text(
+                    stringResource(R.string.home7_usage_memory_meta, usage.memoryCount + usage.supplementCount),
+                    style = HomeText.Caption,
+                    color = Spec.subText(palette)
+                )
             }
         }
     }
@@ -167,7 +183,14 @@ private fun formatAmount(amountMicros: Long?): String =
 
 /** 拆分格：图标 + 类别 / 次数 / 说明。 */
 @Composable
-private fun SplitCell(icon: androidx.compose.ui.graphics.vector.ImageVector, title: String, value: String, note: String, modifier: Modifier = Modifier) {
+private fun SplitCell(
+    icon: androidx.compose.ui.graphics.vector.ImageVector,
+    title: String,
+    value: String,
+    note: String,
+    valueTag: String? = null,
+    modifier: Modifier = Modifier
+) {
     val palette = LoveBrainTheme.colors
     val shape = RoundedCornerShape(Spec.EXPENSE_BOX_RADIUS)
     Column(
@@ -182,7 +205,12 @@ private fun SplitCell(icon: androidx.compose.ui.graphics.vector.ImageVector, tit
             HomeIcon(icon, tint = palette.accent, modifier = Modifier.size(14.dp))
             Text(title, style = HomeText.Caption, color = Spec.subText(palette), maxLines = 1)
         }
-        Text(value, style = HomeText.BoxAmount, color = Spec.stateText(palette))
+        Text(
+            value,
+            style = HomeText.BoxAmount,
+            color = Spec.stateText(palette),
+            modifier = if (valueTag != null) Modifier.testTag(valueTag) else Modifier
+        )
         Text(note, style = HomeText.Caption, color = Spec.subText(palette))
     }
 }
@@ -191,7 +219,6 @@ private fun SplitCell(icon: androidx.compose.ui.graphics.vector.ImageVector, tit
 private fun UsageEntryList(entries: List<UsageEntry>) {
     val palette = LoveBrainTheme.colors
     val shape = RoundedCornerShape(13.dp)
-    // 行间分割线画在行自己的底边；末行不画，免得紧贴容器边框出现双线
     Column(
         modifier = Modifier
             .fillMaxWidth()
@@ -209,8 +236,16 @@ private fun UsageEntryList(entries: List<UsageEntry>) {
                 modifier = Modifier.padding(vertical = 13.dp)
             )
         } else {
-            entries.forEachIndexed { index, entry ->
-                UsageEntryRow(entry = entry, divider = index < entries.lastIndex, dividerColor = palette.line)
+            // 本页在 verticalScroll 里，高度约束无限：LazyColumn 必须给有界高度，否则子项无法测量。
+            // 行间分割线画在行自己的底边；末行不画，免得紧贴容器边框出现双线。
+            LazyColumn(modifier = Modifier.fillMaxWidth().heightIn(max = Spec.LIST_MAX_HEIGHT)) {
+                items(items = entries, key = { it.id }) { entry ->
+                    UsageEntryRow(
+                        entry = entry,
+                        divider = entry.id != entries.last().id,
+                        dividerColor = palette.line
+                    )
+                }
             }
         }
     }

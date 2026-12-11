@@ -7,7 +7,7 @@ import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.fillMaxWidth
-import androidx.compose.foundation.layout.height
+import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.RoundedCornerShape
@@ -18,6 +18,7 @@ import androidx.compose.ui.draw.clip
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.text.style.TextAlign
+import androidx.compose.ui.unit.dp
 import com.lovebrain.app.core.designsystem.LbFieldInput
 import com.lovebrain.app.core.designsystem.LbIcons
 import com.lovebrain.app.core.designsystem.LoveBrainTheme
@@ -36,10 +37,7 @@ class RecordCallbacks(
 )
 
 /**
- * Tab「纪事」：补充互动卡 → 聊天工具栏（搜索 + 按天胶囊）→ 聊天列表 → 脚注。
- *
- * 过滤本身不在这一层做：[query] 与 [selectedDay] 由 ViewModel 持有，这里只渲染 [filterChats] 的结果，
- * 保证「输入即筛」与 ViewModel 状态同步，而不是 UI 自己藏一份。
+ * Tab「纪事」：补充互动卡 → 聊天工具栏（有聊天才显示搜索 + 按天胶囊）→ 聊天列表 → 脚注。
  */
 @Composable
 fun RecordTab(
@@ -52,11 +50,11 @@ fun RecordTab(
     callbacks: RecordCallbacks
 ) {
     val palette = LoveBrainTheme.colors
+    val hasChats = detail.chats.isNotEmpty()
     val visible = filterChats(detail.chats, query, selectedDay)
     val days = chatDayOptions(detail.chats)
 
     if (detail.supplements.isNotEmpty()) {
-        // 本 Tab 是面板容器的唯一子节点，卡与卡之间的 11dp 间距不会自动给到这里，得自己补
         DetailCard(modifier = Modifier.padding(bottom = KnowledgeSpec.CARD_GAP)) {
             CardHeader(title = "补充互动", icon = LbIcons.Notebook, note = "${detail.supplements.size} 条")
             Column(
@@ -74,16 +72,31 @@ fun RecordTab(
         }
     }
 
-    ChatToolbar(query = query, days = days, selectedDay = selectedDay, callbacks = callbacks)
+    if (hasChats) {
+        ChatToolbar(query = query, days = days, selectedDay = selectedDay, callbacks = callbacks)
+    }
 
     if (visible.isEmpty()) {
-        // 空态保留独立 tag：路由流程单测靠它断言「筛选无结果」与「从未导入」两种空
         Column(modifier = Modifier.testTag(KnowledgeTags.CHAT_EMPTY)) {
             DetailCard {
-                EmptyBlock(
-                    text = if (detail.chats.isEmpty()) "还没有聊天记录。" else "没有匹配的聊天记录。",
-                    icon = LbIcons.Notebook
-                )
+                if (!hasChats) {
+                    EmptyBlock(
+                        text = "还没有聊天记录。",
+                        icon = LbIcons.Chat,
+                        actionLabel = "补充互动",
+                        onAction = callbacks.onAddSupplement
+                    )
+                } else {
+                    EmptyBlock(
+                        text = "没有匹配的聊天记录。",
+                        icon = LbIcons.Chat,
+                        actionLabel = "清除筛选",
+                        onAction = {
+                            callbacks.onSearch("")
+                            callbacks.onSelectDay(null)
+                        }
+                    )
+                }
             }
         }
     } else {
@@ -108,7 +121,7 @@ fun RecordTab(
     }
 }
 
-/** 搜索框 + 按天筛选轨道（搜索框与日期胶囊之间 7dp，整组距聊天列表 12dp）。 */
+/** 搜索框 + 按天筛选轨道（仅在有聊天记录时显示）。 */
 @Composable
 private fun ChatToolbar(query: String, days: List<String>, selectedDay: String?, callbacks: RecordCallbacks) {
     LbFieldInput(
@@ -135,21 +148,21 @@ private fun ChatToolbar(query: String, days: List<String>, selectedDay: String?,
     }
 }
 
-/** 按天筛选胶囊（横向轨道，见 [KnowledgeSpec.CHAT_DAY_CHIP_HEIGHT]）。 */
+/** 按天筛选胶囊（横向轨道，保证舒适触控高度）。 */
 @Composable
 private fun DayChip(text: String, selected: Boolean, onClick: () -> Unit) {
     val palette = LoveBrainTheme.colors
-    val shape = RoundedCornerShape(KnowledgeSpec.CHAT_DAY_CHIP_RADIUS)
+    val shape = RoundedCornerShape(18.dp)
     PressScaleBox(
         onClick = onClick,
         role = Role.Tab,
         contentDescription = if (selected) "$text，已选中" else text,
         modifier = Modifier
-            .height(KnowledgeSpec.CHAT_DAY_CHIP_HEIGHT)
+            .heightIn(min = 36.dp)
             .clip(shape)
             .background(if (selected) palette.accent else palette.card)
             .border(KnowledgeSpec.CARD_BORDER_WIDTH, if (selected) palette.accent else palette.line, shape)
-            .padding(horizontal = KnowledgeSpec.CHAT_DAY_CHIP_PADDING_H)
+            .padding(horizontal = KnowledgeSpec.CHAT_DAY_CHIP_PADDING_H, vertical = 6.dp)
     ) {
         Text(
             text = text,

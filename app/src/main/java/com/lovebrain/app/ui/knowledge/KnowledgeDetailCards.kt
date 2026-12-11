@@ -1,5 +1,7 @@
 package com.lovebrain.app.ui.knowledge
 
+import androidx.compose.animation.animateContentSize
+import androidx.compose.animation.core.tween
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
 import androidx.compose.foundation.layout.Arrangement
@@ -7,7 +9,7 @@ import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.fillMaxWidth
-import androidx.compose.foundation.layout.height
+import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
@@ -29,6 +31,9 @@ import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.text.style.TextOverflow
+import androidx.compose.ui.unit.dp
+import com.lovebrain.app.core.designsystem.AppDimens
+import com.lovebrain.app.core.designsystem.LoveBrainMotion
 import com.lovebrain.app.core.designsystem.LoveBrainTheme
 
 /**
@@ -59,7 +64,7 @@ internal fun DetailCard(
 
 /**
  * 卡头：左侧 15dp 强调色图标 + 标题，右侧是「编辑」或一行小注。
- * 「编辑」的 tag 是 `kb_card_edit` + 卡片标题——语义测试靠它定位到具体哪张卡的编辑入口。
+ * 「编辑」的 tag 是 `kb_card_edit` + 卡片标题，保留充足触控热区。
  */
 @Composable
 internal fun CardHeader(title: String, icon: ImageVector, note: String? = null, onEdit: (() -> Unit)? = null) {
@@ -78,7 +83,11 @@ internal fun CardHeader(title: String, icon: ImageVector, note: String? = null, 
             PressScaleBox(
                 onClick = onEdit,
                 role = Role.Button,
-                modifier = Modifier.testTag("${KnowledgeTags.CARD_EDIT}$title")
+                contentDescription = "编辑$title",
+                modifier = Modifier
+                    .heightIn(min = 40.dp)
+                    .padding(horizontal = 8.dp)
+                    .testTag("${KnowledgeTags.CARD_EDIT}$title")
             ) {
                 Text("编辑", style = KnowledgeText.CardNote, color = palette.accent, maxLines = 1)
             }
@@ -88,7 +97,7 @@ internal fun CardHeader(title: String, icon: ImageVector, note: String? = null, 
     }
 }
 
-/** 空态块：31dp 淡图标 + 居中引导语 + 可选的描边小按钮。 */
+/** 三 Tab 统一空态块：31dp 淡图标 + 居中引导语 + 可选的描边操作按钮（48dp 最小触控热区）。 */
 @Composable
 internal fun EmptyBlock(text: String, icon: ImageVector, actionLabel: String? = null, onAction: (() -> Unit)? = null) {
     val palette = LoveBrainTheme.colors
@@ -117,10 +126,11 @@ internal fun EmptyBlock(text: String, icon: ImageVector, actionLabel: String? = 
                 role = Role.Button,
                 modifier = Modifier
                     .padding(top = KnowledgeSpec.EMPTY_BLOCK_ACTION_TOP)
+                    .heightIn(min = AppDimens.TOUCH_TARGET_MIN_DP.dp)
                     .clip(RoundedCornerShape(KnowledgeSpec.EMPTY_BLOCK_ACTION_RADIUS))
                     .background(palette.card)
-                    .border(KnowledgeSpec.EMPTY_BLOCK_ACTION_BORDER_WIDTH, KnowledgeInk.ink(palette, KnowledgeInk.SECTION), RoundedCornerShape(KnowledgeSpec.EMPTY_BLOCK_ACTION_RADIUS))
-                    .padding(horizontal = KnowledgeSpec.EMPTY_BLOCK_ACTION_PADDING_H, vertical = KnowledgeSpec.EMPTY_BLOCK_ACTION_PADDING_V)
+                    .border(KnowledgeSpec.EMPTY_BLOCK_ACTION_BORDER_WIDTH, palette.line, RoundedCornerShape(KnowledgeSpec.EMPTY_BLOCK_ACTION_RADIUS))
+                    .padding(horizontal = 14.dp, vertical = 10.dp)
             ) {
                 Text(actionLabel, style = KnowledgeText.InlineMore, color = palette.accent)
             }
@@ -129,8 +139,7 @@ internal fun EmptyBlock(text: String, icon: ImageVector, actionLabel: String? = 
 }
 
 /**
- * 摘要折叠文本：超过 [limit] 字先显摘要，后面跟一个行内的「展开」；展开后变「收起」。
- * 行内按钮不另起一行。
+ * 摘要折叠文本：超过 [limit] 字先显摘要，下方跟「展开」/「收起」。
  */
 @Composable
 internal fun ExpandableText(text: String, limit: Int, modifier: Modifier = Modifier) {
@@ -139,7 +148,7 @@ internal fun ExpandableText(text: String, limit: Int, modifier: Modifier = Modif
     if (trimmed.isEmpty()) return
     var expanded by rememberSaveable(trimmed) { mutableStateOf(false) }
     val overflow = trimmed.length > limit
-    Column(modifier = modifier) {
+    Column(modifier = modifier.animateContentSize(tween(LoveBrainMotion.COMPONENT_MS))) {
         Text(
             text = if (expanded || !overflow) trimmed else trimmed.take(limit) + "…",
             style = KnowledgeText.Body,
@@ -149,7 +158,10 @@ internal fun ExpandableText(text: String, limit: Int, modifier: Modifier = Modif
             PressScaleBox(
                 onClick = { expanded = !expanded },
                 role = Role.Button,
-                modifier = Modifier.padding(top = KnowledgeSpec.INLINE_MORE_TOP)
+                modifier = Modifier
+                    .padding(top = KnowledgeSpec.INLINE_MORE_TOP)
+                    .heightIn(min = 36.dp)
+                    .padding(end = 8.dp)
             ) {
                 Text(if (expanded) "收起" else "展开", style = KnowledgeText.InlineMore, color = palette.accent)
             }

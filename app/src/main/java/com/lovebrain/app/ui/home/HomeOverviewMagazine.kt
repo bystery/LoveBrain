@@ -305,7 +305,7 @@ private fun WeekCardContent(state: HomeUiState) {
         Row(modifier = Modifier.fillMaxWidth(), verticalAlignment = Alignment.Top) {
             WeekStat(value = state.weekly.replyCount, label = stringResource(R.string.home7_stat_replies), modifier = Modifier.weight(1f))
             Box(modifier = Modifier.width(1.dp).height(30.dp).background(palette.accent.copy(alpha = Spec.WEEK_DIVIDER_ALPHA)))
-            WeekStat(value = state.weekly.profileUpdateCount, label = stringResource(R.string.home7_stat_updates), modifier = Modifier.weight(1f))
+            WeekStat(value = state.weekly.profileUpdateCount, label = stringResource(R.string.home7_usage_kind_memory), modifier = Modifier.weight(1f))
         }
         Spacer(Modifier.height(4.dp))
         WeekWave(

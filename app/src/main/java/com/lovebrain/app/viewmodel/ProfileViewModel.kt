@@ -33,7 +33,7 @@ class ProfileViewModel(private val repository: ProfileRepository) : ViewModel() 
     init {
         viewModelScope.launch {
             repository.observeProfile().collect { profile ->
-                _uiState.update { it.copy(profile = profile) }
+                _uiState.update { it.withProfile(profile) }
             }
         }
     }
@@ -53,9 +53,16 @@ class ProfileViewModel(private val repository: ProfileRepository) : ViewModel() 
             is ProfileIntent.SelectZodiac -> saveSheet { it.copy(zodiac = intent.zodiac) }
             is ProfileIntent.ToggleChoice -> updateChoice(intent.category, intent.groupKey, intent.option, custom = false)
             is ProfileIntent.AddCustomOption -> updateChoice(intent.category, intent.groupKey, intent.option, custom = true)
-            is ProfileIntent.SetCoverExpanded -> _uiState.update { it.copy(coverExpanded = intent.expanded) }
+            is ProfileIntent.SetCoverExpanded -> _uiState.update {
+                it.copy(coverExpanded = intent.expanded && !it.profile.photoPath.isNullOrBlank())
+            }
         }
     }
+
+    private fun ProfileUiState.withProfile(next: UserProfile): ProfileUiState = copy(
+        profile = next,
+        coverExpanded = coverExpanded && !next.photoPath.isNullOrBlank() && profile.photoPath == next.photoPath
+    )
 
     private fun openSheet(sheet: ProfileSheetMode) {
         _uiState.update { it.copy(sheet = sheet, error = null) }
@@ -119,7 +126,7 @@ class ProfileViewModel(private val repository: ProfileRepository) : ViewModel() 
                 val next = transform(repository.getProfile())
                 when (val result = repository.saveProfile(next)) {
                     CommitResult.Success -> _uiState.update {
-                        it.copy(profile = next, saving = false, sheet = ProfileSheetMode.Closed)
+                        it.withProfile(next).copy(saving = false, sheet = ProfileSheetMode.Closed)
                     }
                     is CommitResult.Failure -> {
                         _uiState.update { it.copy(saving = false, error = result.message) }

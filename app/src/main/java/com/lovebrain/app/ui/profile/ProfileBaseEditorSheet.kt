@@ -71,7 +71,7 @@ internal fun ProfileBaseEditorSheet(
         ProfileAssetPickerSheet(
             picker = localPicker,
             selected = if (localPicker == ProfilePicker.MBTI) draft.mbti else draft.zodiac,
-            saving = false,
+            saving = saving,
             onDismiss = { picker = null },
             onSelect = { value ->
                 onChangeDraft { if (localPicker == ProfilePicker.MBTI) it.copy(mbti = value) else it.copy(zodiac = value) }

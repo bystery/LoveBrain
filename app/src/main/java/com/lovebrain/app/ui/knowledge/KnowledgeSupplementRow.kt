@@ -7,6 +7,7 @@ import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.fillMaxWidth
+import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.shape.RoundedCornerShape
@@ -21,6 +22,7 @@ import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.semantics.stateDescription
 import androidx.compose.ui.text.style.TextOverflow
+import androidx.compose.ui.unit.dp
 import com.lovebrain.app.core.designsystem.LbIcons
 import com.lovebrain.app.core.designsystem.LoveBrainTheme
 import com.lovebrain.app.model.SupplementItem
@@ -90,7 +92,11 @@ internal fun SupplementRow(
                 color = KnowledgeInk.ink(palette, KnowledgeInk.HINT)
             )
             if (onEdit != null) {
-                PressScaleBox(onClick = onEdit, role = Role.Button) {
+                PressScaleBox(
+                    onClick = onEdit,
+                    role = Role.Button,
+                    modifier = Modifier.heightIn(min = 36.dp).padding(horizontal = 6.dp)
+                ) {
                     Text("编辑", style = KnowledgeText.SuppEdit, color = palette.accent, maxLines = 1, overflow = TextOverflow.Ellipsis)
                 }
             }

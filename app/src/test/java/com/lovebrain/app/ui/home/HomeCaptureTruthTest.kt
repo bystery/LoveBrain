@@ -125,6 +125,8 @@ class HomeCaptureTruthTest {
             diagnostics = CaptureRuntimeDiagnostics(isServiceRunning = true, serviceDownDropCount = 3),
             tab = CaptureTab.PERMISSIONS
         )
+        rule.onNodeWithText(text(R.string.home7_capture_diag_service)).assertDoesNotExist()
+        rule.onNodeWithTag(HomeTags.DIAGNOSTICS_TOGGLE).performScrollTo().performClick()
         // 丢弃的原因是「悬浮窗助手没启动」，不是无障碍服务没运行；后者与同面板的「服务存活：是」自相矛盾
         rule.onNodeWithText(text(R.string.home7_capture_diag_dropped)).performScrollTo().assertIsDisplayed()
         rule.onNodeWithText(text(R.string.home7_capture_diag_service)).performScrollTo().assertIsDisplayed()

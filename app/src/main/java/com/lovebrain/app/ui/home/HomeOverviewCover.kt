@@ -32,6 +32,7 @@ import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.semantics.contentDescription
 import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.text.style.TextOverflow
+import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.dp
 import com.lovebrain.app.R
 import com.lovebrain.app.core.designsystem.LbIcons
@@ -56,55 +57,60 @@ import java.util.Locale
  * 封面本体不吃顶部安全区，只有品牌栏与标题按 [homeTopInset] 让开状态栏。
  */
 @Composable
-internal fun CoverSection(state: HomeUiState, onIntent: (HomeIntent) -> Unit) {
+internal fun CoverSection(state: HomeUiState, onIntent: (HomeIntent) -> Unit, height: Dp) {
     val palette = LoveBrainTheme.colors
     val topInset = homeTopInset()
     val roomArt = themeArtPath(state.themeId, ThemeArtSlot.ROOM)
-    Box(
-        modifier = Modifier
-            .fillMaxWidth()
-            .height(Spec.COVER_HEIGHT + topInset)
-    ) {
-        AssetImage(
-            assetPath = roomArt,
+    // 大屏上封面收成居中窄画报：只限封面本身，不拉伸高度；手机宽度小于上限时几何与守卫不变。
+    // 主题钮、人物胶囊等热区都在这块容器里，随之整体居中，不会留在屏幕边缘。
+    Box(modifier = Modifier.fillMaxWidth(), contentAlignment = Alignment.TopCenter) {
+        Box(
             modifier = Modifier
-                .fillMaxSize()
-                // 底部羽化渐隐
-                .feather {
-                    Brush.verticalGradient(
-                        0f to Color.Black,
-                        0.73f to Color.Black,
-                        0.79f to Color.Black.copy(alpha = 0.92f),
-                        0.88f to Color.Black.copy(alpha = 0.52f),
-                        0.96f to Color.Black.copy(alpha = 0.12f),
-                        1f to Color.Transparent
-                    )
-                }
-        )
-        CoverPortrait(
-            person = ResolveContext.person(state.knowledge, state.personId),
-            roomArt = roomArt,
-            modifier = Modifier
-                .align(Alignment.CenterEnd)
-                .fillMaxHeight()
-                .fillMaxWidth(0.65f)
-                // 左缘羽化融进房间图
-                .feather { Brush.horizontalGradient(0f to Color.Transparent, 0.34f to Color.Black) }
-        )
-        // 横向压暗：dark 94% → 57%(35%) → 78% 处透明
-        Box(Modifier.matchParentSize().background(Spec.coverSideShade(palette)))
-        // 纵向融入：底部 23% 由 wall 渐入，封面底缘与页面底色无缝衔接
-        Box(Modifier.matchParentSize().background(Spec.coverFeather(palette)))
-        CoverBrandRow(onIntent = onIntent, modifier = Modifier.padding(top = topInset))
-        CoverHeadline(person = ResolveContext.person(state.knowledge, state.personId), onIntent = onIntent, modifier = Modifier.padding(top = topInset))
-        Text(
-            text = issueNo(),
-            style = HomeText.IssueNo.copy(shadow = LoveBrainShadows.CoverTextSoft),
-            color = Spec.COVER_INK,
-            modifier = Modifier
-                .align(Alignment.BottomEnd)
-                .padding(end = Spec.COVER_ISSUE_END, bottom = Spec.COVER_ISSUE_BOTTOM)
-        )
+                .widthIn(max = Spec.COVER_MAX_WIDTH)
+                .fillMaxWidth()
+                .height(height)
+        ) {
+            AssetImage(
+                assetPath = roomArt,
+                modifier = Modifier
+                    .fillMaxSize()
+                    // 底部羽化渐隐
+                    .feather {
+                        Brush.verticalGradient(
+                            0f to Color.Black,
+                            0.73f to Color.Black,
+                            0.79f to Color.Black.copy(alpha = 0.92f),
+                            0.88f to Color.Black.copy(alpha = 0.52f),
+                            0.96f to Color.Black.copy(alpha = 0.12f),
+                            1f to Color.Transparent
+                        )
+                    }
+            )
+            CoverPortrait(
+                person = ResolveContext.person(state.knowledge, state.personId),
+                roomArt = roomArt,
+                modifier = Modifier
+                    .align(Alignment.CenterEnd)
+                    .fillMaxHeight()
+                    .fillMaxWidth(0.65f)
+                    // 左缘羽化融进房间图
+                    .feather { Brush.horizontalGradient(0f to Color.Transparent, 0.34f to Color.Black) }
+            )
+            // 横向压暗：dark 94% → 57%(35%) → 78% 处透明
+            Box(Modifier.matchParentSize().background(Spec.coverSideShade(palette)))
+            // 纵向融入：底部 23% 由 wall 渐入，封面底缘与页面底色无缝衔接
+            Box(Modifier.matchParentSize().background(Spec.coverFeather(palette)))
+            CoverBrandRow(onIntent = onIntent, modifier = Modifier.padding(top = topInset))
+            CoverHeadline(person = ResolveContext.person(state.knowledge, state.personId), onIntent = onIntent, modifier = Modifier.padding(top = topInset))
+            Text(
+                text = issueNo(),
+                style = HomeText.IssueNo.copy(shadow = LoveBrainShadows.CoverTextSoft),
+                color = Spec.COVER_INK,
+                modifier = Modifier
+                    .align(Alignment.BottomEnd)
+                    .padding(end = Spec.COVER_ISSUE_END, bottom = Spec.COVER_ISSUE_BOTTOM)
+            )
+        }
     }
 }
 
@@ -167,7 +173,7 @@ private fun CoverBrandRow(onIntent: (HomeIntent) -> Unit, modifier: Modifier = M
             icon = LbIcons.Palette,
             iconSize = Spec.BRAND_ICON,
             size = Spec.BRAND_BUTTON_SIZE,
-            containerColor = Spec.COVER_BUTTON_BG,
+            containerColor = LoveBrainTheme.colors.dark.copy(alpha = 0.48f),
             borderColor = Color.White.copy(alpha = Spec.COVER_BUTTON_BORDER_ALPHA),
             iconTint = Color.White,
             elevation = Spec.COVER_BUTTON_ELEVATION,

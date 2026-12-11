@@ -29,6 +29,7 @@ import androidx.compose.ui.graphics.Path
 import androidx.compose.ui.graphics.PathEffect
 import androidx.compose.ui.graphics.StrokeCap
 import androidx.compose.ui.graphics.drawscope.Stroke
+import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextAlign
@@ -45,6 +46,9 @@ import com.lovebrain.app.model.WeekTab
 import com.lovebrain.app.model.WeeklyDayPoint
 import com.lovebrain.app.model.WeeklySummary
 import com.lovebrain.app.ui.home.HomeSpec as Spec
+import java.text.SimpleDateFormat
+import java.util.Date
+import java.util.Locale
 
 /** 本周回顾：两个 Tab 与全部数据都在 [HomeUiState]，本页只渲染并转发意图。 */
 @Composable
@@ -108,7 +112,8 @@ private fun WeekSummaryTab(summary: WeeklySummary, themeId: ThemeId) {
         MetricCard(
             eyebrow = stringResource(R.string.home7_week_memory_en),
             value = summary.profileUpdateCount,
-            label = stringResource(R.string.home7_stat_updates),
+            // profileUpdateCount 数的是 UsageKind.MEMORY；用与用量页同一句「记忆更新」，不再叫「画像更新」
+            label = stringResource(R.string.home7_usage_kind_memory),
             modifier = Modifier.weight(1f)
         )
     }
@@ -150,7 +155,12 @@ private fun RhythmCard(points: List<WeeklyDayPoint>) {
                 modifier = Modifier.padding(top = 8.dp)
             )
         } else {
-            WeekLineChart(values = points.map { it.replyCount }, modifier = Modifier.fillMaxWidth().padding(top = 8.dp))
+            val values = points.map { it.replyCount }
+            val chartMax = values.maxOrNull() ?: 0
+            Row(modifier = Modifier.fillMaxWidth().padding(top = 8.dp)) {
+                WeekChartTicks(max = chartMax, modifier = Modifier.height(132.dp))
+                WeekLineChart(values = values, max = chartMax, modifier = Modifier.weight(1f))
+            }
             Row(modifier = Modifier.fillMaxWidth()) {
                 points.forEach { point ->
                     Text(
@@ -167,11 +177,29 @@ private fun RhythmCard(points: List<WeeklyDayPoint>) {
 }
 
 /**
- * 过去 7 天回复折线：x 均分，y 以最大值归一，四条水平虚线做网格。
+ * 纵轴刻度：与折线的四条水平网格线同高，自上而下 max → 0。
+ * 数值按整数分档，由调用方传入与折线同一个 max，避免图和刻度各算一套。
+ */
+@Composable
+private fun WeekChartTicks(max: Int, modifier: Modifier = Modifier) {
+    val palette = LoveBrainTheme.colors
+    Column(
+        modifier = modifier.testTag(HomeTags.WEEK_CHART_TICKS).padding(end = 5.dp),
+        verticalArrangement = Arrangement.SpaceBetween,
+        horizontalAlignment = Alignment.End
+    ) {
+        repeat(4) { i ->
+            Text((max - max * i / 3).toString(), style = HomeText.Tiny, color = Spec.subText(palette))
+        }
+    }
+}
+
+/**
+ * 过去 7 天回复折线：x 均分，y 以 [max] 归一，四条水平虚线做网格。
  * 全 0 时不编造高度——所有点落在贴底基线，空态就该长得像空态。
  */
 @Composable
-private fun WeekLineChart(values: List<Int>, modifier: Modifier = Modifier) {
+private fun WeekLineChart(values: List<Int>, max: Int, modifier: Modifier = Modifier) {
     val palette = LoveBrainTheme.colors
     Canvas(modifier = modifier.height(132.dp)) {
         // 上下各留 3dp，描边圆点不被画布边缘切掉
@@ -183,7 +211,6 @@ private fun WeekLineChart(values: List<Int>, modifier: Modifier = Modifier) {
         // 单点时居中，避免除零
         val stepX = if (values.size > 1) (right - left) / (values.size - 1) else 0f
         val startX = if (values.size > 1) left else size.width / 2f
-        val max = values.maxOrNull() ?: 0
         val dash = PathEffect.dashPathEffect(floatArrayOf(3.dp.toPx(), 4.dp.toPx()), 0f)
 
         repeat(4) { i ->
@@ -255,6 +282,7 @@ private fun ActivityTimeline(activities: List<ActivityRecord>) {
         activities.forEachIndexed { index, activity ->
             ActivityEvent(
                 title = activity.personName + " " + MIDDLE_DOT + " " + activity.title,
+                date = formatActivityDate(activity.createdAtMillis),
                 subtitle = stringResource(activityKindLabel(activity.kind)),
                 // 末条不留底距，由面板内边距收口
                 modifier = Modifier.padding(bottom = if (index < activities.lastIndex) Spec.TIMELINE_EVENT_BOTTOM else 0.dp)
@@ -265,7 +293,7 @@ private fun ActivityTimeline(activities: List<ActivityRecord>) {
 
 /** 时间轴一节：左侧圆点 + 右侧标题与类型小字。 */
 @Composable
-private fun ActivityEvent(title: String, subtitle: String, modifier: Modifier = Modifier) {
+private fun ActivityEvent(title: String, date: String, subtitle: String, modifier: Modifier = Modifier) {
     val palette = LoveBrainTheme.colors
     // 高度取内容最小固有高度，轨道列才能跟着文本一起撑满这一节
     Row(modifier = modifier.fillMaxWidth().height(IntrinsicSize.Min), verticalAlignment = Alignment.Top) {
@@ -289,6 +317,12 @@ private fun ActivityEvent(title: String, subtitle: String, modifier: Modifier = 
         }
         Column(modifier = Modifier.weight(1f).padding(start = Spec.TIMELINE_PADDING_LEFT)) {
             Text(title, style = HomeText.Small.copy(fontWeight = FontWeight.Medium), color = Spec.stateText(palette))
+            Text(
+                date,
+                style = HomeText.Tiny,
+                color = palette.accent,
+                modifier = Modifier.padding(top = 2.dp).testTag(HomeTags.WEEK_TIMELINE_DATE)
+            )
             Text(subtitle, style = HomeText.Tiny, color = Spec.subText(palette))
         }
     }
@@ -297,8 +331,12 @@ private fun ActivityEvent(title: String, subtitle: String, modifier: Modifier = 
 // U+00B7 是标点而非文案，资源表没有它的 key；写码位转义，与 home7_usage_entry_meta 里的间隔点同一码位
 private const val MIDDLE_DOT = "\u00B7"
 
+// 时间线只标日期（与用量明细同为 MM.dd）； SimpleDateFormat 非线程安全，每次格式化各建各的
+private fun formatActivityDate(createdAtMillis: Long): String =
+    SimpleDateFormat("MM.dd", Locale.getDefault()).format(Date(createdAtMillis))
+
 private fun activityKindLabel(kind: ActivityKind): Int = when (kind) {
-    ActivityKind.MEMORY -> R.string.home7_stat_updates
+    ActivityKind.MEMORY -> R.string.home7_usage_kind_memory
     ActivityKind.SUPPLEMENT -> R.string.home7_usage_kind_supplement
     ActivityKind.PROFILE_UPDATE -> R.string.home7_stat_updates
 }

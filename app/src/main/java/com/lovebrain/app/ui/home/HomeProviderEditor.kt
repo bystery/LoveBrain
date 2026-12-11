@@ -12,9 +12,11 @@ import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.width
+import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.key
 import androidx.compose.runtime.mutableStateOf
@@ -51,12 +53,18 @@ internal fun ProviderFormContent(state: HomeUiState, editor: ProviderEditorState
     // VM 派发即删、没有确认，所以二次确认由本页局部状态承担
     var confirmDelete by remember(editorSessionKey(editor)) { mutableStateOf(false) }
     var keyVisible by remember(editorSessionKey(editor)) { mutableStateOf(false) }
+    // 和 HomeSubPage 共用同一个滚动状态：删除确认在表单最底部，展开后要自动滚进视口
+    val scrollState = rememberScrollState()
+    LaunchedEffect(confirmDelete) {
+        if (confirmDelete) scrollState.animateScrollTo(scrollState.maxValue)
+    }
 
     HomeSubPage(
         title = stringResource(if (isNew) R.string.home7_form_add_title else R.string.home7_form_edit_title),
         backLabel = stringResource(R.string.home7_form_back),
         onBack = { onIntent(HomeIntent.CancelProviderEdit) },
         eyebrow = stringResource(R.string.home7_form_eyebrow),
+        scrollState = scrollState,
         footer = {
             Row(horizontalArrangement = Arrangement.spacedBy(Spacing.sm), verticalAlignment = Alignment.CenterVertically) {
                 SecondaryButton(
@@ -178,13 +186,15 @@ private fun KeyGroup(
                 if (hasStoredKey) R.string.home7_form_key_keep_placeholder else R.string.home7_form_key_placeholder
             ),
             passwordVisible = keyVisible,
+            modifier = Modifier.testTag(HomeTags.KEY_FIELD),
             trailingAction = {
-                // 图标与无障碍名都不随状态变，按下即切换显隐
                 IconButton(
-                    label = stringResource(R.string.home7_form_key_toggle),
+                    label = stringResource(if (keyVisible) R.string.home7_form_key_hide else R.string.home7_form_key_show),
                     onClick = onToggleKeyVisible,
                     icon = LbIcons.Eye,
-                    iconSize = 16.dp
+                    iconSize = 16.dp,
+                    iconCrossedOut = !keyVisible,
+                    modifier = Modifier.testTag(HomeTags.KEY_TOGGLE)
                 )
             }
         )

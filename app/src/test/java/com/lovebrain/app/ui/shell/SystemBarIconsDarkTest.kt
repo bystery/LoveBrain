@@ -12,10 +12,11 @@ class SystemBarIconsDarkTest {
 
     private fun iconsDark(
         route: AppRoute = AppRoute.Home,
-        homeModal: Boolean = false,
+        homeDarkIcons: Boolean = false,
+        profileDarkIcons: Boolean = false,
         knowledgeModal: Boolean = false,
         profileModal: Boolean = false
-    ) = systemBarIconsDark(route, homeModal, knowledgeModal, profileModal)
+    ) = systemBarIconsDark(route, homeDarkIcons, profileDarkIcons, knowledgeModal, profileModal)
 
     @Test
     fun `knowledge list and detail both use dark icons on the paper top bar`() {
@@ -24,21 +25,21 @@ class SystemBarIconsDarkTest {
     }
 
     @Test
-    fun `home uses light icons on the overview cover and on every sub page`() {
-        // Why: 二级页的面板自「状态栏 + 14dp」才开始，状态栏下方正对着深色封面 + 19% 暗遮罩，
-        //      深色图标会变成深底黑字；所以首页不分子页一律浅色图标。
+    fun `home changes icon tone as the cover scrolls away`() {
         assertFalse(iconsDark(route = AppRoute.Home))
+        assertTrue(iconsDark(route = AppRoute.Home, homeDarkIcons = true))
     }
 
     @Test
-    fun `profile wallpaper uses light icons`() {
+    fun `profile changes icon tone as the wallpaper scrolls away`() {
         assertFalse(iconsDark(route = AppRoute.Profile))
+        assertTrue(iconsDark(route = AppRoute.Profile, profileDarkIcons = true))
     }
 
     @Test
-    fun `any open modal forces light icons regardless of the page underneath`() {
-        assertFalse(iconsDark(route = AppRoute.Home, homeModal = true))
+    fun `deep scrims show light icons on their own route`() {
         assertFalse(iconsDark(route = AppRoute.Knowledge(), knowledgeModal = true))
-        assertFalse(iconsDark(route = AppRoute.Profile, profileModal = true))
+        assertFalse(iconsDark(route = AppRoute.Profile, profileDarkIcons = true, profileModal = true))
+        assertTrue(iconsDark(route = AppRoute.Home, homeDarkIcons = true, profileModal = true))
     }
 }

@@ -16,25 +16,24 @@ import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.platform.testTag
+import com.lovebrain.app.core.designsystem.LbIcons
+import com.lovebrain.app.core.designsystem.LoveBrainTheme
 import com.lovebrain.app.model.TrendPoint
 import kotlin.math.roundToInt
 
 /**
- * 图表本体：画布 + 焦点行。不足 2 点时显「继续积累」空态，不画图。
+ * 图表本体：画布 + 焦点行。不足 2 点时显统一空态，不画图。
  * 标题行与翻页钮在 [TrendHeadingRow]——洞察标题夹在标题行与图之间，三者不能封在同一个组件里。
  */
 @Composable
 internal fun TrendChart(trend: List<TrendPoint>, viewport: TrendViewport, modifier: Modifier = Modifier) {
     if (!trend.hasTrend()) {
-        Text(
-            text = "继续积累对话后生成趋势",
-            style = KnowledgeText.TrendEmpty,
-            color = KnowledgeSpec.TREND_EMPTY_INK,
-            modifier = modifier
-                .fillMaxWidth()
-                .padding(vertical = KnowledgeSpec.TREND_EMPTY_VERTICAL, horizontal = KnowledgeSpec.TREND_EMPTY_HORIZONTAL)
-                .testTag(KnowledgeTags.TREND_EMPTY)
-        )
+        Box(modifier = modifier.fillMaxWidth().testTag(KnowledgeTags.TREND_EMPTY)) {
+            EmptyBlock(
+                text = "继续积累对话后生成趋势",
+                icon = LbIcons.Trend
+            )
+        }
         return
     }
     Column(modifier = modifier.fillMaxWidth()) {
@@ -43,9 +42,10 @@ internal fun TrendChart(trend: List<TrendPoint>, viewport: TrendViewport, modifi
     }
 }
 
-/** 焦点行：圆点 + 完整日期 + 分值在左，「聊天活跃度」在右。 */
+/** 焦点行：圆点 + 完整日期 + 分值在左，「聊天活跃度」在右（随主题配色）。 */
 @Composable
 private fun TrendFocusRow(focused: TrendPoint) {
+    val palette = LoveBrainTheme.colors
     Row(
         modifier = Modifier
             .fillMaxWidth()
@@ -60,11 +60,11 @@ private fun TrendFocusRow(focused: TrendPoint) {
                 modifier = Modifier
                     .size(KnowledgeSpec.TREND_FOCUS_DOT_SIZE)
                     .clip(RoundedCornerShape(50))
-                    .background(KnowledgeSpec.TREND_FOCUS_DOT)
+                    .background(palette.accent)
             )
-            Text(focused.date, style = KnowledgeText.TrendFocus, color = KnowledgeSpec.TREND_FOCUS_LABEL)
-            Text("${focused.score}", style = KnowledgeSpec.TREND_FOCUS_VALUE, color = KnowledgeSpec.TREND_FOCUS_INK)
+            Text(focused.date, style = KnowledgeText.TrendFocus, color = KnowledgeInk.ink(palette, KnowledgeInk.SUB))
+            Text("${focused.score}", style = KnowledgeText.TrendFocus, color = palette.accentDeep)
         }
-        Text("聊天活跃度", style = KnowledgeSpec.TREND_FOCUS_RIGHT_STYLE, color = KnowledgeSpec.TREND_FOCUS_RIGHT)
+        Text("聊天活跃度", style = KnowledgeSpec.TREND_FOCUS_RIGHT_STYLE, color = KnowledgeInk.ink(palette, KnowledgeInk.MUTED))
     }
 }

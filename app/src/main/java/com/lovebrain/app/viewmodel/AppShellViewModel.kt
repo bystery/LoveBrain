@@ -45,8 +45,24 @@ class AppShellViewModel(
     fun dispatch(intent: AppIntent) {
         when (intent) {
             is AppIntent.Navigate -> {
-                if (!_uiState.value.navigationBlocked) {
-                    _uiState.update { it.copy(route = intent.route) }
+                _uiState.update { state ->
+                    if (state.navigationBlocked) state else state.copy(route = intent.route)
+                }
+            }
+            is AppIntent.OpenKnowledgeFromHome -> {
+                _uiState.update { state ->
+                    if (state.route == AppRoute.Home) {
+                        state.copy(route = AppRoute.Knowledge(intent.personId), navigationBlocked = false)
+                    } else {
+                        state
+                    }
+                }
+            }
+            is AppIntent.SyncKnowledgePerson -> {
+                _uiState.update { state ->
+                    val route = state.route as? AppRoute.Knowledge ?: return@update state
+                    if (route.personId == intent.personId) state
+                    else state.copy(route = route.copy(personId = intent.personId))
                 }
             }
             is AppIntent.ChooseTheme -> {
@@ -66,11 +82,13 @@ class AppShellViewModel(
                 }
             }
             is AppIntent.SetNavigationBlocked -> {
-                _uiState.update { it.copy(navigationBlocked = intent.blocked) }
+                _uiState.update { state ->
+                    if (state.route == intent.route) state.copy(navigationBlocked = intent.blocked) else state
+                }
             }
             AppIntent.Back -> {
-                if (!_uiState.value.navigationBlocked && _uiState.value.route !is AppRoute.Knowledge) {
-                    _uiState.update { it.copy(route = AppRoute.Knowledge()) }
+                _uiState.update { state ->
+                    if (state.navigationBlocked) state else state.copy(route = AppRoute.Home)
                 }
             }
         }

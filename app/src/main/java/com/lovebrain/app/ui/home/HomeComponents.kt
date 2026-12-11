@@ -24,7 +24,10 @@ import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.statusBars
 import androidx.compose.foundation.layout.width
+import androidx.compose.foundation.layout.widthIn
+import androidx.compose.foundation.layout.wrapContentWidth
 import androidx.compose.foundation.rememberScrollState
+import androidx.compose.foundation.ScrollState
 import androidx.compose.foundation.selection.selectable
 import androidx.compose.foundation.selection.toggleable
 import androidx.compose.foundation.shape.CircleShape
@@ -133,9 +136,20 @@ object HomeTags {
     const val A11Y_GO = "home7_a11y_go"
     const val TIMEOUT_OPTIONS = "home7_timeout_options"
     const val USAGE_AMOUNT = "home7_usage_amount"
+    const val USAGE_SPLIT_REPLY = "home7_usage_split_reply"
+    const val USAGE_SPLIT_MEMORY = "home7_usage_split_memory"
     const val USAGE_LIST = "home7_usage_list"
     const val PEOPLE_LIST = "home7_people_list"
+    const val PEOPLE_EMPTY_ACTION = "home7_people_empty_action"
     const val THEME_OPTION = "home7_theme_option"
+    const val LAUNCH_GUIDE = "home7_launch_guide"
+    const val DIAGNOSTICS_TOGGLE = "home7_diagnostics_toggle"
+    const val CONSENT_REVIEW = "home7_consent_review"
+    const val VERIFY_LOADING = "home7_verify_loading"
+    const val KEY_FIELD = "home7_key_field"
+    const val KEY_TOGGLE = "home7_key_toggle"
+    const val WEEK_TIMELINE_DATE = "home7_week_timeline_date"
+    const val WEEK_CHART_TICKS = "home7_week_chart_ticks"
 }
 
 /**
@@ -159,14 +173,20 @@ fun HomeSubPage(
     modifier: Modifier = Modifier,
     eyebrow: String? = null,
     footer: (@Composable () -> Unit)? = null,
+    /** 需要把某块内容自动滚进视口时由调用方持有同一个 ScrollState（如删除确认）。 */
+    scrollState: ScrollState? = null,
     content: @Composable ColumnScope.() -> Unit
 ) {
     BackHandler(onBack = onBack)
     val palette = LoveBrainTheme.colors
     val shape = RoundedCornerShape(topStart = Spec.SUBPAGE_RADIUS, topEnd = Spec.SUBPAGE_RADIUS)
+    val scroll = scrollState ?: rememberScrollState()
     Column(
         modifier = modifier
             .fillMaxSize()
+            // 大屏上居中成窄栏，不让纸色面板拉成巨幅；手机上 widthIn 不起效，几何与现有守卫一致。
+            .wrapContentWidth(Alignment.CenterHorizontally)
+            .widthIn(max = Spec.SUBPAGE_MAX_WIDTH)
             // Why padding 在 testTag 之前：带 tag 的语义节点应当就是用户看得见的那块纸色面板，
             // 断言「面板在屏内 / 露出下层封面」时量的才是面板而不是连留白一起算。
             // 代价是它的原点比根下移 SUBPAGE_TOP：对该节点 performTouchInput 时必须先减去 boundsInRoot.topLeft
@@ -181,7 +201,7 @@ fun HomeSubPage(
             modifier = Modifier
                 .fillMaxWidth()
                 .weight(1f)
-                .verticalScroll(rememberScrollState())
+                .verticalScroll(scroll)
                 .padding(
                     start = Spec.SUBPAGE_SCROLL_HORIZONTAL,
                     end = Spec.SUBPAGE_SCROLL_HORIZONTAL,

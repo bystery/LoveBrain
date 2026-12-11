@@ -4,6 +4,7 @@ import androidx.compose.foundation.background
 import androidx.compose.foundation.border
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
+import androidx.compose.foundation.layout.BoxWithConstraints
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
@@ -12,6 +13,7 @@ import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
+import androidx.compose.foundation.layout.widthIn
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
@@ -62,63 +64,70 @@ private fun ChatDayHeader(day: String) {
 }
 
 /**
- * 左「对方」/ 右「我」的气泡。对方气泡缺左上角，我方缺右上角。
- * 「气泡 + 时间」这一列最宽占行的 76%。
- * 我方底色与描边对应人物配色的 [PersonPalette.bg2] / [PersonPalette.bg]。
+ * 左右完全对称的气泡布局：
+ * - 对方在左、我方在右，均以顶角对齐头像且尖角靠向己侧头像；
+ * - 基于整行可用宽度计算同一气泡最大宽度上限，避免左右气泡最大宽度不等或挤掉右侧头像。
  */
 @Composable
 internal fun ChatBubble(message: ChatRecord, summary: PersonSummary, tone: PersonPalette) {
     val palette = LoveBrainTheme.colors
     val mine = message.isMine()
-    Row(
-        modifier = Modifier.fillMaxWidth(),
-        horizontalArrangement = if (mine) Arrangement.End else Arrangement.Start,
-        verticalAlignment = Alignment.Bottom
-    ) {
-        if (!mine) {
-            PersonPortrait(
-                avatarIndex = summary.avatarIndex,
-                photoFileName = summary.photoPath,
-                modifier = Modifier
-                    .size(KnowledgeSpec.CHAT_AVATAR)
-                    .clip(RoundedCornerShape(KnowledgeSpec.CHAT_AVATAR_RADIUS))
-                    .background(tone.light)
-            )
-            Spacer(modifier = Modifier.width(KnowledgeSpec.CHAT_ROW_GAP))
-        }
-        Column(modifier = Modifier.fillMaxWidth(KnowledgeSpec.CHAT_BUBBLE_MAX_FRACTION)) {
-            val radius = KnowledgeSpec.CHAT_BUBBLE_RADIUS
-            val shape = if (mine) RoundedCornerShape(radius, 0.dp, radius, radius) else RoundedCornerShape(0.dp, radius, radius, radius)
-            Text(
-                text = message.text,
-                style = KnowledgeText.ChatBubble,
-                color = palette.dark,
-                modifier = Modifier
-                    .clip(shape)
-                    .background(if (mine) tone.bg2 else palette.card)
-                    .border(KnowledgeSpec.CARD_BORDER_WIDTH, if (mine) tone.bg else palette.line, shape)
-                    .padding(horizontal = KnowledgeSpec.CHAT_BUBBLE_PADDING_H, vertical = KnowledgeSpec.CHAT_BUBBLE_PADDING_V)
-                    .align(if (mine) Alignment.End else Alignment.Start)
-            )
-            Text(
-                text = if (message.dayKey == "日期未记录") "时间未记录" else formatChatTime(message.epochMillis),
-                style = KnowledgeText.ChatTime,
-                color = KnowledgeInk.ink(palette, KnowledgeInk.SUB),
-                modifier = Modifier
-                    .padding(top = KnowledgeSpec.CHAT_TIME_TOP)
-                    .align(if (mine) Alignment.End else Alignment.Start)
-            )
-        }
-        if (mine) {
-            Spacer(modifier = Modifier.width(KnowledgeSpec.CHAT_ROW_GAP))
-            Box(
-                modifier = Modifier
-                    .size(KnowledgeSpec.CHAT_AVATAR)
-                    .clip(RoundedCornerShape(KnowledgeSpec.CHAT_AVATAR_RADIUS))
-                    .background(KnowledgeSpec.CHAT_ME_PLATE),
-                contentAlignment = Alignment.Center
+    BoxWithConstraints(modifier = Modifier.fillMaxWidth()) {
+        val bubbleMax = (maxWidth * KnowledgeSpec.CHAT_BUBBLE_MAX_FRACTION - KnowledgeSpec.CHAT_AVATAR - KnowledgeSpec.CHAT_ROW_GAP)
+            .coerceAtLeast(120.dp)
+            .coerceAtMost(420.dp)
+        Row(
+            modifier = Modifier.fillMaxWidth(),
+            horizontalArrangement = if (mine) Arrangement.End else Arrangement.Start,
+            verticalAlignment = Alignment.Top
+        ) {
+            if (!mine) {
+                PersonPortrait(
+                    avatarIndex = summary.avatarIndex,
+                    photoFileName = summary.photoPath,
+                    modifier = Modifier
+                        .size(KnowledgeSpec.CHAT_AVATAR)
+                        .clip(RoundedCornerShape(KnowledgeSpec.CHAT_AVATAR_RADIUS))
+                        .background(tone.light)
+                        .border(KnowledgeSpec.CARD_BORDER_WIDTH, palette.line, RoundedCornerShape(KnowledgeSpec.CHAT_AVATAR_RADIUS))
+                )
+                Spacer(modifier = Modifier.width(KnowledgeSpec.CHAT_ROW_GAP))
+            }
+            Column(
+                modifier = Modifier.widthIn(max = bubbleMax),
+                horizontalAlignment = if (mine) Alignment.End else Alignment.Start
             ) {
-                Text("我", style = KnowledgeText.MeBox, color = palette.accent)
+                val radius = KnowledgeSpec.CHAT_BUBBLE_RADIUS
+                val shape = if (mine) RoundedCornerShape(radius, 0.dp, radius, radius) else RoundedCornerShape(0.dp, radius, radius, radius)
+                Text(
+                    text = message.text,
+                    style = KnowledgeText.ChatBubble,
+                    color = palette.dark,
+                    modifier = Modifier
+                        .clip(shape)
+                        .background(if (mine) tone.bg2 else palette.card)
+                        .border(KnowledgeSpec.CARD_BORDER_WIDTH, if (mine) tone.bg else palette.line, shape)
+                        .padding(horizontal = KnowledgeSpec.CHAT_BUBBLE_PADDING_H, vertical = KnowledgeSpec.CHAT_BUBBLE_PADDING_V)
+                )
+                Text(
+                    text = if (message.dayKey == "日期未记录") "时间未记录" else formatChatTime(message.epochMillis),
+                    style = KnowledgeText.ChatTime,
+                    color = KnowledgeInk.ink(palette, KnowledgeInk.SUB),
+                    modifier = Modifier.padding(top = KnowledgeSpec.CHAT_TIME_TOP)
+                )
+            }
+            if (mine) {
+                Spacer(modifier = Modifier.width(KnowledgeSpec.CHAT_ROW_GAP))
+                Box(
+                    modifier = Modifier
+                        .size(KnowledgeSpec.CHAT_AVATAR)
+                        .clip(RoundedCornerShape(KnowledgeSpec.CHAT_AVATAR_RADIUS))
+                        .background(KnowledgeSpec.CHAT_ME_PLATE)
+                        .border(KnowledgeSpec.CARD_BORDER_WIDTH, palette.line, RoundedCornerShape(KnowledgeSpec.CHAT_AVATAR_RADIUS)),
+                    contentAlignment = Alignment.Center
+                ) {
+                    Text("我", style = KnowledgeText.MeBox, color = palette.accent)
+                }
             }
         }
     }

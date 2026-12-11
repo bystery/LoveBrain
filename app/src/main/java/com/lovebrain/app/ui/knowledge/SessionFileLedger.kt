@@ -8,6 +8,7 @@ import androidx.compose.runtime.saveable.listSaver
 import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.setValue
 import com.lovebrain.app.feature.knowledge.EditorState
+import com.lovebrain.app.feature.knowledge.FormSaveState
 import com.lovebrain.app.feature.knowledge.KnowledgeUiState
 import com.lovebrain.app.feature.knowledge.SaveStatus
 import com.lovebrain.app.ui.media.LocalPrivateMediaStore
@@ -46,4 +47,4 @@ internal fun rememberStagedMedia(
 }
 
 private fun KnowledgeUiState.canSettleDraftMedia() =
-    editor == EditorState.Closed && save != SaveStatus.Saving && savingSupplements.isEmpty()
+    editor == EditorState.Closed && save != SaveStatus.Saving && formSave !is FormSaveState.Saving

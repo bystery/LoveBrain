@@ -7,6 +7,7 @@ import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.ExperimentalLayoutApi
 import androidx.compose.foundation.layout.FlowRow
+import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.fillMaxHeight
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
@@ -15,6 +16,7 @@ import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
+import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
@@ -23,18 +25,21 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.draw.clipToBounds
 import androidx.compose.ui.draw.shadow
+import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.platform.testTag
+import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.text.TextStyle
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.dp
+import com.lovebrain.app.core.designsystem.AppDimens
+import com.lovebrain.app.core.designsystem.LbIcons
 import com.lovebrain.app.core.designsystem.LoveBrainDesignTokens
 import com.lovebrain.app.core.designsystem.PersonPalette
 import com.lovebrain.app.model.PersonSummary
 
 /**
- * 人物海报卡的三档尺寸规格（置顶大卡 / 双列网格卡 / 编辑器实时预览）。每档把全部差异列在这里，
- * 页面不靠 `if` 链反推——三档之间有 7 处尺寸不同，散落成条件分支后难以对照检查。
+ * 人物海报卡的三档尺寸规格（置顶大卡 / 双列网格卡 / 编辑器实时预览）。
  */
 enum class PersonCardSize(
     val height: Dp,
@@ -44,7 +49,6 @@ enum class PersonCardSize(
     val radarBottom: Dp,
     val identityStart: Dp,
     val identityBottom: Dp,
-    /** 名字块的右边界：大卡用比例（给雷达留出右侧 43%），小卡与预览用固定 dp。 */
     val identityEndFraction: Float,
     val identityEnd: Dp,
     val nameStyle: TextStyle,
@@ -82,11 +86,12 @@ enum class PersonCardSize(
 }
 
 /**
- * 统一人物海报卡：立绘铺满 → 两向压暗 → 左上阶段标 → 右上置顶标（仅大卡）→
+ * 统一人物海报卡：立绘铺满 → 两向压暗 → 左上阶段标 → 右上置顶标与显式管理按钮 →
  * 左下白字名字 / 简介 / 标签 → 右下雷达。
  *
  * @param pinned 仅置顶大卡显示「置顶」标。
- * @param preview 编辑器实时预览：不显示雷达（新人物尚无分数，画「待分析」会误导）。
+ * @param preview 编辑器实时预览：不显示雷达与管理入口。
+ * @param onManage 显式管理入口回调（除长按外提供可直接点击的「…」管理按钮）。
  */
 @Composable
 fun PersonCard(
@@ -94,10 +99,10 @@ fun PersonCard(
     size: PersonCardSize,
     modifier: Modifier = Modifier,
     pinned: Boolean = false,
-    preview: Boolean = false
+    preview: Boolean = false,
+    onManage: (() -> Unit)? = null
 ) {
     val tone: PersonPalette = LoveBrainDesignTokens.personPalette(summary.paletteIndex)
-    // 预览卡不是列表项，不挂 tag：否则会与真正的卡片或抽屉节点在语义树里撞名
     val cardTag = when (size) {
         PersonCardSize.HERO -> KnowledgeTags.HERO_CARD
         PersonCardSize.GRID -> KnowledgeTags.PERSON_CARD
@@ -126,8 +131,43 @@ fun PersonCard(
             spec = KnowledgeSpec.PHASE_BADGE,
             modifier = Modifier.align(Alignment.TopStart).padding(KnowledgeSpec.PHASE_OFFSET)
         )
-        if (pinned && !preview) {
-            PinnedMark(modifier = Modifier.align(Alignment.TopEnd).padding(top = KnowledgeSpec.PINNED_TOP, end = KnowledgeSpec.PINNED_END))
+        if (!preview && (pinned || onManage != null)) {
+            Row(
+                modifier = Modifier.align(Alignment.TopEnd),
+                verticalAlignment = Alignment.CenterVertically
+            ) {
+                if (pinned) {
+                    PinnedMark(
+                        modifier = Modifier.padding(
+                            top = if (onManage != null) 0.dp else KnowledgeSpec.PINNED_TOP,
+                            end = if (onManage != null) 2.dp else KnowledgeSpec.PINNED_END
+                        )
+                    )
+                }
+                if (onManage != null) {
+                    PressScaleBox(
+                        onClick = onManage,
+                        role = Role.Button,
+                        contentDescription = "管理 ${summary.name}",
+                        modifier = Modifier.size(AppDimens.TOUCH_TARGET_MIN_DP.dp)
+                    ) {
+                        Box(
+                            modifier = Modifier
+                                .size(28.dp)
+                                .clip(CircleShape)
+                                .background(Color.Black.copy(alpha = 0.28f))
+                                .border(1.dp, Color.White.copy(alpha = 0.26f), CircleShape),
+                            contentAlignment = Alignment.Center
+                        ) {
+                            KnowledgeIcon(
+                                imageVector = LbIcons.More,
+                                tint = KnowledgeSpec.CARD_INK,
+                                modifier = Modifier.size(16.dp)
+                            )
+                        }
+                    }
+                }
+            }
         }
         CardIdentity(summary, metrics = size, modifier = Modifier.align(Alignment.BottomStart))
         if (!preview) {
@@ -161,16 +201,10 @@ private fun CardPortrait(summary: PersonSummary, hero: Boolean) {
 
 /**
  * 左下名字块：名字、简介（有才画）、标签（有才画，最多三枚）。
- *
- * 右缘一律给右下角的雷达让位：大卡按卡宽比例留出右侧 43%，
- * 小卡与预览卡留固定内边距（分别 48dp / 45dp）。
- * [modifier] 由父 `Box` 用 `Modifier.align(...)` 给出对齐。
  */
 @OptIn(ExperimentalLayoutApi::class)
 @Composable
 private fun CardIdentity(summary: PersonSummary, metrics: PersonCardSize, modifier: Modifier = Modifier) {
-    // 大卡的比例约束必须排在 start 内边距之前：fillMaxWidth 以外层（整张卡）为基准，
-    // 排在 padding 之后会按「扣掉 start 之后的宽度」再取比例，右缘就不是 43% 了
     val width = if (metrics.identityEndFraction > 0f) {
         Modifier
             .fillMaxWidth(1f - metrics.identityEndFraction)
@@ -201,7 +235,6 @@ private fun CardIdentity(summary: PersonSummary, metrics: PersonCardSize, modifi
             )
         }
         if (summary.tags.isNotEmpty()) {
-            // 放不下就换行，最多两行，超出裁掉
             FlowRow(
                 modifier = Modifier
                     .padding(top = KnowledgeSpec.TAGS_TOP)

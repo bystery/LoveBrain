@@ -10,6 +10,7 @@ import com.lovebrain.app.domain.backup.readBounded
 import com.lovebrain.app.domain.port.PrivateMediaFormat
 import com.lovebrain.app.domain.port.PrivateMediaKey
 import com.lovebrain.app.feature.knowledge.CatalogKind
+import com.lovebrain.app.feature.knowledge.calibrateTrend
 import com.lovebrain.app.model.ChatGroup
 import com.lovebrain.app.model.ChatRecord
 import com.lovebrain.app.model.LifeItem
@@ -224,73 +225,35 @@ class KnowledgePureLogicTest {
         assertEquals("彼此呼应", energyVerdict(56))
     }
 
-    // ———————————————— 内容解析 ————————————————
-
     @Test
-    fun `life lines keep ids of unchanged rows and number changed rows after the max`() {
+    fun `life editor keeps existing ids and allocates new ids without colliding`() {
         val existing = listOf(LifeItem("L1", "日常", "旧内容"), LifeItem("L5", "兴趣", "旧兴趣"))
-        val parsed = ContentEditing.parseLife("日常 | 旧内容\n兴趣 | 新兴趣\n饮食 | 咖啡", existing)
-        assertEquals(3, parsed.size)
-        // 未改动的行继承原 id；改过或新增的行从现有最大序号之后取号，不冒用别人的 id
-        assertEquals(listOf("L1", "L6", "L7"), parsed.map { it.id })
-        assertEquals("咖啡", parsed[2].content)
+        val rows = listOf(
+            EditableLifeRow(id = "L1", category = "日常", content = "旧内容"),
+            EditableLifeRow(id = "L5", category = "兴趣", content = "新兴趣"),
+            EditableLifeRow(category = "饮食", content = "咖啡 | 茶")
+        )
+        val saved = (ContentEditing.buildStructuredLife(rows, existing) as StructuredBuildResult.Success).value
+        assertEquals(listOf("L1", "L5", "L6"), saved.map { it.id })
+        assertEquals("咖啡 | 茶", saved.last().content)
     }
 
     @Test
-    fun `a life list with no parseable ids still starts from one`() {
-        val parsed = ContentEditing.parseLife("日常 | 内容", listOf(LifeItem("legacy-a", "日常", "别的")))
-        assertEquals("L1", parsed.single().id)
+    fun `structured editors reject overflow before storage can truncate rows`() {
+        val lives = List(201) { EditableLifeRow(content = "生活") }
+        val memories = List(201) { EditableMemoryRow(fullDate = "2026-12-01", title = "共同记忆") }
+        val traits = List(5) { EditableTraitRow(label = "维度", value = "观察") }
+        assertTrue(ContentEditing.buildStructuredLife(lives, emptyList()) is StructuredBuildResult.Error)
+        assertTrue(ContentEditing.buildStructuredMemories(memories, emptyList()) is StructuredBuildResult.Error)
+        assertTrue(ContentEditing.buildStructuredObservation("", "", "", traits, "") is StructuredBuildResult.Error)
     }
 
     @Test
-    fun `malformed life lines are dropped`() {
-        val parsed = ContentEditing.parseLife("只有一段\n | 空\n合法 | 内容", emptyList())
-        assertEquals(1, parsed.size)
-        assertEquals("合法", parsed[0].category)
-    }
-
-    @Test
-    fun `memory rows keep ids and status only when every field is unchanged`() {
-        val existing = listOf(MemoryItem("M1", "2026-01-01", "旧", "旧内容", MemoryStatus.PLANNED))
-        // 改了内容的行不再继承「已计划」：后台按 id 定位增量，旧状态属于旧内容
-        val parsed = ContentEditing.parseMemories("2026-01-01 | 旧 | 新内容\n2026-02-02 | 新 | 新内容", existing)
-        assertEquals(listOf("M2", "M3"), parsed.map { it.id })
-        assertEquals(MemoryStatus.OCCURRED, parsed[0].status)
-        assertEquals(MemoryStatus.OCCURRED, parsed[1].status)
-
-        val same = ContentEditing.parseMemories("2026-01-01 | 旧 | 旧内容", existing)
-        assertEquals("M1", same.single().id)
-        assertEquals(MemoryStatus.PLANNED, same.single().status)
-    }
-
-    @Test
-    fun `observation is null only when every field is blank`() {
-        assertNull(ContentEditing.buildObservation("", "", "", "", ""))
-        val observation = ContentEditing.buildObservation("安静", "观察标题", "描述", "爱猫 | 养了两只\n", "多倾听")
-        assertNotNull(observation)
-        assertEquals(1, observation!!.traits.size)
-        assertEquals("爱猫", observation.traits[0].label)
-        assertEquals("多倾听", observation.advice)
-    }
-
-    @Test
-    fun `traits are capped at four`() {
-        val text = (1..6).joinToString("\n") { "项$it | 值$it" }
-        assertEquals(4, ContentEditing.parseTraits(text).size)
-    }
-
-    @Test
-    fun `highlights split on both comma kinds and are capped at six and 22 chars`() {
-        val highlights = ContentEditing.parseHighlights("a, b，c,  ,${"x".repeat(30)}")
-        assertEquals(listOf("a", "b", "c", "x".repeat(22)), highlights)
-        assertEquals(6, ContentEditing.parseHighlights((1..9).joinToString(",") { "w$it" }).size)
-    }
-
-    @Test
-    fun `recent and insight are null when blank`() {
-        assertNull(ContentEditing.buildRecent("", "", "关键词"))
+    fun `empty optional structured cards can be cleared`() {
+        val observation = ContentEditing.buildStructuredObservation("", "", "", emptyList(), "")
+        assertNull((observation as StructuredBuildResult.Success).value)
+        assertNull(ContentEditing.buildStructuredRecent("", "", emptyList(), "", null))
         assertNull(ContentEditing.buildInsight("  ", ""))
-        assertNotNull(ContentEditing.buildRecent("状态", "", ""))
     }
 
     @Test
@@ -360,6 +323,85 @@ class KnowledgePureLogicTest {
             SupplementItem("a", PersonId("p"), "2026-01-01", SupplementKind.GIFT, "")
         )
         assertEquals(listOf("c", "b", "a"), sortedSupplements(items).map { it.id })
+    }
+
+    @Test
+    fun `same day supplements sort newest createdAtMillis first`() {
+        val items = listOf(
+            SupplementItem("sup_z", PersonId("p"), "2026-03-01", SupplementKind.MEET, "早", createdAtMillis = 100L),
+            SupplementItem("sup_a", PersonId("p"), "2026-03-01", SupplementKind.CALL, "晚", createdAtMillis = 200L)
+        )
+        assertEquals(listOf("sup_a", "sup_z"), sortedSupplements(items).map { it.id })
+    }
+
+    // ———————————————— 结构化内容编辑校验 ————————————————
+
+    @Test
+    fun `structured memories keep all three states, legacy null, and blank content without dropping rows`() {
+        val existing = listOf(
+            MemoryItem("M1", "2026-01-01", "约看展", "", MemoryStatus.PLANNED),
+            MemoryItem("M2", "2026-01-02", "旧状态", "内容", null),
+            MemoryItem("M3", "2026-01-03", "爽约", "改期", MemoryStatus.CANCELLED)
+        )
+        val rows = listOf(
+            EditableMemoryRow("k1", "M1", "2026-01-01", "约看展（更新）", "", MemoryStatus.PLANNED, "2026-01-01"),
+            EditableMemoryRow("k2", "M2", "2026-01-02", "旧状态", "内容", null, "2026-01-02"),
+            EditableMemoryRow("k3", "M3", "2026-01-03", "爽约", "改期", MemoryStatus.CANCELLED, "2026-01-03"),
+            EditableMemoryRow("k4", null, "2026-02-01", "新记忆", "", MemoryStatus.OCCURRED, null)
+        )
+        val result = ContentEditing.buildStructuredMemories(rows, existing)
+        assertTrue(result is StructuredBuildResult.Success)
+        val saved = (result as StructuredBuildResult.Success).value
+        assertEquals(4, saved.size)
+        assertEquals(listOf("M1", "M2", "M3", "M4"), saved.map { it.id })
+        assertEquals(listOf(MemoryStatus.PLANNED, null, MemoryStatus.CANCELLED, MemoryStatus.OCCURRED), saved.map { it.status })
+    }
+
+    @Test
+    fun `structured editors reject incomplete rows explicitly instead of dropping them silently`() {
+        val lifeRes = ContentEditing.buildStructuredLife(
+            listOf(EditableLifeRow("k1", "L1", "日常", "")),
+            emptyList()
+        )
+        assertTrue(lifeRes is StructuredBuildResult.Error)
+
+        val memRes = ContentEditing.buildStructuredMemories(
+            listOf(EditableMemoryRow("k1", null, "2026-13-40", "标题", "", MemoryStatus.OCCURRED, null)),
+            emptyList()
+        )
+        assertTrue(memRes is StructuredBuildResult.Error)
+
+        val obsRes = ContentEditing.buildStructuredObservation(
+            label = "温柔",
+            title = "观察",
+            description = "描述",
+            traits = listOf(EditableTraitRow("k1", "沟通", "")),
+            advice = ""
+        )
+        assertTrue(obsRes is StructuredBuildResult.Error)
+    }
+
+    // ———————————————— 趋势校准与焦点同步 ————————————————
+
+    @Test
+    fun `calibrateTrend prevents a single short message day from spiking to 100`() {
+        val singleMsgChats = listOf(
+            ChatGroup("2026-11-20", listOf(message("2026-11-20", "1", "嗨"))),
+            ChatGroup("2026-11-21", listOf(message("2026-11-21", "2", "早安")))
+        )
+        val rawTrend = listOf(TrendPoint("2026-11-20", 100), TrendPoint("2026-11-21", 100))
+        val calibrated = calibrateTrend(rawTrend, singleMsgChats)
+        assertEquals(2, calibrated.size)
+        assertTrue("单条消息日不应拉满 100：${calibrated[0].score}", calibrated[0].score < 30)
+        assertTrue("单条消息日不应拉满 100：${calibrated[1].score}", calibrated[1].score < 30)
+        assertEquals(rawTrend, calibrateTrend(rawTrend, emptyList()))
+    }
+
+    @Test
+    fun `syncFocusOnScroll keeps focus inside the paged window`() {
+        val step = TrendLayout.step(320f, 19f)
+        assertEquals(6, TrendLayout.syncFocusOnScroll(0f, step, 10))
+        assertEquals(9, TrendLayout.syncFocusOnScroll(TrendLayout.maxScroll(320f, 19f, 10, step), step, 10))
     }
 
     // ———————————————— 能量环 ————————————————

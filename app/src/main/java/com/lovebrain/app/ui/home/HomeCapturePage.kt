@@ -207,6 +207,7 @@ private fun SoftPanel(modifier: Modifier = Modifier, content: @Composable Column
 @Composable
 private fun PermissionsTab(capture: CaptureUiState, onIntent: (HomeIntent) -> Unit) {
     var showConsent by remember { mutableStateOf(false) }
+    var showDiagnostics by remember { mutableStateOf(false) }
     val a11yGranted = capture.permissions.accessibilityGranted
     val consentAgreed = capture.consentAgreed
     val toggleConsent: () -> Unit = { showConsent = !showConsent }
@@ -218,11 +219,13 @@ private fun PermissionsTab(capture: CaptureUiState, onIntent: (HomeIntent) -> Un
             subtitle = stringResource(if (consentAgreed) R.string.home7_perm_consent_agreed else R.string.home7_perm_consent_pending),
             badge = stringResource(if (consentAgreed) R.string.home7_perm_consent_badge_agreed else R.string.home7_perm_consent_badge_pending),
             tone = if (consentAgreed) TagTone.GOOD else TagTone.WARN,
-            // 已同意后这一行只是读数，不给点击动作。
-            onTap = if (consentAgreed) null else toggleConsent
+            // 已同意后仍可点开回看，只是不再重新征求同意
+            modifier = Modifier.testTag(HomeTags.CONSENT_REVIEW),
+            onTap = toggleConsent
         )
         if (showConsent) {
             ConsentPanel(
+                agreed = consentAgreed,
                 onCancel = { showConsent = false },
                 onAgree = {
                     onIntent(HomeIntent.AcceptCaptureConsent(AppConfig.CAPTURE_DISCLOSURE_VERSION))
@@ -243,7 +246,11 @@ private fun PermissionsTab(capture: CaptureUiState, onIntent: (HomeIntent) -> Un
             modifier = if (a11yGranted) Modifier else Modifier.testTag(HomeTags.A11Y_GO),
             onTap = if (a11yGranted) null else requestA11y
         )
-        DiagnosticsPanel(diagnostics = capture.diagnostics)
+        DiagnosticsPanel(
+            diagnostics = capture.diagnostics,
+            expanded = showDiagnostics,
+            onToggle = { showDiagnostics = !showDiagnostics }
+        )
     }
 }
 
@@ -267,7 +274,7 @@ private fun PermissionRow(
 
 /** 自绘内联面板而非 AlertDialog：内弹窗禁用系统对话框是本工程的输入法安全红线。 */
 @Composable
-private fun ConsentPanel(onCancel: () -> Unit, onAgree: () -> Unit, modifier: Modifier = Modifier) {
+private fun ConsentPanel(agreed: Boolean, onCancel: () -> Unit, onAgree: () -> Unit, modifier: Modifier = Modifier) {
     val palette = LoveBrainTheme.colors
     SoftPanel(Modifier.testTag(HomeTags.CONSENT_PANEL).then(modifier)) {
         Text(stringResource(R.string.capture_disclosure_title), style = HomeText.PageTitle, color = palette.dark)
@@ -277,15 +284,26 @@ private fun ConsentPanel(onCancel: () -> Unit, onAgree: () -> Unit, modifier: Mo
         }
         Spacer(Modifier.height(Spacing.sm))
         Row(horizontalArrangement = Arrangement.spacedBy(Spacing.sm)) {
-            SecondaryButton(text = stringResource(R.string.a11y_action_cancel), onClick = onCancel, modifier = Modifier.weight(1f))
-            PrimaryButton(text = stringResource(R.string.capture_disclosure_agree), onClick = onAgree, modifier = Modifier.weight(1f))
+            if (agreed) {
+                // 回看态：已经同意过，不再二次征求，只让关掉面板
+                Text(
+                    stringResource(R.string.home7_perm_consent_agreed),
+                    style = HomeText.Small,
+                    color = Spec.subText(palette),
+                    modifier = Modifier.weight(1f)
+                )
+                SecondaryButton(text = stringResource(R.string.home7_page_close), onClick = onCancel, modifier = Modifier.weight(1f))
+            } else {
+                SecondaryButton(text = stringResource(R.string.a11y_action_cancel), onClick = onCancel, modifier = Modifier.weight(1f))
+                PrimaryButton(text = stringResource(R.string.capture_disclosure_agree), onClick = onAgree, modifier = Modifier.weight(1f))
+            }
         }
     }
 }
 
 /** 只读诊断读数：只有数量与类别标签，绝不展示任何捕获到的消息正文。 */
 @Composable
-private fun DiagnosticsPanel(diagnostics: CaptureRuntimeDiagnostics) {
+private fun DiagnosticsPanel(diagnostics: CaptureRuntimeDiagnostics, expanded: Boolean, onToggle: () -> Unit) {
     val palette = LoveBrainTheme.colors
     val unknown = stringResource(R.string.cost_unknown)
     val yes = stringResource(R.string.home7_capture_diag_yes)
@@ -300,18 +318,37 @@ private fun DiagnosticsPanel(diagnostics: CaptureRuntimeDiagnostics) {
         stringResource(R.string.home7_capture_diag_dropped) to diagnostics.serviceDownDropCount.toString()
     )
     SoftPanel {
-        readings.forEach { (label, value) ->
-            Row(
-                modifier = Modifier.fillMaxWidth().padding(vertical = 2.dp),
-                verticalAlignment = Alignment.Bottom
-            ) {
-                // Why 弹性权重给标签而不是值：带 weight 的子项会先量满剩余宽度，无权重的一侧只剩最小宽度。
-                // 之前权重在值那边，四个标签被压成几像素，真机上只能看到右边的数值、看不到标签名
-                // 标签字号不得低于 11sp：HomeCaptureTruthTest 以它估算「标签显示得下」
-                Text(label, style = HomeText.Small, color = Spec.stateText(palette), modifier = Modifier.weight(1f))
-                Spacer(Modifier.width(Spacing.md))
-                // 拒因是英文标识（allowlist_empty / consent_pending …），不许它被折行或截断
-                Text(value, style = HomeText.Caption, color = Spec.subText(palette), maxLines = 1, softWrap = false)
+        PressScaleBox(
+            onClick = onToggle,
+            role = androidx.compose.ui.semantics.Role.Button,
+            modifier = Modifier
+                .fillMaxWidth()
+                .testTag(HomeTags.DIAGNOSTICS_TOGGLE)
+        ) {
+            Row(modifier = Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
+                Text(
+                    stringResource(R.string.home7_capture_diagnostics),
+                    style = HomeText.Small.copy(fontWeight = FontWeight.SemiBold),
+                    color = Spec.stateText(palette),
+                    modifier = Modifier.weight(1f)
+                )
+                Text(if (expanded) "−" else "+", style = HomeText.Body, color = Spec.subText(palette))
+            }
+        }
+        if (expanded) {
+            readings.forEach { (label, value) ->
+                Row(
+                    modifier = Modifier.fillMaxWidth().padding(vertical = 2.dp),
+                    verticalAlignment = Alignment.Bottom
+                ) {
+                    // Why 弹性权重给标签而不是值：带 weight 的子项会先量满剩余宽度，无权重的一侧只剩最小宽度。
+                    // 之前权重在值那边，四个标签被压成几像素，真机上只能看到右边的数值、看不到标签名
+                    // 标签字号不得低于 11sp：HomeCaptureTruthTest 以它估算「标签显示得下」
+                    Text(label, style = HomeText.Small, color = Spec.stateText(palette), modifier = Modifier.weight(1f))
+                    Spacer(Modifier.width(Spacing.md))
+                    // 拒因是英文标识（allowlist_empty / consent_pending …），不许它被折行或截断
+                    Text(value, style = HomeText.Caption, color = Spec.subText(palette), maxLines = 1, softWrap = false)
+                }
             }
         }
     }

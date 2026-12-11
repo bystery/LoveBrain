@@ -16,6 +16,7 @@ import com.lovebrain.app.domain.port.Clock
 import com.lovebrain.app.domain.port.FactsInput
 import com.lovebrain.app.domain.port.ArchiveCursor
 import com.lovebrain.app.domain.port.KnowledgeRepository
+import com.lovebrain.app.domain.port.PersonCatalogField
 import com.lovebrain.app.domain.port.ProfileInput
 import com.lovebrain.app.domain.port.PrivateMediaKey
 import com.lovebrain.app.domain.port.PrivateMediaStorePort
@@ -80,6 +81,10 @@ class RoomKnowledgeRepository(
     private val dayFmt = DateTimeFormatter.ofPattern("yyyy-MM-dd").withZone(ZoneId.systemDefault())
     private val candidateRetentionMillis = Duration.ofDays(1).toMillis()
 
+    private companion object {
+        const val MANUAL_RECORD_LIMIT = 200
+    }
+
     override fun observeSnapshot(): Flow<KnowledgeSnapshot> =
         db.personDao().observeAll().map { entities ->
             val people = entities.map { it.toSummary() }
@@ -103,52 +108,42 @@ class RoomKnowledgeRepository(
         return person.toDetail(chats, supplements)
     }
 
-    override suspend fun savePerson(draft: PersonDraft, markManual: Boolean): CommitResult = safeCommit {
+    override suspend fun savePerson(
+        draft: PersonDraft,
+        markManual: Boolean,
+        original: PersonDraft?
+    ): CommitResult = safeCommit {
         require(draft.photoPath == null || PrivateMediaKey.isAvatar(draft.photoPath)) { "人物头像键不合法" }
         val now = clock.epochMs()
         val replaced = db.withTransaction {
             val existing = draft.id?.let { db.personDao().getById(it.value) }
             val id = existing?.id ?: (draft.id?.value ?: "p_${UUID.randomUUID().toString().take(8)}")
             val existingManual = existing?.let { decodeStringSet(it.manuallyEditedFieldsJson) }.orEmpty().toMutableSet()
-            if (markManual) {
-                if (draft.name.isNotBlank()) existingManual.add("name")
-                if (draft.ageText.isNotBlank()) existingManual.add("age")
-                if (draft.city.isNotBlank()) existingManual.add("city")
-                if (draft.job.isNotBlank()) existingManual.add("job")
-                if (!draft.mbti.isNullOrBlank()) existingManual.add("mbti")
-                if (!draft.zodiac.isNullOrBlank()) existingManual.add("zodiac")
-            }
 
             val cleanName = draft.name.trim().take(20)
             val cleanAge = draft.ageText.trim().take(3)
             val cleanCity = draft.city.trim().take(20)
             val cleanJob = draft.job.trim().take(24)
-            val bio = buildBio(cleanAge, cleanCity, cleanJob)
+            val cleanMbti = draft.mbti?.trim()?.takeIf { it.isNotEmpty() }
+            val cleanZodiac = draft.zodiac?.trim()?.takeIf { it.isNotEmpty() }
 
-            val entity = if (existing != null) {
-                existing.copy(
-                    name = cleanName,
-                    bio = bio,
-                    ageText = cleanAge,
-                    city = cleanCity,
-                    job = cleanJob,
-                    mbti = draft.mbti?.trim()?.takeIf { it.isNotEmpty() },
-                    zodiac = draft.zodiac?.trim()?.takeIf { it.isNotEmpty() },
-                    paletteIndex = draft.paletteIndex.coerceIn(0, 5),
-                    avatarIndex = draft.avatarIndex.coerceIn(0, 11),
-                    photoPath = draft.photoPath,
-                    manuallyEditedFieldsJson = json.encodeToString(existingManual.toList()),
-                    updatedAtMillis = now
-                )
-            } else {
+            val entity = if (existing == null) {
+                if (markManual) {
+                    if (draft.name.isNotBlank()) existingManual.add("name")
+                    if (draft.ageText.isNotBlank()) existingManual.add("age")
+                    if (draft.city.isNotBlank()) existingManual.add("city")
+                    if (draft.job.isNotBlank()) existingManual.add("job")
+                    if (!draft.mbti.isNullOrBlank()) existingManual.add("mbti")
+                    if (!draft.zodiac.isNullOrBlank()) existingManual.add("zodiac")
+                }
                 PersonEntity(
                     id = id,
                     name = cleanName,
-                    bio = bio,
+                    bio = buildBio(cleanAge, cleanCity, cleanJob),
                     tagsJson = "[]",
                     phase = RelationPhase.UNKNOWN.wireValue,
-                    mbti = draft.mbti?.trim()?.takeIf { it.isNotEmpty() },
-                    zodiac = draft.zodiac?.trim()?.takeIf { it.isNotEmpty() },
+                    mbti = cleanMbti,
+                    zodiac = cleanZodiac,
                     scoresJson = null,
                     paletteIndex = draft.paletteIndex.coerceIn(0, 5),
                     avatarIndex = draft.avatarIndex.coerceIn(0, 11),
@@ -171,11 +166,101 @@ class RoomKnowledgeRepository(
                     archivedRoundCount = 0,
                     updatedAtMillis = now
                 )
+            } else if (original != null) {
+                // 打开编辑器后后台可能已补充字段：只写用户真正改过的字段，未改字段沿用库内最新值。
+                val nameChanged = cleanName != original.name.trim().take(20)
+                val ageChanged = cleanAge != original.ageText.trim().take(3)
+                val cityChanged = cleanCity != original.city.trim().take(20)
+                val jobChanged = cleanJob != original.job.trim().take(24)
+                val originalMbti = original.mbti?.trim()?.takeIf { it.isNotEmpty() }
+                val originalZodiac = original.zodiac?.trim()?.takeIf { it.isNotEmpty() }
+                val mbtiChanged = cleanMbti != originalMbti
+                val zodiacChanged = cleanZodiac != originalZodiac
+                val paletteChanged = draft.paletteIndex != original.paletteIndex
+                val avatarChanged = draft.avatarIndex != original.avatarIndex
+                val photoChanged = draft.photoPath != original.photoPath
+                if (markManual) {
+                    if (nameChanged) existingManual.add("name")
+                    if (ageChanged) existingManual.add("age")
+                    if (cityChanged) existingManual.add("city")
+                    if (jobChanged) existingManual.add("job")
+                    if (mbtiChanged) existingManual.add("mbti")
+                    if (zodiacChanged) existingManual.add("zodiac")
+                }
+                val nextName = if (nameChanged) cleanName else existing.name
+                val nextAge = if (ageChanged) cleanAge else existing.ageText
+                val nextCity = if (cityChanged) cleanCity else existing.city
+                val nextJob = if (jobChanged) cleanJob else existing.job
+                existing.copy(
+                    name = nextName,
+                    bio = if (!ageChanged && !cityChanged && !jobChanged) existing.bio
+                    else buildBio(nextAge, nextCity, nextJob),
+                    ageText = nextAge,
+                    city = nextCity,
+                    job = nextJob,
+                    mbti = if (mbtiChanged) cleanMbti else existing.mbti,
+                    zodiac = if (zodiacChanged) cleanZodiac else existing.zodiac,
+                    paletteIndex = if (paletteChanged) draft.paletteIndex.coerceIn(0, 5) else existing.paletteIndex,
+                    avatarIndex = if (avatarChanged) draft.avatarIndex.coerceIn(0, 11) else existing.avatarIndex,
+                    photoPath = if (photoChanged) draft.photoPath else existing.photoPath,
+                    manuallyEditedFieldsJson = json.encodeToString(existingManual.toList()),
+                    updatedAtMillis = now
+                )
+            } else {
+                if (markManual) {
+                    if (draft.name.isNotBlank()) existingManual.add("name")
+                    if (draft.ageText.isNotBlank()) existingManual.add("age")
+                    if (draft.city.isNotBlank()) existingManual.add("city")
+                    if (draft.job.isNotBlank()) existingManual.add("job")
+                    if (!draft.mbti.isNullOrBlank()) existingManual.add("mbti")
+                    if (!draft.zodiac.isNullOrBlank()) existingManual.add("zodiac")
+                }
+                existing.copy(
+                    name = cleanName,
+                    bio = buildBio(cleanAge, cleanCity, cleanJob),
+                    ageText = cleanAge,
+                    city = cleanCity,
+                    job = cleanJob,
+                    mbti = cleanMbti,
+                    zodiac = cleanZodiac,
+                    paletteIndex = draft.paletteIndex.coerceIn(0, 5),
+                    avatarIndex = draft.avatarIndex.coerceIn(0, 11),
+                    photoPath = draft.photoPath,
+                    manuallyEditedFieldsJson = json.encodeToString(existingManual.toList()),
+                    updatedAtMillis = now
+                )
             }
             db.personDao().upsert(entity)
             existing?.photoPath?.takeUnless { it == entity.photoPath }
         }
         if (replaced != null) media?.discardUnreferenced(listOf(replaced))
+    }
+
+    override suspend fun updatePersonCatalog(
+        personId: PersonId,
+        field: PersonCatalogField,
+        value: String?
+    ): CommitResult = updatePersonEntity(personId) { entity ->
+        val cleaned = value?.trim()?.takeIf { it.isNotEmpty() }
+        // 即使清空也写人工标记，避免下一次后台提取把用户显式删除的 MBTI / 星座又填回来。
+        val manual = entity.markManual(
+            when (field) {
+                PersonCatalogField.MBTI -> "mbti"
+                PersonCatalogField.ZODIAC -> "zodiac"
+            }
+        )
+        when (field) {
+            PersonCatalogField.MBTI -> entity.copy(
+                mbti = cleaned,
+                manuallyEditedFieldsJson = manual,
+                updatedAtMillis = clock.epochMs()
+            )
+            PersonCatalogField.ZODIAC -> entity.copy(
+                zodiac = cleaned,
+                manuallyEditedFieldsJson = manual,
+                updatedAtMillis = clock.epochMs()
+            )
+        }
     }
 
     override suspend fun togglePin(id: PersonId): CommitResult = safeCommit {
@@ -235,6 +320,155 @@ class RoomKnowledgeRepository(
                 updatedAtMillis = clock.epochMs()
             )
         }
+
+    override suspend fun editLifeItems(
+        personId: PersonId,
+        original: List<LifeItem>,
+        items: List<LifeItem>
+    ): CommitResult = safeCommit {
+        db.withTransaction {
+            val entity = db.personDao().getById(personId.value)
+                ?: throw IllegalStateException("人物不存在")
+            val merged = mergeLifeItems(original, items, decodeLife(entity.lifeJson))
+            require(merged.size <= MANUAL_RECORD_LIMIT) { "生活切片最多保留 $MANUAL_RECORD_LIMIT 条" }
+            db.personDao().upsert(
+                entity.copy(
+                    lifeJson = json.encodeToString(merged),
+                    manuallyEditedFieldsJson = entity.markManual("life"),
+                    updatedAtMillis = clock.epochMs()
+                )
+            )
+        }
+    }
+
+    override suspend fun editMemories(
+        personId: PersonId,
+        original: List<MemoryItem>,
+        items: List<MemoryItem>
+    ): CommitResult = safeCommit {
+        db.withTransaction {
+            val entity = db.personDao().getById(personId.value)
+                ?: throw IllegalStateException("人物不存在")
+            val merged = mergeMemoryItems(original, items, decodeMemories(entity.memoriesJson))
+            require(merged.size <= MANUAL_RECORD_LIMIT) { "共同记忆最多保留 $MANUAL_RECORD_LIMIT 条" }
+            db.personDao().upsert(
+                entity.copy(
+                    memoriesJson = json.encodeToString(merged),
+                    manuallyEditedFieldsJson = entity.markManual("memories"),
+                    updatedAtMillis = clock.epochMs()
+                )
+            )
+        }
+    }
+
+    private fun mergeLifeItems(
+        original: List<LifeItem>,
+        edited: List<LifeItem>,
+        current: List<LifeItem>
+    ): List<LifeItem> {
+        val originalById = original.associateBy { it.id }
+        val currentById = current.associateBy { it.id }
+        val editedIds = edited.mapTo(mutableSetOf()) { it.id }
+        val usedIds = mutableSetOf<String>()
+        val result = mutableListOf<LifeItem>()
+
+        // 用户保留的 original 行：按字段三方合并（未编辑字段采用后台最新值）。
+        edited.forEach { mine ->
+            val base = originalById[mine.id] ?: return@forEach
+            val theirs = currentById[mine.id]
+            if (theirs == null) {
+                // 后台已删除该行：用户没改就尊重删除；用户改过则恢复用户版本，不能静默丢数据。
+                if (mine != base) {
+                    result += mine
+                    usedIds += mine.id
+                }
+                return@forEach
+            }
+            result += LifeItem(
+                id = mine.id,
+                category = if (mine.category == base.category) theirs.category else mine.category,
+                content = if (mine.content == base.content) theirs.content else mine.content
+            )
+            usedIds += mine.id
+        }
+        // 后台新增条目：用户没在本次编辑里看到过，原样保留（即使用户新增行撞了同一个 ID）。
+        current.forEach { row ->
+            if (row.id !in originalById) {
+                result += row
+                usedIds += row.id
+            }
+        }
+        // 用户新增行追加；若 ID 与后台新增行撞车，重新分配而不是覆盖后台数据。
+        var seq = nextSequence(
+            (current.map { it.id } + original.map { it.id } + edited.map { it.id }).distinct(),
+            "L"
+        )
+        edited.forEach { mine ->
+            if (mine.id in originalById) return@forEach
+            val id = if (mine.id !in usedIds) mine.id else {
+                var candidate = "L${seq++}"
+                while (candidate in usedIds || candidate in editedIds) candidate = "L${seq++}"
+                candidate
+            }
+            result += mine.copy(id = id)
+            usedIds += id
+        }
+        return result
+    }
+
+    private fun mergeMemoryItems(
+        original: List<MemoryItem>,
+        edited: List<MemoryItem>,
+        current: List<MemoryItem>
+    ): List<MemoryItem> {
+        val originalById = original.associateBy { it.id }
+        val currentById = current.associateBy { it.id }
+        val editedIds = edited.mapTo(mutableSetOf()) { it.id }
+        val usedIds = mutableSetOf<String>()
+        val result = mutableListOf<MemoryItem>()
+
+        edited.forEach { mine ->
+            val base = originalById[mine.id] ?: return@forEach
+            val theirs = currentById[mine.id]
+            if (theirs == null) {
+                // 后台已删除该行：用户没改就尊重删除；用户改过则恢复用户版本，不能静默丢数据。
+                if (mine != base) {
+                    result += mine
+                    usedIds += mine.id
+                }
+                return@forEach
+            }
+            result += MemoryItem(
+                id = mine.id,
+                fullDate = if (mine.fullDate == base.fullDate) theirs.fullDate else mine.fullDate,
+                title = if (mine.title == base.title) theirs.title else mine.title,
+                content = if (mine.content == base.content) theirs.content else mine.content,
+                status = if (mine.status == base.status) theirs.status else mine.status
+            )
+            usedIds += mine.id
+        }
+        current.forEach { row ->
+            if (row.id !in originalById) {
+                result += row
+                usedIds += row.id
+            }
+        }
+        var seq = nextSequence(
+            (current.map { it.id } + original.map { it.id } + edited.map { it.id }).distinct(),
+            "M"
+        )
+        edited.forEach { mine ->
+            if (mine.id in originalById) return@forEach
+            val id = if (mine.id !in usedIds) mine.id else {
+                var candidate = "M${seq++}"
+                while (candidate in usedIds || candidate in editedIds) candidate = "M${seq++}"
+                candidate
+            }
+            result += mine.copy(id = id)
+            usedIds += id
+        }
+        return result
+    }
 
     override suspend fun updateRecentStatus(personId: PersonId, recent: RecentStatus?): CommitResult =
         updatePersonEntity(personId) { entity ->

@@ -9,11 +9,8 @@ import androidx.activity.result.ActivityResultRegistry
 import androidx.activity.result.ActivityResultRegistryOwner
 import androidx.activity.result.contract.ActivityResultContract
 import androidx.compose.runtime.CompositionLocalProvider
-import androidx.compose.ui.semantics.SemanticsActions
 import androidx.compose.ui.semantics.SemanticsProperties
 import androidx.compose.ui.test.SemanticsMatcher
-import androidx.compose.ui.test.hasAnyDescendant
-import androidx.compose.ui.test.hasContentDescription
 import androidx.compose.ui.test.assertIsDisplayed
 import androidx.compose.ui.test.junit4.createAndroidComposeRule
 import androidx.compose.ui.test.onNodeWithContentDescription
@@ -246,22 +243,6 @@ class KnowledgeRoomTimingTest {
         room.repository.savePerson(com.lovebrain.app.model.PersonDraft(id = PersonId(id), name = name), markManual = false)
     }
 
-    /** 头像横轨唯一可辨：带水平滚动轴（竖向正文只有竖轴），且后代里有上传钮。 */
-    private val avatarRail = SemanticsMatcher.keyIsDefined(SemanticsProperties.HorizontalScrollAxisRange) and
-        hasAnyDescendant(hasContentDescription("上传照片"))
-
-    /** 把头像横轨滚到底，末尾的上传钮才进屏；滚不到就是夹具失效，直接抛。 */
-    private fun scrollRailToEnd() {
-        val rail = rule.onNode(avatarRail, useUnmergedTree = true).fetchSemanticsNode()
-        val max = rail.config[SemanticsProperties.HorizontalScrollAxisRange].maxValue()
-        val accepted = rail.config[SemanticsActions.ScrollBy].action?.invoke(max, 0f)
-        rule.mainClock.advanceTimeBy(3_000)
-        rule.waitForIdle()
-        val value = rule.onNode(avatarRail, useUnmergedTree = true).fetchSemanticsNode()
-            .config[SemanticsProperties.HorizontalScrollAxisRange].value()
-        check(accepted == true && value >= max) { "夹具失效：横轨没滚到底，accepted=$accepted value=$value max=$max" }
-    }
-
     // ———————————————— 问题 1：快照回流空窗里的头像误删 ————————————————
 
     /**
@@ -279,16 +260,11 @@ class KnowledgeRoomTimingTest {
         drain()
         rule.onNodeWithTag(KnowledgeTags.EDITOR_SHEET).assertIsDisplayed()
 
-        // 发起选图。上传钮在头像横轨末尾（12 张立绘 + 上传钮 ≈ 712dp，可视约 312dp），平时在屏外。
-        // performClick() 在 Android 上是**真实触摸**：节点被裁剪成零面积时，触摸落在 (0,0) 的遮罩上，
-        // 抽屉因「没输入过」被直接关掉。所以先让横轨滚到底（无障碍的 ScrollBy 动作，与读屏软件
-        // 替用户滚动是同一条路），再证明钮有可点的面积，最后用真实触摸点它。
-        // （不用 performScrollTo：它按裁剪后的边界判断「已在视口内」，被完全裁掉的节点反而滚不动）
+        // 上传格已前置在头像横轨首位，无需向右滚动即可直接看到并点击。
         val upload = rule.onNodeWithContentDescription("上传照片")
-        scrollRailToEnd()
         drain()
         val area = upload.fetchSemanticsNode().boundsInRoot
-        assertTrue("夹具前提：上传钮必须在屏内，实际边界 $area", area.width > 0 && area.height > 0)
+        assertTrue("夹具前提：上传钮必须立即可见，实际边界 $area", area.width > 0 && area.height > 0)
         upload.assertIsDisplayed()
         upload.performClick()
         drain()

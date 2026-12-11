@@ -36,13 +36,12 @@ class DetailEditCallbacks(
 
 /**
  * Tab「人物」：人格观察 → 生活切片 → 共同记忆。
- * 前两张卡可整卡编辑；共同记忆卡里另挂「补充互动」小节，最多 3 条，点一条跳到纪事并定位到它。
+ * 三张卡统一空态与编辑入口；共同记忆卡里另挂「补充互动」预览（最多 3 条），点一条跳到纪事并定位到它。
  */
 @Composable
 fun PersonTab(detail: PersonDetail, tone: PersonPalette, edits: DetailEditCallbacks) {
     val palette = LoveBrainTheme.colors
 
-    // 人格观察是通用卡的变体：只把底色换成「卡片白 → 人物柔色」的斜向渐变、描边换成人物主色
     DetailCard(
         background = KnowledgeSpec.personaHero(palette, tone),
         outline = tone.bg
@@ -65,7 +64,7 @@ fun PersonTab(detail: PersonDetail, tone: PersonPalette, edits: DetailEditCallba
     DetailCard {
         CardHeader(title = "生活切片", icon = LbIcons.Life, onEdit = edits.onEditLife)
         if (detail.life.isEmpty()) {
-            EmptyBlock("把 TA 提过的小事记在这里。", LbIcons.Life)
+            EmptyBlock("把 TA 提过的小事记在这里。", LbIcons.Life, "添加切片", edits.onEditLife)
         } else {
             LifeGrid(detail.life)
         }
@@ -74,7 +73,7 @@ fun PersonTab(detail: PersonDetail, tone: PersonPalette, edits: DetailEditCallba
     DetailCard {
         CardHeader(title = "共同记忆", icon = LbIcons.Clock, onEdit = edits.onEditMemories)
         if (detail.memories.isEmpty()) {
-            EmptyBlock("你们的共同故事，从这里开始。", LbIcons.Clock)
+            EmptyBlock("你们的共同故事，从这里开始。", LbIcons.Clock, "添加记忆", edits.onEditMemories)
         } else {
             MemoryList(detail.memories)
         }
@@ -97,7 +96,7 @@ fun PersonTab(detail: PersonDetail, tone: PersonPalette, edits: DetailEditCallba
     }
 }
 
-/** 人格观察卡的正文：衬线标题 + 行内标签、摘要、两列小项、相处指南。 */
+/** 人格观察卡的正文：衬线标题 + 行内标签、摘要、小项（1 条全宽/多条双列）、相处指南。 */
 @Composable
 private fun PersonaBody(title: String, label: String, description: String, traits: List<Pair<String, String>>, advice: String) {
     val palette = LoveBrainTheme.colors
@@ -132,51 +131,70 @@ private fun PersonaBody(title: String, label: String, description: String, trait
     }
 }
 
-/** 人格小项：两列信息胶囊，每枚是图标底板 + 标签 / 内容。 */
+/** 人格小项：1 条时全宽展示，多条时双列网格。 */
 @Composable
 private fun TraitGrid(traits: List<Pair<String, String>>) {
-    val palette = LoveBrainTheme.colors
+    val visible = traits.take(4)
+    if (visible.size == 1) {
+        Column(modifier = Modifier.fillMaxWidth().padding(vertical = KnowledgeSpec.INFO_GRID_MARGIN)) {
+            TraitPill(
+                index = 0,
+                label = visible[0].first,
+                value = visible[0].second,
+                modifier = Modifier.fillMaxWidth()
+            )
+        }
+        return
+    }
     Column(
         modifier = Modifier.padding(vertical = KnowledgeSpec.INFO_GRID_MARGIN),
         verticalArrangement = Arrangement.spacedBy(KnowledgeSpec.INFO_GRID_GAP)
     ) {
-        traits.take(4).withIndex().chunked(2).forEach { rowItems ->
+        visible.withIndex().chunked(2).forEach { rowItems ->
             Row(modifier = Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(KnowledgeSpec.INFO_GRID_GAP)) {
                 rowItems.forEach { (index, trait) ->
-                    val (label, value) = trait
-                    val pillShape = RoundedCornerShape(KnowledgeSpec.INFO_PILL_RADIUS)
-                    Row(
-                        modifier = Modifier
-                            .weight(1f)
-                            .clip(pillShape)
-                            .background(palette.paper)
-                            .border(KnowledgeSpec.CARD_BORDER_WIDTH, palette.line, pillShape)
-                            .padding(KnowledgeSpec.INFO_PILL_PADDING),
-                        verticalAlignment = Alignment.CenterVertically,
-                        horizontalArrangement = Arrangement.spacedBy(KnowledgeSpec.INFO_PILL_GAP)
-                    ) {
-                        Box(
-                            modifier = Modifier
-                                .size(KnowledgeSpec.TRAIT_GLYPH)
-                                .clip(RoundedCornerShape(KnowledgeSpec.TRAIT_GLYPH_RADIUS))
-                                .background(KnowledgeSpec.traitGlyphPlate(palette)),
-                            contentAlignment = Alignment.Center
-                        ) {
-                            KnowledgeIcon(
-                                imageVector = traitIcon(index),
-                                tint = palette.accent,
-                                modifier = Modifier.size(KnowledgeSpec.TRAIT_GLYPH_ICON)
-                            )
-                        }
-                        Column(modifier = Modifier.weight(1f)) {
-                            Text(label, style = KnowledgeText.TraitLabel, color = KnowledgeInk.ink(palette, KnowledgeInk.SUB), maxLines = 1, overflow = TextOverflow.Ellipsis)
-                            Text(value, style = KnowledgeText.TraitValue, color = palette.dark)
-                        }
-                    }
+                    TraitPill(
+                        index = index,
+                        label = trait.first,
+                        value = trait.second,
+                        modifier = Modifier.weight(1f)
+                    )
                 }
-                // 奇数条时补一个空位，保持双列对齐
                 if (rowItems.size == 1) Spacer(modifier = Modifier.weight(1f))
             }
+        }
+    }
+}
+
+@Composable
+private fun TraitPill(index: Int, label: String, value: String, modifier: Modifier = Modifier) {
+    val palette = LoveBrainTheme.colors
+    val pillShape = RoundedCornerShape(KnowledgeSpec.INFO_PILL_RADIUS)
+    Row(
+        modifier = modifier
+            .clip(pillShape)
+            .background(palette.paper)
+            .border(KnowledgeSpec.CARD_BORDER_WIDTH, palette.line, pillShape)
+            .padding(KnowledgeSpec.INFO_PILL_PADDING),
+        verticalAlignment = Alignment.CenterVertically,
+        horizontalArrangement = Arrangement.spacedBy(KnowledgeSpec.INFO_PILL_GAP)
+    ) {
+        Box(
+            modifier = Modifier
+                .size(KnowledgeSpec.TRAIT_GLYPH)
+                .clip(RoundedCornerShape(KnowledgeSpec.TRAIT_GLYPH_RADIUS))
+                .background(KnowledgeSpec.traitGlyphPlate(palette)),
+            contentAlignment = Alignment.Center
+        ) {
+            KnowledgeIcon(
+                imageVector = traitIcon(index),
+                tint = palette.accent,
+                modifier = Modifier.size(KnowledgeSpec.TRAIT_GLYPH_ICON)
+            )
+        }
+        Column(modifier = Modifier.weight(1f)) {
+            Text(label, style = KnowledgeText.TraitLabel, color = KnowledgeInk.ink(palette, KnowledgeInk.SUB), maxLines = 1, overflow = TextOverflow.Ellipsis)
+            Text(value, style = KnowledgeText.TraitValue, color = palette.dark)
         }
     }
 }

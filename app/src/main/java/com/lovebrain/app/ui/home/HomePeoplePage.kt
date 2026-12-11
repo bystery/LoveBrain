@@ -62,7 +62,7 @@ fun HomePeoplePage(state: HomeUiState, onIntent: (HomeIntent) -> Unit) {
         ) {
             val people = state.knowledge.people
             if (people.isEmpty()) {
-                PeopleEmptyState()
+                PeopleEmptyState(onIntent = onIntent)
             } else {
                 people.forEach { person ->
                     key(person.id) {
@@ -145,9 +145,9 @@ private fun PersonRow(person: PersonSummary, isCurrent: Boolean, onIntent: (Home
     }
 }
 
-/** 空态只陈述现状：首页没有「去知识库」的意图可派发，这块面板不做可点。 */
+/** 空态给出一条可点的引导：没有人可切时，把用户直接送到知识库去添加第一位人物。 */
 @Composable
-private fun PeopleEmptyState() {
+private fun PeopleEmptyState(onIntent: (HomeIntent) -> Unit) {
     val palette = LoveBrainTheme.colors
     Column(
         modifier = Modifier
@@ -159,6 +159,17 @@ private fun PeopleEmptyState() {
         Spacer(Modifier.height(10.dp))
         Text(stringResource(R.string.home7_people_empty), style = HomeText.SectionTitle, color = palette.dark, textAlign = TextAlign.Center)
         Spacer(Modifier.height(7.dp))
-        Text(stringResource(R.string.home7_people_empty_action), style = HomeText.Small, color = Spec.subText(palette), textAlign = TextAlign.Center)
+        PressScaleBox(
+            onClick = { onIntent(HomeIntent.NavigateToKnowledgeList) },
+            role = Role.Button,
+            modifier = Modifier.testTag(HomeTags.PEOPLE_EMPTY_ACTION)
+        ) {
+            Text(
+                stringResource(R.string.home7_people_empty_action),
+                style = HomeText.Small,
+                color = palette.action,
+                textAlign = TextAlign.Center
+            )
+        }
     }
 }

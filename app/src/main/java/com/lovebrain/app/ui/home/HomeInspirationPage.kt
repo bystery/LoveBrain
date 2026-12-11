@@ -1,9 +1,17 @@
 package com.lovebrain.app.ui.home
 
+import androidx.compose.animation.AnimatedContent
+import androidx.compose.animation.core.tween
+import androidx.compose.animation.fadeIn
+import androidx.compose.animation.fadeOut
+import androidx.compose.animation.slideInVertically
+import androidx.compose.animation.slideOutVertically
+import androidx.compose.animation.togetherWith
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
+import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.ColumnScope
 import androidx.compose.foundation.layout.Row
@@ -31,6 +39,7 @@ import androidx.compose.ui.unit.sp
 import com.lovebrain.app.R
 import com.lovebrain.app.core.designsystem.LbIcons
 import com.lovebrain.app.core.designsystem.LoveBrainGlass
+import com.lovebrain.app.core.designsystem.LoveBrainMotion
 import com.lovebrain.app.core.designsystem.LoveBrainTheme
 import com.lovebrain.app.feature.home.HomeIntent
 import com.lovebrain.app.feature.home.HomeUiState
@@ -88,14 +97,28 @@ private fun TodayInspiration(item: InspirationItem?, savedIds: Set<String>, artP
         return
     }
     QuoteCard(artPath = artPath) {
-        // U+201C 是标点而非文案，资源表里没有它的 key；写码位转义，免得被编辑器的智能引号换成形近字符
-        Text(text = "\u201C", style = HomeText.QuoteMark, color = palette.accent.copy(alpha = 0.47f), modifier = Modifier.padding(vertical = 4.dp))
-        Text(
-            text = item.quote,
-            style = HomeText.Quote.copy(fontSize = 21.sp, lineHeight = 35.sp),
-            color = Spec.stateText(palette),
-            modifier = Modifier.padding(top = 6.dp, bottom = 12.dp)
-        )
+        // 阶段2 换一条动效：引语按 id 切换，旧条淡出上移、新条淡入下移，时长取 Motion 的组件/退出档。
+        AnimatedContent(
+            targetState = item,
+            contentKey = { it.id },
+            transitionSpec = {
+                (fadeIn(tween(LoveBrainMotion.COMPONENT_MS)) +
+                    slideInVertically(tween(LoveBrainMotion.COMPONENT_MS)) { it / 8 }) togetherWith
+                    (fadeOut(tween(LoveBrainMotion.EXIT_MS)) +
+                        slideOutVertically(tween(LoveBrainMotion.EXIT_MS)) { -it / 8 })
+            },
+            label = "inspiration switch"
+        ) { shown ->
+            Column {
+                Text(text = "“", style = HomeText.QuoteMark, color = palette.accent.copy(alpha = 0.47f), modifier = Modifier.padding(vertical = 4.dp))
+                Text(
+                    text = shown.quote,
+                    style = HomeText.Quote.copy(fontSize = 21.sp, lineHeight = 35.sp),
+                    color = Spec.stateText(palette),
+                    modifier = Modifier.padding(top = 6.dp, bottom = 12.dp)
+                )
+            }
+        }
     }
     Row(
         modifier = Modifier.fillMaxWidth().padding(top = 11.dp),
