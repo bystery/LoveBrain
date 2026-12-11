@@ -14,6 +14,7 @@ import com.lovebrain.app.BubbleSizeTier
 import com.lovebrain.app.PanelBackdropOpacity
 import com.lovebrain.app.model.BubbleUiState
 import com.lovebrain.app.util.L
+import kotlin.math.roundToInt
 
 /** 悬浮球窗口 flags：不抢焦点 + 外部触摸继续交给底层 App（球永远不 EDITING） */
 internal fun bubbleWindowFlags(): Int =
@@ -44,7 +45,7 @@ internal fun bubbleDockTarget(
     val cx = x + mainSize / 2
     val targetX = if (cx < screenW / 2) dp(AppConfig.BUBBLE_EDGE_MARGIN)
     else screenW - mainSize - dp(AppConfig.BUBBLE_EDGE_MARGIN)
-    return targetX to y.coerceIn(dp(48), screenH - mainSize - dp(32))
+    return bubbleCorrectedOrigin(targetX, y, screenW, screenH, mainSize, dp)
 }
 
 /** 拖拽每一帧：整颗球不许离开屏幕 */
@@ -89,8 +90,6 @@ internal class OverlayBubbleWindow(
     /** 单击主球 = 开 / 收面板；球不知道也不该知道 Panel 现在的状态，交给 Service 判 */
     private val onTogglePanel: () -> Unit,
     private val isPanelShowing: () -> Boolean,
-    /** 球每动一次，Panel 的贴边定位都要重算 */
-    private val onBubbleMoved: () -> Unit,
     /** 任何用户交互都要重启闲置计时（延迟与 Job 都在 Service） */
     private val onUserInteraction: () -> Unit,
     /**
@@ -120,6 +119,9 @@ internal class OverlayBubbleWindow(
 
     private var bubbleView: ComposeView? = null
     private var bubbleParams: WindowManager.LayoutParams? = null
+
+    private var dragRemainderX = 0f
+    private var dragRemainderY = 0f
 
     private var bubbleAnim: ValueAnimator? = null   // ：持有引用，onDestroy 取消防泄漏
 
@@ -194,14 +196,15 @@ internal class OverlayBubbleWindow(
     fun refreshDisplaySettings(): Boolean {
         val cv = bubbleView ?: return false
         val p = bubbleParams ?: return false
+        val oldSizeDp = bubbleUi.value.sizeDp
+        bubbleUi.value = bubbleUi.value.copy(backdropOpacityPercent = backdropOpacityPercent())
+        val newSizeDp = bubbleSizeDp()
+        if (newSizeDp == oldSizeDp) return true
         // 先取消在飞的吸边动画再改宽高与位置，
         // 否则动画会在换档之后把旧 target 提交回来，球会跳回按旧档位算出来的落点上。
         cancelAnimation()
-        bubbleUi.value = bubbleUi.value.copy(
-            sizeDp = bubbleSizeDp(),
-            backdropOpacityPercent = backdropOpacityPercent()
-        )
-        val (w, h) = bubbleWindowSizePx(bubbleUi.value.sizeDp, host::dp)
+        bubbleUi.value = bubbleUi.value.copy(sizeDp = newSizeDp)
+        val (w, h) = bubbleWindowSizePx(newSizeDp, host::dp)
         p.width = w
         p.height = h
         val mainSize = bubbleSizePx()
@@ -209,7 +212,6 @@ internal class OverlayBubbleWindow(
         p.x = x
         p.y = y
         val ok = host.updateLayout(cv, p)
-        if (isPanelShowing()) onBubbleMoved()
         return ok
     }
 
@@ -243,7 +245,11 @@ internal class OverlayBubbleWindow(
 
     /** 临时隐藏：只改可见性，保留视图与位置 */
     fun hideForTempHidden() {
-        bubbleView?.let { it.visibility = View.GONE }
+        cancelAnimation()
+        dragRemainderX = 0f
+        dragRemainderY = 0f
+        bubbleUi.value = bubbleUi.value.copy(dragging = false)
+        bubbleView?.visibility = View.GONE
     }
 
     /** 从临时隐藏恢复到球：校正超屏位置并亮出来 */
@@ -294,21 +300,31 @@ internal class OverlayBubbleWindow(
         val screenH = host.screenHeight()
         val mainSize = bubbleSizePx()
 
-        val (x, y) = bubbleInsideScreen(p.x + dx.toInt(), p.y + dy.toInt(), screenW, screenH, mainSize)
-        p.x = x
-        p.y = y
-        host.updateLayout(cv, p)
+        if (cv.visibility != View.VISIBLE) return
+        val requestedX = p.x + dragRemainderX + dx
+        val requestedY = p.y + dragRemainderY + dy
+        val (x, y) = bubbleInsideScreen(
+            requestedX.roundToInt(), requestedY.roundToInt(), screenW, screenH, mainSize
+        )
+        dragRemainderX = requestedX.coerceIn(0f, (screenW - mainSize).coerceAtLeast(0).toFloat()) - x
+        dragRemainderY = requestedY.coerceIn(0f, (screenH - mainSize).coerceAtLeast(0).toFloat()) - y
+        if (p.x != x || p.y != y) {
+            p.x = x
+            p.y = y
+            host.updateLayout(cv, p)
+        }
         if (!bubbleUi.value.dragging) {
             bubbleUi.value = bubbleUi.value.copy(dragging = true, idleDimmed = false)
         }
-        if (isPanelShowing()) onBubbleMoved()
         onUserInteraction()
     }
 
     /** 松手后吸附到最近的屏幕边缘（保留平滑滑向动画；：去掉吸附震动） */
     private fun snapBubbleToEdge() {
+        if (!bubbleUi.value.dragging || bubbleView?.visibility != View.VISIBLE) return
         bubbleUi.value = bubbleUi.value.copy(dragging = false)
-        if (bubbleView == null) return
+        dragRemainderX = 0f
+        dragRemainderY = 0f
         val p = bubbleParams ?: return
         val mainSize = bubbleSizePx()
 
@@ -347,7 +363,6 @@ internal class OverlayBubbleWindow(
             p.x = startX + ((targetX - startX) * f).toInt()
             p.y = startY + ((targetY - startY) * f).toInt()
             host.updateLayout(cv, p)
-            if (isPanelShowing()) onBubbleMoved()
         }
         animator.addListener(object : AnimatorListenerAdapter() {
             override fun onAnimationCancel(animation: Animator) {

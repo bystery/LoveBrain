@@ -2,6 +2,7 @@ package com.lovebrain.app.ui.floating
 
 import androidx.compose.foundation.Canvas
 import androidx.compose.foundation.background
+import androidx.compose.foundation.horizontalScroll
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
@@ -44,15 +45,27 @@ import com.lovebrain.app.core.designsystem.LoveBrainTheme
 import com.lovebrain.app.core.designsystem.LoveBrainType
 import com.lovebrain.app.feature.floating.FloatingIntent
 import com.lovebrain.app.feature.floating.FloatingUiState
+import com.lovebrain.app.model.PersonId
+import com.lovebrain.app.model.PersonSummary
 import com.lovebrain.app.ui.home.HomeSwitch
 import kotlin.math.roundToInt
 
+/**
+ * 悬浮窗整窗设置页（紧凑分组族）。
+ *
+ * 这一页只把宿主交下来的读数画成分组行，再把写操作原样发回 [onIntent]；不读 service、data，
+ * 也不替宿主判断"该不该隐藏/该不该停窗"——[onTemporarilyHide] 与 [onCloseWindow] 由主控接好。
+ * 每一条写操作都对应一条持久化意图（含[持续意图]的"关闭后保留文字"），宿主的回执沿原链返回，
+ * 这一页不缓存第二份、也不吞掉任何一条写 intent。
+ */
 @Composable
 internal fun FloatingSettingsScreen(
     state: FloatingUiState,
     inputEvents: PanelInputEvents,
     onIntent: (FloatingIntent) -> Unit,
-    onOpenAppPage: () -> Unit
+    onOpenAppPage: () -> Unit,
+    onTemporarilyHide: () -> Unit,
+    onCloseWindow: () -> Unit
 ) {
     val settings = state.settings
     val intention = settings.persistentIntention
@@ -61,13 +74,22 @@ internal fun FloatingSettingsScreen(
         Modifier.fillMaxWidth().verticalScroll(rememberScrollState()),
         verticalArrangement = Arrangement.spacedBy(8.dp)
     ) {
+        // 当前人物：与紧凑顶栏共用同一份切换行，写口是 SelectPerson 一条。
+        SettingsGroup("当前人物", LbIcons.Person) {
+            FloatingPersonSwitcher(
+                people = state.people,
+                activePersonId = state.activePerson?.id,
+                onSelect = { onIntent(FloatingIntent.SelectPerson(it)) }
+            )
+        }
+
         SettingsGroup("持续意图", LbIcons.Supplement) {
             SettingsSwitch("启用持续意图", intention.enabled) {
-                onIntent(FloatingIntent.UpdatePersistentIntention(intention.text, it))
+                onIntent(FloatingIntent.TogglePersistentIntention(it))
             }
             PanelField(
-                "settings_intention", intention.text, "例如：自然收尾并铺垫周末见面", inputEvents,
-                onChange = { onIntent(FloatingIntent.UpdatePersistentIntention(it, intention.enabled)) },
+                "settings_intention", state.intentionDraft, "例如：自然收尾并铺垫周末见面", inputEvents,
+                onChange = { onIntent(FloatingIntent.UpdatePersistentIntentionDraft(it)) },
                 maxLines = 3
             )
             Row(
@@ -81,8 +103,14 @@ internal fun FloatingSettingsScreen(
                 )
                 PanelAction(
                     "清空意图",
-                    onClick = { onIntent(FloatingIntent.UpdatePersistentIntention("", intention.enabled)) },
-                    enabled = intention.text.isNotEmpty(), height = 25.dp
+                    onClick = { onIntent(FloatingIntent.ClearPersistentIntention) },
+                    enabled = state.intentionDraft.isNotEmpty() || intention.text.isNotEmpty(), height = 25.dp
+                )
+                PanelAction(
+                    "保存",
+                    onClick = { onIntent(FloatingIntent.SavePersistentIntention) },
+                    enabled = state.intentionDraft != intention.text && !state.intentionSaving, height = 25.dp,
+                    primary = true
                 )
             }
         }
@@ -114,6 +142,10 @@ internal fun FloatingSettingsScreen(
             SettingsSwitch("点击窗外自动收起", settings.autoCollapseOutside) {
                 onIntent(FloatingIntent.UpdateAutoCollapseOutside(it))
             }
+            SettingsSwitch("自动捕获消息", state.captureSettings?.requestedEnabled == true,
+                enabled = state.captureSettings != null) {
+                onIntent(FloatingIntent.UpdateAutoCapture(it))
+            }
             SettingsRow("默认回复卡片排列") {
                 ReplyLayoutOptions(settings.replyCardLayout, onIntent)
             }
@@ -128,6 +160,57 @@ internal fun FloatingSettingsScreen(
                 })
             }
             PanelAction("打开主应用的供应商设置", onClick = onOpenAppPage, height = 28.dp)
+        }
+
+        // 窗口操作：临时隐藏只改可见性、保留位置；关闭窗口走宿主那条停止链。
+        // 两颗都把后果交给宿主，页内不存任何"是否隐藏/是否停窗"的本地态。
+        SettingsGroup("窗口操作", LbIcons.Eye) {
+            PanelAction(
+                "临时隐藏", onClick = onTemporarilyHide,
+                modifier = Modifier.fillMaxWidth(), height = 30.dp, outlined = true
+            )
+            PanelAction(
+                "关闭窗口", onClick = onCloseWindow,
+                modifier = Modifier.fillMaxWidth(), height = 30.dp, outlined = true
+            )
+        }
+    }
+}
+
+/**
+ * 当前人物切换的紧凑横排行：设置页与主控的紧凑顶栏共用这一份。
+ *
+ * 只读 [people] / [activePersonId] 两组读数，选中时把 [PersonId] 原样交给 [onSelect]。
+ * 这是纯 UI 件——不碰 service、data，也不自己决定选谁；空列表给出可读占位而不是画一排空胶囊。
+ * 主控在紧凑顶栏里可直接复用本函数，写口同样接 `FloatingIntent.SelectPerson`。
+ */
+@Composable
+internal fun FloatingPersonSwitcher(
+    people: List<PersonSummary>,
+    activePersonId: PersonId?,
+    onSelect: (PersonId) -> Unit,
+    modifier: Modifier = Modifier,
+    enabled: Boolean = true
+) {
+    if (people.isEmpty()) {
+        Text("还没有人物档案", style = PanelMicro, color = LoveBrainTheme.colors.muted)
+    } else {
+        Row(
+            modifier.fillMaxWidth().horizontalScroll(rememberScrollState()),
+            horizontalArrangement = Arrangement.spacedBy(5.dp),
+            verticalAlignment = Alignment.CenterVertically
+        ) {
+            people.forEach { person ->
+                PanelAction(
+                    person.name,
+                    onClick = { onSelect(person.id) },
+                    selected = person.id == activePersonId,
+                    enabled = enabled,
+                    height = 28.dp,
+                    shape = CircleShape,
+                    horizontalPadding = 8.dp
+                )
+            }
         }
     }
 }
@@ -169,10 +252,11 @@ private fun SettingsRow(label: String, content: @Composable () -> Unit) {
 }
 
 @Composable
-private fun SettingsSwitch(label: String, checked: Boolean, onCheckedChange: (Boolean) -> Unit) {
+private fun SettingsSwitch(label: String, checked: Boolean, enabled: Boolean = true, onCheckedChange: (Boolean) -> Unit) {
     SettingsRow(label) {
         HomeSwitch(
             checked = checked,
+            enabled = enabled,
             onCheckedChange = { onCheckedChange(!checked) },
             modifier = Modifier.semantics { contentDescription = label }
         )

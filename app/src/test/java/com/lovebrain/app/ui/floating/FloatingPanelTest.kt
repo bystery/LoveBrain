@@ -8,9 +8,7 @@ import androidx.compose.runtime.setValue
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.semantics.SemanticsActions
-import androidx.compose.ui.test.assertHeightIsEqualTo
 import androidx.compose.ui.test.assertIsDisplayed
-import androidx.compose.ui.test.assertIsSelected
 import androidx.compose.ui.test.junit4.createComposeRule
 import androidx.compose.ui.test.onNodeWithContentDescription
 import androidx.compose.ui.test.onNodeWithTag
@@ -20,9 +18,11 @@ import androidx.compose.ui.test.performScrollTo
 import androidx.compose.ui.test.performSemanticsAction
 import androidx.compose.ui.test.performTouchInput
 import androidx.compose.ui.test.swipe
+import androidx.compose.ui.unit.IntSize
 import androidx.compose.ui.unit.dp
 import com.lovebrain.app.BubbleSizeTier
 import com.lovebrain.app.ReplyCardLayout
+import com.lovebrain.app.core.designsystem.LoveBrainTheme
 import com.lovebrain.app.core.testing.UiProbeApplication
 import com.lovebrain.app.domain.prompt.PromptComposer
 import com.lovebrain.app.feature.floating.FloatingIntent
@@ -31,7 +31,6 @@ import com.lovebrain.app.feature.floating.PanelScreen
 import com.lovebrain.app.feature.floating.RoundState
 import com.lovebrain.app.feature.floating.SharePhase
 import com.lovebrain.app.model.BubbleUiState
-import com.lovebrain.app.model.CandidateFeedback
 import com.lovebrain.app.model.CandidateId
 import com.lovebrain.app.model.CapturedMessage
 import com.lovebrain.app.model.FloatingSettings
@@ -66,6 +65,9 @@ class FloatingPanelTest {
     private var navigations = 0
     private var collapses = 0
     private var inputRequests = 0
+    private var movement = Offset.Zero
+    private val resizedTo = mutableListOf<Pair<Int, Int>>()
+    private var resizeCommits = 0
 
     @Test
     fun `bubble badge follows the inward side and disappears after the unread count clears`() {
@@ -84,17 +86,61 @@ class FloatingPanelTest {
     }
 
     @Test
-    fun `grab zone collapses the panel but a short drag rebounds`() {
+    fun `grab zone moves in both axes and only the collapse button dismisses`() {
         mount(FloatingUiState())
         val grab = rule.onNodeWithTag(FloatingTags.GRAB)
-        val short = with(rule.density) { 55.dp.toPx() }
-        val long = with(rule.density) { 95.dp.toPx() }
-        grab.performTouchInput { swipe(center, center + Offset(0f, short), durationMillis = 450) }
-        rule.runOnIdle { assertEquals(0, collapses) }
-        grab.performTouchInput { swipe(center, center + Offset(0f, long), durationMillis = 450) }
+        val distance = with(rule.density) { 95.dp.toPx() }
+        grab.performTouchInput { swipe(center, center + Offset(distance / 2, distance), durationMillis = 450) }
+        rule.runOnIdle {
+            assertTrue(movement.x > 0f)
+            assertTrue(movement.y > 0f)
+            assertEquals(0, collapses)
+        }
+        rule.onNodeWithContentDescription("收起悬浮窗").performClick()
         rule.runOnIdle {
             assertEquals(1, collapses)
             assertEquals(0, inputRequests)
+        }
+    }
+
+    @Test
+    fun `corner drag updates size during the gesture and commits once on release`() {
+        mount(FloatingUiState())
+        val handle = rule.onNodeWithTag(FloatingTags.RESIZE)
+        val distance = with(rule.density) { 40.dp.toPx() }
+        handle.performTouchInput {
+            swipe(center, center - Offset(distance, distance), durationMillis = 450)
+        }
+        rule.runOnIdle {
+            assertTrue(resizedTo.size > 1)
+            assertTrue(resizedTo.last().first < resizedTo.first().first)
+            assertTrue(resizedTo.last().second < resizedTo.first().second)
+            assertEquals(1, resizeCommits)
+            assertEquals(0, inputRequests)
+        }
+    }
+
+    @Test
+    fun `resize height starts from the maximum height when content is shorter`() {
+        rule.setContent {
+            LoveBrainTheme {
+                PanelResizeHandle(
+                    panelSize = IntSize(300, 200),
+                    heightLimit = 500,
+                    onResize = { width, height -> resizedTo += width to height },
+                    onResizeEnd = { resizeCommits++ }
+                )
+            }
+        }
+        val handle = rule.onNodeWithTag(FloatingTags.RESIZE)
+        val distance = with(rule.density) { 40.dp.toPx() }
+        handle.performTouchInput {
+            swipe(center, center + Offset(0f, distance), durationMillis = 450)
+        }
+        rule.runOnIdle {
+            assertTrue(resizedTo.isNotEmpty())
+            assertTrue(resizedTo.last().second > 500)
+            assertEquals(1, resizeCommits)
         }
     }
 
@@ -118,19 +164,16 @@ class FloatingPanelTest {
     }
 
     @Test
-    fun `swiping toward a message role reveals delete without removing on the swipe`() {
+    fun `long horizontal swipe deletes after crossing the removal threshold`() {
         val message = CapturedMessage("m1", MessageRole.OTHER, "今天下班比较晚")
         mount(FloatingUiState(activePerson = person, screen = PanelScreen.MESSAGES,
             round = RoundState.Editing(context, listOf(message)), providerReady = true))
 
-        val delete = rule.onNodeWithContentDescription("删除消息")
-        delete.assertDoesNotExist()
-        val displacement = with(rule.density) { 45.dp.toPx() }
+        val displacement = with(rule.density) { 115.dp.toPx() }
         rule.onNodeWithTag(FloatingTags.MESSAGE + message.id).performTouchInput {
             swipe(center, center - Offset(displacement, 0f), durationMillis = 220)
         }
-        rule.runOnIdle { assertTrue(intents.isEmpty()) }
-        delete.assertIsDisplayed().performClick()
+        rule.mainClock.advanceTimeBy(600)
         rule.runOnIdle {
             assertEquals(listOf(FloatingIntent.RemoveMessage(message.id)), intents)
             assertEquals(0, inputRequests)
@@ -138,19 +181,19 @@ class FloatingPanelTest {
     }
 
     @Test
-    fun `advice share tags and results occupy the same pane beside the relation ring`() {
+    fun `share tags can grow beyond the old fixed height and their selected state remains actionable`() {
         var state by mutableStateOf(FloatingUiState(activePerson = person, providerReady = true))
         mount { state }
 
         val pane = rule.onNodeWithTag(FloatingTags.ADVICE)
         val relation = rule.onNodeWithContentDescription("当前阶段 待了解")
         val entry = rule.onNodeWithText("有事分享")
-        val initialBounds = pane.assertHeightIsEqualTo(110.dp).fetchSemanticsNode().boundsInRoot
+        val initialHeight = pane.fetchSemanticsNode().boundsInRoot.height
         relation.assertIsDisplayed()
         entry.performClick()
 
         rule.runOnIdle { state = state.copy(sharePhase = SharePhase.TAGS) }
-        assertEquals(initialBounds, pane.fetchSemanticsNode().boundsInRoot)
+        assertTrue(pane.fetchSemanticsNode().boundsInRoot.height > initialHeight)
         relation.assertIsDisplayed()
         rule.onNodeWithText("生活趣事").performClick()
         rule.onNodeWithContentDescription("生成分享建议").performClick()
@@ -159,7 +202,6 @@ class FloatingPanelTest {
             state = state.copy(sharePhase = SharePhase.RESULTS,
                 shareResults = listOf(ShareResult("今天发现了一家有趣的店", listOf("轻松开场", "自然接话"))))
         }
-        assertEquals(initialBounds, pane.fetchSemanticsNode().boundsInRoot)
         relation.assertIsDisplayed()
         entry.assertIsDisplayed().performClick()
         rule.onNodeWithContentDescription("复制第 1 条分享建议").assertIsDisplayed()
@@ -175,8 +217,8 @@ class FloatingPanelTest {
     }
 
     @Test
-    fun `reply menu sends feedback and horizontal mode pages locally through three candidates`() {
-        val replyOptions = PromptComposer.REPLY_TONE_LABELS.entries.take(4).mapIndexed { index, (key, tone) ->
+    fun `result controls regenerate return and discard without local pages or feedback actions`() {
+        val replyOptions = PromptComposer.REPLY_TONE_LABELS.entries.mapIndexed { index, (key, tone) ->
             ReplyCandidate(CandidateId("candidate-$index"), GenerationId("g1"), person.id, key, tone, "回复 ${index + 1}")
         }
         val round = RoundState.Results(context, emptyList(), replyOptions)
@@ -186,27 +228,23 @@ class FloatingPanelTest {
 
         rule.onNodeWithTag(FloatingTags.TONE + first.id.value, useUnmergedTree = true).assertIsDisplayed()
         assertTrue(replyOptions.all { it.tone.length == 2 })
-        rule.onNodeWithTag(FloatingTags.REPLY_PAGE + 0).assertIsSelected()
-        rule.onNodeWithTag(FloatingTags.REPLY_PAGE + 2).performClick().assertIsSelected()
-        rule.onNodeWithTag(FloatingTags.REPLY_PAGE + 3).assertDoesNotExist()
-        rule.onNodeWithTag(FloatingTags.REPLY_PAGE + 0).performClick().assertIsSelected()
-        rule.onNodeWithTag(FloatingTags.FEEDBACK + first.id.value).performClick()
-        rule.onNodeWithText("不喜欢").assertIsDisplayed()
+        rule.onNodeWithText("喜欢").assertDoesNotExist()
+        rule.onNodeWithText("不喜欢").assertDoesNotExist()
         rule.onNodeWithText("改写", substring = true).assertDoesNotExist()
-        rule.onNodeWithText("喜欢").performClick()
-        rule.onNodeWithText("上下").performClick()
+        rule.onNodeWithText("返回消息").performClick()
         rule.onNodeWithText("换一批").performClick()
+        rule.onNodeWithText("放弃本轮").performClick()
         rule.runOnIdle {
             assertEquals(listOf(
-                FloatingIntent.ToggleCandidateFeedback(first.id, CandidateFeedback.LIKED),
-                FloatingIntent.UpdateReplyCardLayout(ReplyCardLayout.VERTICAL),
-                FloatingIntent.NextLocalBatch
+                FloatingIntent.BackToMessages,
+                FloatingIntent.RegenerateReply,
+                FloatingIntent.DiscardRound
             ), intents)
         }
     }
 
     @Test
-    fun `vertical layout displays the three candidates above the bottom action row`() {
+    fun `vertical layout keeps reply text selectable and the next action visible`() {
         val texts = listOf(
             "终于忙完啦。回家吃点热的，好好休息一下吧。",
             "忙了一天了，回家的路上要是看到喜欢的东西，可以给自己买一点。",
@@ -249,8 +287,8 @@ class FloatingPanelTest {
 
         rule.runOnIdle {
             assertEquals(listOf(
-                FloatingIntent.UpdatePersistentIntention("周末见面", true),
-                FloatingIntent.UpdatePersistentIntention("", false),
+                FloatingIntent.TogglePersistentIntention(true),
+                FloatingIntent.ClearPersistentIntention,
                 FloatingIntent.UpdateBackdropOpacity(65),
                 FloatingIntent.UpdateBubbleSize(BubbleSizeTier.LARGE_DP),
                 FloatingIntent.UpdateAutoCollapseOutside(true),
@@ -262,7 +300,7 @@ class FloatingPanelTest {
     }
 
     @Test
-    fun `the header shows the real billed amount and usage instead of a hardcoded unavailable placeholder`() {
+    fun `the compact header shows the active person and updates actual billed amounts`() {
         var state by mutableStateOf(
             FloatingUiState(
                 activePerson = person,
@@ -274,17 +312,11 @@ class FloatingPanelTest {
         mount { state }
 
         rule.onNodeWithText("¥1.23").assertIsDisplayed()
-        rule.onNodeWithText("回复 7 次").assertIsDisplayed()
-        rule.onNodeWithText("记忆 3 次").assertIsDisplayed()
+        rule.onNodeWithText(person.name).assertIsDisplayed()
         rule.onNodeWithText("已归档 12 轮").assertIsDisplayed()
-        rule.onNodeWithText("已归档 36 条候选").assertIsDisplayed()
-        // 修复前顶栏第一枚胶囊永远静态显示这句，哪怕账本里刚落了真实调用
-        rule.onNodeWithText("费用及用量暂不可用").assertDoesNotExist()
 
-        // 真源变了顶栏必须跟着变：它不是一次性快照
         rule.runOnIdle { state = state.copy(usage = UsageSummary(replyCount = 8, memoryCount = 3, measuredAmountMicros = 2_000_000L)) }
         rule.onNodeWithText("¥2.00").assertIsDisplayed()
-        rule.onNodeWithText("回复 8 次").assertIsDisplayed()
     }
 
     @Test
@@ -322,7 +354,15 @@ class FloatingPanelTest {
             Box(Modifier.size(300.dp, 420.dp)) {
                 FloatingPanel(
                     state(), PanelInputEvents({ inputRequests++ }, { _, _ -> }),
-                    onIntent = { intents += it }, onCopy = {}, onOpenAppPage = { navigations++ }, onCollapse = { collapses++ }
+                    onIntent = { intents += it },
+                    onCopy = {},
+                    onOpenAppPage = { navigations++ },
+                    onCollapse = { collapses++ },
+                    onMove = { x, y -> movement += Offset(x, y) },
+                    onResize = { width, height -> resizedTo += width to height },
+                    onResizeEnd = { resizeCommits++ },
+                    onTemporarilyHide = {},
+                    onCloseWindow = {}
                 )
             }
         }

@@ -3,6 +3,7 @@ package com.lovebrain.app.service
 import com.lovebrain.app.domain.ForegroundOperationCoordinator
 import com.lovebrain.app.domain.port.AiGateway
 import com.lovebrain.app.domain.port.AssistantServicePort
+import com.lovebrain.app.domain.port.CaptureRepository
 import com.lovebrain.app.domain.port.Clock
 import com.lovebrain.app.domain.port.GenerationCommitRepository
 import com.lovebrain.app.domain.port.GuideCacheRepository
@@ -149,6 +150,7 @@ class FloatingServiceChainUsabilityTest {
         )
 
         val profileRepo = mockk<ProfileRepository>()
+        every { profileRepo.observeProfile() } returns flowOf(UserProfile())
         coEvery { profileRepo.getProfile() } returns UserProfile()
 
         val themeRepo = mockk<ThemeRepository>()
@@ -163,7 +165,7 @@ class FloatingServiceChainUsabilityTest {
         val candRepo = mockk<ReplyCandidateRepository>(relaxed = true)
         every { candRepo.observeForPerson(any()) } returns flowOf(emptyList())
 
-        val settings = mockk<SettingsStorePort>(relaxed = true)
+        val settingsStore = mockk<SettingsStorePort>(relaxed = true)
         val usageRepo = mockk<UsageRepository> { every { usage } returns flowOf(UsageSummary()) }
         val coordinator = ForegroundOperationCoordinator(CoroutineScope(SupervisorJob() + Dispatchers.Default))
 
@@ -176,7 +178,9 @@ class FloatingServiceChainUsabilityTest {
             guideCacheRepository = guideRepo,
             candidateRepository = candRepo,
             usageRepository = usageRepo,
-            settingsStore = settings,
+            settingsStore = settingsStore,
+            captureRepository = mockk<CaptureRepository> { every { settings } returns flowOf(com.lovebrain.app.model.CaptureSettings()) },
+            captureRuntime = mockk(relaxed = true),
             assistantService = mockk<AssistantServicePort>(relaxed = true),
             promptComposer = promptComposer,
             generateReply = GenerateReplyUseCase(aiGateway, promptComposer, commits, clock, usageRepo),
@@ -190,7 +194,8 @@ class FloatingServiceChainUsabilityTest {
         entered.await()
         assertTrue(vm.uiState.value.generating)
         val preview = vm.uiState.value.round as RoundState.Results
-        assertEquals("先展示这条", preview.visibleCandidates.single().text)
+        assertEquals("先展示这条", preview.candidates.single().text)
+        assertEquals(1, vm.uiState.value.replyProgress?.receivedCount)
 
         // 停止第一次请求并释放旧 gate
         vm.dispatch(FloatingIntent.StopGeneration)
@@ -199,26 +204,25 @@ class FloatingServiceChainUsabilityTest {
         assertFalse(vm.uiState.value.generating)
         assertTrue(vm.uiState.value.round is RoundState.Editing)
 
-        // 再次发起生成必须成功返回 15 条并按 3 条/批本地翻页
+        // 再次发起生成后，结果一次展示完整的 15 条。
         vm.dispatch(FloatingIntent.GenerateReply)
         delay(200)
         val results = vm.uiState.value.round as RoundState.Results
-        assertEquals(15, results.allCandidates.size)
-        assertEquals(3, results.visibleCandidates.size)
-        assertEquals(5, results.totalBatches)
-        assertEquals("推荐", results.visibleCandidates[0].tone)
-        assertTrue(results.hasNextLocalBatch)
-        val firstChoice = results.visibleCandidates[0].id
-        val secondChoice = results.visibleCandidates[1].id
+        assertEquals(15, results.candidates.size)
+        assertEquals("推荐", results.candidates.first().tone)
+        val firstChoice = results.candidates[0].id
+        val secondChoice = results.candidates[1].id
         vm.dispatch(FloatingIntent.ToggleSelectCandidate(firstChoice))
         vm.dispatch(FloatingIntent.ToggleSelectCandidate(secondChoice))
-        assertEquals(setOf(secondChoice), (vm.uiState.value.round as RoundState.Results).selectedIds)
+        assertEquals(secondChoice, (vm.uiState.value.round as RoundState.Results).selectedId)
 
-        // 本地翻页 0 模型调用
-        vm.dispatch(FloatingIntent.NextLocalBatch)
-        val page2 = vm.uiState.value.round as RoundState.Results
-        assertEquals(1, page2.batchIndex)
         assertEquals(2, calls)
+        vm.dispatch(FloatingIntent.RegenerateReply)
+        delay(200)
+        val replacement = vm.uiState.value.round as RoundState.Results
+        assertEquals(3, calls)
+        assertEquals(15, replacement.candidates.size)
+        assertTrue(replacement.candidates.first().generationId != results.candidates.first().generationId)
 
         vm.dispose()
     }

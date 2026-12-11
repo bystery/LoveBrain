@@ -4,16 +4,14 @@ import androidx.compose.foundation.ExperimentalFoundationApi
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
 import androidx.compose.foundation.layout.Arrangement
-import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.BoxWithConstraints
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.Row
+import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
-import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.padding
-import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.items
@@ -23,123 +21,194 @@ import androidx.compose.foundation.pager.rememberPagerState
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.selection.selectable
 import androidx.compose.foundation.selection.selectableGroup
-import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.verticalScroll
-import androidx.compose.material3.Icon
+import androidx.compose.material3.LinearProgressIndicator
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.key
-import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
+import androidx.compose.ui.platform.LocalView
 import androidx.compose.ui.platform.testTag
-import androidx.compose.ui.res.painterResource
 import androidx.compose.ui.semantics.Role
-import androidx.compose.ui.semantics.contentDescription
-import androidx.compose.ui.semantics.semantics
-import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
-import com.lovebrain.app.R
 import com.lovebrain.app.ReplyCardLayout
+import com.lovebrain.app.core.designsystem.FloatingSemantics
 import com.lovebrain.app.core.designsystem.LbIcons
+import com.lovebrain.app.core.designsystem.LoveBrainHaptics
 import com.lovebrain.app.core.designsystem.LoveBrainTheme
 import com.lovebrain.app.core.designsystem.LoveBrainType
 import com.lovebrain.app.core.designsystem.MotionTokens
+import com.lovebrain.app.core.designsystem.loveBrainHover
+import com.lovebrain.app.core.designsystem.loveBrainPress
+import com.lovebrain.app.core.designsystem.loveBrainTabIndicator
 import com.lovebrain.app.feature.floating.FloatingIntent
 import com.lovebrain.app.feature.floating.FloatingUiState
-import com.lovebrain.app.feature.floating.PanelScreen
 import com.lovebrain.app.feature.floating.RoundState
-import com.lovebrain.app.model.CandidateFeedback
 import com.lovebrain.app.model.CandidateId
 import com.lovebrain.app.model.ReplyCandidate
+import kotlinx.coroutines.delay
 import kotlinx.coroutines.launch
+
+/** 结果屏独有测试锚点；与 [FloatingTags] 一样由 UI 层统一暴露给单测。 */
+internal object ResultsTags {
+    const val LIST = "floating_results_list"
+    const val COPY = "floating_copy_"
+    const val PROGRESS = "floating_results_progress"
+    const val REGENERATE = "floating_regenerate"
+    const val STOP = "floating_stop_generation"
+    const val NEXT_ROUND = "floating_next_round"
+    const val BACK_TO_MESSAGES = "floating_back_to_messages"
+    const val DISCARD = "floating_discard_round"
+}
 
 @Composable
 internal fun FloatingResultsScreen(
     state: FloatingUiState,
     onIntent: (FloatingIntent) -> Unit,
-    onCopy: (String) -> Unit,
     onOpenAppPage: () -> Unit
 ) {
     val round = state.round as? RoundState.Results
-    val candidates = round?.visibleCandidates.orEmpty()
-    if (round == null || candidates.isEmpty()) {
+    val layout = state.settings.replyCardLayout
+    val candidates = round?.candidates.orEmpty()
+
+    if (round == null && candidates.isEmpty() && !state.generating) {
         Column(verticalArrangement = Arrangement.spacedBy(6.dp)) {
             Text("暂无候选回复", style = LoveBrainType.Body13, color = LoveBrainTheme.colors.dark)
-            PanelAction("返回建议", onClick = { onIntent(FloatingIntent.SwitchScreen(PanelScreen.INITIAL)) })
+            PanelAction("返回消息", onClick = { onIntent(FloatingIntent.BackToMessages) })
         }
         return
     }
 
-    val layout = state.settings.replyCardLayout
+    val selectedId = round?.selectedId
     Column(Modifier.fillMaxWidth(), verticalArrangement = Arrangement.spacedBy(6.dp)) {
-        key(round.batchIndex, candidates.first().id, layout) {
-            var feedbackMenu by remember { mutableStateOf<CandidateId?>(null) }
+        val viewport = Modifier.weight(1f, fill = false).fillMaxWidth()
+        key(candidates.firstOrNull()?.id, layout) {
             val card: @Composable (ReplyCandidate, Modifier) -> Unit = { candidate, modifier ->
                 ReplyCard(
                     candidate = candidate,
-                    selected = candidate.id in round.selectedIds,
-                    feedback = round.feedbackMap[candidate.id] ?: candidate.feedback,
-                    menuOpen = feedbackMenu == candidate.id,
+                    selected = candidate.id == selectedId,
+                    enabled = !state.generating && !state.committingRound,
                     onSelect = { onIntent(FloatingIntent.ToggleSelectCandidate(candidate.id)) },
-                    onToggleMenu = { feedbackMenu = if (feedbackMenu == candidate.id) null else candidate.id },
-                    onFeedback = {
-                        onIntent(FloatingIntent.ToggleCandidateFeedback(candidate.id, it))
-                        feedbackMenu = null
-                    },
-                    onCopy = onCopy,
+                    onIntent = onIntent,
                     modifier = modifier
                 )
             }
-            val viewport = Modifier.weight(1f, fill = false).fillMaxWidth().heightIn(max = 218.dp)
             if (layout == ReplyCardLayout.VERTICAL) {
-                LazyColumn(viewport, verticalArrangement = Arrangement.spacedBy(5.dp)) {
+                if (candidates.isEmpty() && !state.generating) {
+                    Text("暂无候选回复", style = LoveBrainType.Body13, color = LoveBrainTheme.colors.dark)
+                }
+                LazyColumn(viewport.testTag(ResultsTags.LIST), verticalArrangement = Arrangement.spacedBy(5.dp)) {
                     items(candidates, key = { it.id.value }) { card(it, Modifier) }
                 }
-            } else {
+            } else if (candidates.isNotEmpty()) {
                 HorizontalReplies(candidates, viewport, card)
             }
         }
 
-        if (!state.providerReady && !round.hasNextLocalBatch && !state.generating) ProviderMissing(onOpenAppPage)
-        ResultActions(state, round, onIntent)
+        state.replyProgress?.let { IncrementalProgress(it.receivedCount, it.totalCount) }
+        if (!state.providerReady && !state.generating) ProviderMissing(onOpenAppPage)
+        ResultActions(state, selectedId, onIntent)
+    }
+}
+
+/** 流式到达的条数是真实读数，不伪造总数、不画假进度百分比。 */
+@Composable
+private fun IncrementalProgress(streamed: Int, expected: Int) {
+    val palette = LoveBrainTheme.colors
+    Row(
+        Modifier.fillMaxWidth().testTag(ResultsTags.PROGRESS),
+        verticalAlignment = Alignment.CenterVertically,
+        horizontalArrangement = Arrangement.spacedBy(6.dp)
+    ) {
+        LinearProgressIndicator(
+            progress = { streamed.toFloat() / expected },
+            modifier = Modifier.weight(1f).height(3.dp),
+            color = palette.accent,
+            trackColor = palette.ringTrack
+        )
+        Text(
+            "已收到 $streamed / $expected 条",
+            style = PanelMicro.copy(fontFeatureSettings = LoveBrainType.TABULAR_NUMS),
+            color = palette.muted,
+            maxLines = 1
+        )
     }
 }
 
 @Composable
-private fun ResultActions(state: FloatingUiState, round: RoundState.Results, onIntent: (FloatingIntent) -> Unit) {
-    val (label, action) = when {
-        state.generating -> "停止生成" to FloatingIntent.StopGeneration
-        round.hasNextLocalBatch -> "换一批" to FloatingIntent.NextLocalBatch
-        else -> "重新生成" to FloatingIntent.RegenerateReply
-    }
-    Row(
-        Modifier.fillMaxWidth(),
-        verticalAlignment = Alignment.CenterVertically,
-        horizontalArrangement = Arrangement.spacedBy(4.dp)
-    ) {
-        Text(
-            "${round.batchIndex + 1}/${round.totalBatches}",
-            style = PanelMicro.copy(fontFeatureSettings = LoveBrainType.TABULAR_NUMS),
-            color = LoveBrainTheme.colors.muted,
-            maxLines = 1
-        )
-        ReplyLayoutOptions(state.settings.replyCardLayout, onIntent, compact = true)
-        PanelAction(
-            label, onClick = { onIntent(action) }, modifier = Modifier.weight(1f),
-            enabled = state.generating || round.hasNextLocalBatch || state.providerReady,
-            horizontalPadding = 4.dp
-        )
-        PanelAction(
-            "下一轮", onClick = { onIntent(FloatingIntent.NextRound) },
-            modifier = Modifier.weight(1f), primary = true, enabled = !state.generating, horizontalPadding = 4.dp
-        )
+private fun ResultActions(
+    state: FloatingUiState,
+    selectedId: CandidateId?,
+    onIntent: (FloatingIntent) -> Unit
+) {
+    val palette = LoveBrainTheme.colors
+    val stale = (state.round as? RoundState.Results)?.isStale == true
+    val canCommit = selectedId != null && !stale && !state.generating && !state.committingRound
+
+    Column(Modifier.fillMaxWidth(), verticalArrangement = Arrangement.spacedBy(4.dp)) {
+        if (stale) {
+            Text(
+                "已捕获新消息，请重生成后进入下一轮",
+                style = PanelMicro,
+                color = palette.warning,
+                maxLines = 1
+            )
+        }
+        Row(
+            Modifier.fillMaxWidth(),
+            verticalAlignment = Alignment.CenterVertically,
+            horizontalArrangement = Arrangement.spacedBy(4.dp)
+        ) {
+            val label = if (state.generating) "停止生成" else "换一批"
+            val action = if (state.generating) FloatingIntent.StopGeneration else FloatingIntent.RegenerateReply
+            PanelAction(
+                label,
+                onClick = { onIntent(action) },
+                modifier = Modifier.weight(1f)
+                    .testTag(if (state.generating) ResultsTags.STOP else ResultsTags.REGENERATE),
+                enabled = !state.committingRound && (state.generating || state.providerReady),
+                horizontalPadding = 4.dp
+            )
+            PanelAction(
+                "下一轮",
+                onClick = { onIntent(FloatingIntent.NextRound) },
+                modifier = Modifier.weight(1f).testTag(ResultsTags.NEXT_ROUND),
+                primary = true,
+                enabled = canCommit,
+                horizontalPadding = 4.dp
+            )
+        }
+        Row(
+            Modifier.fillMaxWidth(),
+            verticalAlignment = Alignment.CenterVertically,
+            horizontalArrangement = Arrangement.spacedBy(4.dp)
+        ) {
+            ReplyLayoutOptions(state.settings.replyCardLayout, onIntent, compact = true)
+            Spacer(Modifier.weight(1f))
+            PanelAction(
+                "返回消息",
+                onClick = { onIntent(FloatingIntent.BackToMessages) },
+                enabled = !state.committingRound,
+                modifier = Modifier.testTag(ResultsTags.BACK_TO_MESSAGES),
+                height = 25.dp, horizontalPadding = 5.dp
+            )
+            PanelAction(
+                "放弃本轮",
+                onClick = { onIntent(FloatingIntent.DiscardRound) },
+                enabled = !state.committingRound,
+                modifier = Modifier.testTag(ResultsTags.DISCARD),
+                height = 25.dp, horizontalPadding = 5.dp
+            )
+        }
     }
 }
 
@@ -167,108 +236,95 @@ private fun HorizontalReplies(
                 card(candidates[page], Modifier.verticalScroll(rememberScrollState()))
             }
         }
-        Row(Modifier.fillMaxWidth().selectableGroup(), horizontalArrangement = Arrangement.Center) {
-            candidates.indices.forEach { index ->
-                val selected = index == pager.currentPage
-                Box(
-                    Modifier.size(width = 26.dp, height = 19.dp)
-                        .testTag(FloatingTags.REPLY_PAGE + index)
-                        .semantics { contentDescription = "第 ${index + 1} 条候选" }
-                        .selectable(selected, role = Role.Tab, onClick = {
-                            scope.launch { pager.animateScrollToPage(index) }
-                        }),
-                    contentAlignment = Alignment.Center
-                ) {
-                    Box(
-                        Modifier.size(if (selected) 7.dp else 5.dp)
-                            .background(if (selected) palette.accent else palette.ringTrack, CircleShape)
-                    )
-                }
-            }
+        Row(
+            Modifier.fillMaxWidth(),
+            horizontalArrangement = Arrangement.spacedBy(8.dp, Alignment.CenterHorizontally),
+            verticalAlignment = Alignment.CenterVertically
+        ) {
+            PanelIconButton(LbIcons.FloatingBack, "上一条候选",
+                { scope.launch { pager.animateScrollToPage(pager.currentPage - 1) } },
+                enabled = pager.currentPage > 0, size = 25.dp)
+            Text("${pager.currentPage + 1} / ${candidates.size}", color = palette.accentDeep, style = PanelMicro)
+            PanelIconButton(LbIcons.ChevronRight, "下一条候选",
+                { scope.launch { pager.animateScrollToPage(pager.currentPage + 1) } },
+                enabled = pager.currentPage < candidates.lastIndex, size = 25.dp)
         }
     }
 }
 
+/** 清爽卡片：语气 + 正文 + 复制；点击卡片本身切换单选（再点一次取消）。 */
 @Composable
 private fun ReplyCard(
     candidate: ReplyCandidate,
     selected: Boolean,
-    feedback: CandidateFeedback,
-    menuOpen: Boolean,
+    enabled: Boolean,
     onSelect: () -> Unit,
-    onToggleMenu: () -> Unit,
-    onFeedback: (CandidateFeedback) -> Unit,
-    onCopy: (String) -> Unit,
+    onIntent: (FloatingIntent) -> Unit,
     modifier: Modifier
 ) {
     val palette = LoveBrainTheme.colors
     val shape = RoundedCornerShape(MotionTokens.RadiusMd)
     Column(
-        modifier.fillMaxWidth().clip(shape)
+        modifier.fillMaxWidth().loveBrainPress(enabled).clip(shape)
             .background(if (selected) palette.selected else palette.card)
             .border(1.dp, if (selected) palette.accent else palette.line, shape)
-            .selectable(selected, role = Role.Checkbox, onClick = onSelect)
-            .heightIn(min = 38.dp).padding(horizontal = 8.dp, vertical = 4.dp),
-        verticalArrangement = Arrangement.Center
+            .loveBrainHover(palette.accent, enabled)
+            .selectable(selected, enabled = enabled, role = Role.RadioButton, onClick = onSelect)
+            .padding(horizontal = 10.dp, vertical = 7.dp),
+        verticalArrangement = Arrangement.spacedBy(4.dp)
     ) {
         Row(
             Modifier.fillMaxWidth(),
-            horizontalArrangement = Arrangement.spacedBy(5.dp),
+            horizontalArrangement = Arrangement.SpaceBetween,
             verticalAlignment = Alignment.CenterVertically
         ) {
-            Box(
-                Modifier.width(26.dp).height(20.dp)
+            Text(
+                candidate.tone,
+                Modifier
                     .background(if (selected) palette.accentSoft else palette.soft, RoundedCornerShape(6.dp))
-                    .testTag(FloatingTags.TONE + candidate.id.value),
-                contentAlignment = Alignment.Center
-            ) {
-                Text(candidate.tone, color = palette.accentDeep, style = PanelLabel,
-                    maxLines = 1, overflow = TextOverflow.Ellipsis)
-            }
-            Text(candidate.text, Modifier.weight(1f), color = palette.dark, style = LoveBrainType.Body13)
-            PanelCopy(candidate.text, onCopy, "复制回复")
-            val feedbackLabel = when (feedback) {
-                CandidateFeedback.LIKED -> "回复反馈，已喜欢"
-                CandidateFeedback.DISLIKED -> "回复反馈，已不喜欢"
-                CandidateFeedback.NONE -> "回复反馈"
-            }
-            PanelIconButton(
-                LbIcons.More, feedbackLabel, onToggleMenu,
-                modifier = Modifier.testTag(FloatingTags.FEEDBACK + candidate.id.value),
-                size = 23.dp, radius = 7.dp, glyph = 15.dp, selected = menuOpen,
-                background = if (feedback == CandidateFeedback.NONE) palette.card else palette.accentSoft
+                    .testTag(FloatingTags.TONE + candidate.id.value)
+                    .padding(horizontal = 7.dp, vertical = 3.dp),
+                color = palette.accentDeep, style = PanelLabel
             )
+            CopyCandidateButton(candidate, enabled, onIntent)
         }
-        if (menuOpen) FeedbackOptions(feedback, onFeedback)
+        Text(candidate.text, color = palette.dark, style = LoveBrainType.Body13)
     }
 }
 
-private data class FeedbackOption(val label: String, val value: CandidateFeedback, val icon: Int)
-
-private val FeedbackOptions = listOf(
-    FeedbackOption("喜欢", CandidateFeedback.LIKED, R.drawable.ic_thumb_up),
-    FeedbackOption("不喜欢", CandidateFeedback.DISLIKED, R.drawable.ic_thumb_down)
-)
-
+/**
+ * 直接复制：图标形变为对勾并带回弹，触发一次轻震；选中由 CopyCandidate 意图交由 VM 完成。
+ * 剪贴板写入走 VM 的 CopyText 效应，UI 不重复写。
+ */
 @Composable
-private fun FeedbackOptions(feedback: CandidateFeedback, onFeedback: (CandidateFeedback) -> Unit) {
+private fun CopyCandidateButton(
+    candidate: ReplyCandidate,
+    enabled: Boolean,
+    onIntent: (FloatingIntent) -> Unit
+) {
     val palette = LoveBrainTheme.colors
-    Row(Modifier.fillMaxWidth().padding(top = 4.dp), horizontalArrangement = Arrangement.spacedBy(4.dp, Alignment.End)) {
-        FeedbackOptions.forEach { option ->
-            val selected = feedback == option.value
-            val shape = RoundedCornerShape(7.dp)
-            Row(
-                Modifier.height(26.dp).clip(shape).background(if (selected) palette.accentSoft else palette.soft)
-                    .selectable(selected, role = Role.Button, onClick = { onFeedback(option.value) })
-                    .padding(horizontal = 6.dp),
-                horizontalArrangement = Arrangement.spacedBy(3.dp),
-                verticalAlignment = Alignment.CenterVertically
-            ) {
-                Icon(painterResource(option.icon), null, Modifier.size(13.dp), tint = palette.accentDeep)
-                Text(option.label, style = PanelLabel, color = palette.accentDeep, maxLines = 1)
-            }
+    val view = LocalView.current
+    var copyCount by remember(candidate.id) { mutableIntStateOf(0) }
+    val copied = copyCount > 0
+    LaunchedEffect(copyCount) {
+        if (copyCount > 0) {
+            delay(1_200)
+            copyCount = 0
         }
     }
+    PanelIconButton(
+        LbIcons.Copy, if (copied) "已复制" else "复制回复",
+        onClick = {
+            onIntent(FloatingIntent.CopyCandidate(candidate.id))
+            copyCount++
+            LoveBrainHaptics.threshold(view)
+        },
+        modifier = Modifier.testTag(ResultsTags.COPY + candidate.id.value),
+        size = 28.dp, radius = 7.dp, glyph = 15.dp, enabled = enabled,
+        background = if (copied) FloatingSemantics.SuccessBg else palette.soft,
+        tint = if (copied) FloatingSemantics.SuccessInk else palette.accentDeep,
+        copyState = copied
+    )
 }
 
 @Composable
@@ -277,11 +333,23 @@ internal fun ReplyLayoutOptions(
     onIntent: (FloatingIntent) -> Unit,
     compact: Boolean = false
 ) {
-    Row(Modifier.selectableGroup(), horizontalArrangement = Arrangement.spacedBy(2.dp)) {
+    val palette = LoveBrainTheme.colors
+    val view = LocalView.current
+    Row(
+        Modifier.width(if (compact) 76.dp else 100.dp).selectableGroup()
+            .loveBrainTabIndicator(layout.ordinal, ReplyCardLayout.entries.size, palette.accentDeep)
+            .padding(bottom = 2.dp)
+    ) {
         ReplyCardLayout.entries.forEach { option ->
             PanelAction(
                 if (option == ReplyCardLayout.VERTICAL) "上下" else "左右",
-                onClick = { onIntent(FloatingIntent.UpdateReplyCardLayout(option)) },
+                onClick = {
+                    if (layout != option) {
+                        onIntent(FloatingIntent.UpdateReplyCardLayout(option))
+                        LoveBrainHaptics.confirm(view)
+                    }
+                },
+                modifier = Modifier.weight(1f),
                 selected = layout == option, height = 25.dp, shape = RoundedCornerShape(7.dp),
                 horizontalPadding = if (compact) 3.dp else 7.dp
             )

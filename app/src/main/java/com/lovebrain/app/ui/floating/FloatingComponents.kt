@@ -32,7 +32,10 @@ import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.Shape
 import androidx.compose.ui.graphics.vector.ImageVector
 import androidx.compose.ui.platform.testTag
+import androidx.compose.ui.platform.LocalView
 import androidx.compose.ui.semantics.Role
+import androidx.compose.ui.semantics.contentDescription
+import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.Dp
@@ -42,9 +45,13 @@ import com.lovebrain.app.core.designsystem.FloatingSemantics
 import com.lovebrain.app.core.designsystem.LbFieldInput
 import com.lovebrain.app.core.designsystem.LbIcons
 import com.lovebrain.app.core.designsystem.LocalLoveBrainPalette
+import com.lovebrain.app.core.designsystem.LoveBrainCopyMark
+import com.lovebrain.app.core.designsystem.LoveBrainHaptics
 import com.lovebrain.app.core.designsystem.LoveBrainTheme
 import com.lovebrain.app.core.designsystem.LoveBrainType
 import com.lovebrain.app.core.designsystem.MotionTokens
+import com.lovebrain.app.core.designsystem.loveBrainHover
+import com.lovebrain.app.core.designsystem.loveBrainPress
 import kotlinx.coroutines.delay
 
 internal data class PanelInputEvents(
@@ -55,11 +62,10 @@ internal data class PanelInputEvents(
 internal object FloatingTags {
     const val BADGE = "floating_badge"
     const val GRAB = "floating_grab"
+    const val RESIZE = "floating_resize"
     const val MESSAGE = "floating_message_"
     const val PROVIDERS = "floating_providers"
-    const val FEEDBACK = "floating_feedback_"
     const val TONE = "floating_tone_"
-    const val REPLY_PAGE = "floating_reply_page_"
     const val OPACITY = "floating_opacity"
     const val ADVICE = "floating_advice"
 }
@@ -119,12 +125,12 @@ internal fun PanelComposer(
     Row(horizontalArrangement = Arrangement.spacedBy(7.dp), verticalAlignment = Alignment.CenterVertically) {
         PanelField(
             inputId, value, placeholder, inputEvents, onChange,
-            modifier = Modifier.weight(1f).height(36.dp),
+            modifier = Modifier.weight(1f),
             enabled = enabled,
             supplement = supplement
         )
         PanelIconButton(
-            LbIcons.FloatingPlus, actionLabel, onAction,
+            LbIcons.Plus, actionLabel, onAction,
             size = 36.dp, radius = 11.dp, glyph = 19.dp, filled = true, enabled = actionEnabled
         )
     }
@@ -156,8 +162,9 @@ internal fun PanelAction(
         else -> palette.soft
     }
     Box(
-        modifier.heightIn(min = height).clip(shape).background(fill)
+        modifier.heightIn(min = height).loveBrainPress(enabled).clip(shape).background(fill)
             .border(1.dp, if (filled && enabled) palette.action else if (outlined) palette.ringTrack else palette.line, shape)
+            .loveBrainHover(if (filled) Color.White else palette.accent, enabled)
             .panelClick(enabled, selected, onClick)
             .padding(horizontal = horizontalPadding, vertical = 2.dp),
         contentAlignment = Alignment.Center
@@ -194,7 +201,8 @@ internal fun PanelIconButton(
     filled: Boolean = selected == true,
     background: Color? = null,
     tint: Color? = null,
-    border: Color? = null
+    border: Color? = null,
+    copyState: Boolean? = null
 ) {
     val palette = LoveBrainTheme.colors
     val shape = RoundedCornerShape(radius)
@@ -203,20 +211,21 @@ internal fun PanelIconButton(
         filled -> palette.action
         else -> background ?: palette.soft
     }
+    val ink = when {
+        !enabled -> palette.textHint
+        filled -> Color.White
+        else -> tint ?: palette.accentDeep
+    }
     Box(
-        modifier.size(size).clip(shape).background(fill)
+        modifier.size(size).loveBrainPress(enabled).clip(shape).background(fill)
             .then(if (border != null) Modifier.border(1.dp, border, shape) else Modifier)
+            .loveBrainHover(ink, enabled)
+            .then(if (copyState != null) Modifier.semantics { contentDescription = label } else Modifier)
             .panelClick(enabled, selected, onClick),
         contentAlignment = Alignment.Center
     ) {
-        Icon(
-            icon, label, Modifier.size(glyph),
-            tint = when {
-                !enabled -> palette.textHint
-                filled -> Color.White
-                else -> tint ?: palette.accentDeep
-            }
-        )
+        if (copyState == null) Icon(icon, label, Modifier.size(glyph), tint = ink)
+        else LoveBrainCopyMark(copyState, ink, Modifier.size(glyph))
     }
 }
 
@@ -248,6 +257,7 @@ internal fun ProviderMissing(onOpenAppPage: () -> Unit) {
 
 @Composable
 internal fun PanelCopy(text: String, onCopy: (String) -> Unit, label: String, size: Dp = 28.dp) {
+    val view = LocalView.current
     var request by remember(text) { mutableIntStateOf(0) }
     val copied = request != 0
     LaunchedEffect(request) {
@@ -257,14 +267,16 @@ internal fun PanelCopy(text: String, onCopy: (String) -> Unit, label: String, si
         }
     }
     PanelIconButton(
-        icon = if (copied) LbIcons.FloatingCheck else LbIcons.Copy,
+        icon = LbIcons.Copy,
         label = if (copied) "已复制" else label,
         onClick = {
             onCopy(text)
+            LoveBrainHaptics.confirm(view)
             request++
         },
         size = size, radius = 7.dp, glyph = 15.dp,
         background = if (copied) FloatingSemantics.SuccessBg else null,
-        tint = if (copied) FloatingSemantics.SuccessInk else null
+        tint = if (copied) FloatingSemantics.SuccessInk else null,
+        copyState = copied
     )
 }

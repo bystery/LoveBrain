@@ -165,6 +165,8 @@ val appModule = module {
             candidateRepository = get(),
             usageRepository = get(),
             settingsStore = get(),
+            captureRepository = get(),
+            captureRuntime = get(),
             assistantService = get(),
             promptComposer = get(),
             generateReply = get(),
@@ -198,9 +200,15 @@ val appModule = module {
                         onInputFocusChange = callbacks.onInputFocusChange,
                         onInputIntent = callbacks.onInputIntent,
                         onClearComposeFocus = callbacks.onClearComposeFocus,
+                        onMove = callbacks.onMove,
+                        onResize = callbacks.onResize,
+                        onResizeEnd = callbacks.onResizeEnd,
+                        onReleaseInput = callbacks.onReleaseInput,
                         onCopy = callbacks.onCopy,
                         onOpenAppPage = callbacks.onOpenAppPage,
-                        onCollapse = callbacks.onCollapse
+                        onCollapse = callbacks.onCollapse,
+                        onTemporarilyHide = callbacks.onTemporarilyHide,
+                        onCloseWindow = callbacks.onCloseWindow
                     )
                 }
             }

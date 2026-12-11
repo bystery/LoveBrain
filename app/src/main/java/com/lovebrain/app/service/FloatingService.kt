@@ -208,7 +208,6 @@ class FloatingService : Service(), LifecycleOwner, ViewModelStoreOwner, SavedSta
                 if (panel.isShowing) dismissPanelToBubble("bubble_tap") else showPanel()
             },
             isPanelShowing = { panel.isShowing },
-            onBubbleMoved = { panel.reposition() },
             onUserInteraction = { resetIdleTimer() },
             bubbleSizeDp = { settings.bubbleSizeDp },
             backdropOpacityPercent = { settings.panelBackdropOpacityPercent },
@@ -234,7 +233,6 @@ class FloatingService : Service(), LifecycleOwner, ViewModelStoreOwner, SavedSta
 
     fun refreshOverlayDisplaySettings() {
         bubble.refreshDisplaySettings()
-        if (panel.isShowing) panel.reposition()
     }
 
     override fun onDestroy() {
@@ -279,8 +277,8 @@ class FloatingService : Service(), LifecycleOwner, ViewModelStoreOwner, SavedSta
 
     private fun tempHide() {
         if (windowState == WindowState.TEMP_HIDDEN) return
-        // 认 panel.isOnScreen，防淡出途中误记为球
-        preHiddenState = if (panel.isOnScreen) WindowState.VISIBLE_PANEL else WindowState.VISIBLE_BUBBLE
+        // 已开始收起的面板恢复为球。
+        preHiddenState = if (panel.isShowing) WindowState.VISIBLE_PANEL else WindowState.VISIBLE_BUBBLE
         panel.releaseInput("temp_hide")
         setWindowState(WindowState.TEMP_HIDDEN)
         panel.hideInstantly()
@@ -291,35 +289,27 @@ class FloatingService : Service(), LifecycleOwner, ViewModelStoreOwner, SavedSta
 
     private fun restoreFromTempHidden() {
         if (windowState != WindowState.TEMP_HIDDEN) return
-        when (preHiddenState) {
-            WindowState.VISIBLE_PANEL -> {
-                showPanel()
-                setWindowState(WindowState.VISIBLE_PANEL)
-            }
-            WindowState.VISIBLE_BUBBLE -> {
-                bubble.restoreAfterTempHidden()
-                resetIdleTimer()
-                setWindowState(WindowState.VISIBLE_BUBBLE)
-            }
-            else -> {
-                bubble.makeVisible()
-                resetIdleTimer()
-                setWindowState(WindowState.VISIBLE_BUBBLE)
-            }
+        if (preHiddenState == WindowState.VISIBLE_PANEL) {
+            showPanel(restorePosition = true)
+            updateNotification()
+            return
         }
+        bubble.restoreAfterTempHidden()
+        resetIdleTimer()
+        setWindowState(WindowState.VISIBLE_BUBBLE)
         updateNotification()
     }
 
-    private fun showPanel() {
+    private fun showPanel(restorePosition: Boolean = false) {
         val attached = panel.ensureCreated()
         if (attached == OverlayAttach.PERMISSION_REVOKED || attached == OverlayAttach.FAILED) {
             stopSelf()
             return
         }
+        if (!panel.present(restorePosition)) return
         bubble.clearBadge()
-        setWindowState(WindowState.VISIBLE_PANEL)
-        if (!panel.present()) return
         bubble.hideForPanel()
+        setWindowState(WindowState.VISIBLE_PANEL)
         renderer.onPanelOpened()
     }
 
@@ -356,15 +346,25 @@ class FloatingService : Service(), LifecycleOwner, ViewModelStoreOwner, SavedSta
                     onResize = { newW, newH -> panel.resize(newW, newH) },
                     onResizeEnd = { panel.commitSize() },
                     onMove = { dx, dy -> panel.move(dx, dy) },
-                    onCopy = { text -> if (text.isNotEmpty()) copyToClipboard(text) },
+                    onCopy = { text ->
+                        panel.releaseInput("copy")
+                        if (text.isNotEmpty()) copyToClipboard(text)
+                    },
+                    onReleaseInput = { panel.releaseInput("panel_action") },
                     onOpenAppPage = ::openProviderSettings,
-                    onCollapse = { dismissPanelToBubble("collapse_button") }
+                    onCollapse = { dismissPanelToBubble("collapse_button") },
+                    onTemporarilyHide = ::tempHide,
+                    onCloseWindow = {
+                        panel.releaseInput("close_window")
+                        stopSelf()
+                    }
                 )
             )
         }
     }
 
     private fun openProviderSettings() {
+        panel.releaseInput("open_settings")
         try {
             startActivity(
                 renderer.providerSettingsIntent(this)

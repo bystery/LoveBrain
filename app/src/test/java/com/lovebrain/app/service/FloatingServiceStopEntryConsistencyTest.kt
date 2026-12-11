@@ -76,7 +76,7 @@ class FloatingServiceStopEntryConsistencyTest {
         listOf("stopSelf(", "stopForeground(", "bubble.remove(", "panel.destroy(", "WindowState.STOPPED)")
             .forEach { needle -> assertFalse(region.contains(needle)) }
         assertTrue(region.contains("setWindowState(WindowState.TEMP_HIDDEN)"))
-        assertTrue("tempHide must inspect panel.isOnScreen (4c33f9c5 fix)", region.contains("panel.isOnScreen"))
+        assertTrue("only an open panel should reopen after temporary hide", region.contains("panel.isShowing"))
     }
 
     @Test

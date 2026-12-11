@@ -4,7 +4,7 @@ import com.lovebrain.app.model.PromptTask
 import com.lovebrain.app.model.ThemeId
 
 /**
- * 全仓 assets 资产唯一注册表：5 套 Prompt + 5 份 JSON Schema + 66 张图片（共 76 份）。
+ * 全仓 assets 资产唯一注册表：5 套 Prompt + 5 份 JSON Schema + 65 张图片（共 75 份）。
  */
 object AssetRegistry {
 
@@ -42,17 +42,14 @@ object AssetRegistry {
         )
     }
 
-    const val APP_ICON_I09_PNG = "images/app-icon/I09-attraction-1024.png"
-
-    /** 全部 66 张内置图片资产 */
+    /** 全部 65 张内置图片资产 */
     val IMAGE_PATHS: List<String> =
-        listOf(APP_ICON_I09_PNG) +
-            MBTI_IMAGE_PATHS +
+        MBTI_IMAGE_PATHS +
             ZODIAC_IMAGE_PATHS +
             ROLE_AVATAR_PATHS +
             THEME_IMAGE_PATHS
 
-    /** 全仓必需资产（10 份 Prompt/Schema + 66 张图片 = 76 份） */
+    /** 全仓必需资产（10 份 Prompt/Schema + 65 张图片 = 75 份） */
     val ALL_REQUIRED: List<String> = PROMPT_PATHS + SCHEMA_PATHS + IMAGE_PATHS
 
     fun roleAvatarPath(index: Int): String =

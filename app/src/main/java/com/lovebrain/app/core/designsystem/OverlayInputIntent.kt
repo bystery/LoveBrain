@@ -2,21 +2,22 @@ package com.lovebrain.app.core.designsystem
 
 import androidx.compose.foundation.gestures.awaitEachGesture
 import androidx.compose.foundation.gestures.awaitFirstDown
+import androidx.compose.foundation.gestures.waitForUpOrCancellation
+import androidx.compose.runtime.rememberUpdatedState
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.composed
+import androidx.compose.ui.input.pointer.PointerEventPass
 import androidx.compose.ui.input.pointer.pointerInput
 
-/**
- * 悬浮窗输入面的编辑意图上报：每次手势只在按下那一跳报一次（边沿触发、不消费事件）。
- *
- * WHY 边沿：逐 pressed 事件上报会让窗口 flags（NOT_FOCUSABLE↔可聚焦）随
- * updateViewLayout 反复抖动，长按手势正压在窗口属性更新的同一帧上会被系统打断。
- * null（默认场景：普通 Activity）→ 原样返回，不挂任何手势。
- */
+/** 文本框已获焦时，宿主可在一次未取消的轻点后重试平台录入焦点。 */
 fun Modifier.overlayInputIntent(onInputIntent: (() -> Unit)?): Modifier =
     if (onInputIntent == null) this
-    else pointerInput(Unit) {
-        awaitEachGesture {
-            awaitFirstDown(requireUnconsumed = false)
-            onInputIntent()
+    else composed {
+        val latestIntent = rememberUpdatedState(onInputIntent)
+        pointerInput(Unit) {
+            awaitEachGesture {
+                awaitFirstDown(requireUnconsumed = false, pass = PointerEventPass.Initial)
+                if (waitForUpOrCancellation(PointerEventPass.Initial) != null) latestIntent.value()
+            }
         }
     }

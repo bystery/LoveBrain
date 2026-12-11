@@ -1,9 +1,9 @@
 package com.lovebrain.app.viewmodel
 
-import com.lovebrain.app.BubbleSizeTier
-import com.lovebrain.app.PanelBackdropOpacity
 import com.lovebrain.app.domain.ForegroundOperationCoordinator
 import com.lovebrain.app.domain.port.AssistantServicePort
+import com.lovebrain.app.domain.port.CaptureRepository
+import com.lovebrain.app.domain.port.CaptureRuntimePort
 import com.lovebrain.app.domain.port.GuideCacheRepository
 import com.lovebrain.app.domain.port.KnowledgeRepository
 import com.lovebrain.app.domain.port.PersonContextRepository
@@ -21,18 +21,18 @@ import com.lovebrain.app.domain.usecase.ResolveContext
 import com.lovebrain.app.feature.floating.FloatingEffect
 import com.lovebrain.app.feature.floating.FloatingIntent
 import com.lovebrain.app.feature.floating.FloatingUiState
+import com.lovebrain.app.feature.floating.FloatingWindowSettings
+import com.lovebrain.app.feature.floating.readFloatingWindowSettings
 import com.lovebrain.app.feature.floating.PanelScreen
+import com.lovebrain.app.feature.floating.ReplyGenerationProgress
 import com.lovebrain.app.feature.floating.RoundState
 import com.lovebrain.app.feature.floating.SharePhase
-import com.lovebrain.app.model.CandidateFeedback
 import com.lovebrain.app.model.CapturedMessage
 import com.lovebrain.app.model.CommitResult
-import com.lovebrain.app.model.FloatingSettings
 import com.lovebrain.app.model.GenerationId
 import com.lovebrain.app.model.GenerationOutcome
 import com.lovebrain.app.model.GenerationRequest
 import com.lovebrain.app.model.MessageRole
-import com.lovebrain.app.model.PersistentIntention
 import com.lovebrain.app.model.PersonId
 import com.lovebrain.app.model.ProviderSnapshot
 import com.lovebrain.app.model.ReplyCandidate
@@ -63,9 +63,10 @@ import java.util.UUID
 /**
  * 悬浮窗专属 ViewModel：
  * - 4 屏（INITIAL / MESSAGES / RESULTS / SETTINGS）+ SharePhase（IDLE / TAGS / RESULTS）；
- * - 01_reply 15 条本地每批 3 条零费用翻页，耗尽后调用 Regenerate 才重调模型；
- * - NextRound 双轨落库（选中候选归档 + 与本轮捕获消息一并写入真实对话流水并触发 10/20 轮后台）；
- * - SETTINGS 屏包含独立「持续意图」输入，持久化并透传至 01_reply INTENTION。
+ * - 01_reply 真流式增量 15 卡进度与停止，「换一批」真重调（失败/停止保留旧结果）；
+ * - 单选/复制自动单选（普通点击可取消）、恢复返回消息/放弃本轮、RESULTS/SETTINGS 静默捕获追加；
+ * - NextRound 独占持久化且防重入（选中候选归档 + 写入真实对话流水并触发 10/20 轮后台）；
+ * - SETTINGS 屏包含独立「持续意图」草稿/开关/保存回执，持久化并透传至 01_reply INTENTION。
  */
 class FloatingWindowViewModel(
     private val themeRepository: ThemeRepository,
@@ -76,8 +77,10 @@ class FloatingWindowViewModel(
     private val guideCacheRepository: GuideCacheRepository,
     private val candidateRepository: ReplyCandidateRepository,
     private val usageRepository: UsageRepository,
-    private val settingsStore: SettingsStorePort,
-    private val assistantService: AssistantServicePort,
+    settingsStore: SettingsStorePort,
+    captureRepository: CaptureRepository,
+    captureRuntime: CaptureRuntimePort,
+    assistantService: AssistantServicePort,
     private val promptComposer: PromptComposer,
     private val generateReply: GenerateReplyUseCase,
     private val generateShare: GenerateShareUseCase,
@@ -91,25 +94,44 @@ class FloatingWindowViewModel(
     private val _uiState = MutableStateFlow(
         FloatingUiState(
             theme = themeRepository.selectedTheme.value,
-            settings = readFloatingSettings()
+            settings = settingsStore.readFloatingWindowSettings()
         )
     )
     val uiState: StateFlow<FloatingUiState> = _uiState.asStateFlow()
 
     private val _effects = MutableSharedFlow<FloatingEffect>(extraBufferCapacity = 16)
     val effects: SharedFlow<FloatingEffect> = _effects.asSharedFlow()
+    private val settings = FloatingWindowSettings(
+        scope, _uiState, _effects, settingsStore, personContext, assistantService, captureRepository, captureRuntime
+    )
 
     private var latestProviderSnapshot: ProviderSnapshot = ProviderSnapshot()
     private var personScopedJob: Job? = null
     private var screenBeforeSettings = PanelScreen.INITIAL
     private var replyPreview: ReplyPreview? = null
+    private var activeReplyRequestId: GenerationId? = null
+    private val pendingCapturedDuringCommit = mutableListOf<PendingCaptured>()
 
-    private data class ReplyPreview(val id: GenerationId, val originalRound: RoundState, val originalScreen: PanelScreen)
+    private data class ReplyPreview(
+        val id: GenerationId,
+        val originalRound: RoundState,
+        val originalScreen: PanelScreen
+    )
+
+    private data class PendingCaptured(
+        val personId: PersonId,
+        val message: CapturedMessage
+    )
 
     init {
         scope.launch {
             themeRepository.selectedTheme.collect { theme ->
                 _uiState.update { it.copy(theme = theme) }
+            }
+        }
+        scope.launch {
+            profileRepository.observeProfile().collect { profile ->
+                _uiState.update { it.copy(selfProfile = profile) }
             }
         }
         scope.launch {
@@ -120,25 +142,39 @@ class FloatingWindowViewModel(
         }
         scope.launch {
             combine(knowledge.observeSnapshot(), personContext.selectedPerson) { snap, recent ->
-                ResolveContext.person(snap, recent)
-            }.collect { resolved ->
+                snap to ResolveContext.person(snap, recent)
+            }.collect { (snap, resolved) ->
                 val prevId = _uiState.value.activePerson?.id
                 _uiState.update { state ->
-                    // 换人物后若原轮次不属于当前人物则自动清空，防跨人污染
+                    // 换人物后若原轮次不属于当前人物则自动清空，防跨人污染（含 advisorNoteDraft）
                     val roundValid = when (val r = state.round) {
                         RoundState.Empty -> true
                         is RoundState.Editing -> ResolveContext.roundCanAccept(r.context, resolved?.id)
                         is RoundState.Results -> ResolveContext.roundCanAccept(r.context, resolved?.id)
                     }
+                    if (!roundValid && state.screen == PanelScreen.SETTINGS) {
+                        screenBeforeSettings = PanelScreen.INITIAL
+                    }
+                    val personChanged = resolved?.id != prevId
                     state.copy(
+                        people = snap.people,
                         activePerson = resolved,
                         round = if (roundValid) state.round else RoundState.Empty,
-                        screen = if (roundValid) state.screen else PanelScreen.INITIAL
+                        screen = when {
+                            roundValid -> state.screen
+                            state.screen == PanelScreen.SETTINGS -> PanelScreen.SETTINGS
+                            else -> PanelScreen.INITIAL
+                        },
+                        advisorNoteDraft = if (!roundValid || personChanged) "" else state.advisorNoteDraft,
+                        editingAdvisorNote = if (!roundValid || personChanged) false else state.editingAdvisorNote,
+                        inputDraft = if (personChanged) "" else state.inputDraft,
+                        selectedTopicId = if (personChanged) null else state.selectedTopicId
                     )
                 }
                 if (resolved?.id != prevId) {
                     // 换人 = 旧人物身上的一切在途生成都作废：不取消的话回包仍是「当前租约」，
                     // 会把旧人物的候选/分享建议盖到新人物脸上
+                    pendingCapturedDuringCommit.clear()
                     stopForegroundOperations()
                     observePersonArtifacts(resolved?.id)
                 }
@@ -161,7 +197,16 @@ class FloatingWindowViewModel(
     private fun stopForegroundOperations() {
         stopReplyGeneration()
         coordinator.stopCurrent(ForegroundOperationCoordinator.OperationType.SHARE)
-        _uiState.update { it.copy(sharePhase = SharePhase.IDLE, shareResults = emptyList()) }
+        _uiState.update {
+            it.copy(
+                sharePhase = SharePhase.IDLE,
+                shareMaterial = "",
+                selectedShareTypes = emptySet(),
+                selectedShareStyles = emptySet(),
+                selectedShareGoals = emptySet(),
+                shareResults = emptyList()
+            )
+        }
     }
 
     private fun observePersonArtifacts(personId: PersonId?) {
@@ -184,14 +229,12 @@ class FloatingWindowViewModel(
         }
     }
 
-    fun onPanelOpened() {
-        _uiState.update { it.copy(settings = readFloatingSettings()) }
-    }
+    fun onPanelOpened() = settings.refresh()
 
     fun onCapturedMessage(text: String): Boolean {
         val trimmed = text.trim()
         if (trimmed.isEmpty()) return false
-        return appendMessage(trimmed, MessageRole.OTHER)
+        return captureMessage(trimmed, MessageRole.OTHER)
     }
 
     fun dispose() {
@@ -202,79 +245,147 @@ class FloatingWindowViewModel(
     fun dispatch(intent: FloatingIntent) {
         when (intent) {
             is FloatingIntent.SwitchScreen -> {
-                val current = _uiState.value.screen
-                if (intent.screen == PanelScreen.SETTINGS && current != PanelScreen.SETTINGS) {
-                    screenBeforeSettings = current
+                if (_uiState.value.committingRound) return
+                when (intent.screen) {
+                    PanelScreen.SETTINGS -> {
+                        val current = _uiState.value.screen
+                        if (current != PanelScreen.SETTINGS) {
+                            screenBeforeSettings = current
+                        }
+                        _uiState.update { it.copy(screen = PanelScreen.SETTINGS, lastError = null) }
+                    }
+                    PanelScreen.MESSAGES -> returnToMessages(allowEmptyToMessages = true)
+                    else -> _uiState.update { it.copy(screen = intent.screen, lastError = null) }
                 }
-                _uiState.update { it.copy(screen = intent.screen, lastError = null) }
             }
             FloatingIntent.CloseSettings -> _uiState.update {
                 if (it.screen != PanelScreen.SETTINGS) return@update it
                 it.copy(screen = screenBeforeSettings, lastError = null)
             }
+            FloatingIntent.BackToMessages -> returnToMessages(allowEmptyToMessages = false)
             is FloatingIntent.UpdateInputDraft -> _uiState.update { it.copy(inputDraft = intent.text) }
             is FloatingIntent.AddManualMessage -> {
+                if (_uiState.value.committingRound) return
                 val text = _uiState.value.inputDraft.trim()
                 if (text.isEmpty()) _effects.tryEmit(FloatingEffect.ShowMessage("请输入一条消息。"))
-                else appendMessage(text, intent.role, clearInput = true)
+                else appendManualMessage(text, intent.role)
             }
             is FloatingIntent.CaptureMessage -> {
                 val text = intent.text.trim()
-                if (text.isNotEmpty()) appendMessage(text, intent.role)
+                if (text.isNotEmpty()) captureMessage(text, intent.role)
             }
-            is FloatingIntent.ToggleMessageRole -> updateEditingMessages { list ->
-                list.map { if (it.id == intent.messageId) it.copy(role = intent.role) else it }
+            is FloatingIntent.ToggleMessageRole -> {
+                if (_uiState.value.committingRound || coordinator.isBusy(ForegroundOperationCoordinator.OperationType.REPLY)) {
+                    return
+                }
+                updateEditingMessages { list ->
+                    list.map { if (it.id == intent.messageId) it.copy(role = intent.role) else it }
+                }
             }
-            is FloatingIntent.RemoveMessage -> updateEditingMessages { list ->
-                list.filterNot { it.id == intent.messageId }
+            is FloatingIntent.RemoveMessage -> {
+                if (_uiState.value.committingRound || coordinator.isBusy(ForegroundOperationCoordinator.OperationType.REPLY)) {
+                    return
+                }
+                updateEditingMessages { list ->
+                    list.filterNot { it.id == intent.messageId }
+                }
             }
-            is FloatingIntent.SetEditingAdvisorNote -> _uiState.update {
-                it.copy(editingAdvisorNote = intent.editing)
+            is FloatingIntent.MoveMessage -> {
+                if (_uiState.value.committingRound || coordinator.isBusy(ForegroundOperationCoordinator.OperationType.REPLY)) {
+                    return
+                }
+                updateEditingMessages { list ->
+                    val from = list.indexOfFirst { it.id == intent.messageId }
+                    if (from == intent.toIndex || from < 0 || intent.toIndex !in list.indices) {
+                        list
+                    } else {
+                        list.toMutableList().apply { add(intent.toIndex, removeAt(from)) }
+                    }
+                }
             }
-            is FloatingIntent.UpdateAdvisorNoteDraft -> _uiState.update {
-                it.copy(advisorNoteDraft = intent.note)
+            is FloatingIntent.SetEditingAdvisorNote -> {
+                if (_uiState.value.committingRound) return
+                _uiState.update { state ->
+                    if (!intent.editing) {
+                        state.copy(editingAdvisorNote = false, advisorNoteDraft = "")
+                    } else {
+                        val currentNote = when (val r = state.round) {
+                            is RoundState.Editing -> r.advisorNote
+                            is RoundState.Results -> r.advisorNote
+                            RoundState.Empty -> return@update state.copy(editingAdvisorNote = false, advisorNoteDraft = "")
+                        }
+                        state.copy(
+                            editingAdvisorNote = true,
+                            advisorNoteDraft = if (state.editingAdvisorNote) state.advisorNoteDraft else currentNote
+                        )
+                    }
+                }
+            }
+            is FloatingIntent.UpdateAdvisorNoteDraft -> _uiState.update { state ->
+                if (state.round is RoundState.Empty) state else state.copy(advisorNoteDraft = intent.note)
             }
             FloatingIntent.ConfirmAdvisorNote -> {
+                if (_uiState.value.committingRound) return
                 val note = _uiState.value.advisorNoteDraft.trim()
                 _uiState.update { state ->
                     val updatedRound = when (val r = state.round) {
                         is RoundState.Editing -> r.copy(advisorNote = note)
                         is RoundState.Results -> r.copy(advisorNote = note)
-                        else -> r
+                        RoundState.Empty -> r
                     }
-                    state.copy(round = updatedRound, editingAdvisorNote = false)
+                    state.copy(round = updatedRound, editingAdvisorNote = false, advisorNoteDraft = "")
                 }
             }
-            FloatingIntent.ClearAdvisorNote -> _uiState.update { state ->
-                val updatedRound = when (val r = state.round) {
-                    is RoundState.Editing -> r.copy(advisorNote = "")
-                    is RoundState.Results -> r.copy(advisorNote = "")
-                    else -> r
+            FloatingIntent.ClearAdvisorNote -> {
+                if (_uiState.value.committingRound) return
+                _uiState.update { state ->
+                    val updatedRound = when (val r = state.round) {
+                        is RoundState.Editing -> r.copy(advisorNote = "")
+                        is RoundState.Results -> r.copy(advisorNote = "")
+                        RoundState.Empty -> r
+                    }
+                    state.copy(round = updatedRound, advisorNoteDraft = "", editingAdvisorNote = false)
                 }
-                state.copy(round = updatedRound, advisorNoteDraft = "", editingAdvisorNote = false)
             }
-            FloatingIntent.GenerateReply -> launchReplyGeneration(isRegenerate = false)
-            FloatingIntent.NextLocalBatch -> advanceLocalBatch()
-            FloatingIntent.RegenerateReply -> launchReplyGeneration(isRegenerate = true)
+            FloatingIntent.GenerateReply -> launchReplyGeneration()
+            FloatingIntent.RegenerateReply -> launchReplyGeneration()
             FloatingIntent.StopGeneration -> {
                 stopReplyGeneration()
                 coordinator.stopCurrent(ForegroundOperationCoordinator.OperationType.SHARE)
             }
-            is FloatingIntent.ToggleSelectCandidate -> _uiState.update { state ->
-                val r = state.round as? RoundState.Results ?: return@update state
-                if (r.allCandidates.none { it.id == intent.id }) return@update state
-                val next = if (intent.id in r.selectedIds) emptySet() else setOf(intent.id)
-                state.copy(round = r.copy(selectedIds = next))
+            is FloatingIntent.ToggleSelectCandidate -> {
+                if (_uiState.value.committingRound) return
+                _uiState.update { state ->
+                    val r = state.round as? RoundState.Results ?: return@update state
+                    if (r.candidates.none { it.id == intent.id }) return@update state
+                    val next = if (r.selectedId == intent.id) null else intent.id
+                    state.copy(round = r.copy(selectedId = next))
+                }
             }
-            is FloatingIntent.ToggleCandidateFeedback -> toggleCandidateFeedback(intent.id, intent.feedback)
+            is FloatingIntent.CopyCandidate -> {
+                val r = _uiState.value.round as? RoundState.Results ?: return
+                val candidate = r.candidates.firstOrNull { it.id == intent.id } ?: return
+                if (!_uiState.value.committingRound) {
+                    _uiState.update { state ->
+                        val cur = state.round as? RoundState.Results ?: return@update state
+                        if (cur.candidates.none { it.id == candidate.id }) return@update state
+                        state.copy(round = cur.copy(selectedId = candidate.id))
+                    }
+                }
+                _effects.tryEmit(FloatingEffect.CopyText(candidate.text))
+            }
             FloatingIntent.NextRound -> commitNextRound()
             FloatingIntent.DiscardRound -> {
+                if (_uiState.value.committingRound) return
                 // 放弃本轮：在途的回复生成一并作废，否则回包会把已放弃的轮次重新立起来
                 stopReplyGeneration()
+                if (_uiState.value.screen == PanelScreen.SETTINGS) {
+                    screenBeforeSettings = PanelScreen.INITIAL
+                }
                 _uiState.update {
                     it.copy(
                         round = RoundState.Empty,
-                        screen = PanelScreen.INITIAL,
+                        screen = if (it.screen == PanelScreen.SETTINGS) PanelScreen.SETTINGS else PanelScreen.INITIAL,
                         advisorNoteDraft = "",
                         editingAdvisorNote = false,
                         lastError = null
@@ -312,102 +423,182 @@ class FloatingWindowViewModel(
             is FloatingIntent.SelectTopic -> _uiState.update {
                 it.copy(selectedTopicId = if (it.selectedTopicId == intent.topicId) null else intent.topicId)
             }
-            is FloatingIntent.UpdateBackdropOpacity -> {
-                val snapped = PanelBackdropOpacity.snapPercent(intent.percent)
-                settingsStore.panelBackdropOpacityPercent = snapped
-                _uiState.update { it.copy(settings = it.settings.copy(backdropOpacityPercent = snapped)) }
-                assistantService.refreshOverlayDisplaySettings()
-            }
-            is FloatingIntent.UpdateAutoCollapseOutside -> {
-                settingsStore.autoCollapseOutside = intent.enabled
-                _uiState.update { it.copy(settings = it.settings.copy(autoCollapseOutside = intent.enabled)) }
-            }
-            is FloatingIntent.UpdateReplyCardLayout -> {
-                settingsStore.replyCardLayout = intent.layout
-                _uiState.update { it.copy(settings = it.settings.copy(replyCardLayout = intent.layout)) }
-            }
-            is FloatingIntent.UpdateBubbleSize -> {
-                val snapped = BubbleSizeTier.snapDp(intent.sizeDp)
-                settingsStore.bubbleSizeDp = snapped
-                _uiState.update { it.copy(settings = it.settings.copy(bubbleSizeDp = snapped)) }
-                assistantService.refreshOverlayDisplaySettings()
-            }
-            is FloatingIntent.UpdatePersistentIntention -> {
-                val updated = PersistentIntention(text = intent.text, enabled = intent.enabled)
-                settingsStore.persistentIntention = updated
-                _uiState.update { it.copy(settings = it.settings.copy(persistentIntention = updated)) }
-            }
+            is FloatingIntent.Settings -> settings.dispatch(intent)
             FloatingIntent.DismissError -> _uiState.update { it.copy(lastError = null) }
         }
     }
 
-    private fun appendMessage(text: String, role: MessageRole, clearInput: Boolean = false): Boolean {
+    private fun returnToMessages(allowEmptyToMessages: Boolean) {
+        if (_uiState.value.committingRound) return
+        if (coordinator.isBusy(ForegroundOperationCoordinator.OperationType.REPLY)) {
+            stopReplyGeneration()
+        }
+        _uiState.update { state ->
+            when (val r = state.round) {
+                is RoundState.Results -> state.copy(
+                    round = RoundState.Editing(
+                        context = r.context,
+                        messages = r.capturedMessages,
+                        advisorNote = r.advisorNote
+                    ),
+                    screen = PanelScreen.MESSAGES,
+                    advisorNoteDraft = "",
+                    editingAdvisorNote = false,
+                    lastError = null
+                )
+                is RoundState.Editing -> state.copy(
+                    screen = PanelScreen.MESSAGES,
+                    lastError = null
+                )
+                RoundState.Empty -> if (allowEmptyToMessages) {
+                    state.copy(screen = PanelScreen.MESSAGES, lastError = null)
+                } else {
+                    state.copy(screen = PanelScreen.INITIAL, lastError = null)
+                }
+            }
+        }
+    }
+
+    private fun appendManualMessage(text: String, role: MessageRole) {
         val person = _uiState.value.activePerson
         if (person == null) {
-            _effects.tryEmit(FloatingEffect.ShowMessage("请先在知识库中创建或选择人物"))
-            return false
+            _effects.tryEmit(FloatingEffect.ShowMessage(NO_ACTIVE_PERSON_NOTICE))
+            return
         }
         stopReplyGeneration()
-        val msg = CapturedMessage(id = "msg_${UUID.randomUUID().toString().take(8)}", role = role, text = text)
+        val msg = newCapturedMessage(text, role)
         _uiState.update { state ->
-            val nextRound = when (val r = state.round) {
-                RoundState.Empty -> RoundState.Editing(
-                    context = RoundContext(RoundId("rnd_${UUID.randomUUID().toString().take(8)}"), person.id),
-                    messages = listOf(msg),
-                    advisorNote = state.advisorNoteDraft.trim()
-                )
-                is RoundState.Editing -> {
-                    if (!ResolveContext.roundCanAccept(r.context, person.id)) {
-                        RoundState.Editing(
-                            context = RoundContext(RoundId("rnd_${UUID.randomUUID().toString().take(8)}"), person.id),
-                            messages = listOf(msg)
-                        )
-                    } else {
-                        r.copy(messages = r.messages + msg)
-                    }
-                }
-                is RoundState.Results -> RoundState.Editing(
-                    context = r.context,
-                    messages = r.capturedMessages + msg,
-                    advisorNote = r.advisorNote
-                )
-            }
+            val nextRound = appendIntoEditing(state.round, person.id, msg)
             state.copy(
                 round = nextRound,
                 screen = PanelScreen.MESSAGES,
-                inputDraft = if (clearInput) "" else state.inputDraft,
+                inputDraft = "",
+                advisorNoteDraft = "",
+                editingAdvisorNote = false,
                 lastError = null
             )
         }
+    }
+
+    private fun captureMessage(text: String, role: MessageRole): Boolean {
+        val person = _uiState.value.activePerson
+        if (person == null) {
+            _effects.tryEmit(FloatingEffect.ShowMessage(NO_ACTIVE_PERSON_NOTICE))
+            return false
+        }
+        val msg = newCapturedMessage(text, role)
+        val currentState = _uiState.value
+        if (currentState.committingRound) {
+            pendingCapturedDuringCommit.add(PendingCaptured(person.id, msg))
+            _effects.tryEmit(FloatingEffect.ShowMessage(CAPTURE_APPENDED_NOTICE))
+            return true
+        }
+
+        val silentScreen = currentState.screen == PanelScreen.RESULTS || currentState.screen == PanelScreen.SETTINGS
+        if (!silentScreen) {
+            stopReplyGeneration()
+        }
+        if (currentState.screen == PanelScreen.SETTINGS && currentState.round == RoundState.Empty && screenBeforeSettings == PanelScreen.INITIAL) {
+            screenBeforeSettings = PanelScreen.MESSAGES
+        }
+        _uiState.update { state ->
+            val nextRound = if (silentScreen) {
+                when (val r = state.round) {
+                    is RoundState.Results -> {
+                        if (ResolveContext.roundCanAccept(r.context, person.id)) {
+                            r.copy(capturedMessages = r.capturedMessages + msg)
+                        } else {
+                            newEditingRound(person.id, msg)
+                        }
+                    }
+                    is RoundState.Editing -> appendIntoEditing(r, person.id, msg)
+                    RoundState.Empty -> newEditingRound(person.id, msg)
+                }
+            } else {
+                appendIntoEditing(state.round, person.id, msg)
+            }
+            state.copy(
+                round = nextRound,
+                screen = if (silentScreen) state.screen else PanelScreen.MESSAGES,
+                advisorNoteDraft = if (silentScreen && state.round !is RoundState.Empty) state.advisorNoteDraft else "",
+                editingAdvisorNote = if (silentScreen && state.round !is RoundState.Empty) state.editingAdvisorNote else false,
+                lastError = if (silentScreen) state.lastError else null
+            )
+        }
+        if (silentScreen) {
+            replyPreview = replyPreview?.let { preview ->
+                val updatedOriginal = when (val orig = preview.originalRound) {
+                    is RoundState.Results -> if (ResolveContext.roundCanAccept(orig.context, person.id)) {
+                        orig.copy(capturedMessages = orig.capturedMessages + msg)
+                    } else orig
+                    is RoundState.Editing -> if (ResolveContext.roundCanAccept(orig.context, person.id)) {
+                        orig.copy(messages = orig.messages + msg)
+                    } else orig
+                    RoundState.Empty -> orig
+                }
+                preview.copy(originalRound = updatedOriginal)
+            }
+            _effects.tryEmit(FloatingEffect.ShowMessage(CAPTURE_APPENDED_NOTICE))
+        }
         return true
     }
+
+    private fun appendIntoEditing(round: RoundState, personId: PersonId, msg: CapturedMessage): RoundState.Editing =
+        when (round) {
+            RoundState.Empty -> newEditingRound(personId, msg)
+            is RoundState.Editing -> {
+                if (!ResolveContext.roundCanAccept(round.context, personId)) {
+                    newEditingRound(personId, msg)
+                } else {
+                    round.copy(messages = round.messages + msg)
+                }
+            }
+            is RoundState.Results -> {
+                if (!ResolveContext.roundCanAccept(round.context, personId)) {
+                    newEditingRound(personId, msg)
+                } else {
+                    RoundState.Editing(
+                        context = round.context,
+                        messages = round.capturedMessages + msg,
+                        advisorNote = round.advisorNote
+                    )
+                }
+            }
+        }
+
+    private fun newEditingRound(personId: PersonId, msg: CapturedMessage): RoundState.Editing =
+        RoundState.Editing(
+            context = RoundContext(RoundId("rnd_${UUID.randomUUID().toString().take(8)}"), personId),
+            messages = listOf(msg),
+            advisorNote = ""
+        )
+
+    private fun newCapturedMessage(text: String, role: MessageRole): CapturedMessage =
+        CapturedMessage(id = "msg_${UUID.randomUUID().toString().take(8)}", role = role, text = text)
 
     private fun updateEditingMessages(transform: (List<CapturedMessage>) -> List<CapturedMessage>) {
         _uiState.update { state ->
             val r = state.round as? RoundState.Editing ?: return@update state
             val updated = transform(r.messages)
             if (updated.isEmpty()) {
-                state.copy(round = RoundState.Empty, screen = PanelScreen.INITIAL)
+                if (state.screen == PanelScreen.SETTINGS) {
+                    screenBeforeSettings = PanelScreen.INITIAL
+                }
+                state.copy(
+                    round = RoundState.Empty,
+                    screen = if (state.screen == PanelScreen.SETTINGS) PanelScreen.SETTINGS else PanelScreen.INITIAL,
+                    advisorNoteDraft = "",
+                    editingAdvisorNote = false
+                )
             } else {
                 state.copy(round = r.copy(messages = updated))
             }
         }
     }
 
-    private fun advanceLocalBatch() {
-        if (replyPreview != null) return
-        _uiState.update { state ->
-            val r = state.round as? RoundState.Results ?: return@update state
-            if (r.hasNextLocalBatch) {
-                state.copy(round = r.copy(batchIndex = r.batchIndex + 1))
-            } else {
-                state
-            }
-        }
-    }
-
-    private fun launchReplyGeneration(isRegenerate: Boolean) {
+    private fun launchReplyGeneration() {
         val state = _uiState.value
+        if (state.committingRound) return
         val selectedModel = ResolveContext.model(latestProviderSnapshot)
         if (selectedModel == null) {
             _uiState.update { it.copy(lastError = "请先在首页配置并启用模型供应商") }
@@ -415,13 +606,7 @@ class FloatingWindowViewModel(
         }
         val (context, messages, advisorNote) = when (val r = state.round) {
             is RoundState.Editing -> Triple(r.context, r.messages, r.advisorNote)
-            is RoundState.Results -> {
-                if (!isRegenerate && r.hasNextLocalBatch) {
-                    advanceLocalBatch()
-                    return
-                }
-                Triple(r.context, r.capturedMessages, r.advisorNote)
-            }
+            is RoundState.Results -> Triple(r.context, r.capturedMessages, r.advisorNote)
             RoundState.Empty -> {
                 _uiState.update { it.copy(lastError = "请先添加对话消息") }
                 return
@@ -433,20 +618,40 @@ class FloatingWindowViewModel(
         }
 
         val requestId = "gen_${UUID.randomUUID()}"
+        val generationId = GenerationId(requestId)
         coordinator.start(
             type = ForegroundOperationCoordinator.OperationType.REPLY,
             requestId = requestId
         ) { lease ->
             try {
+                val shouldProceed = withContext(Dispatchers.Main.immediate) {
+                    if (!coordinator.isCurrent(lease) || _uiState.value.activePerson?.id != context.personId) {
+                        false
+                    } else {
+                        activeReplyRequestId = generationId
+                        _uiState.update {
+                            it.copy(
+                                replyProgress = ReplyGenerationProgress(
+                                    receivedCount = 0,
+                                    totalCount = PromptComposer.REPLY_CANDIDATE_COUNT
+                                ),
+                                lastError = null
+                            )
+                        }
+                        true
+                    }
+                }
+                if (!shouldProceed) return@start
+
                 val detail = knowledge.getDetail(context.personId)
                 val selfProfile = profileRepository.getProfile().toPromptSummary()
                 val partnerProfile = detail?.let { promptComposer.formatPartnerProfile(it) }.orEmpty()
                 val recentContext = detail?.let { promptComposer.formatRecentContext(it) }.orEmpty()
                 val historyLines = knowledge.getRecentHistoryLines(context.personId, maxRounds = 3)
-                val intentionText = settingsStore.persistentIntention.effectiveText
+                val intentionText = state.settings.persistentIntention.effectiveText
 
                 val request = GenerationRequest(
-                    id = GenerationId(requestId),
+                    id = generationId,
                     round = context,
                     selectedModel = selectedModel,
                     kind = UsageKind.REPLY,
@@ -460,6 +665,7 @@ class FloatingWindowViewModel(
                     supplementLines = detail?.let { promptComposer.formatSupplementLines(it) }.orEmpty()
                 )
 
+                val streamed = mutableListOf<ReplyCandidate>()
                 val outcome = generateReply(request) { candidate ->
                     withContext(Dispatchers.Main.immediate) {
                         if (!coordinator.isCurrent(lease) || _uiState.value.activePerson?.id != context.personId) {
@@ -470,8 +676,18 @@ class FloatingWindowViewModel(
                             val originalScreen = if (current.screen == PanelScreen.SETTINGS) screenBeforeSettings else current.screen
                             replyPreview = ReplyPreview(request.id, current.round, originalScreen)
                         }
-                        val partial = current.round.previewFor(request.id)?.allCandidates.orEmpty()
-                        publishReplyResults(request, partial + candidate)
+                        if (streamed.none { it.id == candidate.id }) {
+                            streamed.add(candidate)
+                        }
+                        _uiState.update {
+                            it.copy(
+                                replyProgress = ReplyGenerationProgress(
+                                    receivedCount = streamed.size,
+                                    totalCount = maxOf(PromptComposer.REPLY_CANDIDATE_COUNT, streamed.size)
+                                )
+                            )
+                        }
+                        publishReplyResults(request, streamed.toList())
                     }
                 }
                 withContext(Dispatchers.Main.immediate) {
@@ -482,16 +698,49 @@ class FloatingWindowViewModel(
                         is GenerationOutcome.Completed -> {
                             publishReplyResults(request, outcome.result.candidates)
                             replyPreview = null
+                            if (activeReplyRequestId == request.id) {
+                                activeReplyRequestId = null
+                                _uiState.update { it.copy(replyProgress = null) }
+                            }
                         }
                         is GenerationOutcome.Failure -> {
                             clearReplyPreview(request.id)
-                            _uiState.update { it.copy(lastError = outcome.message) }
+                            if (activeReplyRequestId == request.id) {
+                                activeReplyRequestId = null
+                            }
+                            _uiState.update {
+                                it.copy(
+                                    replyProgress = if (activeReplyRequestId == null) null else it.replyProgress,
+                                    lastError = outcome.message
+                                )
+                            }
+                        }
+                    }
+                }
+            } catch (e: CancellationException) {
+                throw e
+            } catch (e: Exception) {
+                withContext(Dispatchers.Main.immediate) {
+                    if (coordinator.isCurrent(lease) && _uiState.value.activePerson?.id == context.personId) {
+                        clearReplyPreview(generationId)
+                        if (activeReplyRequestId == generationId) {
+                            activeReplyRequestId = null
+                        }
+                        _uiState.update {
+                            it.copy(
+                                replyProgress = if (activeReplyRequestId == null) null else it.replyProgress,
+                                lastError = e.message ?: "生成回复失败"
+                            )
                         }
                     }
                 }
             } finally {
                 withContext(NonCancellable + Dispatchers.Main.immediate) {
-                    clearReplyPreview(GenerationId(requestId))
+                    clearReplyPreview(generationId)
+                    if (activeReplyRequestId == generationId) {
+                        activeReplyRequestId = null
+                        _uiState.update { it.copy(replyProgress = null) }
+                    }
                 }
             }
         }
@@ -501,12 +750,32 @@ class FloatingWindowViewModel(
         if (_uiState.value.screen == PanelScreen.SETTINGS) screenBeforeSettings = PanelScreen.RESULTS
         _uiState.update { state ->
             val current = state.round.previewFor(request.id)
+            val latestMessages = when (val r = state.round) {
+                is RoundState.Editing -> if (r.context == request.round) r.messages else request.messages
+                is RoundState.Results -> if (r.context == request.round) r.capturedMessages else request.messages
+                RoundState.Empty -> request.messages
+            }
+            val latestAdvisorNote = when (val r = state.round) {
+                is RoundState.Editing -> if (r.context == request.round) r.advisorNote else request.advisorNote
+                is RoundState.Results -> if (r.context == request.round) r.advisorNote else request.advisorNote
+                RoundState.Empty -> request.advisorNote
+            }
+            val preservedSelectedId = current?.selectedId?.takeIf { sel -> candidates.any { it.id == sel } }
+            val generatedMessageIds = request.messages.map { it.id }.toSet()
             state.copy(
-                round = current?.copy(allCandidates = candidates) ?: RoundState.Results(
+                round = current?.copy(
+                    capturedMessages = latestMessages,
+                    candidates = candidates,
+                    selectedId = preservedSelectedId,
+                    advisorNote = latestAdvisorNote,
+                    generatedMessageIds = generatedMessageIds
+                ) ?: RoundState.Results(
                     context = request.round,
-                    capturedMessages = request.messages,
-                    allCandidates = candidates,
-                    advisorNote = request.advisorNote
+                    capturedMessages = latestMessages,
+                    candidates = candidates,
+                    selectedId = preservedSelectedId,
+                    advisorNote = latestAdvisorNote,
+                    generatedMessageIds = generatedMessageIds
                 ),
                 screen = if (state.screen == PanelScreen.SETTINGS) state.screen else PanelScreen.RESULTS,
                 lastError = null
@@ -515,11 +784,13 @@ class FloatingWindowViewModel(
     }
 
     private fun RoundState.previewFor(id: GenerationId): RoundState.Results? =
-        (this as? RoundState.Results)?.takeIf { it.allCandidates.firstOrNull()?.generationId == id }
+        (this as? RoundState.Results)?.takeIf { it.candidates.firstOrNull()?.generationId == id }
 
     private fun stopReplyGeneration() {
         coordinator.stopCurrent(ForegroundOperationCoordinator.OperationType.REPLY)
         replyPreview?.let { clearReplyPreview(it.id) }
+        activeReplyRequestId = null
+        _uiState.update { it.copy(replyProgress = null) }
     }
 
     private fun clearReplyPreview(id: GenerationId) {
@@ -544,13 +815,13 @@ class FloatingWindowViewModel(
             _uiState.update { it.copy(lastError = "请先在首页配置并启用模型供应商") }
             return
         }
+        val personId = state.activePerson?.id
         val requestId = "share_${UUID.randomUUID()}"
         coordinator.start(
             type = ForegroundOperationCoordinator.OperationType.SHARE,
             requestId = requestId
         ) { lease ->
             try {
-                val personId = state.activePerson?.id
                 val detail = personId?.let { knowledge.getDetail(it) }
                 val request = ShareGenerationRequest(
                     id = GenerationId(requestId),
@@ -587,67 +858,129 @@ class FloatingWindowViewModel(
                 }
             } catch (e: CancellationException) {
                 throw e
+            } catch (e: Exception) {
+                if (coordinator.isCurrent(lease) && _uiState.value.activePerson?.id == personId) {
+                    _uiState.update { it.copy(lastError = e.message ?: "生成分享建议失败") }
+                }
             }
         }
-    }
-
-    private fun toggleCandidateFeedback(id: com.lovebrain.app.model.CandidateId, target: CandidateFeedback) {
-        val r = _uiState.value.round as? RoundState.Results ?: return
-        if (replyPreview != null || r.allCandidates.none { it.id == id }) return
-        val current = r.feedbackMap[id] ?: CandidateFeedback.NONE
-        val next = if (current == target) CandidateFeedback.NONE else target
-        _uiState.update { state ->
-            val curR = state.round as? RoundState.Results ?: return@update state
-            state.copy(round = curR.copy(feedbackMap = curR.feedbackMap + (id to next)))
-        }
-        scope.launch { candidateRepository.updateFeedback(id, next) }
     }
 
     private fun commitNextRound() {
+        val stateSnapshot = _uiState.value
+        if (stateSnapshot.committingRound) return
         if (coordinator.isBusy(ForegroundOperationCoordinator.OperationType.REPLY)) return
-        val r = _uiState.value.round as? RoundState.Results ?: return
+        val r = stateSnapshot.round as? RoundState.Results ?: return
+        if (r.isStale) return
+        val selected = r.selectedId ?: return
+        _uiState.update { it.copy(committingRound = true, lastError = null) }
         scope.launch {
-            when (val res = knowledge.commitRoundAndArchive(r.context, r.capturedMessages, r.selectedIds.toList())) {
-                CommitResult.Success -> {
-                    _uiState.update { state ->
-                        val current = state.round as? RoundState.Results
-                        if (current?.context != r.context || state.activePerson?.id != r.context.personId) {
-                            return@update state
+            try {
+                when (val res = knowledge.commitRoundAndArchive(r.context, r.capturedMessages, listOf(selected))) {
+                    CommitResult.Success -> {
+                        if (_uiState.value.activePerson?.id == r.context.personId) {
+                            _effects.tryEmit(FloatingEffect.RoundArchived)
                         }
-                        state.copy(
-                            round = RoundState.Empty,
-                            screen = PanelScreen.INITIAL,
-                            advisorNoteDraft = "",
-                            editingAdvisorNote = false,
-                            lastError = null
-                        )
+                        _uiState.update { state ->
+                            val current = state.round as? RoundState.Results
+                            if (current?.context != r.context || state.activePerson?.id != r.context.personId) {
+                                return@update state.copy(committingRound = false)
+                            }
+                            val pending = pendingCapturedDuringCommit
+                                .filter { it.personId == r.context.personId }
+                                .map { it.message }
+                            pendingCapturedDuringCommit.clear()
+                            if (pending.isNotEmpty()) {
+                                val nextRound = RoundState.Editing(
+                                    context = RoundContext(RoundId("rnd_${UUID.randomUUID().toString().take(8)}"), r.context.personId),
+                                    messages = pending,
+                                    advisorNote = ""
+                                )
+                                if (state.screen == PanelScreen.SETTINGS) {
+                                    screenBeforeSettings = PanelScreen.MESSAGES
+                                }
+                                state.copy(
+                                    round = nextRound,
+                                    screen = if (state.screen == PanelScreen.SETTINGS) PanelScreen.SETTINGS else PanelScreen.MESSAGES,
+                                    advisorNoteDraft = "",
+                                    editingAdvisorNote = false,
+                                    committingRound = false,
+                                    lastError = null
+                                )
+                            } else {
+                                if (state.screen == PanelScreen.SETTINGS) {
+                                    screenBeforeSettings = PanelScreen.INITIAL
+                                }
+                                state.copy(
+                                    round = RoundState.Empty,
+                                    screen = if (state.screen == PanelScreen.SETTINGS) PanelScreen.SETTINGS else PanelScreen.INITIAL,
+                                    advisorNoteDraft = "",
+                                    editingAdvisorNote = false,
+                                    committingRound = false,
+                                    lastError = null
+                                )
+                            }
+                        }
+                        // 后台异步检测 10 轮 facts / 20 轮 profile 触发；走应用级作用域，避免悬浮窗关闭取消后台抽取
+                        backgroundScope.launch {
+                            try {
+                                backgroundCoordinator.onRoundArchivedOrSupplementAdded(r.context.personId)
+                            } catch (e: CancellationException) {
+                                throw e
+                            }
+                        }
                     }
-                    // 后台异步检测 10 轮 facts / 20 轮 profile 触发；走应用级作用域，避免悬浮窗关闭取消后台抽取
-                    backgroundScope.launch {
-                        try {
-                            backgroundCoordinator.onRoundArchivedOrSupplementAdded(r.context.personId)
-                        } catch (e: CancellationException) {
-                            throw e
+                    is CommitResult.Failure -> {
+                        _uiState.update { state ->
+                            val pending = pendingCapturedDuringCommit
+                                .filter { it.personId == r.context.personId }
+                                .map { it.message }
+                            pendingCapturedDuringCommit.clear()
+                            val current = state.round as? RoundState.Results
+                            if (current?.context == r.context) {
+                                state.copy(
+                                    round = if (pending.isEmpty()) current else current.copy(capturedMessages = current.capturedMessages + pending),
+                                    committingRound = false,
+                                    lastError = res.message
+                                )
+                            } else {
+                                state.copy(committingRound = false)
+                            }
                         }
                     }
                 }
-                is CommitResult.Failure -> _uiState.update { state ->
-                    if ((state.round as? RoundState.Results)?.context == r.context) {
-                        state.copy(lastError = res.message)
-                    } else state
+            } catch (e: CancellationException) {
+                throw e
+            } catch (e: Exception) {
+                _uiState.update { state ->
+                    val pending = pendingCapturedDuringCommit
+                        .filter { it.personId == r.context.personId }
+                        .map { it.message }
+                    pendingCapturedDuringCommit.clear()
+                    val current = state.round as? RoundState.Results
+                    if (current?.context == r.context) {
+                        state.copy(
+                            round = if (pending.isEmpty()) current else current.copy(capturedMessages = current.capturedMessages + pending),
+                            committingRound = false,
+                            lastError = e.message ?: "保存本轮对话失败"
+                        )
+                    } else {
+                        state.copy(committingRound = false)
+                    }
+                }
+            } finally {
+                withContext(NonCancellable + Dispatchers.Main.immediate) {
+                    _uiState.update { if (it.committingRound) it.copy(committingRound = false) else it }
                 }
             }
         }
     }
 
-    private fun readFloatingSettings(): FloatingSettings = FloatingSettings(
-        backdropOpacityPercent = settingsStore.panelBackdropOpacityPercent,
-        autoCollapseOutside = settingsStore.autoCollapseOutside,
-        replyCardLayout = settingsStore.replyCardLayout,
-        bubbleSizeDp = settingsStore.bubbleSizeDp,
-        persistentIntention = settingsStore.persistentIntention
-    )
-
     private fun toggleSet(source: Set<String>, item: String): Set<String> =
         if (item in source) source - item else source + item
+
+    companion object {
+        internal const val CAPTURE_APPENDED_NOTICE = "已捕获新消息，可点重生成"
+        internal const val NO_ACTIVE_PERSON_NOTICE = "请先在知识库中创建或选择人物"
+    }
 }

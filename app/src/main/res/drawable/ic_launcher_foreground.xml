@@ -1,0 +1,40 @@
+<?xml version="1.0" encoding="utf-8"?>
+<!-- 自适应图标前景层：正版 I09 引力标志（心形 + 双轨道 + 双卫星），全部内容收在 66dp 安全区内 -->
+<vector xmlns:android="http://schemas.android.com/apk/res/android"
+    android:width="108dp"
+    android:height="108dp"
+    android:viewportWidth="108"
+    android:viewportHeight="108">
+    <!-- 后轨道（+34°） -->
+    <group
+        android:pivotX="54"
+        android:pivotY="54"
+        android:rotation="34">
+        <path
+            android:pathData="M23.784,54 A30.216,15.626 0 1,0 84.216,54 A30.216,15.626 0 1,0 23.784,54 Z"
+            android:strokeColor="#76989A"
+            android:strokeWidth="2.447" />
+    </group>
+    <!-- 心形主体 -->
+    <path
+        android:fillColor="#EBEEE4"
+        android:pathData="M54,63.805 C51.154,61.274 42.192,55.371 42.192,49.783 C42.192,46.093 44.723,44.195 48.096,44.195 C50.626,44.195 52.524,45.566 54,47.569 C55.476,45.566 57.374,44.195 59.904,44.195 C63.277,44.195 65.808,46.093 65.808,49.783 C65.808,55.371 56.846,61.274 54,63.805 Z" />
+    <!-- 前轨道（-34°） -->
+    <group
+        android:pivotX="54"
+        android:pivotY="54"
+        android:rotation="-34">
+        <path
+            android:pathData="M23.784,54 A30.216,15.626 0 1,0 84.216,54 A30.216,15.626 0 1,0 23.784,54 Z"
+            android:strokeColor="#F6F6ED"
+            android:strokeWidth="3.2" />
+    </group>
+    <!-- 左下卫星（贴前轨道长轴端） -->
+    <path
+        android:fillColor="#ECEEE4"
+        android:pathData="M28.35,69.714 A2.353,2.353 0 1,0 33.057,69.714 A2.353,2.353 0 1,0 28.35,69.714 Z" />
+    <!-- 右上卫星（贴前轨道长轴端） -->
+    <path
+        android:fillColor="#DAB47B"
+        android:pathData="M75.16,37.442 A3.389,3.389 0 1,0 81.938,37.442 A3.389,3.389 0 1,0 75.16,37.442 Z" />
+</vector>

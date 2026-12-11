@@ -137,20 +137,22 @@ object LoveBrainDesignTokens {
         personPalettes[index.coerceIn(0, personPalettes.lastIndex)]
 }
 
-/** 全局动效与几何 Token */
+/**
+ * 遗留几何与动效 Token。
+ *
+ * 动效基准时长/缩放的**唯一**出口已迁到 [LoveBrainMotion]（实时乘系统 ANIMATOR_DURATION_SCALE）。
+ * 这里保留的 MOTION_* / SCALE_PRESS 仅因 ui 层既有调用方尚在，待其迁走即可整体删除；
+ * Radius* 是纯几何、与动效无关，继续作为形状半径使用。
+ * 死 Token（无外部调用）已清理：RadiusXl / PANEL_DEFAULT_OPACITY /
+ * MOTION_COMPONENT_MS / MOTION_PAGE_MS / MOTION_EXIT_MS / SCALE_CARD。
+ */
 object MotionTokens {
     val RadiusSm = 8.dp
     val RadiusMd = 13.dp
     val RadiusLg = 18.dp
-    val RadiusXl = 24.dp
-    const val PANEL_DEFAULT_OPACITY = 0.96f
     const val MOTION_PRESS_MS = 110
     const val MOTION_SELECTION_MS = 150
-    const val MOTION_COMPONENT_MS = 240
-    const val MOTION_PAGE_MS = 300
-    const val MOTION_EXIT_MS = 240
     const val SCALE_PRESS = 0.975f
-    const val SCALE_CARD = 0.985f
 }
 
 object Spacing {

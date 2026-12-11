@@ -130,11 +130,15 @@ class PanelInputFocusOwnerTest {
     // ═══════════ 输入框所有权 ═══════════
 
     @Test
-    fun `输入意图立即接管所有权并进入编辑态`() {
-        val (focus, _) = owner()
+    fun `输入意图保持被动态直到文本框确认获焦`() {
+        val (focus, window) = owner()
 
         focus.onInputIntent("reply")
+        assertNull(focus.activeInputId)
+        assertEquals(PanelFocusMode.PASSIVE, focus.mode)
+        assertTrue(window.log.none { it.startsWith("applyFlags") })
 
+        focus.onInputFocusChanged("reply", focused = true)
         assertEquals("reply", focus.activeInputId)
         assertEquals(PanelFocusMode.EDITING, focus.mode)
     }
@@ -142,9 +146,9 @@ class PanelInputFocusOwnerTest {
     @Test
     fun `新输入框接管后，旧输入框的 blur 不许退出编辑态`() {
         val (focus, _) = owner()
-        focus.onInputIntent("reply")
+        focus.onInputFocusChanged("reply", focused = true)
 
-        focus.onInputIntent("counseling")
+        focus.onInputFocusChanged("counseling", focused = true)
         focus.onInputFocusChanged("reply", focused = false)
 
         assertEquals(
@@ -157,7 +161,7 @@ class PanelInputFocusOwnerTest {
     @Test
     fun `当前输入框失焦才交回所有权并退回 PASSIVE`() {
         val (focus, _) = owner()
-        focus.onInputIntent("reply")
+        focus.onInputFocusChanged("reply", focused = true)
 
         focus.onInputFocusChanged("reply", focused = false)
 
@@ -166,17 +170,15 @@ class PanelInputFocusOwnerTest {
     }
 
     @Test
-    fun `get 焦点时只登记所有权，不擅自进编辑态`() {
-        val (focus, window) = owner()
-
+    fun `触碰其他输入框后取消仍保留真实焦点所有权`() {
+        val (focus, _) = owner()
         focus.onInputFocusChanged("reply", focused = true)
+        focus.onInputIntent("counseling")
 
         assertEquals("reply", focus.activeInputId)
-        assertEquals(
-            "Compose 侧报来焦点时窗口本来就应该是 EDITING；这里不该再写一次 flags",
-            PanelFocusMode.PASSIVE, focus.mode
-        )
-        assertTrue(window.log.none { it.startsWith("applyFlags") })
+        focus.releaseInput("touch_cancel")
+        assertNull(focus.activeInputId)
+        assertEquals(PanelFocusMode.PASSIVE, focus.mode)
     }
 
     // ═══════════ 关闭顺序 ═══════════
@@ -184,7 +186,7 @@ class PanelInputFocusOwnerTest {
     @Test
     fun `释放输入的顺序是先清 Compose 焦点再收 IME 最后退窗口`() {
         val (focus, window) = owner()
-        focus.onInputIntent("reply")
+        focus.onInputFocusChanged("reply", focused = true)
         focus.clearComposeFocusCallback = { window.log.add("clearComposeFocus") }
         window.log.clear()
 
@@ -208,7 +210,7 @@ class PanelInputFocusOwnerTest {
     @Test
     fun `销毁时把模式钉回 PASSIVE 并交回 Compose 焦点回调`() {
         val (focus, window) = owner()
-        focus.onInputIntent("reply")
+        focus.onInputFocusChanged("reply", focused = true)
         focus.clearComposeFocusCallback = { window.log.add("clearComposeFocus") }
 
         focus.resetForDestroy()

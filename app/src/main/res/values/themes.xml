@@ -1,4 +1,10 @@
 <?xml version="1.0" encoding="utf-8"?>
-<resources>
-    <style name="Theme.LoveBrain" parent="android:Theme.Material.Light.NoActionBar" />
+<resources xmlns:tools="http://schemas.android.com/tools">
+    <!-- 冷启动底色：对齐启动器图标深青底，避免 Android 12+ 默认白底闪屏（旧版由 windowBackground 兜底） -->
+    <color name="splash_background">#163B45</color>
+
+    <style name="Theme.LoveBrain" parent="android:Theme.Material.Light.NoActionBar">
+        <item name="android:windowBackground">@drawable/ic_launcher_background</item>
+        <item name="android:windowSplashScreenBackground" tools:targetApi="s">@color/splash_background</item>
+    </style>
 </resources>

@@ -1,0 +1,742 @@
+package com.lovebrain.app.viewmodel
+
+import com.lovebrain.app.BubbleSizeTier
+import com.lovebrain.app.ReplyCardLayout
+import com.lovebrain.app.domain.ForegroundOperationCoordinator
+import com.lovebrain.app.domain.port.AiGateway
+import com.lovebrain.app.domain.port.AssistantServicePort
+import com.lovebrain.app.domain.port.CaptureRepository
+import com.lovebrain.app.domain.port.Clock
+import com.lovebrain.app.domain.port.GenerationCommitRepository
+import com.lovebrain.app.domain.port.GuideCacheRepository
+import com.lovebrain.app.domain.port.KnowledgeRepository
+import com.lovebrain.app.domain.port.PersonContextRepository
+import com.lovebrain.app.domain.port.ProfileRepository
+import com.lovebrain.app.domain.port.PromptSourcePort
+import com.lovebrain.app.domain.port.ProviderRepository
+import com.lovebrain.app.domain.port.ReplyCandidateRepository
+import com.lovebrain.app.domain.port.SettingsStorePort
+import com.lovebrain.app.domain.port.ThemeRepository
+import com.lovebrain.app.domain.port.UsageRepository
+import com.lovebrain.app.domain.prompt.PromptComposer
+import com.lovebrain.app.domain.usecase.BackgroundKnowledgeCoordinator
+import com.lovebrain.app.domain.usecase.GenerateReplyUseCase
+import com.lovebrain.app.domain.usecase.GenerateShareUseCase
+import com.lovebrain.app.feature.floating.FloatingEffect
+import com.lovebrain.app.feature.floating.FloatingIntent
+import com.lovebrain.app.feature.floating.FloatingWindowSettings
+import com.lovebrain.app.feature.floating.PanelScreen
+import com.lovebrain.app.feature.floating.ReplyGenerationProgress
+import com.lovebrain.app.feature.floating.RoundState
+import com.lovebrain.app.model.CapturedMessage
+import com.lovebrain.app.model.CaptureSettings
+import com.lovebrain.app.model.CommitResult
+import com.lovebrain.app.model.CredentialRef
+import com.lovebrain.app.model.KnowledgeSnapshot
+import com.lovebrain.app.model.MessageRole
+import com.lovebrain.app.model.ModelConfig
+import com.lovebrain.app.model.ModelId
+import com.lovebrain.app.model.PersistentIntention
+import com.lovebrain.app.model.PersonId
+import com.lovebrain.app.model.PersonSummary
+import com.lovebrain.app.model.ProviderConfig
+import com.lovebrain.app.model.ProviderFailure
+import com.lovebrain.app.model.ProviderId
+import com.lovebrain.app.model.ProviderRequestConfig
+import com.lovebrain.app.model.ProviderSnapshot
+import com.lovebrain.app.model.ReplyFailureKind
+import com.lovebrain.app.model.StreamEvent
+import com.lovebrain.app.model.ThemeId
+import com.lovebrain.app.model.UsageSummary
+import com.lovebrain.app.model.UserProfile
+import io.mockk.coEvery
+import io.mockk.coVerify
+import io.mockk.every
+import io.mockk.mockk
+import io.mockk.verify
+import kotlinx.coroutines.CompletableDeferred
+import kotlinx.coroutines.CoroutineScope
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.ExperimentalCoroutinesApi
+import kotlinx.coroutines.SupervisorJob
+import kotlinx.coroutines.delay
+import kotlinx.coroutines.flow.Flow
+import kotlinx.coroutines.flow.MutableStateFlow
+import kotlinx.coroutines.flow.flow
+import kotlinx.coroutines.flow.flowOf
+import kotlinx.coroutines.launch
+import kotlinx.coroutines.runBlocking
+import kotlinx.coroutines.test.UnconfinedTestDispatcher
+import kotlinx.coroutines.test.resetMain
+import kotlinx.coroutines.test.setMain
+import kotlinx.coroutines.withTimeout
+import org.junit.After
+import org.junit.Assert.assertEquals
+import org.junit.Assert.assertFalse
+import org.junit.Assert.assertNotNull
+import org.junit.Assert.assertNull
+import org.junit.Assert.assertTrue
+import org.junit.Before
+import org.junit.Test
+import java.util.concurrent.CopyOnWriteArrayList
+
+@OptIn(ExperimentalCoroutinesApi::class)
+class FloatingWindowViewModelPhase2Test {
+
+    private val testDispatcher = UnconfinedTestDispatcher()
+
+    @Before
+    fun setUp() {
+        Dispatchers.setMain(testDispatcher)
+    }
+
+    @After
+    fun tearDown() {
+        Dispatchers.resetMain()
+    }
+
+    private val personA = PersonId("p_a")
+    private val personB = PersonId("p_b")
+    private val providerId = ProviderId("prov_1")
+
+    private fun buildReplyJson(prefix: String = "v1"): String = """
+        {
+          "recommended": "$prefix-终于解放了 先吃口热乎的",
+          "tones": {
+            "bad_boy": "$prefix-这么拼",
+            "playful": "$prefix-渡劫成功",
+            "warm": "$prefix-肯定饿坏了",
+            "calm": "$prefix-辛苦了"
+          },
+          "social_moves": {
+            "courtesy": "$prefix-赶紧回家歇着",
+            "share_self": "$prefix-我前两天也加到这个点"
+          },
+          "escalation": {
+            "flirt": "$prefix-周末让我请你",
+            "invite": "$prefix-周末吃寿喜烧？",
+            "boundary": "$prefix-饭得按时吃",
+            "pull_back": "$prefix-先洗个澡晚点聊"
+          },
+          "directions": {
+            "follow": "$prefix-点外卖还是自己做",
+            "expand": "$prefix-是那个上线项目吗",
+            "express": "$prefix-真佩服你能扛到现在",
+            "pivot": "$prefix-对了那部悬疑剧更新了"
+          }
+        }
+    """.trimIndent()
+
+    private class FakeSettingsStore : SettingsStorePort {
+        override var themeId: ThemeId = ThemeId.DEFAULT
+        override var selectedPersonId: String? = null
+        override var activeTicketId: String? = null
+        override var panelWidth: Int = 0
+        override var panelHeight: Int = 0
+        override var panelBackdropOpacityPercent: Int = 100
+        override var autoCollapseOutside: Boolean = false
+        override var replyCardLayout: ReplyCardLayout = ReplyCardLayout.DEFAULT
+        override var bubbleSizeDp: Int = BubbleSizeTier.DEFAULT_DP
+        var failOnPersistentIntentionWrite: Boolean = false
+        private var _persistentIntention: PersistentIntention = PersistentIntention()
+        override var persistentIntention: PersistentIntention
+            get() = _persistentIntention
+            set(value) {
+                if (failOnPersistentIntentionWrite) throw IllegalStateException("prefs write failed")
+                _persistentIntention = value
+            }
+        override var captureEnabled: Boolean = false
+        override var accessibilityDisclosureVersion: Int = 0
+        override var captureAllowedPackages: Set<String> = emptySet()
+        override var inspirationCurrentId: String? = null
+        override var inspirationSavedIds: Set<String> = emptySet()
+        override var v15MigrationCompleted: Boolean = false
+        override var v15MigrationV2Completed: Boolean = false
+        override fun saveApiStats(json: String) = Unit
+        override fun loadApiStats(): String? = null
+        override fun getWorkerTickets() = emptyList<com.lovebrain.app.model.ProviderTicket>()
+        override fun setWorkerTickets(tickets: List<com.lovebrain.app.model.ProviderTicket>) = Unit
+        override fun getWorkerApiKey(ticketId: String): String? = null
+        override fun saveWorkerApiKey(ticketId: String, apiKey: String) = Unit
+        override fun deleteWorkerApiKey(ticketId: String) = Unit
+        override fun onAnyPreferenceChanged(listener: () -> Unit): () -> Unit = {}
+    }
+
+    private class Harness(
+        val vm: FloatingWindowViewModel,
+        val settingsStore: FakeSettingsStore,
+        val assistantService: AssistantServicePort,
+        val knowledge: KnowledgeRepository,
+        val backgroundCoordinator: BackgroundKnowledgeCoordinator,
+        val profileFlow: MutableStateFlow<UserProfile>,
+        val selectedPersonFlow: MutableStateFlow<PersonId?>,
+        val effects: CopyOnWriteArrayList<FloatingEffect>,
+        val streamCallCount: () -> Int,
+        private val effectJob: kotlinx.coroutines.Job
+    ) {
+        fun close() {
+            effectJob.cancel()
+            vm.dispose()
+        }
+    }
+
+    private fun createHarness(
+        initialProfile: UserProfile = UserProfile(avatarIndex = 1),
+        initialIntention: PersistentIntention = PersistentIntention(),
+        streamProvider: (callIndex: Int) -> Flow<StreamEvent> = {
+            flow { emit(StreamEvent.Complete(buildReplyJson())) }
+        },
+        commitAnswer: suspend (com.lovebrain.app.model.RoundContext, List<CapturedMessage>, List<com.lovebrain.app.model.CandidateId>) -> CommitResult = { _, _, _ ->
+            CommitResult.Success
+        }
+    ): Harness {
+        val selectedPersonFlow = MutableStateFlow<PersonId?>(personA)
+        val profileFlow = MutableStateFlow(initialProfile)
+        val settingsStore = FakeSettingsStore().apply {
+            persistentIntention = initialIntention
+        }
+        val assistantService = mockk<AssistantServicePort>(relaxed = true)
+        var calls = 0
+        val gateway = mockk<AiGateway>()
+        every { gateway.configForTicket(providerId.value) } returns ProviderRequestConfig(
+            ticketId = providerId.value,
+            apiKey = "sk-test",
+            baseUrl = "https://api.deepseek.com/v1/chat/completions",
+            model = "deepseek-v4-flash"
+        )
+        every { gateway.generateStream(any(), any(), any(), any()) } answers {
+            calls++
+            streamProvider(calls)
+        }
+
+        val promptComposer = PromptComposer(PromptSourcePort { "static" })
+        val clock = object : Clock {
+            override fun wallClock() = "12:00"
+            override fun today() = "2026-12-11"
+            override fun epochMs() = 1000L
+        }
+        val people = listOf(
+            PersonSummary(personA, "安安", ""),
+            PersonSummary(personB, "小鹿", "")
+        )
+        val knowledge = mockk<KnowledgeRepository>(relaxed = true)
+        every { knowledge.observeSnapshot() } returns flowOf(KnowledgeSnapshot(people, personA))
+        every { knowledge.observeDetail(any()) } returns flowOf(null)
+        coEvery { knowledge.getDetail(any()) } returns null
+        coEvery { knowledge.getRecentHistoryLines(any(), any()) } returns emptyList()
+        coEvery { knowledge.commitRoundAndArchive(any(), any(), any()) } coAnswers {
+            commitAnswer(firstArg(), secondArg(), thirdArg())
+        }
+
+        val providers = mockk<ProviderRepository>()
+        every { providers.configurations } returns flowOf(
+            ProviderSnapshot(
+                providers = listOf(
+                    ProviderConfig(
+                        id = providerId,
+                        name = "DeepSeek",
+                        endpoint = "https://api.deepseek.com/v1/chat/completions",
+                        credentialRef = CredentialRef("secure:prov_1"),
+                        models = listOf(ModelConfig(ModelId("deepseek-v4-flash"), "deepseek-v4-flash")),
+                        activeModelId = ModelId("deepseek-v4-flash")
+                    )
+                ),
+                activeId = providerId
+            )
+        )
+
+        val profileRepo = mockk<ProfileRepository>()
+        every { profileRepo.observeProfile() } returns profileFlow
+        coEvery { profileRepo.getProfile() } answers { profileFlow.value }
+
+        val personContext = mockk<PersonContextRepository>(relaxed = true)
+        every { personContext.selectedPerson } returns selectedPersonFlow
+        coEvery { personContext.remember(any()) } coAnswers {
+            selectedPersonFlow.value = firstArg()
+            CommitResult.Success
+        }
+
+        val themeRepo = mockk<ThemeRepository> {
+            every { selectedTheme } returns MutableStateFlow(ThemeId.GREEN)
+        }
+        val guideRepo = mockk<GuideCacheRepository> {
+            every { observeForPerson(any()) } returns flowOf(null)
+        }
+        val candidateRepo = mockk<ReplyCandidateRepository>(relaxed = true) {
+            every { observeForPerson(any()) } returns flowOf(emptyList())
+        }
+        val usageRepo = mockk<UsageRepository> {
+            every { usage } returns flowOf(UsageSummary())
+        }
+        val commits = mockk<GenerationCommitRepository> {
+            coEvery { completeReply(any(), any()) } returns CommitResult.Success
+        }
+        val backgroundCoordinator = mockk<BackgroundKnowledgeCoordinator>(relaxed = true)
+        val coordinator = ForegroundOperationCoordinator(CoroutineScope(SupervisorJob() + Dispatchers.Default))
+
+        val vm = FloatingWindowViewModel(
+            themeRepository = themeRepo,
+            knowledge = knowledge,
+            personContext = personContext,
+            profileRepository = profileRepo,
+            providerRepository = providers,
+            guideCacheRepository = guideRepo,
+            candidateRepository = candidateRepo,
+            usageRepository = usageRepo,
+            settingsStore = settingsStore,
+            captureRepository = mockk<CaptureRepository> { every { settings } returns flowOf(CaptureSettings()) },
+            captureRuntime = mockk(relaxed = true),
+            assistantService = assistantService,
+            promptComposer = promptComposer,
+            generateReply = GenerateReplyUseCase(gateway, promptComposer, commits, clock, usageRepo),
+            generateShare = mockk<GenerateShareUseCase>(relaxed = true),
+            backgroundCoordinator = backgroundCoordinator,
+            coordinator = coordinator
+        )
+
+        val effects = CopyOnWriteArrayList<FloatingEffect>()
+        val effectJob = CoroutineScope(SupervisorJob() + testDispatcher).launch {
+            vm.effects.collect { effects += it }
+        }
+        return Harness(
+            vm = vm,
+            settingsStore = settingsStore,
+            assistantService = assistantService,
+            knowledge = knowledge,
+            backgroundCoordinator = backgroundCoordinator,
+            profileFlow = profileFlow,
+            selectedPersonFlow = selectedPersonFlow,
+            effects = effects,
+            streamCallCount = { calls },
+            effectJob = effectJob
+        )
+    }
+
+    private suspend fun awaitTrue(timeoutMs: Long = 2_000, predicate: () -> Boolean) {
+        withTimeout(timeoutMs) {
+            while (!predicate()) delay(10)
+        }
+    }
+
+    // ═══════════ 9A: 设置与保存回执 ═══════════
+
+    @Test
+    fun `9A persistent intention draft does not write until save and emits receipt only on success`() {
+        val h = createHarness(initialIntention = PersistentIntention(text = "旧意图", enabled = true))
+
+        h.vm.dispatch(FloatingIntent.UpdatePersistentIntentionDraft("周末约她看展"))
+        assertEquals("周末约她看展", h.vm.uiState.value.intentionDraft)
+        assertEquals("旧意图", h.settingsStore.persistentIntention.text)
+        assertEquals(0, h.vm.uiState.value.intentionSaveReceipt)
+
+        // 写盘失败时不得更新回执或已保存配置，草稿必须保留
+        h.settingsStore.failOnPersistentIntentionWrite = true
+        h.vm.dispatch(FloatingIntent.SavePersistentIntention)
+        assertEquals(0, h.vm.uiState.value.intentionSaveReceipt)
+        assertEquals("旧意图", h.vm.uiState.value.settings.persistentIntention.text)
+        assertEquals("周末约她看展", h.vm.uiState.value.intentionDraft)
+        assertTrue(h.effects.last() == FloatingEffect.ShowMessage(FloatingWindowSettings.SAVE_FAILED_NOTICE))
+
+        // 写盘成功才递增保存回执并发「已保存」
+        h.settingsStore.failOnPersistentIntentionWrite = false
+        h.vm.dispatch(FloatingIntent.SavePersistentIntention)
+        assertEquals(1, h.vm.uiState.value.intentionSaveReceipt)
+        assertEquals("周末约她看展", h.settingsStore.persistentIntention.text)
+        assertEquals("周末约她看展", h.vm.uiState.value.settings.persistentIntention.text)
+        assertEquals(FloatingEffect.ShowMessage(FloatingWindowSettings.INTENTION_SAVED_NOTICE), h.effects.last())
+
+        // 拨开关发出开启/关闭回执并保留草稿正文
+        h.vm.dispatch(FloatingIntent.TogglePersistentIntention(false))
+        assertFalse(h.vm.uiState.value.settings.persistentIntention.enabled)
+        assertEquals("周末约她看展", h.vm.uiState.value.settings.persistentIntention.text)
+        assertEquals(FloatingEffect.ShowMessage(FloatingWindowSettings.INTENTION_DISABLED_NOTICE), h.effects.last())
+
+        h.vm.dispatch(FloatingIntent.TogglePersistentIntention(true))
+        assertTrue(h.vm.uiState.value.settings.persistentIntention.enabled)
+        assertEquals(FloatingEffect.ShowMessage(FloatingWindowSettings.INTENTION_ENABLED_NOTICE), h.effects.last())
+
+        // 清空意图递增回执
+        h.vm.dispatch(FloatingIntent.ClearPersistentIntention)
+        assertEquals("", h.vm.uiState.value.intentionDraft)
+        assertEquals("", h.settingsStore.persistentIntention.text)
+        assertEquals(2, h.vm.uiState.value.intentionSaveReceipt)
+
+        h.close()
+    }
+
+    @Test
+    fun `9A display and interaction settings persist and refresh overlay`() {
+        val h = createHarness()
+
+        h.vm.dispatch(FloatingIntent.UpdateBackdropOpacity(63))
+        assertEquals(65, h.settingsStore.panelBackdropOpacityPercent)
+        assertEquals(65, h.vm.uiState.value.settings.backdropOpacityPercent)
+
+        h.vm.dispatch(FloatingIntent.UpdateBubbleSize(BubbleSizeTier.LARGE_DP))
+        assertEquals(BubbleSizeTier.LARGE_DP, h.settingsStore.bubbleSizeDp)
+        assertEquals(BubbleSizeTier.LARGE_DP, h.vm.uiState.value.settings.bubbleSizeDp)
+
+        h.vm.dispatch(FloatingIntent.UpdateAutoCollapseOutside(true))
+        assertTrue(h.settingsStore.autoCollapseOutside)
+        assertTrue(h.vm.uiState.value.settings.autoCollapseOutside)
+
+        h.vm.dispatch(FloatingIntent.UpdateReplyCardLayout(ReplyCardLayout.HORIZONTAL))
+        assertEquals(ReplyCardLayout.HORIZONTAL, h.settingsStore.replyCardLayout)
+        assertEquals(ReplyCardLayout.HORIZONTAL, h.vm.uiState.value.settings.replyCardLayout)
+
+        verify(exactly = 2) { h.assistantService.refreshOverlayDisplaySettings() }
+        h.close()
+    }
+
+    // ═══════════ 10A: 真实我头像 / 消息重排 / advisorNoteDraft 防泄漏 ═══════════
+
+    @Test
+    fun `10A observes real selfProfile updates for my avatar`() {
+        val h = createHarness(initialProfile = UserProfile(avatarIndex = 2, photoPath = "self_1.jpg"))
+        val first = requireNotNull(h.vm.uiState.value.selfProfile)
+        assertEquals(2, first.avatarIndex)
+        assertEquals("self_1.jpg", first.photoPath)
+
+        h.profileFlow.value = UserProfile(avatarIndex = 4, photoPath = "self_2.jpg")
+        val updated = requireNotNull(h.vm.uiState.value.selfProfile)
+        assertEquals(4, updated.avatarIndex)
+        assertEquals("self_2.jpg", updated.photoPath)
+
+        h.close()
+    }
+
+    @Test
+    fun `10A MoveMessage moves a stable message id without losing role`() {
+        val h = createHarness()
+        h.vm.dispatch(FloatingIntent.CaptureMessage("第一句", MessageRole.OTHER))
+        h.vm.dispatch(FloatingIntent.CaptureMessage("第二句", MessageRole.SELF))
+        h.vm.dispatch(FloatingIntent.CaptureMessage("第三句", MessageRole.OTHER))
+
+        val before = (h.vm.uiState.value.round as RoundState.Editing).messages
+        h.vm.dispatch(FloatingIntent.MoveMessage(before[0].id, toIndex = 2))
+        val after = (h.vm.uiState.value.round as RoundState.Editing).messages
+
+        assertEquals(listOf("第二句", "第三句", "第一句"), after.map { it.text })
+        assertEquals(listOf(before[1].id, before[2].id, before[0].id), after.map { it.id })
+        assertEquals(listOf(MessageRole.SELF, MessageRole.OTHER, MessageRole.OTHER), after.map { it.role })
+
+        // 越界下标不得改动列表
+        h.vm.dispatch(FloatingIntent.MoveMessage("unknown", toIndex = 1))
+        assertEquals(after, (h.vm.uiState.value.round as RoundState.Editing).messages)
+
+        h.close()
+    }
+
+    @Test
+    fun `10A advisorNoteDraft never leaks across person switch empty removal or cancel`() {
+        val h = createHarness()
+        h.vm.dispatch(FloatingIntent.CaptureMessage("刚加完班"))
+        h.vm.dispatch(FloatingIntent.SetEditingAdvisorNote(true))
+        h.vm.dispatch(FloatingIntent.UpdateAdvisorNoteDraft("仅针对安安的草稿"))
+        h.vm.dispatch(FloatingIntent.UpdateShareMaterial("只属于安安的分享草稿"))
+        h.vm.dispatch(FloatingIntent.ToggleShareType("生活趣事"))
+        h.vm.dispatch(FloatingIntent.ToggleShareStyle("轻松开场"))
+        h.vm.dispatch(FloatingIntent.ToggleShareGoal("自然接话"))
+
+        // 切换人物：必须彻底清空 advisorNoteDraft 与编辑态
+        h.selectedPersonFlow.value = personB
+        assertEquals("", h.vm.uiState.value.advisorNoteDraft)
+        assertFalse(h.vm.uiState.value.editingAdvisorNote)
+        assertEquals("", h.vm.uiState.value.shareMaterial)
+        assertTrue(h.vm.uiState.value.selectedShareTypes.isEmpty())
+        assertTrue(h.vm.uiState.value.selectedShareStyles.isEmpty())
+        assertTrue(h.vm.uiState.value.selectedShareGoals.isEmpty())
+
+        // 新人物新捕获消息不得继承旧草稿
+        h.vm.dispatch(FloatingIntent.CaptureMessage("小鹿发来消息"))
+        val roundB = h.vm.uiState.value.round as RoundState.Editing
+        assertEquals("", roundB.advisorNote)
+
+        // 删除最后一条消息回到 Empty 时清空草稿
+        h.vm.dispatch(FloatingIntent.SetEditingAdvisorNote(true))
+        h.vm.dispatch(FloatingIntent.UpdateAdvisorNoteDraft("未提交草稿"))
+        h.vm.dispatch(FloatingIntent.RemoveMessage(roundB.messages.single().id))
+        assertEquals(RoundState.Empty, h.vm.uiState.value.round)
+        assertEquals("", h.vm.uiState.value.advisorNoteDraft)
+        assertFalse(h.vm.uiState.value.editingAdvisorNote)
+
+        // 取消编辑清空未确认草稿，重新打开编辑回填已确认备注
+        h.vm.dispatch(FloatingIntent.CaptureMessage("再聊一句"))
+        h.vm.dispatch(FloatingIntent.UpdateAdvisorNoteDraft("已确认备注"))
+        h.vm.dispatch(FloatingIntent.ConfirmAdvisorNote)
+        assertEquals("", h.vm.uiState.value.advisorNoteDraft)
+        h.vm.dispatch(FloatingIntent.SetEditingAdvisorNote(true))
+        assertEquals("已确认备注", h.vm.uiState.value.advisorNoteDraft)
+        h.vm.dispatch(FloatingIntent.UpdateAdvisorNoteDraft("改一半放弃"))
+        h.vm.dispatch(FloatingIntent.SetEditingAdvisorNote(false))
+        assertEquals("", h.vm.uiState.value.advisorNoteDraft)
+        assertEquals("已确认备注", (h.vm.uiState.value.round as RoundState.Editing).advisorNote)
+
+        h.close()
+    }
+
+    // ═══════════ 11A/12A: 真流式 15 卡进度 / 停止 / 换一批重调 / 单选复制 / 下一轮 / 恢复 / 静默捕获 ═══════════
+
+    @Test
+    fun `11A streaming updates 15-card progress incrementally and StopGeneration rolls back`() = runBlocking {
+        val gate1 = CompletableDeferred<Unit>()
+        val entered = CompletableDeferred<Unit>()
+        val h = createHarness(streamProvider = { call ->
+            if (call == 1) {
+                flow {
+                    emit(StreamEvent.Chunk("{\"recommended\":\"第一条\",\"tones\":{\"bad_boy\":\"第二条\""))
+                    entered.complete(Unit)
+                    gate1.await()
+                }
+            } else {
+                flow { emit(StreamEvent.Complete(buildReplyJson("v2"))) }
+            }
+        })
+
+        h.vm.dispatch(FloatingIntent.CaptureMessage("今天好累"))
+        h.vm.dispatch(FloatingIntent.GenerateReply)
+        entered.await()
+
+        val streamingResults = h.vm.uiState.value.round as RoundState.Results
+        assertEquals(2, streamingResults.candidates.size)
+        assertEquals(ReplyGenerationProgress(receivedCount = 2, totalCount = 15), h.vm.uiState.value.replyProgress)
+        assertTrue(h.vm.uiState.value.generating)
+
+        h.vm.dispatch(FloatingIntent.StopGeneration)
+        gate1.complete(Unit)
+        awaitTrue { !h.vm.uiState.value.generating }
+
+        assertNull(h.vm.uiState.value.replyProgress)
+        assertTrue(h.vm.uiState.value.round is RoundState.Editing)
+        assertEquals(PanelScreen.MESSAGES, h.vm.uiState.value.screen)
+
+        // 再次生成产出完整 15 卡并清除进度
+        h.vm.dispatch(FloatingIntent.GenerateReply)
+        awaitTrue { !h.vm.uiState.value.generating && h.vm.uiState.value.round is RoundState.Results }
+        val completed = h.vm.uiState.value.round as RoundState.Results
+        assertEquals(15, completed.candidates.size)
+        assertNull(h.vm.uiState.value.replyProgress)
+
+        h.close()
+    }
+
+    @Test
+    fun `11A RegenerateReply invokes model and failure or stop preserves previous results`() = runBlocking {
+        val enteredRegen = CompletableDeferred<Unit>()
+        val regenGate = CompletableDeferred<Unit>()
+        val h = createHarness(streamProvider = { call ->
+            when (call) {
+                1 -> flow { emit(StreamEvent.Complete(buildReplyJson("old"))) }
+                2 -> flow {
+                    emit(StreamEvent.Chunk("{\"recommended\":\"半截新卡\""))
+                    enteredRegen.complete(Unit)
+                    regenGate.await()
+                }
+                3 -> flow {
+                    emit(StreamEvent.Chunk("{\"recommended\":\"失败前新卡\""))
+                    emit(StreamEvent.Error(ProviderFailure(ReplyFailureKind.Network), ""))
+                }
+                else -> flow { emit(StreamEvent.Complete(buildReplyJson("fresh"))) }
+            }
+        })
+
+        h.vm.dispatch(FloatingIntent.CaptureMessage("刚下班"))
+        h.vm.dispatch(FloatingIntent.GenerateReply)
+        awaitTrue { h.vm.uiState.value.round is RoundState.Results && !h.vm.uiState.value.generating }
+        val oldResults = h.vm.uiState.value.round as RoundState.Results
+        h.vm.dispatch(FloatingIntent.ToggleSelectCandidate(oldResults.candidates[0].id))
+        val oldSelected = (h.vm.uiState.value.round as RoundState.Results).selectedId
+        assertNotNull(oldSelected)
+
+        // 换一批进行中停止：必须保留旧 15 卡和旧选中
+        h.vm.dispatch(FloatingIntent.RegenerateReply)
+        enteredRegen.await()
+        assertEquals("半截新卡", (h.vm.uiState.value.round as RoundState.Results).candidates.single().text)
+        assertTrue(h.vm.onCapturedMessage("生成期间收到的新消息"))
+        h.vm.dispatch(FloatingIntent.StopGeneration)
+        regenGate.complete(Unit)
+        awaitTrue { !h.vm.uiState.value.generating }
+
+        val afterStop = h.vm.uiState.value.round as RoundState.Results
+        assertEquals(15, afterStop.candidates.size)
+        assertTrue(afterStop.candidates.first().text.startsWith("old-"))
+        assertEquals(oldSelected, afterStop.selectedId)
+        assertEquals(listOf("刚下班", "生成期间收到的新消息"), afterStop.capturedMessages.map { it.text })
+        assertEquals(PanelScreen.RESULTS, h.vm.uiState.value.screen)
+
+        // 换一批失败：也必须保留旧结果并给出错误提示
+        h.vm.dispatch(FloatingIntent.RegenerateReply)
+        awaitTrue { !h.vm.uiState.value.generating && h.vm.uiState.value.lastError != null }
+        val afterFail = h.vm.uiState.value.round as RoundState.Results
+        assertEquals(15, afterFail.candidates.size)
+        assertTrue(afterFail.candidates.first().text.startsWith("old-"))
+        assertEquals(oldSelected, afterFail.selectedId)
+
+        // 第四次换一批成功：更新为 fresh 15 卡
+        h.vm.dispatch(FloatingIntent.RegenerateReply)
+        awaitTrue {
+            !h.vm.uiState.value.generating &&
+                (h.vm.uiState.value.round as? RoundState.Results)?.candidates?.firstOrNull()?.text?.startsWith("fresh-") == true
+        }
+        assertEquals(4, h.streamCallCount())
+
+        h.close()
+    }
+
+    @Test
+    fun `11A single-select toggles on click while CopyCandidate auto-selects without toggling off`() = runBlocking {
+        val h = createHarness()
+        h.vm.dispatch(FloatingIntent.CaptureMessage("晚上吃什么"))
+        h.vm.dispatch(FloatingIntent.GenerateReply)
+        awaitTrue { h.vm.uiState.value.round is RoundState.Results && !h.vm.uiState.value.generating }
+
+        val candidates = (h.vm.uiState.value.round as RoundState.Results).candidates
+        val c0 = candidates[0]
+        val c1 = candidates[1]
+
+        // 普通点击可选中，再点同一条可取消
+        h.vm.dispatch(FloatingIntent.ToggleSelectCandidate(c0.id))
+        assertEquals(c0.id, (h.vm.uiState.value.round as RoundState.Results).selectedId)
+        h.vm.dispatch(FloatingIntent.ToggleSelectCandidate(c0.id))
+        assertNull((h.vm.uiState.value.round as RoundState.Results).selectedId)
+
+        // 复制自动单选，再复制同一条保持选中并发 CopyText
+        h.vm.dispatch(FloatingIntent.CopyCandidate(c1.id))
+        assertEquals(c1.id, (h.vm.uiState.value.round as RoundState.Results).selectedId)
+        assertEquals(FloatingEffect.CopyText(c1.text), h.effects.last())
+
+        h.vm.dispatch(FloatingIntent.CopyCandidate(c1.id))
+        assertEquals(c1.id, (h.vm.uiState.value.round as RoundState.Results).selectedId)
+
+        // 普通点击已选中的仍可取消
+        h.vm.dispatch(FloatingIntent.ToggleSelectCandidate(c1.id))
+        assertNull((h.vm.uiState.value.round as RoundState.Results).selectedId)
+
+        h.close()
+    }
+
+    @Test
+    fun `11A NextRound is exclusive and blocks re-entrant calls while persisting`() = runBlocking {
+        val commitEntered = CompletableDeferred<Unit>()
+        val commitGate = CompletableDeferred<Unit>()
+        val h = createHarness(commitAnswer = { _, _, _ ->
+            commitEntered.complete(Unit)
+            commitGate.await()
+            CommitResult.Success
+        })
+
+        h.vm.dispatch(FloatingIntent.CaptureMessage("周末有空吗"))
+        h.vm.dispatch(FloatingIntent.GenerateReply)
+        awaitTrue { h.vm.uiState.value.round is RoundState.Results && !h.vm.uiState.value.generating }
+        val c0 = (h.vm.uiState.value.round as RoundState.Results).candidates[0]
+        h.vm.dispatch(FloatingIntent.CopyCandidate(c0.id))
+
+        h.vm.dispatch(FloatingIntent.NextRound)
+        commitEntered.await()
+        assertTrue(h.vm.uiState.value.committingRound)
+
+        // 持久化期间重复点击 NextRound / DiscardRound / ToggleSelectCandidate 均被防重入阻塞
+        h.vm.dispatch(FloatingIntent.NextRound)
+        h.vm.dispatch(FloatingIntent.DiscardRound)
+        h.vm.dispatch(FloatingIntent.ToggleSelectCandidate(c0.id))
+        assertEquals(c0.id, (h.vm.uiState.value.round as RoundState.Results).selectedId)
+
+        commitGate.complete(Unit)
+        awaitTrue { !h.vm.uiState.value.committingRound && h.vm.uiState.value.round == RoundState.Empty }
+        assertEquals(PanelScreen.INITIAL, h.vm.uiState.value.screen)
+        coVerify(exactly = 1) { h.knowledge.commitRoundAndArchive(any(), any(), listOf(c0.id)) }
+        coVerify(exactly = 1) { h.backgroundCoordinator.onRoundArchivedOrSupplementAdded(personA, false) }
+
+        h.close()
+    }
+
+    @Test
+    fun `12A BackToMessages restores Editing with captured messages and DiscardRound clears`() = runBlocking {
+        val h = createHarness()
+        h.vm.dispatch(FloatingIntent.CaptureMessage("消息一"))
+        h.vm.dispatch(FloatingIntent.UpdateAdvisorNoteDraft("温柔点"))
+        h.vm.dispatch(FloatingIntent.ConfirmAdvisorNote)
+        h.vm.dispatch(FloatingIntent.GenerateReply)
+        awaitTrue { h.vm.uiState.value.round is RoundState.Results && !h.vm.uiState.value.generating }
+
+        // RESULTS 下捕获新消息：静默追加并给轻提示，保留 RESULTS 与结果
+        assertTrue(h.vm.onCapturedMessage("消息二"))
+        assertEquals(PanelScreen.RESULTS, h.vm.uiState.value.screen)
+        val resultsAfterCapture = h.vm.uiState.value.round as RoundState.Results
+        assertEquals(15, resultsAfterCapture.candidates.size)
+        assertTrue(resultsAfterCapture.isStale)
+        assertEquals(listOf("消息一", "消息二"), resultsAfterCapture.capturedMessages.map { it.text })
+        assertEquals(
+            FloatingEffect.ShowMessage(FloatingWindowViewModel.CAPTURE_APPENDED_NOTICE),
+            h.effects.last()
+        )
+
+        // 恢复返回消息：回到 MESSAGES 且保留全部消息与军师备注
+        h.vm.dispatch(FloatingIntent.BackToMessages)
+        assertEquals(PanelScreen.MESSAGES, h.vm.uiState.value.screen)
+        val restored = h.vm.uiState.value.round as RoundState.Editing
+        assertEquals(listOf("消息一", "消息二"), restored.messages.map { it.text })
+        assertEquals("温柔点", restored.advisorNote)
+
+        // 放弃本轮
+        h.vm.dispatch(FloatingIntent.DiscardRound)
+        assertEquals(RoundState.Empty, h.vm.uiState.value.round)
+        assertEquals(PanelScreen.INITIAL, h.vm.uiState.value.screen)
+
+        h.close()
+    }
+
+    @Test
+    fun `12A silent capture marks results stale and blocks next round until regenerated`() = runBlocking {
+        val h = createHarness()
+        h.vm.dispatch(FloatingIntent.CaptureMessage("消息一"))
+        h.vm.dispatch(FloatingIntent.GenerateReply)
+        awaitTrue { h.vm.uiState.value.round is RoundState.Results && !h.vm.uiState.value.generating }
+        val first = h.vm.uiState.value.round as RoundState.Results
+        h.vm.dispatch(FloatingIntent.ToggleSelectCandidate(first.candidates[0].id))
+
+        assertTrue(h.vm.onCapturedMessage("消息二"))
+        val stale = h.vm.uiState.value.round as RoundState.Results
+        assertTrue(stale.isStale)
+        assertEquals(first.candidates[0].id, stale.selectedId)
+
+        h.vm.dispatch(FloatingIntent.NextRound)
+        coVerify(exactly = 0) { h.knowledge.commitRoundAndArchive(any(), any(), any()) }
+
+        h.vm.dispatch(FloatingIntent.RegenerateReply)
+        awaitTrue { h.vm.uiState.value.generating.not() && (h.vm.uiState.value.round as? RoundState.Results)?.isStale == false }
+        val fresh = h.vm.uiState.value.round as RoundState.Results
+        assertEquals(listOf("消息一", "消息二"), fresh.capturedMessages.map { it.text })
+        assertEquals(2, h.streamCallCount())
+
+        h.close()
+    }
+
+    @Test
+    fun `12A capture while on SETTINGS silently appends with notice and preserves settings screen and results`() = runBlocking {
+        val h = createHarness()
+        h.vm.dispatch(FloatingIntent.CaptureMessage("先发一句"))
+        h.vm.dispatch(FloatingIntent.GenerateReply)
+        awaitTrue { h.vm.uiState.value.round is RoundState.Results && !h.vm.uiState.value.generating }
+
+        h.vm.dispatch(FloatingIntent.SwitchScreen(PanelScreen.SETTINGS))
+        assertEquals(PanelScreen.SETTINGS, h.vm.uiState.value.screen)
+
+        assertTrue(h.vm.onCapturedMessage("设置页时对方又发了一句"))
+        assertEquals(PanelScreen.SETTINGS, h.vm.uiState.value.screen)
+        val roundInSettings = h.vm.uiState.value.round as RoundState.Results
+        assertEquals(15, roundInSettings.candidates.size)
+        assertTrue(roundInSettings.isStale)
+        assertEquals(listOf("先发一句", "设置页时对方又发了一句"), roundInSettings.capturedMessages.map { it.text })
+        assertEquals(
+            FloatingEffect.ShowMessage(FloatingWindowViewModel.CAPTURE_APPENDED_NOTICE),
+            h.effects.last()
+        )
+
+        // 关闭设置回到原来的 RESULTS
+        h.vm.dispatch(FloatingIntent.CloseSettings)
+        assertEquals(PanelScreen.RESULTS, h.vm.uiState.value.screen)
+
+        h.close()
+    }
+}

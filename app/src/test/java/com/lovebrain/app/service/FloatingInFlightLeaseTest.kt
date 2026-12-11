@@ -3,6 +3,7 @@ package com.lovebrain.app.service
 import com.lovebrain.app.domain.ForegroundOperationCoordinator
 import com.lovebrain.app.domain.port.AiGateway
 import com.lovebrain.app.domain.port.AssistantServicePort
+import com.lovebrain.app.domain.port.CaptureRepository
 import com.lovebrain.app.domain.port.Clock
 import com.lovebrain.app.domain.port.GenerationCommitRepository
 import com.lovebrain.app.domain.port.GuideCacheRepository
@@ -169,6 +170,7 @@ class FloatingInFlightLeaseTest {
             )
         )
         val profile = mockk<ProfileRepository>()
+        every { profile.observeProfile() } returns flowOf(UserProfile())
         coEvery { profile.getProfile() } returns UserProfile()
         val theme = mockk<ThemeRepository> { every { selectedTheme } returns MutableStateFlow(ThemeId.GREEN) }
         val guide = mockk<GuideCacheRepository> { every { observeForPerson(any()) } returns flowOf(null) }
@@ -202,6 +204,8 @@ class FloatingInFlightLeaseTest {
             candidateRepository = candidates,
             usageRepository = usageRepo,
             settingsStore = mockk<SettingsStorePort>(relaxed = true),
+            captureRepository = mockk<CaptureRepository> { every { settings } returns flowOf(com.lovebrain.app.model.CaptureSettings()) },
+            captureRuntime = mockk(relaxed = true),
             assistantService = mockk<AssistantServicePort>(relaxed = true),
             promptComposer = promptComposer,
             generateReply = GenerateReplyUseCase(gateway, promptComposer, commits, clock, usageRepo),

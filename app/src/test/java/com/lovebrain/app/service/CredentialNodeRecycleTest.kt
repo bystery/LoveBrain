@@ -1,10 +1,15 @@
 package com.lovebrain.app.service
 
+import android.text.InputType
 import android.view.accessibility.AccessibilityNodeInfo
 import com.lovebrain.app.core.testing.UiProbeApplication
+import io.mockk.every
+import io.mockk.mockk
+import io.mockk.verify
 import org.junit.After
 import org.junit.Assert.assertFalse
 import org.junit.Assert.assertTrue
+import org.junit.Assert.assertThrows
 import org.junit.Before
 import org.junit.Test
 import org.junit.runner.RunWith
@@ -46,6 +51,15 @@ class CredentialNodeRecycleTest {
             owned.add(this)
         }
 
+    private fun inputNode(hintText: String?, inputType: Int): AccessibilityNodeInfo =
+        mockk<AccessibilityNodeInfo>(relaxed = true).also { node ->
+            every { node.className } returns "android.widget.EditText"
+            every { node.isPassword } returns false
+            every { node.hintText } returns hintText
+            every { node.inputType } returns inputType
+            every { node.childCount } returns 0
+        }
+
     // The real framework class only exposes addChild(View); the node overload lives on the shadow.
     private fun link(parent: AccessibilityNodeInfo, child: AccessibilityNodeInfo) {
         Shadows.shadowOf(parent).addChild(child)
@@ -68,7 +82,7 @@ class CredentialNodeRecycleTest {
         link(root, mid)
         link(mid, leaf)
 
-        assertTrue(CopyCaptureService.hasCredentialNodeIn(root))
+        assertTrue(CopyCaptureService.credentialNodeFlagsIn(root).hasPassword)
 
         assertAllRecycled()
     }
@@ -87,7 +101,7 @@ class CredentialNodeRecycleTest {
         link(idleBranch, node())
         link(root, idleBranch)
 
-        assertTrue(CopyCaptureService.hasCredentialNodeIn(root))
+        assertTrue(CopyCaptureService.credentialNodeFlagsIn(root).hasPassword)
 
         assertAllRecycled()
     }
@@ -101,7 +115,8 @@ class CredentialNodeRecycleTest {
         link(root, mid)
         link(root, node())
 
-        assertFalse(CopyCaptureService.hasCredentialNodeIn(root))
+        val flags = CopyCaptureService.credentialNodeFlagsIn(root)
+        assertFalse(flags.hasPassword || flags.hasVerificationCode)
 
         assertAllRecycled()
     }
@@ -113,14 +128,49 @@ class CredentialNodeRecycleTest {
         val root = node()
         repeat(200) { link(root, node()) }
 
-        assertFalse(CopyCaptureService.hasCredentialNodeIn(root))
+        assertThrows(IllegalStateException::class.java) {
+            CopyCaptureService.credentialNodeFlagsIn(root)
+        }
 
         assertAllRecycled()
     }
 
     @Test
+    fun `verification code hint is detected without reading body text`() {
+        val root = inputNode("请输入验证码", InputType.TYPE_CLASS_TEXT)
+
+        val flags = CopyCaptureService.credentialNodeFlagsIn(root)
+
+        assertFalse(flags.hasPassword)
+        assertTrue(flags.hasVerificationCode)
+        verify(exactly = 0) { root.text }
+    }
+
+    @Test
+    fun `numeric text input is treated as a verification code field`() {
+        val root = inputNode(null, InputType.TYPE_CLASS_NUMBER)
+
+        val flags = CopyCaptureService.credentialNodeFlagsIn(root)
+
+        assertFalse(flags.hasPassword)
+        assertTrue(flags.hasVerificationCode)
+    }
+
+    @Test
+    fun `normal chat input is not treated as a credential field`() {
+        val root = inputNode("Send message", InputType.TYPE_CLASS_TEXT)
+
+        val flags = CopyCaptureService.credentialNodeFlagsIn(root)
+
+        assertFalse(flags.hasPassword)
+        assertFalse(flags.hasVerificationCode)
+    }
+
+    @Test
     fun `a null root is a clean false`() {
-        assertFalse(CopyCaptureService.hasCredentialNodeIn(null))
+        val flags = CopyCaptureService.credentialNodeFlagsIn(null)
+        assertFalse(flags.hasPassword)
+        assertFalse(flags.hasVerificationCode)
         assertFalse(ShadowAccessibilityNodeInfo.areThereUnrecycledNodes(false))
     }
 }

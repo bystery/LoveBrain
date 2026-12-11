@@ -123,6 +123,7 @@ internal class PanelInputFocusOwner(private val window: PanelFocusWindow) {
      * 关闭顺序：1.清 TextField Focus → 2.Hide IME → 3.Window → PASSIVE
      */
     fun releaseInput(reason: String) {
+        if (activeInputId == null && mode == PanelFocusMode.PASSIVE) return
         // 0. 清空输入所有者
         activeInputId = null
         // 1. 清理 Compose 输入焦点
@@ -133,24 +134,18 @@ internal class PanelInputFocusOwner(private val window: PanelFocusWindow) {
         exitEditing(reason)
     }
 
-    /** 输入意图：用户触碰了某个输入框 → 立即接管 activeInputId 并进入编辑态 */
+    /** 已确认获焦的输入框可在再次触碰时重试窗口旗标更新。 */
     fun onInputIntent(inputId: String) {
-        activeInputId = inputId
-        enterEditing("input_intent:$inputId")
+        if (activeInputId == inputId) enterEditing("retry_input_focus")
     }
 
-    /**
-     * 焦点变化：只有当前 activeInputId 的失焦才允许退出 EDITING。
-     * 如果 activeInputId 已经被新输入框接管，则忽略旧输入框的 blur。
-     */
     fun onInputFocusChanged(inputId: String, focused: Boolean) {
         if (focused) {
             activeInputId = inputId
-            return
-        }
-        if (activeInputId == inputId) {
+            enterEditing("input_focus")
+        } else if (activeInputId == inputId) {
             activeInputId = null
-            exitEditing("input_blur:$inputId")
+            exitEditing("input_blur")
         }
     }
 
@@ -160,6 +155,7 @@ internal class PanelInputFocusOwner(private val window: PanelFocusWindow) {
      */
     fun resetForDestroy() {
         mode = PanelFocusMode.PASSIVE
+        activeInputId = null
         clearComposeFocusCallback = null
     }
 }

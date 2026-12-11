@@ -17,7 +17,10 @@ data class OverlayPanelCallbacks(
     val onMove: (dxPx: Float, dyPx: Float) -> Unit,
     val onCopy: (text: String) -> Unit,
     val onOpenAppPage: () -> Unit,
-    val onCollapse: () -> Unit
+    val onCollapse: () -> Unit,
+    val onReleaseInput: () -> Unit,
+    val onTemporarilyHide: () -> Unit,
+    val onCloseWindow: () -> Unit
 )
 
 /**

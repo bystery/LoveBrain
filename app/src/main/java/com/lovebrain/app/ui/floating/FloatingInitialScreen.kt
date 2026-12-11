@@ -6,16 +6,15 @@ import androidx.compose.foundation.border
 import androidx.compose.foundation.horizontalScroll
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
+import androidx.compose.foundation.layout.BoxWithConstraints
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
-import androidx.compose.foundation.layout.height
+import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
-import androidx.compose.foundation.lazy.LazyColumn
-import androidx.compose.foundation.lazy.itemsIndexed
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
@@ -53,6 +52,7 @@ import com.lovebrain.app.model.GuideTopic
 import com.lovebrain.app.model.RelationPhase
 import com.lovebrain.app.model.ShareResult
 
+/** 输入行固定在窗口顶部，建议、话题与分享内容共用一个竖向滚动区。 */
 @Composable
 internal fun FloatingInitialScreen(
     state: FloatingUiState,
@@ -64,61 +64,68 @@ internal fun FloatingInitialScreen(
     val topics = state.guideCache?.topics.orEmpty().ifEmpty { LocalTopics }
     val selected = topics.firstOrNull { it.id == state.selectedTopicId }
     val sharing = state.sharePhase != SharePhase.IDLE
-    Column(
-        Modifier.fillMaxWidth().verticalScroll(rememberScrollState()),
-        verticalArrangement = Arrangement.spacedBy(7.dp)
-    ) {
-        if (sharing) {
-            PanelComposer(
-                "share_material", state.shareMaterial, "输入想分享的事情…", inputEvents,
-                onChange = { onIntent(FloatingIntent.UpdateShareMaterial(it)) },
-                actionLabel = "生成分享建议",
-                onAction = { onIntent(FloatingIntent.GenerateShare) },
-                enabled = !state.generating,
-                actionEnabled = state.providerReady && !state.generating
-            )
-        } else {
-            MessageComposer(state, inputEvents, onIntent)
-        }
-        Row(
-            Modifier.fillMaxWidth(),
-            verticalAlignment = Alignment.CenterVertically,
-            horizontalArrangement = Arrangement.spacedBy(9.dp)
-        ) {
-            Box(Modifier.width(76.dp), contentAlignment = Alignment.Center) {
-                RelationRing(state.activePerson?.phase ?: RelationPhase.UNKNOWN, state.activePerson?.scores?.average)
+    BoxWithConstraints(Modifier.fillMaxWidth()) {
+        Column(Modifier.fillMaxWidth().heightIn(max = maxHeight)) {
+            // ➕ 输入行钉住：内容再长、滚动柱再深，添加消息 / 生成分享建议那颗也留在原处。
+            Box(Modifier.fillMaxWidth()) {
+                if (sharing) {
+                    PanelComposer(
+                        "share_material", state.shareMaterial, "输入想分享的事情…", inputEvents,
+                        onChange = { onIntent(FloatingIntent.UpdateShareMaterial(it)) },
+                        actionLabel = "生成分享建议",
+                        onAction = { onIntent(FloatingIntent.GenerateShare) },
+                        enabled = !state.generating,
+                        actionEnabled = state.providerReady && !state.generating
+                    )
+                } else {
+                    MessageComposer(state, inputEvents, onIntent)
+                }
             }
-            AdvicePane(state, selected, onIntent, onCopy, Modifier.weight(1f))
-        }
-        Row(
-            Modifier.fillMaxWidth().horizontalScroll(rememberScrollState()),
-            horizontalArrangement = Arrangement.spacedBy(5.dp)
-        ) {
-            PanelAction(
-                "有事分享",
-                onClick = {
-                    onIntent(if (state.sharePhase == SharePhase.TAGS) FloatingIntent.ExitShare else FloatingIntent.OpenShareTags)
-                },
-                height = 28.dp, shape = CircleShape, outlined = true, selected = sharing, enabled = !state.generating
-            )
-            topics.forEach { topic ->
-                PanelAction(
-                    if (topic.label.startsWith("#")) topic.label else "#${topic.label}",
-                    onClick = {
-                        if (sharing) onIntent(FloatingIntent.ExitShare)
-                        if (!sharing || selected?.id != topic.id) onIntent(FloatingIntent.SelectTopic(topic.id))
-                    },
-                    height = 28.dp, shape = CircleShape,
-                    selected = !sharing && selected?.id == topic.id, enabled = !state.generating
-                )
+            Column(
+                Modifier.fillMaxWidth().weight(1f, fill = false).verticalScroll(rememberScrollState()),
+                verticalArrangement = Arrangement.spacedBy(7.dp)
+            ) {
+                Row(
+                    Modifier.fillMaxWidth(),
+                    verticalAlignment = Alignment.CenterVertically,
+                    horizontalArrangement = Arrangement.spacedBy(9.dp)
+                ) {
+                    Box(Modifier.width(76.dp), contentAlignment = Alignment.Center) {
+                        RelationRing(state.activePerson?.phase ?: RelationPhase.UNKNOWN, state.activePerson?.scores?.average)
+                    }
+                    AdvicePane(state, selected, onIntent, onCopy, Modifier.weight(1f))
+                }
+                Row(
+                    Modifier.fillMaxWidth().horizontalScroll(rememberScrollState()),
+                    horizontalArrangement = Arrangement.spacedBy(5.dp)
+                ) {
+                    PanelAction(
+                        "有事分享",
+                        onClick = {
+                            onIntent(if (state.sharePhase == SharePhase.TAGS) FloatingIntent.ExitShare else FloatingIntent.OpenShareTags)
+                        },
+                        height = 28.dp, shape = CircleShape, outlined = true, selected = sharing, enabled = !state.generating
+                    )
+                    topics.forEach { topic ->
+                        PanelAction(
+                            if (topic.label.startsWith("#")) topic.label else "#${topic.label}",
+                            onClick = {
+                                if (sharing) onIntent(FloatingIntent.ExitShare)
+                                if (!sharing || selected?.id != topic.id) onIntent(FloatingIntent.SelectTopic(topic.id))
+                            },
+                            height = 28.dp, shape = CircleShape,
+                            selected = !sharing && selected?.id == topic.id, enabled = !state.generating
+                        )
+                    }
+                }
+                when {
+                    sharing && state.generating -> PanelAction(
+                        "停止生成", onClick = { onIntent(FloatingIntent.StopGeneration) },
+                        modifier = Modifier.fillMaxWidth(), primary = true
+                    )
+                    sharing && !state.providerReady -> ProviderMissing(onOpenAppPage)
+                }
             }
-        }
-        when {
-            sharing && state.generating -> PanelAction(
-                "停止生成", onClick = { onIntent(FloatingIntent.StopGeneration) },
-                modifier = Modifier.fillMaxWidth(), primary = true
-            )
-            sharing && !state.providerReady -> ProviderMissing(onOpenAppPage)
         }
     }
 }
@@ -197,7 +204,7 @@ private fun AdvicePane(
     val palette = LoveBrainTheme.colors
     val shape = RoundedCornerShape(MotionTokens.RadiusMd)
     Box(
-        modifier.height(110.dp).testTag(FloatingTags.ADVICE)
+        modifier.testTag(FloatingTags.ADVICE)
             .background(palette.card, shape)
             .border(1.dp, palette.line, shape)
             .padding(horizontal = 6.dp, vertical = 5.dp)
@@ -216,7 +223,7 @@ private fun AdvicePane(
 private fun Advice(advice: GuideAdvice, topic: GuideTopic?) {
     val palette = LoveBrainTheme.colors
     Column(
-        Modifier.fillMaxWidth().verticalScroll(rememberScrollState()).padding(horizontal = 4.dp),
+        Modifier.fillMaxWidth().padding(horizontal = 4.dp),
         verticalArrangement = Arrangement.spacedBy(3.dp)
     ) {
         if (topic == null) {
@@ -259,7 +266,7 @@ private fun ShareTags(state: FloatingUiState, onIntent: (FloatingIntent) -> Unit
             val start = lerp(palette.paper, palette.soft, index / 2f)
             val end = lerp(start, palette.accentSoft, 0.22f)
             Row(
-                Modifier.fillMaxWidth().height(28.dp)
+                Modifier.fillMaxWidth().heightIn(min = 28.dp)
                     .background(Brush.horizontalGradient(listOf(start, end)), RoundedCornerShape(7.dp))
                     .padding(start = 5.dp, end = 3.dp),
                 verticalAlignment = Alignment.CenterVertically
@@ -288,8 +295,9 @@ private fun ShareTags(state: FloatingUiState, onIntent: (FloatingIntent) -> Unit
 @Composable
 private fun ShareResults(results: List<ShareResult>, onCopy: (String) -> Unit) {
     val palette = LoveBrainTheme.colors
-    LazyColumn(Modifier.fillMaxSize()) {
-        itemsIndexed(results) { index, result ->
+    // 不再用 LazyColumn(fillMaxSize)：那会与外层竖柱形成同向嵌套；条数有限，直接摊在同一根柱里。
+    Column(Modifier.fillMaxWidth()) {
+        results.forEachIndexed { index, result ->
             Column(Modifier.fillMaxWidth().padding(horizontal = 2.dp, vertical = 5.dp)) {
                 Row(horizontalArrangement = Arrangement.spacedBy(5.dp)) {
                     Text(

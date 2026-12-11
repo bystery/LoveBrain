@@ -6,8 +6,12 @@ import android.animation.ValueAnimator
 import android.view.MotionEvent
 import android.view.View
 import android.view.WindowManager
+import androidx.compose.foundation.layout.Box
+import androidx.compose.foundation.layout.heightIn
 import androidx.compose.runtime.Composable
-import androidx.compose.ui.platform.ComposeView
+import androidx.compose.runtime.mutableIntStateOf
+import androidx.compose.ui.Modifier
+import androidx.compose.ui.platform.LocalDensity
 import com.lovebrain.app.AppConfig
 import com.lovebrain.app.BubbleSizeTier
 import com.lovebrain.app.R
@@ -53,7 +57,8 @@ internal fun panelFittedSize(
     screenH: Int,
     dp: (Int) -> Int
 ): Pair<Int, Int> =
-    panelW.coerceAtMost(screenW - dp(8)) to panelH.coerceAtMost(screenH - dp(80))
+    panelW.coerceIn(1, (screenW - dp(8)).coerceAtLeast(1)) to
+        panelH.coerceIn(1, (screenH - dp(80)).coerceAtLeast(1))
 
 /** 用户拖出来的尺寸要落在允许的区间里（太小读不清、太大压死宿主 App） */
 internal fun panelClampedSize(newWpx: Int, newHpx: Int, dp: (Int) -> Int): Pair<Int, Int> =
@@ -102,9 +107,10 @@ internal class OverlayPanelWindow(
     private val onAutoCollapseOutside: () -> Unit = {}
 ) : PanelFocusWindow {
 
-    private var composeView: ComposeView? = null
+    private var composeView: PanelComposeView? = null
     private var panelW = initialWidth
-    private var panelH = initialHeight
+    private var panelMaxHeight = initialHeight
+    private val fittedMaxHeight = mutableIntStateOf(0)
     private var panelExitAnim: ValueAnimator? = null
     private var isPanelHiding = false
 
@@ -163,14 +169,20 @@ internal class OverlayPanelWindow(
         // FLAG_NOT_FOCUSABLE: Panel 默认不抢宿主 App 输入焦点
         // FLAG_NOT_TOUCH_MODAL: Panel 外部触摸继续交给底层 App
         // FLAG_WATCH_OUTSIDE_TOUCH: 用户点 Panel 外部时收到 ACTION_OUTSIDE → 收起
-        val params = host.overlayParams(pw, ph, panelFlagsFor(PanelFocusMode.PASSIVE)).apply {
+        val params = host.overlayParams(pw, WindowManager.LayoutParams.WRAP_CONTENT, panelFlagsFor(PanelFocusMode.PASSIVE)).apply {
             x = px
             y = py
             // 悬浮窗美化：面板淡入淡出动画（替代 0=生硬弹出）
-            windowAnimations = R.style.PanelWindowAnimation
+            windowAnimations = if (host.animatorDisabled()) 0 else R.style.PanelWindowAnimation
         }
 
-        val cv = host.newComposeView().apply {
+        val cv = host.newPanelComposeView(onTouchCancelled = { releaseInput("touch_cancel") }).apply {
+            panelContent = {
+                val maxHeight = with(LocalDensity.current) { fittedMaxHeight.intValue.toDp() }
+                Box(Modifier.heightIn(max = maxHeight), propagateMinConstraints = true) {
+                    content()
+                }
+            }
             visibility = View.GONE
 
             setOnTouchListener { _, event ->
@@ -189,8 +201,11 @@ internal class OverlayPanelWindow(
                 }
             }
 
-            setContent {
-                content()
+            viewTreeObserver.addOnWindowFocusChangeListener { hasFocus ->
+                if (!hasFocus) releaseInput("window_focus_lost")
+            }
+            addOnLayoutChangeListener { _, _, _, _, _, _, _, _, _ ->
+                if (isShowing) clampToMeasuredBounds()
             }
         }
 
@@ -215,28 +230,32 @@ internal class OverlayPanelWindow(
      *
      * 不主动 requestFocus——打开 Panel ≠ 开始输入。
      */
-    fun present(): Boolean {
+    fun present(restorePosition: Boolean = false): Boolean {
         val cv = composeView ?: return false
-        isShowing = true
-
-        panelExitAnim?.cancel()
-        panelExitAnim = null
-        isPanelHiding = false
+        val p = cv.layoutParams as? WindowManager.LayoutParams ?: return false
+        cancelExitAnimation()
         restoreFadeBaseline(cv)
 
-        val (pw, ph) = fittedSize()
-        val (px, py) = positionFor(pw, ph)
-
-        val p = cv.layoutParams as? WindowManager.LayoutParams ?: return false
+        focus.setMode(PanelFocusMode.PASSIVE, "show_panel")
+        if (focus.mode != PanelFocusMode.PASSIVE) {
+            cv.visibility = View.GONE
+            isShowing = false
+            return false
+        }
+        val (pw, maxHeight) = fittedSize()
+        fittedMaxHeight.intValue = maxHeight
+        if (!restorePosition) {
+            val (px, py) = positionFor(pw, cv.height)
+            p.x = px
+            p.y = py
+        }
         p.width = pw
-        p.height = ph
-        p.x = px
-        p.y = py
-        host.updateLayout(cv, p)
+        p.windowAnimations = if (host.animatorDisabled()) 0 else R.style.PanelWindowAnimation
+        if (!host.updateLayout(cv, p)) return false
+        isShowing = true
 
         cv.visibility = View.VISIBLE
-        // 强制 PASSIVE：确保不存在上次 EDITING 状态泄漏（打开即不抢焦点）
-        focus.setMode(PanelFocusMode.PASSIVE, "show_panel")
+        clampToMeasuredBounds()
         // 读屏播报（固定文案，不拼用户内容）
         cv.post {
             cv.announceForAccessibility("军师面板已打开")
@@ -265,8 +284,18 @@ internal class OverlayPanelWindow(
         // 兜底焦点清理：确保收起结束后 panelFocusMode == PASSIVE（第二道保险）
         focus.releaseInput("hide_panel")
 
-        // 淡出动画：150ms 完全显示→0，结束后才真正隐藏。动的是整扇窗的强度，不是底色。
         panelExitAnim?.cancel()
+        val finish = {
+            cv.visibility = View.GONE
+            restoreFadeBaseline(cv)
+            isPanelHiding = false
+            panelExitAnim = null
+            revealBubble()
+        }
+        if (focus.mode != PanelFocusMode.PASSIVE || host.animatorDisabled()) {
+            finish()
+            return true
+        }
         panelExitAnim = ValueAnimator.ofFloat(WINDOW_SHOWN_ALPHA, 0f).apply {
             duration = 150L
             addUpdateListener { anim ->
@@ -274,21 +303,12 @@ internal class OverlayPanelWindow(
             }
             addListener(object : AnimatorListenerAdapter() {
                 override fun onAnimationEnd(animation: Animator) {
-                    cv.visibility = View.GONE
-                    restoreFadeBaseline(cv)   // 复位动画通道，避免下次打开残留透明（与用户设的底色透明度无关）
-                    // 旧动画回调必须守卫全部窗口操作，不能只守卫状态变量。
-                    // TEMP_HIDDEN 时气泡不应重新可见——否则状态显示隐藏、实际球可见。
-                    revealBubble()
-                    isPanelHiding = false
-                    panelExitAnim = null
-                }
-
-                override fun onAnimationCancel(animation: Animator) {
-                    isPanelHiding = false
+                    if (panelExitAnim !== animation) return
+                    finish()
                 }
             })
-            start()
         }
+        panelExitAnim?.start()
         return true
     }
 
@@ -302,7 +322,7 @@ internal class OverlayPanelWindow(
         isShowing = false
         focus.releaseInput("hide_instant")
         composeView?.let { cv ->
-            panelExitAnim?.cancel()
+            cancelExitAnimation()
             cv.visibility = View.GONE
             restoreFadeBaseline(cv)
         }
@@ -311,7 +331,10 @@ internal class OverlayPanelWindow(
 
     /** Service 销毁：取消退出动画（：防动画回调持有已销毁 Service） */
     fun cancelExitAnimation() {
-        panelExitAnim?.cancel()
+        val animation = panelExitAnim
+        panelExitAnim = null
+        isPanelHiding = false
+        animation?.cancel()
     }
 
     /**
@@ -331,17 +354,15 @@ internal class OverlayPanelWindow(
 
     // ═══════════ 几何：重算位置 / 缩放 / 移动 ═══════════
 
-    /** 球在动（拖拽或吸边动画每一帧）时面板跟着重贴边 */
-    fun reposition() {
+    private fun clampToMeasuredBounds() {
         val cv = composeView ?: return
         val p = cv.layoutParams as? WindowManager.LayoutParams ?: return
-
-        val pw = cv.width.takeIf { it > 0 } ?: panelW
-        val ph = cv.height.takeIf { it > 0 } ?: panelH
-
-        val (px, py) = positionFor(pw, ph)
-        p.x = px
-        p.y = py
+        val (x, y) = panelMovedOrigin(
+            p.x, p.y, 0f, 0f, p.width, cv.height, host.screenWidth(), host.screenHeight()
+        )
+        if (p.x == x && p.y == y) return
+        p.x = x
+        p.y = y
         host.updateLayout(cv, p)
     }
 
@@ -352,23 +373,29 @@ internal class OverlayPanelWindow(
 
         val (newW, newH) = panelClampedSize(newWpx, newHpx, host::dp)
 
-        p.width = newW
-        p.height = newH
+        releaseInput("resize")
+        val (width, maxHeight) = fitToScreen(newW, newH)
+        val oldWidth = p.width
+        p.width = width
+        if (width != oldWidth && !host.updateLayout(cv, p)) {
+            p.width = oldWidth
+            return
+        }
         panelW = newW
-        panelH = newH
-        //  持久化移至 onResizeEnd（拖拽松手时），此处只更新内存与视图
-        host.updateLayout(cv, p)
+        panelMaxHeight = newH
+        fittedMaxHeight.intValue = maxHeight
     }
 
     /** 拖拽松手时把当前尺寸交回 Service 落盘 */
     fun commitSize() {
-        persistSize(panelW, panelH)
+        persistSize(panelW, panelMaxHeight)
     }
 
     fun move(dxPx: Float, dyPx: Float) {
         val cv = composeView ?: return
         val p = cv.layoutParams as? WindowManager.LayoutParams ?: return
 
+        releaseInput("move")
         val (x, y) = panelMovedOrigin(
             p.x, p.y, dxPx, dyPx, cv.width, cv.height, host.screenWidth(), host.screenHeight()
         )
@@ -379,10 +406,13 @@ internal class OverlayPanelWindow(
 
     // ═══════════ 焦点与输入的所有对外入口（转交 PanelInputFocusOwner） ═══════════
 
-    fun onInputIntent(inputId: String) = focus.onInputIntent(inputId)
+    fun onInputIntent(inputId: String) {
+        if (isShowing) focus.onInputIntent(inputId)
+    }
 
-    fun onInputFocusChanged(inputId: String, focused: Boolean) =
-        focus.onInputFocusChanged(inputId, focused)
+    fun onInputFocusChanged(inputId: String, focused: Boolean) {
+        if (isShowing) focus.onInputFocusChanged(inputId, focused)
+    }
 
     /** 注册 Compose 焦点清理回调，releaseInput 时调用 */
     fun registerClearFocusCallback(callback: () -> Unit) {
@@ -422,7 +452,10 @@ internal class OverlayPanelWindow(
     }
 
     private fun fittedSize(): Pair<Int, Int> =
-        panelFittedSize(panelW, panelH, host.screenWidth(), host.screenHeight(), host::dp)
+        fitToScreen(panelW, panelMaxHeight).also { fittedMaxHeight.intValue = it.second }
+
+    private fun fitToScreen(width: Int, maxHeight: Int): Pair<Int, Int> =
+        panelFittedSize(width, maxHeight, host.screenWidth(), host.screenHeight(), host::dp)
 
     private fun positionFor(pw: Int, ph: Int): Pair<Int, Int> {
         val origin = bubbleOrigin()

@@ -1,5 +1,8 @@
 package com.lovebrain.app.core.designsystem
 
+import androidx.compose.animation.animateColorAsState
+import androidx.compose.animation.core.animateDpAsState
+import androidx.compose.animation.core.tween
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
 import androidx.compose.foundation.gestures.detectTapGestures
@@ -20,11 +23,14 @@ import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
+import androidx.compose.ui.draw.drawWithContent
 import androidx.compose.ui.focus.FocusRequester
 import androidx.compose.ui.focus.focusRequester
 import androidx.compose.ui.focus.onFocusEvent
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.SolidColor
+import androidx.compose.ui.graphics.drawOutline
+import androidx.compose.ui.graphics.drawscope.Stroke
 import androidx.compose.ui.input.key.Key
 import androidx.compose.ui.input.key.KeyEventType
 import androidx.compose.ui.input.key.key
@@ -85,7 +91,7 @@ internal fun lbFieldVisualState(
  * - 恒 `singleLine = false`：IME 会话带 MULTI_LINE，粘贴换行不被拍平；
  * - 编辑态（光标/选区/IME 组合）驻留内部 [TextFieldValue]，仅外部 String 真变化时同步，避免输入卡顿丢字；
  * - `maxLines == 1` 时拦截硬件回车，IME 动作键走 Done；
- * - 整块热区挂 [overlayInputIntent] 边沿触发，防止悬浮窗 flags 抖动打断长按。
+ * - 悬浮窗在文本框实际获焦后接管输入。已获焦时可以轻点重试平台录入焦点。
  */
 @Composable
 fun LbFieldInput(
@@ -125,11 +131,16 @@ fun LbFieldInput(
     )
     val visual = lbFieldVisual(state, palette)
     val shape = RoundedCornerShape(MotionTokens.RadiusMd)
-    val borderChain = if (visual.borderColor != null && visual.borderWidth > 0.dp) {
-        Modifier.border(visual.borderWidth, visual.borderColor, shape)
-    } else {
-        Modifier
-    }
+    val background by animateColorAsState(visual.background, tween(LoveBrainMotion.SELECTION_MS), label = "field background")
+    val borderColor by animateColorAsState(
+        visual.borderColor ?: Color.Transparent, tween(LoveBrainMotion.SELECTION_MS), label = "field border"
+    )
+    val borderWidth by animateDpAsState(visual.borderWidth, tween(LoveBrainMotion.SELECTION_MS), label = "field stroke")
+    val halo by animateColorAsState(
+        palette.accent.copy(alpha = if (state == LbFieldVisualState.Focused) 0.18f else 0f),
+        tween(LoveBrainMotion.COMPONENT_MS),
+        label = "field halo"
+    )
 
     Box(
         modifier = modifier
@@ -154,9 +165,16 @@ fun LbFieldInput(
                     if (isRow) Modifier.height(AppDimens.INPUT_ROW_HEIGHT_DP.dp)
                     else Modifier.heightIn(min = AppDimens.INPUT_ROW_HEIGHT_DP.dp)
                 )
+                .loveBrainPress(enabled)
+                .drawWithContent {
+                    if (halo.alpha > 0f) {
+                        drawOutline(shape.createOutline(size, layoutDirection, this), halo, style = Stroke(6.dp.toPx()))
+                    }
+                    drawContent()
+                }
                 .clip(shape)
-                .background(visual.background)
-                .then(borderChain)
+                .background(background)
+                .then(if (borderWidth > 0.dp) Modifier.border(borderWidth, borderColor, shape) else Modifier)
                 .padding(horizontal = Spacing.md)
         ) {
             if (value.isEmpty()) {

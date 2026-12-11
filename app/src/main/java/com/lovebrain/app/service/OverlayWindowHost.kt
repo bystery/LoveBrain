@@ -5,13 +5,17 @@ import android.graphics.Color
 import android.graphics.PixelFormat
 import android.provider.Settings
 import android.view.Gravity
+import android.view.MotionEvent
 import android.view.View
 import android.view.WindowManager
 import android.view.inputmethod.InputMethodManager
+import androidx.compose.runtime.Composable
+import androidx.compose.ui.platform.AbstractComposeView
 import androidx.compose.ui.platform.ComposeView
 import androidx.lifecycle.setViewTreeLifecycleOwner
 import androidx.lifecycle.setViewTreeViewModelStoreOwner
 import androidx.savedstate.setViewTreeSavedStateRegistryOwner
+import com.lovebrain.app.core.designsystem.LoveBrainMotion
 import com.lovebrain.app.util.L
 
 /**
@@ -57,11 +61,7 @@ internal class OverlayWindowHost(
 
     /** 系统"移除动画"（无障碍）→ 位移动画瞬时完成（WCAG 2.3.3） */
     fun animatorDisabled(): Boolean =
-        Settings.Global.getFloat(
-            context.contentResolver,
-            Settings.Global.ANIMATOR_DURATION_SCALE,
-            1f
-        ) == 0f
+        LoveBrainMotion.durationScale(context) == 0f
 
     /**
      * 悬浮窗 LayoutParams 的唯一出处。
@@ -86,7 +86,12 @@ internal class OverlayWindowHost(
      * 悬浮窗 ComposeView 宿主样板（桥接生命周期 + 透明背景）。
      * 集中一处，避免气泡/面板两扇窗各抄一份导致透明设置不一致。
      */
-    fun newComposeView(): ComposeView = ComposeView(context).apply {
+    fun newComposeView(): ComposeView = ComposeView(context).configureOverlay()
+
+    fun newPanelComposeView(onTouchCancelled: () -> Unit): PanelComposeView =
+        PanelComposeView(context, onTouchCancelled).configureOverlay()
+
+    private fun <T : View> T.configureOverlay(): T = apply {
         setViewTreeLifecycleOwner(treeOwner)
         setViewTreeViewModelStoreOwner(treeOwner)
         setViewTreeSavedStateRegistryOwner(treeOwner)
@@ -148,5 +153,21 @@ internal class OverlayWindowHost(
         } catch (_: Exception) {
             // 忽略：最坏情况保持原背景
         }
+    }
+}
+
+internal class PanelComposeView(
+    context: Context,
+    private val onTouchCancelled: () -> Unit
+) : AbstractComposeView(context) {
+    lateinit var panelContent: @Composable () -> Unit
+
+    @Composable
+    override fun Content() = panelContent()
+
+    override fun dispatchTouchEvent(event: MotionEvent): Boolean {
+        val handled = super.dispatchTouchEvent(event)
+        if (event.actionMasked == MotionEvent.ACTION_CANCEL) onTouchCancelled()
+        return handled
     }
 }

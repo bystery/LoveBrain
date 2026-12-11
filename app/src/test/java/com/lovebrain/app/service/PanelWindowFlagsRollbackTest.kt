@@ -4,8 +4,8 @@ import android.content.Context
 import android.view.MotionEvent
 import android.view.View
 import android.view.WindowManager
-import androidx.compose.ui.platform.ComposeView
 import androidx.test.core.app.ApplicationProvider
+import com.lovebrain.app.AppConfig
 import com.lovebrain.app.core.testing.UiProbeApplication
 import io.mockk.every
 import io.mockk.mockk
@@ -27,9 +27,12 @@ import org.robolectric.annotation.Config
 @Config(application = UiProbeApplication::class)
 class PanelWindowFlagsRollbackTest {
 
-    private fun setupPanel(updateResult: () -> Boolean): Triple<OverlayPanelWindow, ComposeView, WindowManager.LayoutParams> {
+    private fun setupPanel(
+        persistSize: (Int, Int) -> Unit = { _, _ -> },
+        updateResult: () -> Boolean
+    ): Triple<OverlayPanelWindow, PanelComposeView, WindowManager.LayoutParams> {
         val ctx = ApplicationProvider.getApplicationContext<Context>()
-        val cv = ComposeView(ctx)
+        lateinit var cv: PanelComposeView
         val params = WindowManager.LayoutParams(
             300, 420,
             WindowManager.LayoutParams.TYPE_APPLICATION_OVERLAY,
@@ -46,7 +49,9 @@ class PanelWindowFlagsRollbackTest {
             params.flags = thirdArg()
             params
         }
-        every { host.newComposeView() } returns cv
+        every { host.newPanelComposeView(any()) } answers {
+            PanelComposeView(ctx, firstArg()).also { cv = it }
+        }
         every { host.attach(any(), any(), any()) } answers {
             cv.layoutParams = secondArg()
             OverlayAttach.ATTACHED
@@ -58,7 +63,7 @@ class PanelWindowFlagsRollbackTest {
             bubbleOrigin = { null },
             initialWidth = 300,
             initialHeight = 420,
-            persistSize = { _, _ -> },
+            persistSize = persistSize,
             content = {}
         )
         assertEquals(OverlayAttach.ATTACHED, panel.ensureCreated())
@@ -86,12 +91,32 @@ class PanelWindowFlagsRollbackTest {
     }
 
     @Test
+    fun `restoration stays hidden if window manager rejects passive flags`() {
+        var allowUpdate = true
+        val (panel, cv, params) = setupPanel { allowUpdate }
+        assertTrue(panel.present())
+        panel.onInputFocusChanged("reply_input", focused = true)
+        assertEquals(panelFlagsFor(PanelFocusMode.EDITING), params.flags)
+
+        allowUpdate = false
+        panel.hideInstantly()
+        assertFalse(panel.present(restorePosition = true))
+        assertEquals(View.GONE, cv.visibility)
+        assertFalse(panel.isShowing)
+
+        allowUpdate = true
+        assertTrue(panel.present(restorePosition = true))
+        assertEquals(panelFlagsFor(PanelFocusMode.PASSIVE), params.flags)
+    }
+
+    @Test
     fun `outside touch keeps editing when text toolbar probe reports showing and releases once hidden`() {
         val (panel, cv, params) = setupPanel { true }
+        assertTrue(panel.present())
         var toolbarShowing = true
         panel.registerTextToolbarShowingProbe { toolbarShowing }
 
-        panel.onInputIntent("reply_input")
+        panel.onInputFocusChanged("reply_input", focused = true)
         assertEquals(panelFlagsFor(PanelFocusMode.EDITING), params.flags)
 
         val outside = MotionEvent.obtain(0L, 0L, MotionEvent.ACTION_OUTSIDE, 0f, 0f, 0)
@@ -117,10 +142,11 @@ class PanelWindowFlagsRollbackTest {
         val (panel, cv, params) = setupPanel { true }
         assertTrue(panel.present())
         assertTrue(panel.isOnScreen)
+        assertEquals(WindowManager.LayoutParams.WRAP_CONTENT, params.height)
 
         var clearCalled = false
         panel.registerClearFocusCallback { clearCalled = true }
-        panel.onInputIntent("reply_input")
+        panel.onInputFocusChanged("reply_input", focused = true)
         assertEquals(panelFlagsFor(PanelFocusMode.EDITING), params.flags)
 
         panel.hideInstantly()
@@ -128,5 +154,45 @@ class PanelWindowFlagsRollbackTest {
         assertEquals(View.GONE, cv.visibility)
         assertTrue(clearCalled)
         assertEquals(panelFlagsFor(PanelFocusMode.PASSIVE), params.flags)
+    }
+
+    @Test
+    fun `touch cancellation releases confirmed input focus`() {
+        val (panel, cv, params) = setupPanel { true }
+        assertTrue(panel.present())
+        panel.onInputFocusChanged("reply_input", focused = true)
+        val cancel = MotionEvent.obtain(0L, 0L, MotionEvent.ACTION_CANCEL, 0f, 0f, 0)
+        cv.dispatchTouchEvent(cancel)
+        cancel.recycle()
+
+        assertEquals(panelFlagsFor(PanelFocusMode.PASSIVE), params.flags)
+    }
+
+    @Test
+    fun `temporary hide preserves the panel position and wrap height`() {
+        val (panel, _, params) = setupPanel { true }
+        assertTrue(panel.present())
+        panel.move(110f, 150f)
+        val moved = params.x to params.y
+        panel.hideInstantly()
+        assertTrue(panel.present(restorePosition = true))
+
+        assertEquals(moved, params.x to params.y)
+        assertEquals(WindowManager.LayoutParams.WRAP_CONTENT, params.height)
+    }
+
+    @Test
+    fun `resize persists width and maximum height only on commit`() {
+        var saved: Pair<Int, Int>? = null
+        val (panel, _, params) = setupPanel(persistSize = { w, h -> saved = w to h }) { true }
+        assertTrue(panel.present())
+
+        panel.resize(AppConfig.PANEL_MAX_W, AppConfig.PANEL_MAX_H)
+        assertEquals(AppConfig.PANEL_MAX_W, params.width)
+        assertEquals(WindowManager.LayoutParams.WRAP_CONTENT, params.height)
+        assertEquals(null, saved)
+
+        panel.commitSize()
+        assertEquals(AppConfig.PANEL_MAX_W to AppConfig.PANEL_MAX_H, saved)
     }
 }

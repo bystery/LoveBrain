@@ -1,0 +1,35 @@
+<?xml version="1.0" encoding="utf-8"?>
+<!-- Android 13+ 主题图标单色层：与前景同形的纯白剪影，系统按 alpha 换色 -->
+<vector xmlns:android="http://schemas.android.com/apk/res/android"
+    android:width="108dp"
+    android:height="108dp"
+    android:viewportWidth="108"
+    android:viewportHeight="108">
+    <group
+        android:pivotX="54"
+        android:pivotY="54"
+        android:rotation="34">
+        <path
+            android:pathData="M23.784,54 A30.216,15.626 0 1,0 84.216,54 A30.216,15.626 0 1,0 23.784,54 Z"
+            android:strokeColor="#FFFFFF"
+            android:strokeWidth="2.447" />
+    </group>
+    <path
+        android:fillColor="#FFFFFF"
+        android:pathData="M54,63.805 C51.154,61.274 42.192,55.371 42.192,49.783 C42.192,46.093 44.723,44.195 48.096,44.195 C50.626,44.195 52.524,45.566 54,47.569 C55.476,45.566 57.374,44.195 59.904,44.195 C63.277,44.195 65.808,46.093 65.808,49.783 C65.808,55.371 56.846,61.274 54,63.805 Z" />
+    <group
+        android:pivotX="54"
+        android:pivotY="54"
+        android:rotation="-34">
+        <path
+            android:pathData="M23.784,54 A30.216,15.626 0 1,0 84.216,54 A30.216,15.626 0 1,0 23.784,54 Z"
+            android:strokeColor="#FFFFFF"
+            android:strokeWidth="3.2" />
+    </group>
+    <path
+        android:fillColor="#FFFFFF"
+        android:pathData="M28.35,69.714 A2.353,2.353 0 1,0 33.057,69.714 A2.353,2.353 0 1,0 28.35,69.714 Z" />
+    <path
+        android:fillColor="#FFFFFF"
+        android:pathData="M75.16,37.442 A3.389,3.389 0 1,0 81.938,37.442 A3.389,3.389 0 1,0 75.16,37.442 Z" />
+</vector>
