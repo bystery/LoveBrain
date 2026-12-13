@@ -99,11 +99,23 @@ class HomeProviderDraftAndPermissionSheetTest {
     private val assistantService: AssistantServicePort = mockk()
     private lateinit var viewModel: HomeViewModel
 
+    /**
+     * 接住击穿 viewModelScope 的异常：项目锁定的 kotlinx-coroutines-test 1.8.1 里 `TestScheduler` 没有公开
+     * `uncaughtExceptions`（1.9.0 才公开），而 `Dispatchers.setMain` 的测试 Main 只是原样转发、不收集异常，
+     * 未捕获异常最终落到当前线程的 [Thread.UncaughtExceptionHandler]（线程专属的优先于 androidx.test 装的默认处理器）。
+     * 装在测试线程上，任何用例漏出的异常都进这个列表，由 [tearDown] 统一判红。
+     */
+    private val uncaught = mutableListOf<Throwable>()
+    private var previousUncaughtHandler: Thread.UncaughtExceptionHandler? = null
+    private val uncaughtCatcher = Thread.UncaughtExceptionHandler { _, t -> uncaught += t }
+
     private val providerId = ProviderId("prov_1")
     private val modelId = ModelId("model_internal_uuid")
 
     @Before
     fun setUp() {
+        previousUncaughtHandler = Thread.currentThread().uncaughtExceptionHandler
+        Thread.currentThread().uncaughtExceptionHandler = uncaughtCatcher
         mainDispatcher = StandardTestDispatcher()
         Dispatchers.setMain(mainDispatcher)
         every { providers.configurations } returns providerSnapshots
@@ -134,6 +146,12 @@ class HomeProviderDraftAndPermissionSheetTest {
     @After
     fun tearDown() {
         Dispatchers.resetMain()
+        Thread.currentThread().uncaughtExceptionHandler = previousUncaughtHandler
+        assertTrue("有用例让异常击穿了协程作用域：${uncaught.map { it.toString() }}", uncaught.isEmpty())
+    }
+    /** 击穿 viewModelScope 的异常必须为 0：探测 / 保存的故障要翻成 UI 错误态，而不是杀掉进程。 */
+    private fun assertNoUncaughtCoroutineException() {
+        assertTrue("未捕获异常会直接杀掉进程：${uncaught.map { it.toString() }}", uncaught.isEmpty())
     }
 
     private fun drain() {
@@ -385,7 +403,7 @@ class HomeProviderDraftAndPermissionSheetTest {
 
     /**
      * How it breaks red：把 `runVerification` 的 `catch (e: Exception)` 删掉（回到只有 CancellationException 的旧实现）
-     * ⇒ probe 抛出的异常击穿 viewModelScope，`scheduler.uncaughtExceptions` 非空、第一句断言直接红。
+     * ⇒ probe 抛出的异常击穿 viewModelScope，落到测试线程的未捕获异常处理器，`uncaught` 非空、第一句断言直接红。
      */
     @Test
     fun `a probe that throws is reported as a visible failure instead of crashing the process`() {
@@ -400,10 +418,7 @@ class HomeProviderDraftAndPermissionSheetTest {
             viewModel.dispatch(HomeIntent.VerifyDraftModel(draft.activeModelId))
             drain()
 
-            assertTrue(
-                "未捕获异常会直接杀掉进程：${mainDispatcher.scheduler.uncaughtExceptions}",
-                mainDispatcher.scheduler.uncaughtExceptions.isEmpty()
-            )
+            assertNoUncaughtCoroutineException()
             assertEquals(ConnectionVerification.FAILED, viewModel.uiState.value.verificationStatus)
             assertTrue("探测异常后不得残留「检测中」", viewModel.uiState.value.verifyingModelIds.isEmpty())
             // 草稿原样保留：失败的是探测，不是表单内容
@@ -432,7 +447,7 @@ class HomeProviderDraftAndPermissionSheetTest {
 
         assertEquals(ConnectionVerification.VERIFIED, viewModel.uiState.value.verificationStatus)
         assertTrue(editing().draft.models.single().verified)
-        assertTrue(mainDispatcher.scheduler.uncaughtExceptions.isEmpty())
+        assertNoUncaughtCoroutineException()
     }
 
     /** 探测在途时用户已换到另一家：异常同样不得回写新表单的验证态。 */
@@ -454,7 +469,7 @@ class HomeProviderDraftAndPermissionSheetTest {
         assertEquals("换表单后的验证态不得被旧探测的异常改写",
             ConnectionVerification.UNTESTED, viewModel.uiState.value.verificationStatus)
         assertTrue(viewModel.uiState.value.verifyingModelIds.isEmpty())
-        assertTrue(mainDispatcher.scheduler.uncaughtExceptions.isEmpty())
+        assertNoUncaughtCoroutineException()
     }
 
     private fun modelIdOfNewProvider(): ModelId = editing().draft.activeModelId

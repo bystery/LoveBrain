@@ -99,7 +99,7 @@ class ProfileCatalogAndEditingTest {
 
     // ═══════════ 保存抛异常：不得崩溃、不得把整页锁死 ═══════════
 
-    /** 挂上效果收集器，并返回调度器供断言「无未捕获异常」。 */
+    /** 挂上效果收集器：SharedFlow 没有订阅者时会丢弃发射，先订阅才能断言 VM 发出的提示。 */
     private fun TestScope.collectProfileEffects(viewModel: ProfileViewModel): MutableList<ProfileEffect> {
         val effects = mutableListOf<ProfileEffect>()
         backgroundScope.launch(UnconfinedTestDispatcher(testScheduler)) { viewModel.effects.collect { effects += it } }
@@ -107,8 +107,13 @@ class ProfileCatalogAndEditingTest {
     }
 
     /**
-     * How it breaks red：把 `saveSheet` 的 try/catch 删掉 ⇒ 仓库异常击穿 viewModelScope，
-     * `scheduler.uncaughtExceptions` 非空；且 `saving` 永远卡在 true，`dispatch` 入口把它之后的每一发意图都吞掉。
+     * 「无未捕获异常」怎么证明：项目锁定的 kotlinx-coroutines-test 1.8.1 里 `TestScheduler` 没有公开
+     * `uncaughtExceptions`（1.9.0 才公开），这里改用 `runTest` 的内置语义——`viewModelScope` 里漏出的异常
+     * 会被测试作用域收走，在 `runTest` 结束时原样重抛、用例直接红。所以下面的用例能跑到最后一行，
+     * 就已经证明未捕获异常为 0；`saving` 复位与错误态落地则在测试体里当场断言。
+     *
+     * How it breaks red：把 `saveSheet` 的 try/catch 删掉 ⇒ 仓库异常击穿 viewModelScope，被 `runTest` 收走并在结束时重抛，
+     * 用例直接红；即便不重抛，`saving` 也永远卡在 true，`dispatch` 入口把它之后的每一发意图都吞掉。
      */
     @Test
     fun `a repository exception while saving is surfaced and never leaves the page stuck`() = runTest {
@@ -122,7 +127,7 @@ class ProfileCatalogAndEditingTest {
         viewModel.dispatch(ProfileIntent.SaveCategoryDraft)
         advanceUntilIdle()
 
-        assertTrue("保存异常不得击穿进程：${testScheduler.uncaughtExceptions}", testScheduler.uncaughtExceptions.isEmpty())
+        // 能走到这里 = runTest 没有因为未捕获异常而重抛（见 collectProfileEffects 上方说明）
         assertFalse("saving 必须复位，否则整页点击被静默吞掉", viewModel.uiState.value.saving)
         assertNotNull(viewModel.uiState.value.error)
         assertEquals(1, effects.count { it is ProfileEffect.ShowMessage && it.message.contains("保存失败") })
@@ -153,7 +158,7 @@ class ProfileCatalogAndEditingTest {
         assertFalse(viewModel.uiState.value.saving)
         assertEquals("资料暂时无法写入", viewModel.uiState.value.error)
         assertTrue(viewModel.uiState.value.hasOpenModal)
-        assertTrue(testScheduler.uncaughtExceptions.isEmpty())
+        // 未捕获异常为 0 由 runTest 自证：有漏出的异常它会在此重抛、用例直接红
     }
 
     // ═══════════ 关闭抽屉的脏检查确认（touched 过去只写不读） ═══════════
