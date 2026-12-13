@@ -557,7 +557,8 @@ class KnowledgeRouteFlowTest {
 
         // 保存失败：抽屉还在、草稿一字不丢、错误可见
         rule.onNodeWithTag(KnowledgeTags.EDITOR_SHEET).assertIsDisplayed()
-        rule.onNodeWithTag(KnowledgeTags.EDITOR_ERROR, useUnmergedTree = true).performScrollTo().assertIsDisplayed()
+        // 错误在固定页脚（不随正文滚动）：不滚动就必须直接可见，所以这里不再 performScrollTo
+        rule.onNodeWithTag(KnowledgeTags.EDITOR_ERROR, useUnmergedTree = true).assertIsDisplayed()
         rule.onNodeWithText("磁盘已满").assertIsDisplayed()
         assertEquals("阿澈", draft().name)
         assertTrue(viewModel.uiState.value.save is SaveStatus.Failed)
