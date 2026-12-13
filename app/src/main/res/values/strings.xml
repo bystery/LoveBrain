@@ -104,6 +104,8 @@
     <string name="home7_provider_set_current">设为当前</string>
     <string name="home7_provider_empty_title">还没有供应商</string>
     <string name="home7_provider_empty_body">添加接口地址、凭据和至少一个模型。</string>
+    <string name="home7_provider_storage_degraded_title">本机安全存储不可用</string>
+    <string name="home7_provider_storage_degraded_body">API Key 只保留在本次运行中，应用被系统关闭后需要重新填写。</string>
     <string name="home7_form_add_title">添加供应商</string>
     <string name="home7_form_edit_title">编辑供应商</string>
     <string name="home7_form_add_sub">建立模型连接</string>
@@ -138,6 +140,7 @@
     <string name="home7_form_timeout_option">%1$d 秒</string>
     <string name="home7_form_save">保存</string>
     <string name="home7_form_save_changes">保存修改</string>
+    <string name="home7_form_saving">保存中…</string>
     <string name="home7_form_delete_provider">删除供应商</string>
     <string name="home7_form_delete_title">删除「%1$s」？</string>
     <string name="home7_form_delete_body">删除后需要重新填写配置。</string>

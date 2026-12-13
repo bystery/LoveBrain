@@ -12,6 +12,7 @@ import com.lovebrain.app.model.CommitResult
 import com.lovebrain.app.model.ProfileCategory
 import com.lovebrain.app.model.ProfileDraft
 import com.lovebrain.app.model.UserProfile
+import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.flow.MutableSharedFlow
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.asSharedFlow
@@ -45,7 +46,12 @@ class ProfileViewModel(private val repository: ProfileRepository) : ViewModel() 
             ProfileIntent.OpenMbtiPicker -> openSheet(ProfileSheetMode.MbtiPicker)
             ProfileIntent.OpenZodiacPicker -> openSheet(ProfileSheetMode.ZodiacPicker)
             is ProfileIntent.OpenCategoryEditor -> openCategory(intent.category)
-            ProfileIntent.CloseSheet -> openSheet(ProfileSheetMode.Closed)
+            ProfileIntent.CloseSheet -> requestClose()
+            ProfileIntent.DiscardEdits -> {
+                // 用户明确放弃：未保存的草稿随抽屉一起丢，确认层一并收起
+                _uiState.update { it.copy(sheet = ProfileSheetMode.Closed, confirmDiscard = false, error = null) }
+            }
+            ProfileIntent.KeepEditing -> _uiState.update { it.copy(confirmDiscard = false) }
             is ProfileIntent.UpdateBaseDraft -> updateEditor { it.copy(draft = intent.draft) }
             ProfileIntent.SaveBaseDraft -> saveBaseDraft()
             ProfileIntent.SaveCategoryDraft -> saveCategoryDraft()
@@ -65,7 +71,21 @@ class ProfileViewModel(private val repository: ProfileRepository) : ViewModel() 
     )
 
     private fun openSheet(sheet: ProfileSheetMode) {
-        _uiState.update { it.copy(sheet = sheet, error = null) }
+        _uiState.update { it.copy(sheet = sheet, error = null, confirmDiscard = false) }
+    }
+
+    /**
+     * 关闭抽屉的统一入口：编辑器里有未保存的修改时先请求确认，其余情况直接关。
+     * `touched` 过去只写不读——误触遮罩 / 返回键 / 关闭钮会把改了一半的资料静默丢光，
+     * 而同一 App 的知识库人物编辑、补充互动、内容编辑全都带脏检查确认。
+     */
+    private fun requestClose() {
+        val sheet = _uiState.value.sheet
+        if (sheet.hasUnsavedEdits) {
+            _uiState.update { it.copy(confirmDiscard = true) }
+        } else {
+            _uiState.update { it.copy(sheet = ProfileSheetMode.Closed, error = null) }
+        }
     }
 
     private fun openBaseEditor() {
@@ -122,17 +142,28 @@ class ProfileViewModel(private val repository: ProfileRepository) : ViewModel() 
     private fun saveSheet(transform: (UserProfile) -> UserProfile) {
         _uiState.update { it.copy(saving = true, error = null) }
         viewModelScope.launch {
-            writes.withLock {
-                val next = transform(repository.getProfile())
-                when (val result = repository.saveProfile(next)) {
-                    CommitResult.Success -> _uiState.update {
-                        it.withProfile(next).copy(saving = false, sheet = ProfileSheetMode.Closed)
-                    }
-                    is CommitResult.Failure -> {
-                        _uiState.update { it.copy(saving = false, error = result.message) }
-                        _effects.emit(ProfileEffect.ShowMessage(result.message))
+            try {
+                writes.withLock {
+                    val next = transform(repository.getProfile())
+                    when (val result = repository.saveProfile(next)) {
+                        CommitResult.Success -> _uiState.update {
+                            it.withProfile(next).copy(saving = false, sheet = ProfileSheetMode.Closed, confirmDiscard = false)
+                        }
+                        is CommitResult.Failure -> {
+                            _uiState.update { it.copy(saving = false, error = result.message) }
+                            _effects.emit(ProfileEffect.ShowMessage(result.message))
+                        }
                     }
                 }
+            } catch (e: CancellationException) {
+                // 协程被取消（VM 清理）也要放开 saving 门闩；页面已不在，不必再发提示
+                _uiState.update { it.copy(saving = false) }
+                throw e
+            } catch (e: Exception) {
+                // viewModelScope 没有异常处理器，仓库抛出的异常会直接击穿到进程崩溃；
+                // 而 dispatch 入口的 saving 门闩若不复位，「我的」页此后所有点击都会被静默吞掉。
+                _uiState.update { it.copy(saving = false, error = "保存失败：${e.message ?: "未知错误"}") }
+                _effects.emit(ProfileEffect.ShowMessage("保存失败：${e.message ?: "未知错误"}"))
             }
         }
     }
@@ -168,7 +199,10 @@ class ProfileViewModel(private val repository: ProfileRepository) : ViewModel() 
         when (editor) {
             is ProfileSheetMode.BaseEditor -> updateEditor { it.copy(tags = revisedChoices, customTags = revisedCustoms) }
             is ProfileSheetMode.CategoryEditor -> _uiState.update {
-                it.copy(sheet = editor.copy(choices = revisedChoices, customOptions = revisedCustoms), error = null)
+                it.copy(
+                    sheet = editor.copy(choices = revisedChoices, customOptions = revisedCustoms, touched = true),
+                    error = null
+                )
             }
             else -> error("当前抽屉不支持选择标签")
         }

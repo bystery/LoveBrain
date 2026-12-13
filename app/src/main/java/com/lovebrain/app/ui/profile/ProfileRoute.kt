@@ -77,9 +77,13 @@ fun ProfileRoute(
 
     Box(Modifier.fillMaxSize().testTag("profile_route")) {
         ProfileScreen(state, viewModel::dispatch, onStatusBarDarkIconsChange)
+        // 「放弃修改？」确认层叠在抽屉之上时，抽屉整棵子树对读屏让位：只能触达确认层的两个动作，
+        // 不能先点到被遮住的「保存修改」。清除挂在 AnimatedContent（抽屉的祖先）上才盖得住；
+        // 与 confirmDiscard 同步开关，「继续编辑」后抽屉没换页，立刻恢复可触达。底页由 ProfileScreen 的 hasOpenModal 分支负责。
         AnimatedContent(
             targetState = state.sheet,
             contentKey = { it::class },
+            modifier = if (state.confirmDiscard) Modifier.clearAndSetSemantics { } else Modifier,
             transitionSpec = {
                 (EnterTransition.None togetherWith fadeOut(tween(LoveBrainMotion.EXIT_MS))).using(null)
             },
@@ -119,6 +123,18 @@ fun ProfileRoute(
             }
         }
         SnackbarHost(messages, Modifier.align(Alignment.BottomCenter).padding(Spacing.md))
+        if (state.confirmDiscard) {
+            ProfileDiscardConfirm(
+                title = if (state.sheet is ProfileSheetMode.CategoryEditor) "放弃未保存的选择？" else "放弃未保存的修改？",
+                body = "关闭后刚才的修改不会保留。",
+                onKeepEditing = { viewModel.dispatch(ProfileIntent.KeepEditing) },
+                // 明确放弃才取消在途的选图请求；已选进草稿的暂存头像由 ProfilePhotoPicker 按引用关系自行结算
+                onDiscard = {
+                    photos.invalidate()
+                    viewModel.dispatch(ProfileIntent.DiscardEdits)
+                }
+            )
+        }
     }
 }
 

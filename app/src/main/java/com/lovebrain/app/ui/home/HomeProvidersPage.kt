@@ -17,7 +17,9 @@ import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.Brush
+import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.res.stringResource
+import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
@@ -38,6 +40,38 @@ fun HomeProvidersPage(state: HomeUiState, onIntent: (HomeIntent) -> Unit) {
     when (val editor = state.providerEditor) {
         ProviderEditorState.Closed -> ProviderListContent(state, onIntent)
         is ProviderEditorState.Editing -> ProviderFormContent(state, editor, onIntent)
+    }
+}
+
+/**
+ * 加密存储降级警示：Keystore 不可用时 API Key 只活在进程内存，不提示的话用户只会看到
+ * 「明明填过 Key，重开应用后却显示未配置完整」。列表态与编辑态都要给出——填 Key 的那一刻最需要知道。
+ * 字色见 [storageDegradedColours]（`error` 原色与 `subText` 在这层红底上都不达 AA）。
+ */
+@Composable
+internal fun StorageDegradedBanner(modifier: Modifier = Modifier, tag: String) {
+    val colours = storageDegradedColours(LoveBrainTheme.colors)
+    val shape = RoundedCornerShape(Spec.HINT_RADIUS)
+    Column(
+        modifier = modifier
+            .fillMaxWidth()
+            .testTag(tag)
+            .clip(shape)
+            .background(colours.background)
+            .border(1.dp, colours.border, shape)
+            .padding(horizontal = Spec.HINT_HORIZONTAL, vertical = Spec.HINT_VERTICAL + 2.dp),
+        verticalArrangement = Arrangement.spacedBy(2.dp)
+    ) {
+        Text(
+            stringResource(R.string.home7_provider_storage_degraded_title),
+            style = HomeText.Small.copy(fontWeight = FontWeight.SemiBold),
+            color = colours.title
+        )
+        Text(
+            stringResource(R.string.home7_provider_storage_degraded_body),
+            style = HomeText.Small,
+            color = colours.body
+        )
     }
 }
 
@@ -79,6 +113,12 @@ private fun ProviderListContent(state: HomeUiState, onIntent: (HomeIntent) -> Un
             artPath = themeArtPath(state.themeId, ThemeArtSlot.CHESS),
             modifier = Modifier.padding(bottom = Spec.HERO_BOTTOM)
         )
+        if (state.providers.storageDegraded) {
+            StorageDegradedBanner(
+                Modifier.padding(bottom = Spec.HERO_BOTTOM),
+                tag = HomeTags.STORAGE_DEGRADED
+            )
+        }
         HomeSegmentTabs(
             options = ProviderTab.entries,
             selected = state.providerTab,

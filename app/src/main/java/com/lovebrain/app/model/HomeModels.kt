@@ -31,7 +31,13 @@ data class ProviderConfig(
 
 data class ProviderSnapshot(
     val providers: List<ProviderConfig> = emptyList(),
-    val activeId: ProviderId? = null
+    val activeId: ProviderId? = null,
+    /**
+     * 本机加密存储不可用：API Key 只活在当前进程内存里，进程被回收后就要重填。
+     * Why 进快照：工单、主题等非 Key 偏好仍会落盘，只有 Key 不落——不提示的话，
+     * 用户看到的是「明明填过 Key，重启后卡片显示未配置完整」。
+     */
+    val storageDegraded: Boolean = false
 )
 
 data class CaptureSettings(

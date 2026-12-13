@@ -18,8 +18,17 @@ sealed interface ProfileSheetMode {
     data class CategoryEditor(
         val category: ProfileCategory,
         val choices: Map<String, List<String>> = emptyMap(),
-        val customOptions: Map<String, List<String>> = emptyMap()
+        val customOptions: Map<String, List<String>> = emptyMap(),
+        val touched: Boolean = false
     ) : ProfileSheetMode
+
+    /** 关闭它会不会丢掉用户还没保存的修改。只有编辑器会，选择器（选了即落库）不会。 */
+    val hasUnsavedEdits: Boolean
+        get() = when (this) {
+            is BaseEditor -> touched
+            is CategoryEditor -> touched
+            else -> false
+        }
 }
 
 data class ProfileUiState(
@@ -27,7 +36,9 @@ data class ProfileUiState(
     val sheet: ProfileSheetMode = ProfileSheetMode.Closed,
     val coverExpanded: Boolean = false,
     val saving: Boolean = false,
-    val error: String? = null
+    val error: String? = null,
+    /** 有未保存修改却要关抽屉：先叠一层「放弃修改？」确认，用户点了放弃才真关。 */
+    val confirmDiscard: Boolean = false
 ) {
     val hasOpenModal: Boolean get() = sheet != ProfileSheetMode.Closed
 }
@@ -37,7 +48,12 @@ sealed interface ProfileIntent {
     data object OpenMbtiPicker : ProfileIntent
     data object OpenZodiacPicker : ProfileIntent
     data class OpenCategoryEditor(val category: ProfileCategory) : ProfileIntent
+    /** 关闭抽屉。抽屉里有未保存修改时不直接关，改为请求确认（[DiscardEdits] / [KeepEditing]）。 */
     data object CloseSheet : ProfileIntent
+    /** 确认放弃未保存的修改并关闭抽屉。 */
+    data object DiscardEdits : ProfileIntent
+    /** 取消放弃，留在抽屉里继续编辑。 */
+    data object KeepEditing : ProfileIntent
     data class UpdateBaseDraft(val draft: ProfileDraft) : ProfileIntent
     data object SaveBaseDraft : ProfileIntent
     data object SaveCategoryDraft : ProfileIntent

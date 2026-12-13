@@ -49,7 +49,9 @@ sealed interface ProviderEditorState {
         val originalId: ProviderId?,
         val draft: ProviderConfig,
         val apiKeyDraft: String = "",
-        val error: String? = null
+        val error: String? = null,
+        /** 保存进行中：dispatch 的同步门闩 + 表单输入的禁用依据，防止连点与「保存中继续改字被旧草稿覆盖」。 */
+        val saving: Boolean = false
     ) : ProviderEditorState
 }
 
@@ -62,7 +64,9 @@ data class HomeUiState(
     val providers: ProviderSnapshot = ProviderSnapshot(),
     val providerEditor: ProviderEditorState = ProviderEditorState.Closed,
     val providerTab: ProviderTab = ProviderTab.CURRENT,
-    val verifyingModelId: ModelId? = null,
+    /** 正在测连接的模型：表单上有几个模型就能同时测几个，各自独立。 */
+    val verifyingModelIds: Set<ModelId> = emptySet(),
+    /** 最近一发探测的状态；进行中与否以 [verifyingModelIds] 为准。 */
     val verificationStatus: ConnectionVerification = ConnectionVerification.UNTESTED,
     val capture: CaptureUiState = CaptureUiState(),
     val captureTab: CaptureTab = CaptureTab.SCOPE,

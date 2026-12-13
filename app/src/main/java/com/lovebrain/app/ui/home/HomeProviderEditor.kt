@@ -50,6 +50,8 @@ private fun editorSessionKey(editor: ProviderEditorState.Editing): List<Any?> = 
 internal fun ProviderFormContent(state: HomeUiState, editor: ProviderEditorState.Editing, onIntent: (HomeIntent) -> Unit) {
     val draft = editor.draft
     val isNew = editor.originalId == null
+    // 保存进行中整张表单只读：落盘的就是用户点保存那一刻看到的那份，保存完成后不会有「刚改的字被吞」
+    val saving = editor.saving
     // VM 派发即删、没有确认，所以二次确认由本页局部状态承担
     var confirmDelete by remember(editorSessionKey(editor)) { mutableStateOf(false) }
     var keyVisible by remember(editorSessionKey(editor)) { mutableStateOf(false) }
@@ -70,29 +72,39 @@ internal fun ProviderFormContent(state: HomeUiState, editor: ProviderEditorState
                 SecondaryButton(
                     text = stringResource(R.string.a11y_action_cancel),
                     onClick = { onIntent(HomeIntent.CancelProviderEdit) },
+                    enabled = !saving,
                     modifier = Modifier.weight(1f)
                 )
                 PrimaryButton(
-                    text = stringResource(if (isNew) R.string.home7_form_save else R.string.home7_form_save_changes),
+                    // 保存中给出进行时文案：只把按钮变灰不足以说明此刻在干什么
+                    text = stringResource(
+                        if (saving) R.string.home7_form_saving
+                        else if (isNew) R.string.home7_form_save else R.string.home7_form_save_changes
+                    ),
                     onClick = { onIntent(HomeIntent.SaveProvider) },
-                    modifier = Modifier.weight(2f)
+                    enabled = !saving,
+                    modifier = Modifier.weight(2f).testTag(HomeTags.SAVE_PROVIDER)
                 )
             }
         }
     ) {
         Column(modifier = Modifier.testTag(HomeTags.PROVIDER_FORM)) {
             FormIntro(isNew = isNew, draftName = draft.name)
+            if (state.providers.storageDegraded) {
+                StorageDegradedBanner(Modifier.padding(bottom = Spec.FORM_GROUP_BOTTOM), tag = HomeTags.STORAGE_DEGRADED)
+            }
             // 表单块自带底距，这里不再叠统一间隔
-            BasicGroup(draft = draft, onIntent = onIntent)
+            BasicGroup(draft = draft, enabled = !saving, onIntent = onIntent)
             KeyGroup(
                 draft = draft,
                 apiKeyDraft = editor.apiKeyDraft,
                 keyVisible = keyVisible,
+                enabled = !saving,
                 onToggleKeyVisible = { keyVisible = !keyVisible },
                 onIntent = onIntent
             )
-            ModelsGroup(state = state, editor = editor, onIntent = onIntent)
-            RequestGroup(draft = draft, onIntent = onIntent)
+            ModelsGroup(state = state, editor = editor, enabled = !saving, onIntent = onIntent)
+            RequestGroup(draft = draft, enabled = !saving, onIntent = onIntent)
             editor.error?.let { message ->
                 Text(message, style = HomeText.Small, color = LoveBrainTheme.colors.error)
                 Spacer(Modifier.height(Spacing.sm))
@@ -101,7 +113,7 @@ internal fun ProviderFormContent(state: HomeUiState, editor: ProviderEditorState
             if (!isNew) {
                 DangerLink(
                     text = stringResource(R.string.home7_form_delete_provider),
-                    onClick = { confirmDelete = true },
+                    onClick = { if (!saving) confirmDelete = true },
                     icon = LbIcons.HomeTrash
                 )
                 if (confirmDelete) {
@@ -134,7 +146,7 @@ private fun FormIntro(isNew: Boolean, draftName: String) {
 }
 
 @Composable
-private fun BasicGroup(draft: ProviderConfig, onIntent: (HomeIntent) -> Unit) {
+private fun BasicGroup(draft: ProviderConfig, enabled: Boolean, onIntent: (HomeIntent) -> Unit) {
     FormGroup(
         icon = LbIcons.Plug,
         title = stringResource(R.string.home7_form_group_basic),
@@ -146,7 +158,8 @@ private fun BasicGroup(draft: ProviderConfig, onIntent: (HomeIntent) -> Unit) {
         LbFieldInput(
             value = draft.name,
             onValueChange = { onIntent(HomeIntent.UpdateProviderDraft(draft.copy(name = it))) },
-            placeholder = stringResource(R.string.home7_form_name_hint)
+            placeholder = stringResource(R.string.home7_form_name_hint),
+            enabled = enabled
         )
         Spacer(Modifier.height(Spec.FIELD_MARGIN))
         FieldLabel(stringResource(R.string.home7_form_endpoint))
@@ -154,7 +167,8 @@ private fun BasicGroup(draft: ProviderConfig, onIntent: (HomeIntent) -> Unit) {
         LbFieldInput(
             value = draft.endpoint,
             onValueChange = { onIntent(HomeIntent.UpdateProviderDraft(draft.copy(endpoint = it))) },
-            placeholder = stringResource(R.string.home7_form_endpoint_hint)
+            placeholder = stringResource(R.string.home7_form_endpoint_hint),
+            enabled = enabled
         )
     }
 }
@@ -168,6 +182,7 @@ private fun KeyGroup(
     draft: ProviderConfig,
     apiKeyDraft: String,
     keyVisible: Boolean,
+    enabled: Boolean,
     onToggleKeyVisible: () -> Unit,
     onIntent: (HomeIntent) -> Unit
 ) {
@@ -185,12 +200,14 @@ private fun KeyGroup(
             placeholder = stringResource(
                 if (hasStoredKey) R.string.home7_form_key_keep_placeholder else R.string.home7_form_key_placeholder
             ),
+            enabled = enabled,
             passwordVisible = keyVisible,
             modifier = Modifier.testTag(HomeTags.KEY_FIELD),
             trailingAction = {
                 IconButton(
                     label = stringResource(if (keyVisible) R.string.home7_form_key_hide else R.string.home7_form_key_show),
                     onClick = onToggleKeyVisible,
+                    enabled = enabled,
                     icon = LbIcons.Eye,
                     iconSize = 16.dp,
                     iconCrossedOut = !keyVisible,
@@ -202,7 +219,7 @@ private fun KeyGroup(
 }
 
 @Composable
-private fun RequestGroup(draft: ProviderConfig, onIntent: (HomeIntent) -> Unit) {
+private fun RequestGroup(draft: ProviderConfig, enabled: Boolean, onIntent: (HomeIntent) -> Unit) {
     val palette = LoveBrainTheme.colors
     FormGroup(
         icon = LbIcons.HomeClock,
@@ -231,6 +248,7 @@ private fun RequestGroup(draft: ProviderConfig, onIntent: (HomeIntent) -> Unit) 
                             indication = null,
                             selected = selected,
                             role = Role.RadioButton,
+                            enabled = enabled,
                             onClick = { onIntent(HomeIntent.UpdateProviderDraft(draft.copy(timeoutSeconds = tier.seconds))) }
                         )
                         .padding(Spec.SMALL_BUTTON_PADDING_H, Spec.SMALL_BUTTON_PADDING_V),

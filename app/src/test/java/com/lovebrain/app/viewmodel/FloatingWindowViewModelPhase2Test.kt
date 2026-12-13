@@ -128,6 +128,7 @@ class FloatingWindowViewModelPhase2Test {
     """.trimIndent()
 
     private class FakeSettingsStore : SettingsStorePort {
+        override val isEncryptedStorageReady: Boolean = true
         override var themeId: ThemeId = ThemeId.DEFAULT
         override var selectedPersonId: String? = null
         override var activeTicketId: String? = null

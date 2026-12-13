@@ -135,7 +135,7 @@ class HomeStage3UiTest {
             activeModelId = modelId
         )
         val editing = ProviderEditorState.Editing(originalId = ProviderId("p1"), draft = draft)
-        val state = HomeUiState(providerEditor = editing, verifyingModelId = modelId)
+        val state = HomeUiState(providerEditor = editing, verifyingModelIds = setOf(modelId))
         rule.setContent { LoveBrainTheme { ProviderFormContent(state, editing, {}) } }
         rule.waitForIdle()
 

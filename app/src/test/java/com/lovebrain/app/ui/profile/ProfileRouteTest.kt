@@ -4,8 +4,10 @@ import android.graphics.Bitmap
 import androidx.activity.ComponentActivity
 import androidx.compose.runtime.CompositionLocalProvider
 import androidx.compose.runtime.mutableStateOf
+import androidx.compose.ui.test.assertCountEquals
 import androidx.compose.ui.test.assertHasNoClickAction
 import androidx.compose.ui.test.assertIsDisplayed
+import androidx.compose.ui.test.hasAnyAncestor
 import androidx.compose.ui.test.hasClickAction
 import androidx.compose.ui.test.hasTestTag
 import androidx.compose.ui.test.junit4.createAndroidComposeRule
@@ -235,6 +237,130 @@ class ProfileRouteTest {
         assertFalse(viewModel.uiState.value.coverExpanded)
     }
 
+    // ═══════════ 关闭抽屉的脏检查确认 ═══════════
+
+    /**
+     * How it breaks red：把 `ProfileViewModel.requestClose` 改回直接关闭
+     * ⇒ 第三步后抽屉已经没了，`profile_discard_confirm` 找不到。
+     */
+    @Test
+    fun `closing the editor after an edit asks first and keeps the draft when the user stays`() {
+        mount()
+        rule.onNodeWithText("编辑资料").performClick()
+        rule.onNodeWithContentDescription("昵称").performScrollTo().performTextReplacement("阿明")
+        assertEquals("阿明", (viewModel.uiState.value.sheet as ProfileSheetMode.BaseEditor).draft.name)
+
+        // 误触关闭钮：不得直接丢
+        rule.onNodeWithContentDescription("关闭").performClick()
+        drain()
+        rule.onNodeWithTag("profile_discard_confirm").assertIsDisplayed()
+        // 抽屉还开着（没被关掉），但在确认层之下必须对读屏让位：语义树里找不到它
+        assertTrue(viewModel.uiState.value.hasOpenModal)
+        assertTrue(viewModel.uiState.value.sheet is ProfileSheetMode.BaseEditor)
+        rule.onNodeWithTag("profile_base_sheet").assertDoesNotExist()
+
+        rule.onNodeWithTag("profile_discard_keep").performClick()
+        drain()
+        rule.onNodeWithTag("profile_discard_confirm").assertDoesNotExist()
+        val kept = viewModel.uiState.value.sheet as ProfileSheetMode.BaseEditor
+        assertEquals("选择留下后草稿必须原样还在", "阿明", kept.draft.name)
+        // 继续编辑：确认层一收，抽屉立刻恢复可触达
+        rule.onNodeWithTag("profile_base_sheet").assertIsDisplayed()
+
+        // 再关一次并明确放弃：这次才真的关
+        rule.onNodeWithContentDescription("关闭").performClick()
+        drain()
+        rule.onNodeWithTag("profile_discard_ok").performClick()
+        drain()
+        rule.onNodeWithTag("profile_discard_confirm").assertDoesNotExist()
+        rule.onNodeWithTag("profile_base_sheet").assertDoesNotExist()
+        assertFalse(viewModel.uiState.value.hasOpenModal)
+        assertEquals("", repository.state.value.name)
+    }
+
+    /**
+     * 确认层弹出期间，被它盖住的两层（底页、抽屉）都必须对读屏让位。
+     *
+     * How it breaks red：去掉 `ProfileRoute` 里挂在抽屉 `AnimatedContent` 上的条件 `clearAndSetSemantics`
+     * ⇒ 抽屉的「保存修改 / 关闭」回到语义树，`profile_base_sheet`、`profile_save` 重新找得到，
+     * 「确认层之外无可点节点」也不再成立。底页那一侧由 `ProfileScreen` 的 `hasOpenModal` 分支负责，
+     * 本用例一并钉住，免得两边各修各的又漏掉一层。
+     */
+    @Test
+    fun `the discard confirmation is the only reachable layer for accessibility`() {
+        mount()
+        rule.onNodeWithText("编辑资料").performClick()
+        rule.onNodeWithContentDescription("昵称").performScrollTo().performTextReplacement("阿明")
+        viewModel.dispatch(ProfileIntent.CloseSheet)
+        drain()
+        rule.onNodeWithTag("profile_discard_confirm").assertIsDisplayed()
+
+        // 整棵树里所有可点节点都必须属于确认层：底页的编辑胶囊、抽屉的保存 / 关闭全都让位。
+        // 钉「归属」而不是钉数量——确认层自身带点击动作的节点有 4 个（遮罩、卡片各一个吃点击的空 clickable + 两个按钮）。
+        val outside = rule.onAllNodes(hasClickAction() and !hasAnyAncestor(hasTestTag("profile_discard_confirm")))
+        assertTrue(
+            "确认层之外仍有可触达的节点：\n" + outside.fetchSemanticsNodes().joinToString("\n") { it.config.toString() },
+            outside.fetchSemanticsNodes().isEmpty()
+        )
+        // 自身带 tag 的那层容器不是自己的祖先，单独确认它也属于确认层
+        rule.onAllNodes(hasClickAction() and hasTestTag("profile_discard_confirm")).assertCountEquals(1)
+        rule.onNodeWithTag("profile_discard_keep").assertIsDisplayed()
+        rule.onNodeWithTag("profile_discard_ok").assertIsDisplayed()
+        rule.onNodeWithTag("profile_base_sheet").assertDoesNotExist()
+        rule.onNodeWithTag("profile_save").assertDoesNotExist()
+        // 继续编辑：确认层一收，抽屉立刻恢复可触达（清除是条件性的，不是常驻）
+        rule.onNodeWithTag("profile_discard_keep").performClick()
+        drain()
+        rule.onNodeWithTag("profile_discard_confirm").assertDoesNotExist()
+        rule.onNodeWithTag("profile_base_sheet").assertIsDisplayed()
+    }
+
+    /** 返回键：确认层在最上层，按下等于「继续编辑」，而不是把抽屉连同修改一起关掉。 */
+    @Test
+    fun `the back key on the discard confirmation keeps the editor open`() {
+        mount()
+        rule.onNodeWithText("编辑资料").performClick()
+        rule.onNodeWithContentDescription("昵称").performScrollTo().performTextReplacement("阿明")
+        viewModel.dispatch(ProfileIntent.CloseSheet)
+        drain()
+        rule.onNodeWithTag("profile_discard_confirm").assertIsDisplayed()
+
+        rule.activityRule.scenario.onActivity { it.onBackPressedDispatcher.onBackPressed() }
+        drain()
+
+        rule.onNodeWithTag("profile_discard_confirm").assertDoesNotExist()
+        rule.onNodeWithTag("profile_base_sheet").assertIsDisplayed()
+        assertEquals("阿明", (viewModel.uiState.value.sheet as ProfileSheetMode.BaseEditor).draft.name)
+    }
+
+    /** 没改过：关闭直接关，不弹确认（否则每次关抽屉都要多点一下）。 */
+    @Test
+    fun `closing an untouched editor does not show the discard confirmation`() {
+        mount()
+        rule.onNodeWithText("编辑资料").performClick()
+        rule.onNodeWithContentDescription("关闭").performClick()
+        drain()
+        rule.onNodeWithTag("profile_discard_confirm").assertDoesNotExist()
+        rule.onNodeWithTag("profile_base_sheet").assertDoesNotExist()
+    }
+
+    /** 分类编辑器同样受保护：勾了选项再关，先确认。 */
+    @Test
+    fun `closing a category editor with a selection asks first`() {
+        mount()
+        rule.onNodeWithTag("profile_category_interests").performScrollTo().performClick()
+        // 「电影」在兴趣爱好三类里只出现一次（「阅读」同时在 culture 与 weekend，按文本定位会撞）
+        rule.onNodeWithText("电影").performScrollTo().performClick()
+        rule.onNodeWithContentDescription("关闭").performClick()
+        drain()
+        rule.onNodeWithTag("profile_discard_confirm").assertIsDisplayed()
+
+        rule.onNodeWithTag("profile_discard_ok").performClick()
+        drain()
+        rule.onNodeWithTag("profile_category_sheet").assertDoesNotExist()
+        assertEquals(emptyMap<String, List<String>>(), repository.state.value.choices)
+    }
+
     private fun mountWithPhoto() {
         val key = "lb_avatar_test.png"
         val bitmap = Bitmap.createBitmap(32, 48, Bitmap.Config.ARGB_8888)
@@ -286,10 +412,13 @@ class ProfileRouteTest {
 internal class TestProfileRepository : ProfileRepository {
     val state = MutableStateFlow(UserProfile())
     var failure: String? = null
+    /** 非 null 时 [saveProfile] 直接抛出该异常，模拟磁盘满 / 数据库锁等仓库级故障。 */
+    var saveException: RuntimeException? = null
 
     override fun observeProfile() = state
     override suspend fun getProfile() = state.value
     override suspend fun saveProfile(profile: UserProfile): CommitResult {
+        saveException?.let { throw it }
         failure?.let { return CommitResult.Failure(it) }
         state.value = profile
         return CommitResult.Success

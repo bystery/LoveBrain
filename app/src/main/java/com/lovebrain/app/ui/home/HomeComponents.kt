@@ -148,6 +148,8 @@ object HomeTags {
     const val VERIFY_LOADING = "home7_verify_loading"
     const val KEY_FIELD = "home7_key_field"
     const val KEY_TOGGLE = "home7_key_toggle"
+    const val SAVE_PROVIDER = "home7_save_provider"
+    const val STORAGE_DEGRADED = "home7_storage_degraded"
     const val WEEK_TIMELINE_DATE = "home7_week_timeline_date"
     const val WEEK_CHART_TICKS = "home7_week_chart_ticks"
 }
@@ -445,6 +447,44 @@ internal fun pillColours(tone: TagTone, palette: LoveBrainPalette): PillColours 
     }
     TagTone.ACTIVE -> PillColours(palette.action, Spec.ON_ACTION, palette.accent.copy(alpha = 0.85f))
 }
+
+/**
+ * 暖色提示的字色与底色：缺项提示条、启动卡上的「去配置」引导共用。
+ *
+ * `warning(#C08435)` 直接当字色在暖底上只有 2.10~2.27:1（纸面本身上也才约 3.0:1），小字号下发虚。
+ * 承托是关键：提示条没有自己的不透明底，`warning@14%` 直接叠在首页整页底色 `wall` 上
+ * （[HomeSpec.pageBackground]），`wall` 比 paper/card 都深，所以比例必须按 wall 定：
+ * 向 dark 调深 60% 在 paper 上勉强过线、在 wall 上只有 3.91~4.13:1；调深 76% 五套主题在 wall 上
+ * 实算 4.59~4.95:1，同时保住暖调辨识度。五套主题逐一实算，见 HomePresentationTest。
+ */
+internal data class HintColours(val ink: Color, val background: Color, val border: Color)
+
+internal fun hintColours(palette: LoveBrainPalette): HintColours {
+    val ink = lerp(palette.warning, palette.dark, 0.76f)
+    return HintColours(
+        ink = ink,
+        background = palette.warning.copy(alpha = 0.14f),
+        border = palette.warning.copy(alpha = 0.26f)
+    )
+}
+
+/**
+ * 加密存储降级警示的三色：底 / 标题 / 正文。纯函数，便于对五套主题逐一算对比度。
+ *
+ * 承托是二级页的纸色 `paper`，底色 `error@8%` 叠在其上。`error` 原色在这层自身 8% 的红底上只有
+ * 4.23~4.32:1（五套主题全不达标）；标题向 dark 调深 35% 后实算 5.28~5.47:1，仍是红调。
+ * 正文必须用 [HomeSpec.stateText] 而不是 `subText`：后者在这层红底上只有 3.08~3.38:1。
+ * 这是 11sp 小字，却是「API Key 重启即丢」这条关键信息的唯一载体，所以两行都按 AA 正文要求锁。
+ * 五套主题逐一实算，见 HomePresentationTest。
+ */
+internal data class StorageDegradedColours(val background: Color, val title: Color, val body: Color, val border: Color)
+
+internal fun storageDegradedColours(palette: LoveBrainPalette): StorageDegradedColours = StorageDegradedColours(
+    background = palette.error.copy(alpha = 0.08f),
+    title = lerp(palette.error, palette.dark, 0.35f),
+    body = Spec.stateText(palette),
+    border = palette.error.copy(alpha = 0.24f)
+)
 
 @Composable
 fun Pill(text: String, tone: TagTone, modifier: Modifier = Modifier) {

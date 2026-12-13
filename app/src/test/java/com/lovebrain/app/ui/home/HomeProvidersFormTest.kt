@@ -33,7 +33,9 @@ import com.lovebrain.app.model.ModelConfig
 import com.lovebrain.app.model.ModelId
 import com.lovebrain.app.model.ProviderConfig
 import com.lovebrain.app.model.ProviderId
+import com.lovebrain.app.model.ProviderSnapshot
 import org.junit.Assert.assertEquals
+import org.junit.Assert.assertFalse
 import org.junit.Assert.assertTrue
 import org.junit.Rule
 import org.junit.Test
@@ -236,4 +238,95 @@ class HomeProvidersFormTest {
             SemanticsMatcher.expectValue(SemanticsProperties.ContentDescription, listOf(deleteLabel)) and disabled
         ).assertCountEquals(1)
     }
+
+    /**
+     * 保存进行中：按钮文案说明「此刻在保存」、自身禁用，输入框一并只读。
+     *
+     * How it breaks red：去掉 `ProviderFormContent` 里的 `enabled = !saving` 透传
+     * ⇒ 保存按钮可点、输入框可编辑；去掉文案切换 ⇒ 找不到「保存中…」。
+     */
+    @Test
+    fun `saving state reads as in progress and locks the whole form`() {
+        val editor = ProviderEditorState.Editing(originalId = providerId, draft = draft(), apiKeyDraft = "", saving = true)
+        rule.setContent {
+            LoveBrainTheme { HomeProvidersPage(state = HomeUiState(providerEditor = editor), onIntent = { intents += it }) }
+        }
+        rule.waitForIdle()
+
+        val save = rule.onNodeWithTag(HomeTags.SAVE_PROVIDER).assertIsDisplayed()
+        assertTrue(
+            "保存中按钮文案应说明进行时，实际：${save.text()}",
+            save.text().contains(text(R.string.home7_form_saving))
+        )
+        assertTrue("保存中按钮必须禁用", save.fetchSemanticsNode().config.contains(SemanticsProperties.Disabled))
+
+        val disabled = SemanticsMatcher.keyIsDefined(SemanticsProperties.Disabled)
+        rule.onNodeWithTag(HomeTags.KEY_FIELD).performScrollTo()
+        rule.onAllNodes(hasTestTag(HomeTags.KEY_FIELD) and disabled).assertCountEquals(1)
+        // 禁用的按钮不响应点击：连点保存不得再派发 SaveProvider
+        save.performClick()
+        rule.waitForIdle()
+        assertTrue(intents.none { it is HomeIntent.SaveProvider })
+    }
+
+    @Test
+    fun `an idle form keeps the save button enabled with the normal label`() {
+        mount(originalId = providerId)
+        val save = rule.onNodeWithTag(HomeTags.SAVE_PROVIDER).assertIsDisplayed()
+        assertTrue(
+            "非保存态应显示常规文案，实际：${save.text()}",
+            save.text().contains(text(R.string.home7_form_save_changes))
+        )
+        assertFalse("非保存态按钮不得禁用", save.fetchSemanticsNode().config.contains(SemanticsProperties.Disabled))
+    }
+
+    // ═══════════ 加密存储降级必须对用户可见 ═══════════
+
+    /**
+     * How it breaks red：删掉 `ProviderFormContent` 里的 `if (state.providers.storageDegraded)`
+     * ⇒ 在降级机上填 Key 的用户永远不知道「这个 Key 重启就没」。
+     */
+    @Test
+    fun `the form warns when secure storage is degraded`() {
+        val editor = ProviderEditorState.Editing(originalId = providerId, draft = draft(), apiKeyDraft = "")
+        rule.setContent {
+            LoveBrainTheme {
+                HomeProvidersPage(
+                    state = HomeUiState(
+                        providerEditor = editor,
+                        providers = ProviderSnapshot(storageDegraded = true)
+                    ),
+                    onIntent = { intents += it }
+                )
+            }
+        }
+        rule.waitForIdle()
+
+        rule.onNodeWithTag(HomeTags.STORAGE_DEGRADED).performScrollTo().assertIsDisplayed()
+        rule.onNodeWithText(text(R.string.home7_provider_storage_degraded_title)).assertIsDisplayed()
+    }
+
+    @Test
+    fun `the provider list warns when secure storage is degraded`() {
+        rule.setContent {
+            LoveBrainTheme {
+                HomeProvidersPage(
+                    state = HomeUiState(providers = ProviderSnapshot(storageDegraded = true)),
+                    onIntent = { intents += it }
+                )
+            }
+        }
+        rule.waitForIdle()
+
+        rule.onNodeWithTag(HomeTags.STORAGE_DEGRADED).assertIsDisplayed()
+    }
+
+    @Test
+    fun `no warning is shown while secure storage is healthy`() {
+        mount(originalId = providerId)
+        rule.onNodeWithTag(HomeTags.STORAGE_DEGRADED).assertDoesNotExist()
+    }
+
+    private fun androidx.compose.ui.test.SemanticsNodeInteraction.text(): String =
+        fetchSemanticsNode().config[SemanticsProperties.Text].joinToString("") { it.text }
 }

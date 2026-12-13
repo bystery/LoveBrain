@@ -9,6 +9,13 @@ import com.lovebrain.app.model.ThemeId
  * 统一安全偏好与配置存储端口（SecurePrefs 为唯一实现，彻底消灭 ViewModel/Service 直连 SecurePrefs）。
  */
 interface SettingsStorePort {
+    /**
+     * 加密存储是否可用。false = Keystore 不可用、API Key 只存在进程内存里（绝不落明文），进程被杀即丢。
+     * 故意不给默认实现：这是「存储出问题时要说话」的那条横幅的唯一数据源，
+     * 任何实现漏写都会在编译期报错，而不是静默上报「存储健康」。
+     */
+    val isEncryptedStorageReady: Boolean
+
     var themeId: ThemeId
     var selectedPersonId: String?
     var activeTicketId: String?

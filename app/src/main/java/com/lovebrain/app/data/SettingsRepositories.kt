@@ -162,7 +162,7 @@ class SettingsProviderRepository(
             )
         }
         val activeId = settings.activeTicketId?.takeIf { id -> configs.any { it.id.value == id } }?.let(::ProviderId)
-        return ProviderSnapshot(providers = configs, activeId = activeId)
+        return ProviderSnapshot(providers = configs, activeId = activeId, storageDegraded = !settings.isEncryptedStorageReady)
     }
 }
 

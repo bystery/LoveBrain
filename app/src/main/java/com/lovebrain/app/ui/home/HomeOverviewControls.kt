@@ -188,7 +188,8 @@ internal fun LaunchCard(state: HomeUiState, onIntent: (HomeIntent) -> Unit) {
                     Text(
                         text = stringResource(R.string.home7_go_configure),
                         style = HomeText.Small.copy(fontWeight = FontWeight.SemiBold),
-                        color = palette.warning
+                        // 与缺项提示条同一支暖色字：warning 原色在卡面上只有约 3.1:1
+                        color = hintColours(palette).ink
                     )
                 }
             }
@@ -233,22 +234,25 @@ internal fun SetupHints(state: HomeUiState, onIntent: (HomeIntent) -> Unit) {
     }
 }
 
-/** 缺项提示条：暖色底 + 1dp 边框，右端是文字动作。 */
+/**
+ * 缺项提示条：暖色底 + 1dp 边框，右端是文字动作。字色见 [hintColours]。
+ * 底色是半透明的 `warning@14%`，没有自己的不透明承托，实际透出整页底色 [Spec.pageBackground]（`wall`）。
+ */
 @Composable
 private fun HintBar(text: String, action: String, tag: String, onClick: () -> Unit) {
-    val palette = LoveBrainTheme.colors
+    val colours = hintColours(LoveBrainTheme.colors)
     val shape = RoundedCornerShape(Spec.HINT_RADIUS)
     Row(
         modifier = Modifier
             .fillMaxWidth()
             .clip(shape)
-            .background(palette.warning.copy(alpha = 0.14f))
-            .border(1.dp, palette.warning.copy(alpha = 0.26f), shape)
+            .background(colours.background)
+            .border(1.dp, colours.border, shape)
             .padding(horizontal = Spec.HINT_HORIZONTAL, vertical = Spec.HINT_VERTICAL),
         horizontalArrangement = Arrangement.SpaceBetween,
         verticalAlignment = Alignment.CenterVertically
     ) {
-        Text(text, style = HomeText.Small, color = palette.warning, modifier = Modifier.weight(1f))
+        Text(text, style = HomeText.Small, color = colours.ink, modifier = Modifier.weight(1f))
         PressScaleBox(
             onClick = onClick,
             role = Role.Button,
@@ -257,7 +261,7 @@ private fun HintBar(text: String, action: String, tag: String, onClick: () -> Un
                 .heightIn(min = 34.dp)
                 .padding(horizontal = 4.dp)
         ) {
-            Text(action, style = HomeText.Small.copy(fontWeight = FontWeight.SemiBold), color = palette.warning)
+            Text(action, style = HomeText.Small.copy(fontWeight = FontWeight.SemiBold), color = colours.ink)
         }
     }
 }
