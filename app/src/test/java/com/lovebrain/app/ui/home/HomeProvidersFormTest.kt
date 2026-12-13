@@ -10,7 +10,6 @@ import androidx.compose.ui.test.SemanticsMatcher
 import androidx.compose.ui.test.assertCountEquals
 import androidx.compose.ui.test.assertIsDisplayed
 import androidx.compose.ui.test.assertIsSelected
-import androidx.compose.ui.test.assertTextContains
 import androidx.compose.ui.test.junit4.createComposeRule
 import androidx.compose.ui.test.hasAnyAncestor
 import androidx.compose.ui.test.hasTestTag
@@ -255,7 +254,10 @@ class HomeProvidersFormTest {
         rule.waitForIdle()
 
         val save = rule.onNodeWithTag(HomeTags.SAVE_PROVIDER).assertIsDisplayed()
-        save.assertTextContains(text(R.string.home7_form_saving))
+        assertTrue(
+            "保存中按钮文案应说明进行时，实际：${save.text()}",
+            save.text().contains(text(R.string.home7_form_saving))
+        )
         assertTrue("保存中按钮必须禁用", save.fetchSemanticsNode().config.contains(SemanticsProperties.Disabled))
 
         val disabled = SemanticsMatcher.keyIsDefined(SemanticsProperties.Disabled)
@@ -271,7 +273,10 @@ class HomeProvidersFormTest {
     fun `an idle form keeps the save button enabled with the normal label`() {
         mount(originalId = providerId)
         val save = rule.onNodeWithTag(HomeTags.SAVE_PROVIDER).assertIsDisplayed()
-        save.assertTextContains(text(R.string.home7_form_save_changes))
+        assertTrue(
+            "非保存态应显示常规文案，实际：${save.text()}",
+            save.text().contains(text(R.string.home7_form_save_changes))
+        )
         assertFalse("非保存态按钮不得禁用", save.fetchSemanticsNode().config.contains(SemanticsProperties.Disabled))
     }
 
@@ -321,4 +326,7 @@ class HomeProvidersFormTest {
         mount(originalId = providerId)
         rule.onNodeWithTag(HomeTags.STORAGE_DEGRADED).assertDoesNotExist()
     }
+
+    private fun androidx.compose.ui.test.SemanticsNodeInteraction.text(): String =
+        fetchSemanticsNode().config[SemanticsProperties.Text].joinToString("") { it.text }
 }
