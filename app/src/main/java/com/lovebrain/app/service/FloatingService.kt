@@ -346,6 +346,8 @@ class FloatingService : Service(), LifecycleOwner, ViewModelStoreOwner, SavedSta
                     onResize = { newW, newH -> panel.resize(newW, newH) },
                     onResizeEnd = { panel.commitSize() },
                     onMove = { dx, dy -> panel.move(dx, dy) },
+                    onGeometryGestureStart = { panel.beginGeometryGesture() },
+                    onGeometryGestureEnd = { panel.endGeometryGesture() },
                     onCopy = { text ->
                         panel.releaseInput("copy")
                         if (text.isNotEmpty()) copyToClipboard(text)

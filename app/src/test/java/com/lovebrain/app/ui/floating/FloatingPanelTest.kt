@@ -347,6 +347,44 @@ class FloatingPanelTest {
         rule.onNodeWithText("记忆 0 次", substring = true).assertDoesNotExist()
     }
 
+    @Test
+    fun `grab and resize gestures report their start and end to the host exactly once`() {
+        val log = mutableListOf<String>()
+        // 这一条要把手势起止回调接出来看，所以不走默认空回调的 mount
+        rule.setContent {
+            Box(Modifier.size(300.dp, 420.dp)) {
+                FloatingPanel(
+                    FloatingUiState(), PanelInputEvents({ inputRequests++ }, { _, _ -> }),
+                    onIntent = { intents += it },
+                    onCopy = {},
+                    onOpenAppPage = {},
+                    onCollapse = {},
+                    onMove = { _, _ -> },
+                    onGeometryGestureStart = { log += "start" },
+                    onGeometryGestureEnd = { log += "end" },
+                    onResize = { _, _ -> },
+                    onResizeEnd = {},
+                    onTemporarilyHide = {},
+                    onCloseWindow = {}
+                )
+            }
+        }
+
+        val distance = with(rule.density) { 40.dp.toPx() }
+        rule.onNodeWithTag(FloatingTags.GRAB).performTouchInput {
+            swipe(center, center + Offset(0f, distance), durationMillis = 300)
+        }
+        rule.onNodeWithTag(FloatingTags.RESIZE).performTouchInput {
+            swipe(center, center + Offset(distance, 0f), durationMillis = 300)
+        }
+        rule.runOnIdle {
+            assertEquals(
+                "拖动条与缩放手柄各自：开始一次、结束一次；宿主据此把拖动排除在窗外点击之外",
+                listOf("start", "end", "start", "end"), log
+            )
+        }
+    }
+
     private fun mount(state: FloatingUiState) = mount { state }
 
     private fun mount(state: () -> FloatingUiState) {

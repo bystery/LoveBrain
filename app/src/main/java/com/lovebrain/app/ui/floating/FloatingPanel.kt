@@ -79,6 +79,8 @@ fun FloatingPanelRoot(
     onOpenAppPage: () -> Unit,
     onCollapse: () -> Unit,
     onMove: (Float, Float) -> Unit,
+    onGeometryGestureStart: () -> Unit,
+    onGeometryGestureEnd: () -> Unit,
     onResize: (Int, Int) -> Unit,
     onResizeEnd: () -> Unit,
     onTemporarilyHide: () -> Unit,
@@ -144,6 +146,8 @@ fun FloatingPanelRoot(
         onOpenAppPage = onOpenAppPage,
         onCollapse = onCollapse,
         onMove = onMove,
+        onGeometryGestureStart = onGeometryGestureStart,
+        onGeometryGestureEnd = onGeometryGestureEnd,
         onResize = onResize,
         onResizeEnd = onResizeEnd,
         onTemporarilyHide = onTemporarilyHide,
@@ -161,6 +165,8 @@ internal fun FloatingPanel(
     onOpenAppPage: () -> Unit,
     onCollapse: () -> Unit,
     onMove: (Float, Float) -> Unit,
+    onGeometryGestureStart: () -> Unit = {},
+    onGeometryGestureEnd: () -> Unit = {},
     onResize: (Int, Int) -> Unit,
     onResizeEnd: () -> Unit,
     onTemporarilyHide: () -> Unit,
@@ -191,7 +197,11 @@ internal fun FloatingPanel(
                     Modifier.fillMaxWidth().height(18.dp).testTag(FloatingTags.GRAB)
                         .semantics { contentDescription = "拖动移动悬浮窗" }
                         .pointerInput(Unit) {
-                            detectDragGestures { change, displacement ->
+                            detectDragGestures(
+                                onDragStart = { onGeometryGestureStart() },
+                                onDragEnd = { onGeometryGestureEnd() },
+                                onDragCancel = { onGeometryGestureEnd() }
+                            ) { change, displacement ->
                                 change.consume()
                                 move(displacement.x, displacement.y)
                             }
@@ -217,7 +227,10 @@ internal fun FloatingPanel(
                     }
                 }
                 Box(Modifier.fillMaxWidth(), contentAlignment = Alignment.CenterEnd) {
-                    PanelResizeHandle(panelSize, heightLimit, onResize, onResizeEnd)
+                    PanelResizeHandle(
+                        panelSize, heightLimit, onResize, onResizeEnd,
+                        onGeometryGestureStart, onGeometryGestureEnd
+                    )
                 }
             }
             LoveBrainCelebration(archiveCelebration, palette.accent, Modifier.matchParentSize().clip(shape))
@@ -230,7 +243,9 @@ internal fun PanelResizeHandle(
     panelSize: IntSize,
     heightLimit: Int,
     onResize: (Int, Int) -> Unit,
-    onResizeEnd: () -> Unit
+    onResizeEnd: () -> Unit,
+    onGestureStart: () -> Unit = {},
+    onGestureEnd: () -> Unit = {}
 ) {
     val ink = LoveBrainTheme.colors.textHint
     val measuredSize by rememberUpdatedState(panelSize)
@@ -248,13 +263,14 @@ internal fun PanelResizeHandle(
                 var verticalResize = false
                 detectDragGestures(
                     onDragStart = {
+                        onGestureStart()
                         start = measuredSize
                         startingLimit = limit
                         displacement = Offset.Zero
                         verticalResize = false
                     },
-                    onDragEnd = { finish() },
-                    onDragCancel = { finish() }
+                    onDragEnd = { onGestureEnd(); finish() },
+                    onDragCancel = { onGestureEnd(); finish() }
                 ) { change, delta ->
                     change.consume()
                     displacement += delta

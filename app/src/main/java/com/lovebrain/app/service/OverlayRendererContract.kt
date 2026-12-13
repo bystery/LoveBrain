@@ -15,6 +15,9 @@ data class OverlayPanelCallbacks(
     val onResize: (newWpx: Int, newHpx: Int) -> Unit,
     val onResizeEnd: () -> Unit,
     val onMove: (dxPx: Float, dyPx: Float) -> Unit,
+    /** 拖动条 / 缩放手柄的手势起止：宿主据此把该手势排除在「窗外点击」之外 */
+    val onGeometryGestureStart: () -> Unit = {},
+    val onGeometryGestureEnd: () -> Unit = {},
     val onCopy: (text: String) -> Unit,
     val onOpenAppPage: () -> Unit,
     val onCollapse: () -> Unit,
