@@ -422,6 +422,28 @@ class FloatingPanelTest {
         }
     }
 
+    @Test
+    fun `a long error notice stays dismissable and does not push the content out of reach`() {
+        val candidates = PromptComposer.REPLY_TONE_LABELS.entries.take(3).mapIndexed { index, (key, tone) ->
+            ReplyCandidate(CandidateId("candidate-$index"), GenerationId("g1"), person.id, key, tone, "回复 ${index + 1}")
+        }
+        val longError = (1..40).joinToString(" ") { "第${it}段供应商返回的错误详情" }
+        mount(FloatingUiState(screen = PanelScreen.RESULTS, activePerson = person, providerReady = true,
+            round = RoundState.Results(context, emptyList(), candidates),
+            settings = FloatingSettings(replyCardLayout = ReplyCardLayout.VERTICAL), lastError = longError))
+
+        // 错误条本身可点（折叠 ⇄ 展开），「关闭提示」可达且能派发 DismissError，候选列表仍在屏内。
+        // 「折叠后只占 3 行高」在 Robolectric 下量不出来（这里中文长串不换行），待真机验证。
+        val notice = rule.onNodeWithTag(FloatingTags.NOTICE_ERROR)
+        assertTrue("错误条必须可点（展开/收起）",
+            notice.fetchSemanticsNode().config.contains(SemanticsActions.OnClick))
+        rule.onNodeWithTag(ResultsTags.LIST).assertIsDisplayed()
+        rule.onNodeWithContentDescription("关闭提示").assertIsDisplayed().performClick()
+        rule.runOnIdle { assertEquals(FloatingIntent.DismissError, intents.last()) }
+        // 错误原文必须完整留在语义树里：折叠只影响显示，不丢信息
+        rule.onNodeWithText(longError).assertExists()
+    }
+
     private fun mount(state: FloatingUiState) = mount { state }
 
     private fun mount(state: () -> FloatingUiState) {

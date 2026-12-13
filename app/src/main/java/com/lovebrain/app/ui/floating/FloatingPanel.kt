@@ -5,6 +5,7 @@ import androidx.compose.foundation.Canvas
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
+import androidx.compose.foundation.clickable
 import androidx.compose.foundation.gestures.detectDragGestures
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
@@ -376,9 +377,15 @@ private fun PanelStatus(state: FloatingUiState) {
     }
 }
 
+/**
+ * 面板顶部的提示条。[isError] 时装的是异常原文（`e.message`），长度完全不可控；
+ * 而这一行不滚动也不在滚动区里，一条长错误能把下面的内容区挤没、把「关闭」顶出屏幕。
+ * 所以错误条默认折叠到 [NOTICE_COLLAPSED_LINES] 行并省略，点一下展开/收起。
+ */
 @Composable
 private fun PanelNotice(text: String, isError: Boolean = false, onDismiss: (() -> Unit)? = null) {
     val palette = LoveBrainTheme.colors
+    var expanded by remember(text) { mutableStateOf(!isError) }
     Row(
         Modifier.fillMaxWidth().padding(horizontal = 10.dp)
             .background(palette.soft, RoundedCornerShape(MotionTokens.RadiusSm))
@@ -388,10 +395,18 @@ private fun PanelNotice(text: String, isError: Boolean = false, onDismiss: (() -
     ) {
         Text(
             text,
-            Modifier.weight(1f).padding(vertical = 4.dp),
+            Modifier.weight(1f)
+                .then(if (isError) Modifier.clickable { expanded = !expanded } else Modifier)
+                .padding(vertical = 4.dp)
+                .testTag(if (isError) FloatingTags.NOTICE_ERROR else FloatingTags.NOTICE),
             style = PanelLabel,
-            color = if (isError) palette.error else palette.textPrimary
+            color = if (isError) palette.error else palette.textPrimary,
+            maxLines = if (expanded) Int.MAX_VALUE else NOTICE_COLLAPSED_LINES,
+            overflow = TextOverflow.Ellipsis
         )
         if (onDismiss != null) PanelIconButton(LbIcons.Close, "关闭提示", onDismiss, size = 25.dp)
     }
 }
+
+/** 错误条折叠时最多显示的行数 */
+private const val NOTICE_COLLAPSED_LINES = 3

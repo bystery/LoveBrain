@@ -66,6 +66,8 @@ internal object FloatingTags {
     const val RESIZE = "floating_resize"
     const val MESSAGE = "floating_message_"
     const val MESSAGE_LIST = "floating_message_list"
+    const val NOTICE = "floating_notice"
+    const val NOTICE_ERROR = "floating_notice_error"
     const val PROVIDERS = "floating_providers"
     const val TONE = "floating_tone_"
     const val OPACITY = "floating_opacity"
