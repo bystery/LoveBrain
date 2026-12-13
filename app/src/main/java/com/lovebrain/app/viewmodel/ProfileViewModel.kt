@@ -12,6 +12,7 @@ import com.lovebrain.app.model.CommitResult
 import com.lovebrain.app.model.ProfileCategory
 import com.lovebrain.app.model.ProfileDraft
 import com.lovebrain.app.model.UserProfile
+import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.flow.MutableSharedFlow
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.asSharedFlow

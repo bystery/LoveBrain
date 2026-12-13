@@ -74,7 +74,7 @@ class HomeViewModel(
      * Why 按模型分开：表单上有几个模型就能同时测几个，各自的结果各回各家；单值门闩会让先点的那颗
      * 永远等不到结果（后点的把它顶掉），而它的 HTTP 还在白跑。
      */
-    private val verifications = MutableMap<ModelId, PendingVerification>()
+    private val verifications = mutableMapOf<ModelId, PendingVerification>()
     private var verificationSeq = 0L
     private var assistantStartRevoked = false
     private var personNavigationRequestId = 0L
