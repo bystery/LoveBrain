@@ -214,6 +214,8 @@ class HomeViewModel(
             is HomeIntent.EditProvider -> openProviderEditor(intent.id)
             is HomeIntent.UpdateProviderDraft -> _uiState.update { state ->
                 val editor = state.providerEditor as? ProviderEditorState.Editing ?: return@update state
+                // 保存中不改草稿：落盘的就是用户点保存那一刻看到的那份，杜绝「保存完成后后改的字被吞」
+                if (editor.saving) return@update state
                 state.copy(
                     providerEditor = editor.copy(
                         draft = intent.draft,
@@ -394,11 +396,23 @@ class HomeViewModel(
 
     private fun saveProviderDraft() {
         val editing = _uiState.value.providerEditor as? ProviderEditorState.Editing ?: return
+        // 同步门闩：判闩与置位必须在 dispatch 里一次完成。providers.save 要落几次盘再回读快照，
+        // 连点若各自起协程，第二次会拿点击时刻捕获的旧草稿把第一次的结果盖掉。
+        if (editing.saving) return
+        _uiState.update { state ->
+            val open = state.providerEditor as? ProviderEditorState.Editing ?: return@update state
+            state.copy(providerEditor = open.copy(saving = true, error = null))
+        }
         viewModelScope.launch {
-            when (val res = providers.save(editing.draft, editing.apiKeyDraft.takeIf { it.isNotBlank() })) {
+            val result = providers.save(editing.draft, editing.apiKeyDraft.takeIf { it.isNotBlank() })
+            when (result) {
                 CommitResult.Success -> closeProviderEditor()
-                is CommitResult.Failure -> _uiState.update {
-                    it.copy(providerEditor = editing.copy(error = res.message))
+                is CommitResult.Failure -> _uiState.update { state ->
+                    // 保存期间用户已关掉或换掉了这张表单：失败原因不得把一张不存在的表单重新撑开
+                    val open = state.providerEditor as? ProviderEditorState.Editing
+                    if (open?.draft?.id != editing.draft.id) return@update state
+                    // 只清保存中标记并带上原因；草稿与 Key 草稿原样保留，用户改完可直接再保存
+                    state.copy(providerEditor = open.copy(saving = false, error = result.message))
                 }
             }
         }

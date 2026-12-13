@@ -138,6 +138,7 @@
     <string name="home7_form_timeout_option">%1$d 秒</string>
     <string name="home7_form_save">保存</string>
     <string name="home7_form_save_changes">保存修改</string>
+    <string name="home7_form_saving">保存中…</string>
     <string name="home7_form_delete_provider">删除供应商</string>
     <string name="home7_form_delete_title">删除「%1$s」？</string>
     <string name="home7_form_delete_body">删除后需要重新填写配置。</string>

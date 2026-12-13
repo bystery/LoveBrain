@@ -49,7 +49,9 @@ sealed interface ProviderEditorState {
         val originalId: ProviderId?,
         val draft: ProviderConfig,
         val apiKeyDraft: String = "",
-        val error: String? = null
+        val error: String? = null,
+        /** 保存进行中：dispatch 的同步门闩 + 表单输入的禁用依据，防止连点与「保存中继续改字被旧草稿覆盖」。 */
+        val saving: Boolean = false
     ) : ProviderEditorState
 }
 

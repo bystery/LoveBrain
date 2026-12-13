@@ -459,6 +459,79 @@ class HomeProviderDraftAndPermissionSheetTest {
 
     private fun modelIdOfNewProvider(): ModelId = editing().draft.activeModelId
 
+    // ═══════════ 问题：Provider 保存无防重入 ═══════════
+
+    /**
+     * How it breaks red：去掉 `saveProviderDraft` 的 `if (editing.saving) return` 门闩
+     * ⇒ 两发「保存」各起一个协程，`providers.save` 被调 2 次。
+     */
+    @Test
+    fun `tapping save twice while the first save is in flight writes only once`() {
+        drain()
+        viewModel.dispatch(HomeIntent.EditProvider(null))
+        viewModel.dispatch(HomeIntent.UpdateProviderDraft(editing().draft.copy(name = "我的中转")))
+        val gate = CompletableDeferred<Unit>()
+        coEvery { providers.save(any(), any()) } coAnswers {
+            gate.await()
+            CommitResult.Success
+        }
+
+        // 保存还没落盘（gate 未放行），用户又点了一次保存
+        viewModel.dispatch(HomeIntent.SaveProvider)
+        drain()
+        assertTrue("保存进行中应可见为 saving", editing().saving)
+        viewModel.dispatch(HomeIntent.SaveProvider)
+        drain()
+        coVerify(exactly = 1) { providers.save(any(), any()) }
+
+        gate.complete(Unit)
+        drain()
+        assertEquals(ProviderEditorState.Closed, viewModel.uiState.value.providerEditor)
+    }
+
+    /** 保存期间表单只读：此时打的字不得进入草稿，否则「保存完成后刚改的字被吞」或反过来被旧草稿覆盖。 */
+    @Test
+    fun `draft edits while saving are rejected rather than silently swallowed after the save`() {
+        drain()
+        viewModel.dispatch(HomeIntent.EditProvider(null))
+        val atSaveTime = editing().draft.copy(name = "点保存时的名字")
+        viewModel.dispatch(HomeIntent.UpdateProviderDraft(atSaveTime))
+        val gate = CompletableDeferred<Unit>()
+        coEvery { providers.save(any(), any()) } coAnswers { gate.await(); CommitResult.Failure("写入失败") }
+
+        viewModel.dispatch(HomeIntent.SaveProvider)
+        drain()
+        viewModel.dispatch(HomeIntent.UpdateProviderDraft(atSaveTime.copy(name = "保存中偷偷改的名字")))
+        drain()
+
+        assertEquals("保存中不得改草稿", atSaveTime, editing().draft)
+        gate.complete(Unit)
+        drain()
+
+        val after = editing()
+        assertEquals("失败后草稿必须是落盘的那一份", atSaveTime, after.draft)
+        assertFalse("失败后必须解除保存中标记，否则再也保存不了", after.saving)
+        assertEquals("写入失败", after.error)
+    }
+
+    /** 保存期间用户已关掉表单：迟到的失败结果不得把表单重新撑开。 */
+    @Test
+    fun `a late save failure after the form was closed does not reopen it`() {
+        drain()
+        viewModel.dispatch(HomeIntent.EditProvider(null))
+        val gate = CompletableDeferred<Unit>()
+        coEvery { providers.save(any(), any()) } coAnswers { gate.await(); CommitResult.Failure("写入失败") }
+        viewModel.dispatch(HomeIntent.SaveProvider)
+        drain()
+
+        viewModel.dispatch(HomeIntent.CancelProviderEdit)
+        drain()
+        gate.complete(Unit)
+        drain()
+
+        assertEquals(ProviderEditorState.Closed, viewModel.uiState.value.providerEditor)
+    }
+
     // ═══════════ 问题 4：权限引导抽屉自消 ═══════════
 
     private fun blockOnOverlayPermission() {

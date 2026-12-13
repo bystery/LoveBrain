@@ -86,7 +86,12 @@ internal fun FieldLabel(text: String) {
 }
 
 @Composable
-internal fun ModelsGroup(state: HomeUiState, editor: ProviderEditorState.Editing, onIntent: (HomeIntent) -> Unit) {
+internal fun ModelsGroup(
+    state: HomeUiState,
+    editor: ProviderEditorState.Editing,
+    enabled: Boolean,
+    onIntent: (HomeIntent) -> Unit
+) {
     val draft = editor.draft
     FormGroup(
         icon = LbIcons.OpenBook,
@@ -101,6 +106,7 @@ internal fun ModelsGroup(state: HomeUiState, editor: ProviderEditorState.Editing
                     model = model,
                     draft = draft,
                     checking = state.verifyingModelId == model.id,
+                    enabled = enabled,
                     onIntent = onIntent
                 )
             }
@@ -108,6 +114,7 @@ internal fun ModelsGroup(state: HomeUiState, editor: ProviderEditorState.Editing
         SecondaryButton(
             text = stringResource(R.string.home7_form_add_model),
             onClick = { onIntent(HomeIntent.UpdateProviderDraft(draft.copy(models = draft.models + ModelConfig(id = ModelId("model_${UUID.randomUUID()}"), name = "")))) },
+            enabled = enabled,
             icon = LbIcons.HomePlus
         )
     }
@@ -120,6 +127,7 @@ private fun ModelUnit(
     model: ModelConfig,
     draft: ProviderConfig,
     checking: Boolean,
+    enabled: Boolean,
     onIntent: (HomeIntent) -> Unit
 ) {
     val palette = LoveBrainTheme.colors
@@ -150,7 +158,7 @@ private fun ModelUnit(
             IconButton(
                 label = stringResource(R.string.home7_form_model_delete, index + 1),
                 onClick = { submit(draft.withoutModelAt(index)) },
-                enabled = draft.models.size > 1,
+                enabled = enabled && draft.models.size > 1,
                 icon = LbIcons.HomeTrash
             )
         }
@@ -160,7 +168,8 @@ private fun ModelUnit(
         LbFieldInput(
             value = model.name,
             onValueChange = { submit(draft.copy(models = draft.models.mapIndexed { i, m -> if (i == index) m.copy(name = it) else m })) },
-            placeholder = stringResource(R.string.home7_form_model_hint)
+            placeholder = stringResource(R.string.home7_form_model_hint),
+            enabled = enabled
         )
         Row(
             modifier = Modifier.fillMaxWidth().padding(top = Spec.MODEL_OPTS_TOP, bottom = 2.dp),
@@ -175,6 +184,7 @@ private fun ModelUnit(
                         indication = null,
                         selected = isActive,
                         role = Role.RadioButton,
+                        enabled = enabled,
                         onClick = { submit(draft.copy(activeModelId = model.id)) }
                     )
                     .padding(vertical = 4.dp),
@@ -189,7 +199,7 @@ private fun ModelUnit(
             SecondaryButton(
                 text = stringResource(if (model.verified) R.string.home7_form_connection_retest else R.string.home7_form_connection_test),
                 onClick = { onIntent(HomeIntent.VerifyDraftModel(model.id)) },
-                enabled = !checking,
+                enabled = !checking && enabled,
                 small = true
             )
             // 检测中在同一行给出状态，按钮禁用本身不足以说明原因

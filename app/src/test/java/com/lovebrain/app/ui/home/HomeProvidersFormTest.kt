@@ -10,6 +10,7 @@ import androidx.compose.ui.test.SemanticsMatcher
 import androidx.compose.ui.test.assertCountEquals
 import androidx.compose.ui.test.assertIsDisplayed
 import androidx.compose.ui.test.assertIsSelected
+import androidx.compose.ui.test.assertTextContains
 import androidx.compose.ui.test.junit4.createComposeRule
 import androidx.compose.ui.test.hasAnyAncestor
 import androidx.compose.ui.test.hasTestTag
@@ -34,6 +35,7 @@ import com.lovebrain.app.model.ModelId
 import com.lovebrain.app.model.ProviderConfig
 import com.lovebrain.app.model.ProviderId
 import org.junit.Assert.assertEquals
+import org.junit.Assert.assertFalse
 import org.junit.Assert.assertTrue
 import org.junit.Rule
 import org.junit.Test
@@ -235,5 +237,40 @@ class HomeProvidersFormTest {
         rule.onAllNodes(
             SemanticsMatcher.expectValue(SemanticsProperties.ContentDescription, listOf(deleteLabel)) and disabled
         ).assertCountEquals(1)
+    }
+
+    /**
+     * 保存进行中：按钮文案说明「此刻在保存」、自身禁用，输入框一并只读。
+     *
+     * How it breaks red：去掉 `ProviderFormContent` 里的 `enabled = !saving` 透传
+     * ⇒ 保存按钮可点、输入框可编辑；去掉文案切换 ⇒ 找不到「保存中…」。
+     */
+    @Test
+    fun `saving state reads as in progress and locks the whole form`() {
+        val editor = ProviderEditorState.Editing(originalId = providerId, draft = draft(), apiKeyDraft = "", saving = true)
+        rule.setContent {
+            LoveBrainTheme { HomeProvidersPage(state = HomeUiState(providerEditor = editor), onIntent = { intents += it }) }
+        }
+        rule.waitForIdle()
+
+        val save = rule.onNodeWithTag(HomeTags.SAVE_PROVIDER).assertIsDisplayed()
+        save.assertTextContains(text(R.string.home7_form_saving))
+        assertTrue("保存中按钮必须禁用", save.fetchSemanticsNode().config.contains(SemanticsProperties.Disabled))
+
+        val disabled = SemanticsMatcher.keyIsDefined(SemanticsProperties.Disabled)
+        rule.onNodeWithTag(HomeTags.KEY_FIELD).performScrollTo()
+        rule.onAllNodes(hasTestTag(HomeTags.KEY_FIELD) and disabled).assertCountEquals(1)
+        // 禁用的按钮不响应点击：连点保存不得再派发 SaveProvider
+        save.performClick()
+        rule.waitForIdle()
+        assertTrue(intents.none { it is HomeIntent.SaveProvider })
+    }
+
+    @Test
+    fun `an idle form keeps the save button enabled with the normal label`() {
+        mount(originalId = providerId)
+        val save = rule.onNodeWithTag(HomeTags.SAVE_PROVIDER).assertIsDisplayed()
+        save.assertTextContains(text(R.string.home7_form_save_changes))
+        assertFalse("非保存态按钮不得禁用", save.fetchSemanticsNode().config.contains(SemanticsProperties.Disabled))
     }
 }

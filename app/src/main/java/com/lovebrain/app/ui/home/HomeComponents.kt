@@ -148,6 +148,7 @@ object HomeTags {
     const val VERIFY_LOADING = "home7_verify_loading"
     const val KEY_FIELD = "home7_key_field"
     const val KEY_TOGGLE = "home7_key_toggle"
+    const val SAVE_PROVIDER = "home7_save_provider"
     const val WEEK_TIMELINE_DATE = "home7_week_timeline_date"
     const val WEEK_CHART_TICKS = "home7_week_chart_ticks"
 }
