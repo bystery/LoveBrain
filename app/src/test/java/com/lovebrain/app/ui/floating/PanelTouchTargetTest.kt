@@ -125,6 +125,16 @@ class PanelTouchTargetTest {
         rule.runOnIdle { assertEquals(FloatingIntent.OpenShareTags, intents.last()) }
     }
 
+    @Test
+    fun `the grab bar and resize handle reach the touch floor in every dimension`() {
+        mount { FloatingUiState(activePerson = person) }
+
+        // 拖动条：整条都是热区，高度不再是 18dp
+        rule.onNodeWithTag(FloatingTags.GRAB).assertHeightIsAtLeast(min)
+        // 缩放手柄：热区 40dp 见方，画出来的斜线仍在右下角
+        rule.onNodeWithTag(FloatingTags.RESIZE).assertHeightIsAtLeast(min).assertWidthIsAtLeast(min)
+    }
+
     /** 在节点水平居中、离顶边 2dp 处点一下 */
     private fun tapNearTopEdge(node: androidx.compose.ui.test.SemanticsNodeInteraction) {
         node.performTouchInput { click(Offset(center.x, 2.dp.toPx())) }

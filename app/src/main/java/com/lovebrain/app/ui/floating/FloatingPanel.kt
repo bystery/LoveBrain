@@ -16,6 +16,7 @@ import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
+import androidx.compose.foundation.layout.sizeIn
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
@@ -195,8 +196,9 @@ internal fun FloatingPanel(
                     .background(LoveBrainGlass.floatingSurface(palette, opacity))
                     .border(1.dp, palette.line.copy(alpha = 0.75f), shape)
             ) {
+                // 整条都是拖动热区：高度取触控下限，把手本身仍是那 3dp 的细线
                 Box(
-                    Modifier.fillMaxWidth().height(18.dp).testTag(FloatingTags.GRAB)
+                    Modifier.fillMaxWidth().height(PanelTouch.MIN).testTag(FloatingTags.GRAB)
                         .semantics { contentDescription = "拖动移动悬浮窗" }
                         .pointerInput(Unit) {
                             detectDragGestures(
@@ -254,8 +256,9 @@ internal fun PanelResizeHandle(
     val limit by rememberUpdatedState(heightLimit)
     val resize by rememberUpdatedState(onResize)
     val finish by rememberUpdatedState(onResizeEnd)
-    Canvas(
-        Modifier.size(width = 30.dp, height = 20.dp)
+    // 触控区与画出来的两道斜线分离：热区取触控下限，斜线仍是右下角那一小块
+    Box(
+        Modifier.sizeIn(minWidth = PanelTouch.MIN, minHeight = PanelTouch.MIN)
             .testTag(FloatingTags.RESIZE)
             .semantics { contentDescription = "拖动调整宽度和最大高度" }
             .pointerInput(Unit) {
@@ -280,13 +283,16 @@ internal fun PanelResizeHandle(
                     val height = if (verticalResize) (startingLimit + displacement.y).roundToInt() else startingLimit
                     resize((start.width + displacement.x).roundToInt(), height)
                 }
-            }
+            },
+        contentAlignment = Alignment.BottomEnd
     ) {
-        for (length in listOf(6.dp.toPx(), 11.dp.toPx())) {
-            val endX = size.width - 6.dp.toPx()
-            val endY = size.height - 5.dp.toPx()
-            drawLine(ink, Offset(endX - length, endY), Offset(endX, endY - length),
-                strokeWidth = 1.5.dp.toPx(), cap = StrokeCap.Round)
+        Canvas(Modifier.size(width = 30.dp, height = 20.dp)) {
+            for (length in listOf(6.dp.toPx(), 11.dp.toPx())) {
+                val endX = size.width - 6.dp.toPx()
+                val endY = size.height - 5.dp.toPx()
+                drawLine(ink, Offset(endX - length, endY), Offset(endX, endY - length),
+                    strokeWidth = 1.5.dp.toPx(), cap = StrokeCap.Round)
+            }
         }
     }
 }
