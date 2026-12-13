@@ -175,7 +175,8 @@ private fun CoverLeftIdentity(
                 }
             }
         }
-        // 占满上块之外的剩余高度、把展牌钉在左栏底部：这个剩余高度同时是展牌的高度上限
+        // 占满上块之外的剩余高度、把展牌钉在左栏底部：这个剩余高度同时是展牌的高度上限。
+        // 展牌宽度由调用方给：CatalogSymbol 内部 fillMaxWidth，不限宽时首枚会吃光整行、第二枚宽为 0
         Row(
             modifier = Modifier.fillMaxWidth().weight(1f),
             horizontalArrangement = Arrangement.spacedBy(6.dp),
@@ -187,7 +188,7 @@ private fun CoverLeftIdentity(
                 skin = CoverSymbolSkin,
                 artSize = KnowledgeSpec.COVER_SYMBOL_ART,
                 onClick = callbacks.onPickMbti,
-                modifier = Modifier.testTag(KnowledgeTags.MBTI_BADGE)
+                modifier = Modifier.weight(1f).testTag(KnowledgeTags.MBTI_BADGE)
             )
             CatalogSymbol(
                 kind = CatalogKind.ZODIAC,
@@ -195,7 +196,7 @@ private fun CoverLeftIdentity(
                 skin = CoverSymbolSkin,
                 artSize = KnowledgeSpec.COVER_SYMBOL_ART,
                 onClick = callbacks.onPickZodiac,
-                modifier = Modifier.testTag(KnowledgeTags.ZODIAC_BADGE)
+                modifier = Modifier.weight(1f).testTag(KnowledgeTags.ZODIAC_BADGE)
             )
         }
     }

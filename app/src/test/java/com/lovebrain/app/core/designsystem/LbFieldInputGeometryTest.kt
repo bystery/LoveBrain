@@ -12,6 +12,7 @@ import androidx.compose.ui.test.junit4.createComposeRule
 import androidx.compose.ui.test.onNodeWithContentDescription
 import androidx.compose.ui.test.performSemanticsAction
 import androidx.compose.ui.test.performTextInput
+import androidx.compose.ui.test.performTextReplacement
 import androidx.compose.ui.text.TextLayoutResult
 import com.lovebrain.app.core.testing.UiProbeApplication
 import org.junit.Assert.assertEquals
@@ -58,6 +59,12 @@ class LbFieldInputGeometryTest {
         editable().performTextInput(text)
         rule.waitForIdle()
     }
+
+    /** 把当前文本整体换成 [text]：与 [type] 不同，不保留已有内容。 */
+    private fun replaceWith(text: String) {
+        editable().performTextReplacement(text)
+        rule.waitForIdle()
+    }
     private fun layoutOf(): TextLayoutResult {
         val results = mutableListOf<TextLayoutResult>()
         editable().performSemanticsAction(SemanticsActions.GetTextLayoutResult) { it(results) }
@@ -77,21 +84,31 @@ class LbFieldInputGeometryTest {
         assertEquals("输入时文本节点不得上下移动", empty.top, latin.top, 1f)
     }
 
-    @Test
-    fun `cursor always spans the whole line box`() {
-        // 光标矩形按定义是 getLineTop..getLineBottom；这条守住的是「单行框没有纵向裁切」，
-        // 一旦回退成纵向滚动布局，节点比段落矮，光标就会被裁进行盒。
-        listOf("Abc", "你好", "你好Abc").forEach { text ->
-            mount(maxLines = 1)
-            type(text)
-            val layout = layoutOf()
-            val cursor = layout.getCursorRect(layout.layoutInput.text.text.length)
-            assertEquals("「$text」单行框只许有一行", 1, layout.lineCount)
-            assertEquals("「$text」光标顶边必须贴行盒顶", layout.getLineTop(0), cursor.top, 1f)
-            assertEquals("「$text」光标底边必须贴行盒底", layout.getLineBottom(0), cursor.bottom, 1f)
-            assertEquals("「$text」文本节点必须装得下整行", layout.getLineBottom(0), editableBounds().height, 1f)
-        }
+    /**
+     * 光标矩形按定义是 getLineTop..getLineBottom；这条守住的是「单行框没有纵向裁切」，
+     * 一旦回退成纵向滚动布局，节点比段落矮，光标就会被裁进行盒。
+     */
+    private fun assertCursorSpansLineBox(text: String) {
+        mount(maxLines = 1)
+        type(text)
+        val layout = layoutOf()
+        val cursor = layout.getCursorRect(layout.layoutInput.text.text.length)
+        assertEquals("「$text」单行框只许有一行", 1, layout.lineCount)
+        assertEquals("「$text」光标顶边必须贴行盒顶", layout.getLineTop(0), cursor.top, 1f)
+        assertEquals("「$text」光标底边必须贴行盒底", layout.getLineBottom(0), cursor.bottom, 1f)
+        assertEquals("「$text」文本节点必须装得下整行", layout.getLineBottom(0), editableBounds().height, 1f)
     }
+
+    // 每种输入各成一条用例：Compose 测试规则禁止同一用例内二次 setContent，多态不能在一个用例里循环挂载。
+
+    @Test
+    fun `cursor spans the whole line box for latin text`() = assertCursorSpansLineBox("Abc")
+
+    @Test
+    fun `cursor spans the whole line box for cjk text`() = assertCursorSpansLineBox("你好")
+
+    @Test
+    fun `cursor spans the whole line box for mixed text`() = assertCursorSpansLineBox("你好Abc")
 
     @Test
     fun `cjk text is never squeezed below its natural line height`() {
@@ -99,8 +116,8 @@ class LbFieldInputGeometryTest {
         type("Abc")
         val latin = editableBounds().height
 
-        mount(maxLines = 1)
-        type("你好")
+        // 同一用例内不能二次 setContent：同一个节点上把英文换成中文再量
+        replaceWith("你好")
         val cjk = editableBounds()
         // 字体自然行高高于 lineHeight 时行盒只会变高，不会被压回 lineHeight（否则文字上下被裁）。
         assertTrue("中文行盒不得被压得比英文矮", cjk.height >= latin - 1f)
