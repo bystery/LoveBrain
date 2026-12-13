@@ -136,7 +136,11 @@ fun PersonEditorSheet(
         onDispose { photoEpoch++ }
     }
 
-    val update: (PersonDraft) -> Unit = { callbacks.dispatch(KnowledgeIntent.UpdateDraft(it)) }
+    /** 任何改稿的唯一出口。页脚错误说的都是「改之前那份草稿」的问题：一改稿就一并复位——保存失败的由 ViewModel 清，选图失败的在这里清，年龄的是纯派生自然跟上。 */
+    val update: (PersonDraft) -> Unit = {
+        photoError = null
+        callbacks.dispatch(KnowledgeIntent.UpdateDraft(it))
+    }
 
     // 年龄规则前移到输入框：与 `SavePersonUseCase` 同一条判定、同一句文案，
     // 填了 0 或 121 立刻红描边，而不是等按了保存才被用例拒绝
@@ -149,7 +153,7 @@ fun PersonEditorSheet(
         onDismiss = { if (!savingNow) callbacks.dispatch(KnowledgeIntent.RequestCloseEditor) },
         tag = KnowledgeTags.EDITOR_SHEET,
         dismissEnabled = !savingNow,
-        // 保存失败 / 选图失败的错误进页脚：基本资料把正文撑得很长，排在末尾时看不到
+        // 三者都是「当前草稿」的错误，改稿即复位：保存失败（ViewModel 在 UpdateDraft 清）、选图失败（update 清）、年龄超范围（派生）
         error = (save as? SaveStatus.Failed)?.message ?: photoError ?: ageError,
         errorTag = KnowledgeTags.EDITOR_ERROR,
         footer = {
@@ -193,7 +197,6 @@ fun PersonEditorSheet(
             enabled = !savingNow && !photoPending,
             onSelect = { index ->
                 photoEpoch++
-                photoError = null
                 LoveBrainHaptics.threshold(haptics)
                 // 切回默认立绘只清草稿引用；之前暂存的照片由路由层在结算时按引用关系清掉
                 update(draft.copy(avatarIndex = index, photoPath = null))

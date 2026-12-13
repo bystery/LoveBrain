@@ -566,6 +566,40 @@ class KnowledgeRouteFlowTest {
         assertTrue("失败的保存不得落库", repository.people().isEmpty())
     }
 
+    /**
+     * 保存失败后一改稿，页脚那条「上一次」的红字必须消失。
+     *
+     * 原缺陷：年龄 130 保存被拒后把年龄改成 25，年龄框的红描边立刻没了（它是从草稿派生的），
+     * 页脚却仍写着「请输入 1–120 之间的年龄，或留空。」——`UpdateDraft` 不清 `save`，
+     * 两条反馈自相矛盾，直到再点一次保存。
+     *
+     * How it breaks red：把 `KnowledgeViewModel` 里 `UpdateDraft` 对 `SaveStatus.Failed` 的复位拿掉
+     * ⇒ 改稿后 `save` 仍是 `Failed`，页脚红字还在。
+     */
+    @Test
+    fun `editing the draft after a failed save clears the stale footer error`() {
+        mount(withPeople = false)
+        openEditorFromList()
+        typeName("阿澈")
+        val age = rule.onNodeWithContentDescription("年龄，例如 24", useUnmergedTree = true)
+        age.performScrollTo().performTextReplacement("130")
+
+        tapSave()
+        val ageMessage = "请输入 1–120 之间的年龄，或留空。"
+        assertTrue(viewModel.uiState.value.save == SaveStatus.Failed(ageMessage))
+        // 合并树里整张抽屉是一个节点、含所有子孙文字：红字按「错误行的后代」在未合并树里精确命中
+        rule.onNode(hasText(ageMessage) and hasAnyAncestor(hasTestTag(KnowledgeTags.EDITOR_ERROR)), useUnmergedTree = true).assertIsDisplayed()
+
+        // 改稿：年龄改回合法值，页脚红字必须跟着消失，状态回到 Idle
+        age.performScrollTo().performTextReplacement("25")
+        drain()
+
+        rule.onNodeWithTag(KnowledgeTags.EDITOR_ERROR, useUnmergedTree = true).assertDoesNotExist()
+        assertEquals(SaveStatus.Idle, viewModel.uiState.value.save)
+        assertEquals("25", draft().ageText)
+        assertTrue("改稿不得顺带把草稿丢掉", draft().name == "阿澈")
+    }
+
     @Test
     fun `retrying after a failed save succeeds and closes the editor`() {
         mount(withPeople = false)
