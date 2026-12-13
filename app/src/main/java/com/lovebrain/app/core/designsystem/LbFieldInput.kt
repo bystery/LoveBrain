@@ -91,7 +91,8 @@ internal fun lbFieldVisualState(
  *
  * - `singleLine` 跟随 `maxLines == 1`：单行框走 Compose 单行分支，节点高恒等于段落高、无纵向滚动，
  *   文字与光标不再随「空 / 中文 / 英文」上下跳，IME 也不会被标成 MULTI_LINE；
- *   多行框保持 `singleLine = false`，IME 会话带 MULTI_LINE，粘贴换行不被拍平；
+ *   多行框保持 `singleLine = false`，IME 会话带 MULTI_LINE，粘贴换行不被拍平，
+ *   且文字贴顶：行数变化只向下生长，首行不位移；
  * - 编辑态（光标/选区/IME 组合）驻留内部 [TextFieldValue]，仅外部 String 真变化时同步，避免输入卡顿丢字；
  * - `maxLines == 1` 时拦截硬件回车，IME 动作键走 Done；
  * - 悬浮窗在文本框实际获焦后接管输入。已获焦时可以轻点重试平台录入焦点。
@@ -183,12 +184,15 @@ fun LbFieldInput(
                 .padding(horizontal = Spacing.md)
         ) {
             val trailingSlot = Modifier.padding(end = if (trailingAction != null) AppDimens.INPUT_TRAILING_SLOT_DP.dp else 0.dp)
-            // 占位与可编辑节点叠放在同一个盒子里、共用同一行盒样式、由同一个父统一居中：
+            // 占位与可编辑节点叠放在同一个盒子里、共用同一行盒样式、由同一个父统一摆放：
             // 两者段落高一致时基线必然重合。不再各自 align(CenterStart)——那样两套独立居中，
             // 节点高度一变文字与光标就整体上下跳。
+            // 单行框整行居中；多行框贴顶：多行框的高度随行数变，若仍垂直居中，首行会悬在
+            // 被撑高的框（如 62dp 的 textarea）中部，且每敲一个换行文字块就整体上移一次。
+            val textAlignment = if (isRow) Alignment.CenterStart else Alignment.TopStart
             Box(
-                modifier = Modifier.align(Alignment.CenterStart).fillMaxWidth(),
-                contentAlignment = Alignment.CenterStart
+                modifier = Modifier.align(textAlignment).fillMaxWidth(),
+                contentAlignment = textAlignment
             ) {
                 if (value.isEmpty()) {
                     Text(

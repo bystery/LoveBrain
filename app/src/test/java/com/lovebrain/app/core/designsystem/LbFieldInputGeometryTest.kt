@@ -2,18 +2,23 @@ package com.lovebrain.app.core.designsystem
 
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.fillMaxWidth
+import androidx.compose.foundation.layout.heightIn
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.geometry.Rect
+import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.semantics.SemanticsActions
 import androidx.compose.ui.test.junit4.createComposeRule
+import androidx.compose.ui.test.onNodeWithTag
 import androidx.compose.ui.test.onNodeWithContentDescription
 import androidx.compose.ui.test.performSemanticsAction
 import androidx.compose.ui.test.performTextInput
 import androidx.compose.ui.test.performTextReplacement
 import androidx.compose.ui.text.TextLayoutResult
+import androidx.compose.ui.unit.dp
 import com.lovebrain.app.core.testing.UiProbeApplication
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertTrue
@@ -28,7 +33,8 @@ import org.robolectric.annotation.GraphicsMode
  * [LbFieldInput] 的几何不变量，用 NATIVE 图形模式量真实字体度量（Roboto + NotoSansCJK）。
  *
  * 只断言对所有字体都成立的不变量，不写死像素值：
- * 空 / 英文两态行盒等高，光标恒贴合整行行盒；中文态行高由字体决定，只断言「不缩、不裁、光标仍在行内」。
+ * 空 / 英文两态行盒等高，光标恒贴合整行行盒；中文态行高由字体决定，只断言「不缩、不裁、光标仍在行内」；
+ * 多行框首行贴顶，行数变化只向下生长。
  */
 @RunWith(RobolectricTestRunner::class)
 @Config(application = UiProbeApplication::class, sdk = [35],
@@ -40,12 +46,15 @@ class LbFieldInputGeometryTest {
 
     private val placeholder = "占位文字"
 
-    private fun mount(maxLines: Int) {
+    /** 挂载点自身的标签：量「文本节点相对输入框」的位置时不依赖屏上绝对坐标。 */
+    private val fieldTag = "field_under_test"
+
+    private fun mount(maxLines: Int, modifier: Modifier = Modifier) {
         rule.setContent {
             LoveBrainTheme {
                 var value by remember { mutableStateOf("") }
                 Column(Modifier.fillMaxWidth()) {
-                    LbFieldInput(value, { value = it }, placeholder, maxLines = maxLines)
+                    LbFieldInput(value, { value = it }, placeholder, modifier.testTag(fieldTag), maxLines = maxLines)
                 }
             }
         }
@@ -54,7 +63,14 @@ class LbFieldInputGeometryTest {
 
     /** 可编辑节点：`LbFieldInput` 的定位约定是 `contentDescription == placeholder`。 */
     private fun editable() = rule.onNodeWithContentDescription(placeholder)
-    private fun editableBounds() = editable().fetchSemanticsNode().boundsInRoot
+    private fun editableBounds(): Rect = editable().fetchSemanticsNode().boundsInRoot
+
+    /** 可编辑节点顶边相对挂载点顶边的偏移。 */
+    private fun topInset(): Float {
+        val field = rule.onNodeWithTag(fieldTag).fetchSemanticsNode().boundsInRoot
+        return editableBounds().top - field.top
+    }
+
     private fun type(text: String) {
         editable().performTextInput(text)
         rule.waitForIdle()
@@ -138,5 +154,45 @@ class LbFieldInputGeometryTest {
         val twoLines = editableBounds()
         assertTrue("第二行必须把文本节点撑高", twoLines.height > oneLine.height)
         assertEquals("长高不得改变宽度", oneLine.width, twoLines.width, 1f)
+    }
+
+    /**
+     * 多行框首行贴顶：行盒若被垂直居中，每多一行文字块就整体上移半个行高。
+     * 这条量的是首行相对输入框顶边的偏移，从 1 行加到 2 行它必须一动不动。
+     *
+     * 边界：内容高过外层 48dp 触控最小高之后，容器不再有剩余高度，首行会再上移一次（容器没有纵向内边距，
+     * 那点余量是「行盒矮于最小高」的副产物）。那是基线就有的既有边界，不在这条的不变量之内。
+     */
+    @Test
+    fun `multi line field keeps its first line pinned to the top as lines are added`() {
+        mount(maxLines = 3)
+        type("Abc")
+        val oneLine = topInset()
+
+        type("\nSecond line")
+        assertEquals("第二行不得让首行上下移动", oneLine, topInset(), 1f)
+        // 贴顶意味着文字块上方只剩容器自己的上内边距：首行不能悬在框的中部
+        assertTrue("首行必须贴着输入框顶边（偏移=$oneLine）", oneLine < editableBounds().height)
+    }
+
+    /**
+     * 被调用方撑高的多行框（知识库表单的 62dp textarea）：空态占位与首行文字必须贴顶，
+     * 而不是悬在多出来的高度中间；换行后首行同样不位移。
+     */
+    @Test
+    fun `a multi line field stretched taller keeps its first line at the top`() {
+        mount(maxLines = 5, modifier = Modifier.heightIn(min = 62.dp))
+        val empty = editableBounds()
+        val field = rule.onNodeWithTag(fieldTag).fetchSemanticsNode().boundsInRoot
+        assertTrue("夹具前提：挂载点必须比一行文字高，否则量不出悬空", field.height > empty.height + 1f)
+
+        val emptyInset = topInset()
+        assertTrue("空态首行必须贴着输入框顶边（偏移=$emptyInset）", emptyInset < empty.height)
+
+        type("Abc")
+        assertEquals("输入不得让首行上下移动", emptyInset, topInset(), 1f)
+
+        type("\nSecond line")
+        assertEquals("换行不得让首行上下移动", emptyInset, topInset(), 1f)
     }
 }

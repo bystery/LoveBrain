@@ -8,8 +8,8 @@ import org.junit.Test
 import java.io.File
 
 /**
- * [LbFieldInput] 的行盒不变量：占位与真实文字共用同一行盒样式、由同一个父统一居中，
- * 单行框走 Compose 单行分支。任何一条回退都会让光标相对输入框上下跳。
+ * [LbFieldInput] 的行盒不变量：占位与真实文字共用同一行盒样式、由同一个父统一摆放
+ * （单行框居中、多行框贴顶），单行框走 Compose 单行分支。任何一条回退都会让光标或首行相对输入框上下跳。
  */
 class LbFieldInputLineBoxAuditTest {
 
@@ -62,8 +62,8 @@ class LbFieldInputLineBoxAuditTest {
     @Test
     fun `placeholder and editable text are stacked in one box instead of centered separately`() {
         val field = field()
-        val boxOpen = field.indexOf("contentAlignment = Alignment.CenterStart")
-        assertTrue("占位与可编辑节点必须由同一个父统一居中", boxOpen > 0)
+        val boxOpen = field.indexOf("contentAlignment = textAlignment")
+        assertTrue("占位与可编辑节点必须由同一个父统一摆放", boxOpen > 0)
         // 父 Box 之后的整段里，子节点不得再各自 align(CenterStart)，否则又是两套独立居中。
         val stacked = field.substring(boxOpen)
         assertFalse(
@@ -71,6 +71,23 @@ class LbFieldInputLineBoxAuditTest {
             Regex("""\.align\(Alignment\.CenterStart\)""").containsMatchIn(stacked)
         )
         assertEquals("占位只许画一次", 1, Regex("""text\s*=\s*placeholder""").findAll(stacked).count())
+    }
+
+    @Test
+    fun `the shared text alignment is centered for single line fields and top aligned for multi line fields`() {
+        val field = field()
+        // 对齐只许有一个来源：align 与 contentAlignment 都读同一个值，两处各写一份就会再次分叉。
+        assertEquals(
+            "单行框整行居中、多行框贴顶",
+            1,
+            Regex(
+                    """val\s+textAlignment\s*=\s*if\s*\(isRow\)\s*Alignment\.CenterStart\s*else\s*Alignment\.TopStart"""
+                )
+                    .findAll(field)
+                    .count()
+        )
+        assertTrue("行盒在容器里的位置必须读同一个对齐", Regex("""\.align\(textAlignment\)""").containsMatchIn(field))
+        assertTrue("行盒内部的对齐必须读同一个对齐", Regex("""contentAlignment\s*=\s*textAlignment""").containsMatchIn(field))
     }
 
     @Test
