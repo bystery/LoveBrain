@@ -122,17 +122,28 @@ class ProfileViewModel(private val repository: ProfileRepository) : ViewModel() 
     private fun saveSheet(transform: (UserProfile) -> UserProfile) {
         _uiState.update { it.copy(saving = true, error = null) }
         viewModelScope.launch {
-            writes.withLock {
-                val next = transform(repository.getProfile())
-                when (val result = repository.saveProfile(next)) {
-                    CommitResult.Success -> _uiState.update {
-                        it.withProfile(next).copy(saving = false, sheet = ProfileSheetMode.Closed)
-                    }
-                    is CommitResult.Failure -> {
-                        _uiState.update { it.copy(saving = false, error = result.message) }
-                        _effects.emit(ProfileEffect.ShowMessage(result.message))
+            try {
+                writes.withLock {
+                    val next = transform(repository.getProfile())
+                    when (val result = repository.saveProfile(next)) {
+                        CommitResult.Success -> _uiState.update {
+                            it.withProfile(next).copy(saving = false, sheet = ProfileSheetMode.Closed)
+                        }
+                        is CommitResult.Failure -> {
+                            _uiState.update { it.copy(saving = false, error = result.message) }
+                            _effects.emit(ProfileEffect.ShowMessage(result.message))
+                        }
                     }
                 }
+            } catch (e: CancellationException) {
+                // 协程被取消（VM 清理）也要放开 saving 门闩；页面已不在，不必再发提示
+                _uiState.update { it.copy(saving = false) }
+                throw e
+            } catch (e: Exception) {
+                // viewModelScope 没有异常处理器，仓库抛出的异常会直接击穿到进程崩溃；
+                // 而 dispatch 入口的 saving 门闩若不复位，「我的」页此后所有点击都会被静默吞掉。
+                _uiState.update { it.copy(saving = false, error = "保存失败：${e.message ?: "未知错误"}") }
+                _effects.emit(ProfileEffect.ShowMessage("保存失败：${e.message ?: "未知错误"}"))
             }
         }
     }

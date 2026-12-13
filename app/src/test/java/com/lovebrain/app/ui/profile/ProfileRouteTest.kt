@@ -286,10 +286,13 @@ class ProfileRouteTest {
 internal class TestProfileRepository : ProfileRepository {
     val state = MutableStateFlow(UserProfile())
     var failure: String? = null
+    /** 非 null 时 [saveProfile] 直接抛出该异常，模拟磁盘满 / 数据库锁等仓库级故障。 */
+    var saveException: RuntimeException? = null
 
     override fun observeProfile() = state
     override suspend fun getProfile() = state.value
     override suspend fun saveProfile(profile: UserProfile): CommitResult {
+        saveException?.let { throw it }
         failure?.let { return CommitResult.Failure(it) }
         state.value = profile
         return CommitResult.Success
