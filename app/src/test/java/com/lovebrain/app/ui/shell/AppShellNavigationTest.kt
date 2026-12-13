@@ -45,19 +45,47 @@ class AppShellNavigationTest {
     }
 
     @Test
-    fun `a child page blocks tab selection and can open a person from home`() {
+    fun `a modal drawer blocks tab selection and back, and opening a person from home clears it`() {
         val viewModel = viewModel()
         val personId = PersonId("test-person")
         viewModel.dispatch(AppIntent.SetNavigationBlocked(AppRoute.Home, true))
         viewModel.dispatch(AppIntent.Navigate(AppRoute.Profile))
         assertEquals(AppRoute.Home, viewModel.uiState.value.route)
+        // 模态期间返回键同样不得把用户拽离当前页
+        viewModel.dispatch(AppIntent.Back)
+        assertEquals(AppRoute.Home, viewModel.uiState.value.route)
 
         viewModel.dispatch(AppIntent.OpenKnowledgeFromHome(personId))
         assertEquals(AppRoute.Knowledge(personId), viewModel.uiState.value.route)
+        assertFalse("进入目的地必须从解锁态开始", viewModel.uiState.value.navigationBlocked)
         viewModel.dispatch(AppIntent.SetNavigationBlocked(AppRoute.Home, true))
-        assertFalse(viewModel.uiState.value.navigationBlocked)
+        assertFalse("旧目的地的锁请求必须被忽略", viewModel.uiState.value.navigationBlocked)
         viewModel.dispatch(AppIntent.OpenKnowledgeFromHome(null))
         assertEquals(AppRoute.Knowledge(personId), viewModel.uiState.value.route)
+    }
+
+    /**
+     * P0-2：人物详情不再锁底栏。壳层只对「有模态抽屉」上报锁，详情屏态本身不产生 Navigate 拦截；
+     * 壳层切 Tab 前派发 GoList 让屏态归位，这里验证 ViewModel 侧的协作结果。
+     */
+    @Test
+    fun `the person detail alone never blocks navigation`() {
+        val viewModel = viewModel()
+        val personId = PersonId("test-person")
+        viewModel.dispatch(AppIntent.OpenKnowledgeFromHome(personId))
+        assertEquals(AppRoute.Knowledge(personId), viewModel.uiState.value.route)
+
+        // 详情打开期间壳层上报的是「无抽屉 = 不锁」
+        viewModel.dispatch(AppIntent.SetNavigationBlocked(AppRoute.Knowledge(personId), false))
+        assertFalse(viewModel.uiState.value.navigationBlocked)
+
+        // 三个底部区域都必须能切：首页、我的直接切走；知识库回列表（personId 清空）
+        viewModel.dispatch(AppIntent.Navigate(AppRoute.Profile))
+        assertEquals(AppRoute.Profile, viewModel.uiState.value.route)
+        viewModel.dispatch(AppIntent.Navigate(AppRoute.Knowledge()))
+        assertEquals(AppRoute.Knowledge(), viewModel.uiState.value.route)
+        viewModel.dispatch(AppIntent.Navigate(AppRoute.Home))
+        assertEquals(AppRoute.Home, viewModel.uiState.value.route)
     }
 
     @Test
@@ -69,7 +97,7 @@ class AppShellNavigationTest {
         viewModel.dispatch(AppIntent.OpenKnowledgeFromHome(personId))
         assertEquals(AppRoute.Knowledge(personId), viewModel.uiState.value.route)
 
-        // 详情内锁着底栏时返回列表：清空必须照常生效
+        // 详情内若有抽屉锁着底栏，返回列表：清空 personId 必须照常生效
         viewModel.dispatch(AppIntent.SetNavigationBlocked(AppRoute.Knowledge(personId), true))
         viewModel.dispatch(AppIntent.SyncKnowledgePerson(null))
         assertEquals(AppRoute.Knowledge(null), viewModel.uiState.value.route)

@@ -48,6 +48,7 @@ import com.lovebrain.app.model.ThemeId
 import com.lovebrain.app.model.UsageSummary
 import com.lovebrain.app.model.UserProfile
 import com.lovebrain.app.model.WeeklySummary
+import com.lovebrain.app.ui.home.HomeTags
 import com.lovebrain.app.ui.shell.AppShellScreen
 import com.lovebrain.app.viewmodel.AppShellViewModel
 import com.lovebrain.app.viewmodel.HomeViewModel
@@ -81,6 +82,8 @@ import org.robolectric.annotation.Config
  *
  * 底栏锁是三层协作的结果：`hasOpenModal` → `SetNavigationBlocked` → 底栏 `clickable(enabled)`。
  * 任何一层换成 mock 都证明不了锁真的生效，也证明不了「关抽屉后一定解锁」。
+ *
+ * 人物详情是二级页但不是模态：没有抽屉时底栏必须可切，切走的三个目的地由「详情页底栏」一组用例守住。
  *
  * 每个锁断言都先做对照组：无抽屉时点同一个底栏按钮必须能切页，否则「点了没切」恒真。
  */
@@ -221,11 +224,14 @@ class KnowledgeShellLockTest {
         assertTrue("底栏必须处于锁定态", shellVm.uiState.value.navigationBlocked)
     }
 
+    /** 无抽屉即无锁：详情页也不例外，锁只属于模态抽屉。 */
     private fun assertDrawerClosed() {
         assertFalse("hasOpenModal 必须为假", knowledgeVm.uiState.value.hasOpenModal)
-        val detailOpen = knowledgeVm.uiState.value.screen is com.lovebrain.app.feature.knowledge.KnowledgeScreenState.Detail
-        assertEquals("只有仍停在人物详情时才锁定底栏", detailOpen, shellVm.uiState.value.navigationBlocked)
+        assertFalse("无抽屉时底栏不得锁定（人物详情也不例外）", shellVm.uiState.value.navigationBlocked)
     }
+
+    private fun inDetail(): Boolean =
+        knowledgeVm.uiState.value.screen is com.lovebrain.app.feature.knowledge.KnowledgeScreenState.Detail
 
     private fun openDetailOf(id: String) {
         rule.onNodeWithTag(KnowledgeTags.PERSON_CARD).performClick()
@@ -336,10 +342,120 @@ class KnowledgeShellLockTest {
         rule.onNodeWithTag(KnowledgeTags.EMPTY_ADD_PERSON).assertIsDisplayed()
     }
 
+    // ———————————————— 详情页底栏 ————————————————
+
+    /**
+     * 需求 P0-2：进入二级知识库后，底部三个区域必须都能点。
+     * 三条用例各自从「人物详情」出发，分别验证「首页」「知识库」「我的」，互不依赖执行顺序。
+     */
+
+    @Test
+    fun `inside the detail tapping home returns to the list and switches to home`() {
+        mount(listOf(person("p1")))
+        openDetailOf("p1")
+        assertDrawerClosed()
+        assertTrue("夹具前提：必须停在人物详情", inDetail())
+
+        tapTab("首页")
+
+        assertEquals(AppRoute.Home, shellVm.uiState.value.route)
+        assertFalse("切走后屏态必须回到列表，不得残留在旧人物", inDetail())
+        rule.onNodeWithTag(HomeTags.OVERVIEW).assertIsDisplayed()
+    }
+
+    @Test
+    fun `inside the detail tapping knowledge returns to the list`() {
+        mount(listOf(person("p1")))
+        openDetailOf("p1")
+
+        tapTab("知识库")
+
+        assertTrue("点当前 Tab 只回列表，不换目的地", shellVm.uiState.value.route is AppRoute.Knowledge)
+        assertEquals("回到列表后主壳必须清空 personId", AppRoute.Knowledge(null), shellVm.uiState.value.route)
+        assertFalse(inDetail())
+        rule.onNodeWithTag(KnowledgeTags.DETAIL).assertDoesNotExist()
+        rule.onNodeWithTag(KnowledgeTags.LIST).assertIsDisplayed()
+        // 回列表后底栏照常可切：没有留下任何锁
+        tapTab("首页")
+        assertEquals(AppRoute.Home, shellVm.uiState.value.route)
+    }
+
+    @Test
+    fun `inside the detail tapping profile returns to the list and switches to profile`() {
+        mount(listOf(person("p1")))
+        openDetailOf("p1")
+
+        tapTab("我的")
+
+        assertEquals(AppRoute.Profile, shellVm.uiState.value.route)
+        assertFalse("切走后屏态必须回到列表，不得残留在旧人物", inDetail())
+        rule.onNodeWithTag("profile_route").assertIsDisplayed()
+    }
+
+    @Test
+    fun `coming back to knowledge after switching away lands on the list not the old detail`() {
+        mount(listOf(person("p1")))
+        openDetailOf("p1")
+
+        tapTab("我的")
+        assertEquals(AppRoute.Profile, shellVm.uiState.value.route)
+        tapTab("知识库")
+
+        assertTrue(shellVm.uiState.value.route is AppRoute.Knowledge)
+        assertNull("路由不得携带旧人物", (shellVm.uiState.value.route as AppRoute.Knowledge).personId)
+        assertFalse("回到知识库必须停在列表", inDetail())
+        rule.onNodeWithTag(KnowledgeTags.LIST).assertIsDisplayed()
+        rule.onNodeWithTag(KnowledgeTags.DETAIL).assertDoesNotExist()
+    }
+
+    @Test
+    fun `leaving knowledge by a non-bar navigation also resets the detail screen`() {
+        mount(listOf(person("p1")))
+        openDetailOf("p1")
+
+        // 悬浮窗「供应商设置」走的就是这条路径：不经底栏，直接 Navigate(Home)
+        shellVm.dispatch(AppIntent.Navigate(AppRoute.Home))
+        drain()
+
+        assertEquals(AppRoute.Home, shellVm.uiState.value.route)
+        assertFalse("非底栏切走时屏态同样必须归位", inDetail())
+
+        // 首页「去知识库列表」要的是列表，不能被残留的旧人物详情顶掉
+        shellVm.dispatch(AppIntent.OpenKnowledgeFromHome(null))
+        drain()
+        rule.onNodeWithTag(KnowledgeTags.LIST).assertIsDisplayed()
+        rule.onNodeWithTag(KnowledgeTags.DETAIL).assertDoesNotExist()
+    }
+
+    @Test
+    fun `tapping the active knowledge tab on the list does nothing`() {
+        mount(listOf(person("p1")))
+        assertDrawerClosed()
+
+        // 对照：重选回调只在人物详情下生效，列表页点「知识库」不得产生任何副作用
+        tapTab("知识库")
+        assertTrue(shellVm.uiState.value.route is AppRoute.Knowledge)
+        assertFalse(inDetail())
+        rule.onNodeWithTag(KnowledgeTags.LIST).assertIsDisplayed()
+    }
+
+    @Test
+    fun `back inside the detail still returns to the list`() {
+        mount(listOf(person("p1")))
+        openDetailOf("p1")
+
+        rule.activityRule.scenario.onActivity { it.onBackPressedDispatcher.onBackPressed() }
+        drain()
+
+        assertFalse("解锁底栏不得改变返回键：详情页返回仍是回列表", inDetail())
+        assertTrue("回列表不得顺带切走目的地", shellVm.uiState.value.route is AppRoute.Knowledge)
+        rule.onNodeWithTag(KnowledgeTags.LIST).assertIsDisplayed()
+    }
+
     // ———————————————— 详情页抽屉 ————————————————
 
     @Test
-    fun `dismissing the manage drawer keeps tabs locked until leaving the detail`() {
+    fun `dismissing the manage drawer unlocks the bar even inside the detail`() {
         mount(listOf(person("p1")))
         openDetailOf("p1")
         assertDrawerClosed()
@@ -349,17 +465,13 @@ class KnowledgeShellLockTest {
         rule.onNodeWithTag(KnowledgeTags.MANAGE_SHEET).assertIsDisplayed()
         assertLocked()
         tapTab("我的")
-        assertTrue(shellVm.uiState.value.route is AppRoute.Knowledge)
+        assertTrue("抽屉打开时点底栏不得切页", shellVm.uiState.value.route is AppRoute.Knowledge)
 
         tapScrim()
         rule.onNodeWithTag(KnowledgeTags.MANAGE_SHEET).assertDoesNotExist()
         assertDrawerClosed()
-        assertTrue(knowledgeVm.uiState.value.screen is com.lovebrain.app.feature.knowledge.KnowledgeScreenState.Detail)
-        tapTab("我的")
-        assertTrue(shellVm.uiState.value.route is AppRoute.Knowledge)
-        rule.activityRule.scenario.onActivity { it.onBackPressedDispatcher.onBackPressed() }
-        drain()
-        assertDrawerClosed()
+        assertTrue("关抽屉只收抽屉，人还在详情页", inDetail())
+        // 解锁必须是真的：关抽屉后底栏立刻能切走
         tapTab("我的")
         assertEquals(AppRoute.Profile, shellVm.uiState.value.route)
     }
@@ -385,15 +497,12 @@ class KnowledgeShellLockTest {
         drain()
         rule.onNodeWithTag(KnowledgeTags.EDITOR_SHEET).assertDoesNotExist()
         assertDrawerClosed()
-        rule.activityRule.scenario.onActivity { it.onBackPressedDispatcher.onBackPressed() }
-        drain()
-        assertDrawerClosed()
         tapTab("我的")
         assertEquals("放弃编辑后底栏必须真的能用", AppRoute.Profile, shellVm.uiState.value.route)
     }
 
     @Test
-    fun `saving closes the content editor and preserves the detail lock`() {
+    fun `saving closes the content editor and unlocks the bar inside the detail`() {
         mount(listOf(person("p1")))
         openDetailOf("p1")
 
@@ -402,12 +511,15 @@ class KnowledgeShellLockTest {
         rule.onNodeWithTag(KnowledgeTags.CONTENT_EDITOR).assertIsDisplayed()
         assertLocked()
         tapTab("首页")
-        assertTrue(shellVm.uiState.value.route is AppRoute.Knowledge)
+        assertTrue("抽屉打开时点底栏不得切页", shellVm.uiState.value.route is AppRoute.Knowledge)
 
         rule.onNodeWithTag(KnowledgeTags.CONTENT_EDITOR_SAVE).performClick()
         drain()
         rule.onNodeWithTag(KnowledgeTags.CONTENT_EDITOR).assertDoesNotExist()
         assertDrawerClosed()
+        assertTrue("保存只收编辑器，人还在详情页", inDetail())
+        tapTab("首页")
+        assertEquals("保存后底栏必须真的能用", AppRoute.Home, shellVm.uiState.value.route)
     }
 
     @Test

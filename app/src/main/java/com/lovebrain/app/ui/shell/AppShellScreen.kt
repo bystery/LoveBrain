@@ -72,7 +72,7 @@ import kotlinx.coroutines.flow.map
 
 /**
  * 统一三 Tab 主壳：
- * 子页和弹窗打开时保留底栏，暂时禁用导航。
+ * 抽屉/弹窗打开时保留底栏，暂时禁用导航；人物详情不是模态，底栏保持可切。
  */
 @Composable
 fun AppShellScreen(
@@ -89,10 +89,11 @@ fun AppShellScreen(
     val knowledgeState by knowledgeVm.uiState.collectAsState()
     val profileState by profileVm.uiState.collectAsState()
 
+    // 人物详情是二级页但不是模态：底栏保持可点，切 Tab 时由下方 onSelect 先退回列表。
+    // Why 抽屉仍算子页：抽屉是模态层，底下内容不应被切走。
     val childOpen = when (shellState.route) {
         AppRoute.Home -> homeState.page != HomePage.OVERVIEW || homeState.hasOpenModal
-        is AppRoute.Knowledge -> knowledgeState.hasOpenModal ||
-            knowledgeState.screen is KnowledgeScreenState.Detail
+        is AppRoute.Knowledge -> knowledgeState.hasOpenModal
         AppRoute.Profile -> profileState.hasOpenModal
     }
     LaunchedEffect(childOpen, shellState.route) {
@@ -126,6 +127,15 @@ fun AppShellScreen(
             }
     }
 
+    // 离开知识库目的地时详情屏态必须归位：底栏已解锁，悬浮窗「供应商设置」等不经底栏的
+    // Navigate(Home) 也会直接切走，否则屏态残留在旧人物，下次回知识库仍停在详情。
+    LaunchedEffect(shellState.route.destination) {
+        if (shellState.route.destination != MainDestination.KNOWLEDGE) {
+            val screen = knowledgeVm.uiState.value.screen
+            if (screen is KnowledgeScreenState.Detail) knowledgeVm.dispatch(KnowledgeIntent.GoList)
+        }
+    }
+
     Scaffold(
         containerColor = palette.bg,
         // Why: 沉浸式下由壳层自己分配安全区——内容留出状态栏，底栏留出导航条；
@@ -135,11 +145,18 @@ fun AppShellScreen(
             BottomNavigationBar(
                 active = shellState.route.destination,
                 enabled = !childOpen && !shellState.navigationBlocked,
+                reselectEnabled = shellState.route is AppRoute.Knowledge &&
+                    knowledgeState.screen is KnowledgeScreenState.Detail,
                 onSelect = { dest ->
                     val target = when (dest) {
                         MainDestination.HOME -> AppRoute.Home
                         MainDestination.KNOWLEDGE -> AppRoute.Knowledge()
                         MainDestination.PROFILE -> AppRoute.Profile
+                    }
+                    // 从人物详情切 Tab：先回列表，让 KnowledgeViewModel 的屏态与路由同时归位，
+                    // 否则下次回到知识库仍停在旧人物详情。
+                    if (knowledgeState.screen is KnowledgeScreenState.Detail) {
+                        knowledgeVm.dispatch(KnowledgeIntent.GoList)
                     }
                     onShellIntent(AppIntent.Navigate(target))
                 }
@@ -188,6 +205,8 @@ private val NAV_ITEMS = listOf(
 private fun BottomNavigationBar(
     active: MainDestination,
     enabled: Boolean,
+    /** 点当前 Tab 是否也回调 onSelect；仅知识库停在人物详情时为真。 */
+    reselectEnabled: Boolean = false,
     onSelect: (MainDestination) -> Unit
 ) {
     val palette = LoveBrainTheme.colors
@@ -259,9 +278,14 @@ private fun BottomNavigationBar(
                         item = item,
                         selected = item.destination == active,
                         enabled = enabled,
+                        reselectEnabled = reselectEnabled,
                         modifier = Modifier.weight(1f),
                         onClick = {
                             if (item.destination != active) {
+                                LoveBrainHaptics.threshold(haptics)
+                                onSelect(item.destination)
+                            } else if (reselectEnabled) {
+                                // 点当前 Tab 只有一种响应：停在人物详情时点「知识库」回列表。
                                 LoveBrainHaptics.threshold(haptics)
                                 onSelect(item.destination)
                             }
@@ -284,6 +308,7 @@ private fun NavButton(
     item: NavItem,
     selected: Boolean,
     enabled: Boolean,
+    reselectEnabled: Boolean,
     modifier: Modifier = Modifier,
     onClick: () -> Unit
 ) {
