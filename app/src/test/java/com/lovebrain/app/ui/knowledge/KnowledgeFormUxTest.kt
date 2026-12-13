@@ -162,22 +162,98 @@ class KnowledgeFormUxTest {
         assertTrue("必须把 saving 交给 contentLocked", hasNamedArg(argsOf(editor, "KnowledgeSheet("), "contentLocked"))
     }
 
-    /** 锁定层必须真的拦住触摸并藏起读屏语义，否则「锁住」只是句空话。 */
+    /**
+     * 锁定必须真的关掉正文的滚动能力，同时不把正文移出组合。
+     *
+     * 为什么不再断言「锁定层 + clearAndSetSemantics」：那是一个**兄弟**节点，`clearAndSetSemantics`
+     * 只清自己这棵子树，盖不住底下的表单——读屏照样能线性导航到并激活「删除 / 添加」钮，
+     * 硬件键盘照样能往仍获焦的输入框里敲字（B-KB-1）。判据因此改成钉住真正起作用的两件事：
+     * 滚动容器以 `enabled = !contentLocked` 挂着，且源码里不再残留那层假的语义清除。
+     */
     @Test
-    fun `sheet content lock swallows pointers and hides semantics`() {
+    fun `sheet content lock disables scrolling without removing the body or faking semantics`() {
         val sheet = source("ui/knowledge/KnowledgeSheet.kt")
-        val lockAt = sheet.indexOf("if (contentLocked) {")
-        assertTrue("正文必须保留组合：锁定层只在 contentLocked 为真时叠加", lockAt >= 0)
-        val lock = sheet.substring(lockAt, (lockAt + 600).coerceAtMost(sheet.length))
-        assertTrue("锁定层要铺满正文", lock.contains("matchParentSize()"))
-        assertTrue("锁定层要对读屏隐藏底下的表单", lock.contains("clearAndSetSemantics"))
-        assertTrue("锁定层要吞掉指针事件", lock.contains("PointerEventPass.Initial"))
-        // 锁定层叠在正文之上、页脚之前：正文 content() 仍在它之前被组合，没有被跳过
-        val contentAt = sheet.indexOf("content()")
-        assertTrue("正文必须先于锁定层组合", contentAt in 0 until lockAt)
+        assertTrue(
+            "锁定必须关掉滚动容器自己的滚动能力（拖拽 + 硬件方向键）",
+            sheet.contains(".verticalScroll(rememberScrollState(), enabled = !contentLocked)")
+        )
+        // 只看正文这一段：遮罩层自己合法地用了 matchParentSize()
+        val body = sheet.substring(sheet.indexOf("verticalScroll(rememberScrollState()"), sheet.indexOf("footer()"))
+        assertFalse("正文容器上不得清语义：那会把输入框从语义树整个拿掉，读屏用户反而不知道表单还在", body.contains("clearAndSetSemantics"))
+        assertFalse("不得再叠一层「锁定层」冒充禁用", sheet.contains("if (contentLocked)"))
+        // 正文 content() 仍被无条件组合：没有 if (contentLocked) 把它跳过
+        assertTrue("正文必须无条件组合", body.contains("content()"))
+        assertFalse("不得用 return 跳过正文来禁用", Regex("""if\s*\(contentLocked\)\s*(\{)?\s*return""").containsMatchIn(sheet))
     }
 
-    /** 其余表单不传 contentLocked 时默认不锁：它们的禁用仍由各自的 `enabled = !saving` 负责。 */
+    /**
+     * 读屏点击与硬件键盘走的是各控件自己的 `enabled`，不经过滚动容器（见上一条）。
+     * 所以内容编辑器**正文**里的每一个输入框与操作钮都必须把 `enabled` 接到 `saving` 上——少一个就是一个漏洞。
+     * 判据只扫 `KnowledgeSheet(...) { … }` 的尾随 lambda（正文），逐个调用点按括号配对取实参来认，缺哪个点名哪个；
+     * 渲染层的 Disabled 语义由 `KnowledgeFormRenderTest` 验证。
+     */
+    @Test
+    fun `every content editor input and action is wired to the saving flag`() {
+        val editor = source("ui/knowledge/ContentEditorSheet.kt")
+        val inputs = Regex("""\bLbFieldInput\(""").findAll(editor).count()
+        assertTrue("内容编辑器的输入框数量变了（$inputs），请同步本用例与渲染层用例", inputs == 17)
+        val body = editor.substring(
+            editor.indexOf("{", SourceScan.closeIndexOf(editor, editor.indexOf("KnowledgeSheet(") + "KnowledgeSheet".length) - 1),
+            editor.indexOf("if (confirmDiscard)")
+        )
+
+        /** [name] 在正文里的每个调用点的实参片段。 */
+        fun callArgs(name: String): List<String> {
+            val calls = mutableListOf<String>()
+            var from = 0
+            while (true) {
+                val at = body.indexOf("$name(", from).takeIf { it >= 0 } ?: break
+                from = at + name.length
+                val open = at + name.length - 1
+                calls += body.substring(open + 1, SourceScan.closeIndexOf(body, open) - 1)
+            }
+            assertTrue("正文里找不到 $name 的调用点，判据定位失效", calls.isNotEmpty())
+            return calls
+        }
+
+        val unlocked = mutableListOf<String>()
+        listOf("LbFieldInput", "SecondaryButton", "MiniFilterChip", "MemoryStatusOptionChip", "StructuredItemCard", "PressScaleBox").forEach { control ->
+            callArgs(control).forEachIndexed { i, args ->
+                // 「添加」钮是「有输入 且 不在保存」两个条件的合取，所以判「实参里出现 !saving」而不是字面 `enabled = !saving`
+                if (!args.contains("!saving")) unlocked += "${control}#${i + 1}: ${args.trim().take(40)}…"
+            }
+        }
+        assertTrue("以下控件没有把 enabled 接到 saving，保存期间读屏 / 键盘仍可操作：\n$unlocked", unlocked.isEmpty())
+
+        // 结构卡与芯片的形参必须真的把 enabled 透传给 PressScaleBox，否则调用点传了也白传
+        listOf("private fun StructuredItemCard(", "private fun MiniFilterChip(", "private fun MemoryStatusOptionChip(").forEach { decl ->
+            val at = editor.indexOf(decl)
+            assertTrue("找不到声明：$decl", at >= 0)
+            val signature = editor.substring(at, editor.indexOf("{", at))
+            assertTrue("$decl 必须声明 enabled 形参", signature.contains("enabled: Boolean"))
+            assertTrue("$decl 必须把 enabled 透传给 PressScaleBox", argsOf(editor.substring(at), "PressScaleBox(").contains("enabled = enabled"))
+        }
+    }
+
+    /**
+     * 补充互动的内联月历是同一根因下的另一处漏洞：保存期间翻月、选日、手输日期全都还是活的。
+     * 面板的每个可操作控件都必须吃调用点传进来的 [enabled]。
+     */
+    @Test
+    fun `inline date picker locks every control while saving`() {
+        val sheet = source("ui/knowledge/SupplementSheet.kt")
+        val call = sheet.substring(sheet.indexOf("InlineDatePickerPanel("))
+        assertTrue("调用点必须把 saving 传给面板", hasNamedArg(argsOf(call, "InlineDatePickerPanel("), "enabled"))
+        val panelAt = sheet.indexOf("private fun InlineDatePickerPanel(")
+        val signature = sheet.substring(panelAt, sheet.indexOf("{", panelAt))
+        assertTrue("面板必须声明 enabled 形参", signature.contains("enabled: Boolean"))
+        val body = sheet.substring(sheet.indexOf("{", panelAt))
+        val wired = Regex("""enabled\s*=\s*enabled""").findAll(body).count()
+        // 上月 / 下月 / 日期格 三颗 PressScaleBox + 手输框
+        assertEquals("翻月、选日、手输都必须吃 enabled", 4, wired)
+    }
+
+    /** 其余表单不传 contentLocked：保存期间它们靠各自的 `enabled = !saving` 锁控件，正文仍可滚动回看。 */
     @Test
     fun `content lock is opt-in and off by default`() {
         val sheet = source("ui/knowledge/KnowledgeSheet.kt")
@@ -190,7 +266,7 @@ class KnowledgeFormUxTest {
             "ui/knowledge/TransferSheet.kt"
         ).forEach { path ->
             val call = argsOf(source(path), "KnowledgeSheet(")
-            assertFalse("$path 未接入锁定层，不得传 contentLocked", hasNamedArg(call, "contentLocked"))
+            assertFalse("$path 不锁滚动，不得传 contentLocked", hasNamedArg(call, "contentLocked"))
         }
     }
 

@@ -131,7 +131,12 @@ internal fun Modifier.knowledgePanelMotion(): Modifier {
  * [error] 是表单级的校验错误：画在**页脚**（保存钮正上方）而不是正文末尾——正文会滚动，
  * 长表单把错误排在最后一项时用户按了保存却看不到任何反馈。
  *
- * [contentLocked] 为真时正文不可点、不可滚、对读屏隐藏，但**保持组合**：保存期间表单原样留在原地。
+ * [contentLocked] 为真时正文滚不动（拖拽与硬件方向键都由 `verticalScroll(enabled = false)` 拦下），
+ * 正文**保持组合**（保存期间表单原样留在原地）。它**不**拦截、也**不**隐藏正文里各控件的语义：
+ * 读屏的点击走控件自己的语义 `OnClick` 动作、硬件键盘走焦点，都不经过滚动容器，所以锁定期间
+ * 正文里的每个输入框与操作钮必须另外传 `enabled = false`——那是读屏与键盘唯一的闸门。
+ * （`verticalScroll` 在 `enabled = false` 时仍向无障碍发布 `ScrollBy`，这是 Compose 1.6.8 的既有行为：
+ * 它只滚动视口、不改任何草稿，不属于保存期间的风险面。）
  */
 @Composable
 fun KnowledgeSheet(
@@ -196,28 +201,18 @@ fun KnowledgeSheet(
                     onDismiss = onDismiss,
                     headBottom = headBottom
                 )
-                // 正文是「滚动列 + 可选的锁定层」叠放：锁定时表单保持组合，只是摸不到——
-                // 把它从组合里拿走来禁用会让滚动区塌成 0 高，抽屉在保存的一瞬间缩一下
-                Box(modifier = Modifier.fillMaxWidth().weight(1f, fill = false)) {
-                    Column(
-                        modifier = Modifier
-                            .fillMaxWidth()
-                            .verticalScroll(rememberScrollState())
-                    ) {
-                        content()
-                    }
-                    if (contentLocked) {
-                        Box(
-                            modifier = Modifier
-                                .matchParentSize()
-                                .clearAndSetSemantics { }
-                                .pointerInput(Unit) {
-                                    awaitPointerEventScope {
-                                        while (true) awaitPointerEvent(PointerEventPass.Initial).changes.forEach { it.consume() }
-                                    }
-                                }
-                        )
-                    }
+                // 正文始终挂着同一个滚动状态、始终在组合里：锁定只是把它的滚动能力关掉——
+                // 拖拽与硬件方向键由 verticalScroll 自己的 enabled 拦下。拿走来禁用会让滚动区塌成 0 高，
+                // 抽屉在保存的一瞬间缩一下，解锁后滚动位置也归零。
+                // 这里刻意不叠「吞指针的覆盖层」：它拦不住读屏的语义点击与硬件键盘（那是各控件自己的 enabled 管的），
+                // 却会让人误以为表单已经锁死。
+                Column(
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .weight(1f, fill = false)
+                        .verticalScroll(rememberScrollState(), enabled = !contentLocked)
+                ) {
+                    content()
                 }
                 Column(
                     modifier = Modifier

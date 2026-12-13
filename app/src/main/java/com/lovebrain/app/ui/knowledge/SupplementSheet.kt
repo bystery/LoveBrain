@@ -237,6 +237,7 @@ fun SupplementSheet(
             InlineDatePickerPanel(
                 selectedDateIso = date,
                 hasError = dateError != null,
+                enabled = !saving,
                 onSelectDate = { picked ->
                     date = picked
                     error = null
@@ -337,11 +338,12 @@ private fun DateQuickChip(
     }
 }
 
-/** 抽屉内联 Compose 月历 + YYYY-MM-DD 输入：不弹窗、不抢焦点、适配深浅主题。 */
+/** 抽屉内联 Compose 月历 + YYYY-MM-DD 输入：不弹窗、不抢焦点、适配深浅主题。[enabled] 为假时翻月、选日、手输全部锁住（保存期间）。 */
 @Composable
 private fun InlineDatePickerPanel(
     selectedDateIso: String,
     hasError: Boolean,
+    enabled: Boolean,
     onSelectDate: (String) -> Unit,
     onManualChange: (String) -> Unit
 ) {
@@ -368,6 +370,7 @@ private fun InlineDatePickerPanel(
         ) {
             PressScaleBox(
                 onClick = { visibleMonth = visibleMonth.minusMonths(1) },
+                enabled = enabled,
                 role = Role.Button,
                 contentDescription = "上个月",
                 modifier = Modifier.size(AppDimens.TOUCH_TARGET_MIN_DP.dp)
@@ -381,6 +384,7 @@ private fun InlineDatePickerPanel(
             )
             PressScaleBox(
                 onClick = { visibleMonth = visibleMonth.plusMonths(1) },
+                enabled = enabled,
                 role = Role.Button,
                 contentDescription = "下个月",
                 modifier = Modifier.size(AppDimens.TOUCH_TARGET_MIN_DP.dp)
@@ -416,6 +420,7 @@ private fun InlineDatePickerPanel(
                         val isSelected = day.toString() == selectedDateIso.trim()
                         PressScaleBox(
                             onClick = { onSelectDate(day.toString()) },
+                            enabled = enabled,
                             role = Role.Button,
                             contentDescription = day.toString(),
                             modifier = Modifier.weight(1f).heightIn(min = 38.dp)
@@ -443,6 +448,7 @@ private fun InlineDatePickerPanel(
             value = selectedDateIso,
             onValueChange = onManualChange,
             placeholder = "YYYY-MM-DD",
+            enabled = enabled,
             hasError = hasError,
             textStyle = KnowledgeText.FieldInput
         )
