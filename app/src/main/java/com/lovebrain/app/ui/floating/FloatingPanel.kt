@@ -133,7 +133,8 @@ fun FloatingPanelRoot(
                 FloatingIntent.ConfirmAdvisorNote, FloatingIntent.ClearAdvisorNote,
                 FloatingIntent.GenerateReply, FloatingIntent.RegenerateReply,
                 FloatingIntent.GenerateShare, FloatingIntent.NextRound,
-                FloatingIntent.DiscardRound, FloatingIntent.CloseSettings,
+                FloatingIntent.DiscardRound, FloatingIntent.ConfirmDiscardRound,
+                FloatingIntent.CancelDiscardRound, FloatingIntent.CloseSettings,
                 FloatingIntent.BackToMessages,
                 is FloatingIntent.AddManualMessage, is FloatingIntent.SwitchScreen,
                 is FloatingIntent.SetEditingAdvisorNote, is FloatingIntent.Settings ->

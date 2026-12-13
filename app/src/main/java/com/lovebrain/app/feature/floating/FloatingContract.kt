@@ -13,6 +13,7 @@ import com.lovebrain.app.model.PersonId
 import com.lovebrain.app.model.PersonSummary
 import com.lovebrain.app.model.ReplyCandidate
 import com.lovebrain.app.model.RoundContext
+import com.lovebrain.app.model.RoundId
 import com.lovebrain.app.model.ShareResult
 import com.lovebrain.app.model.ThemeId
 import com.lovebrain.app.model.UsageSummary
@@ -104,8 +105,19 @@ data class FloatingUiState(
     val usage: UsageSummary? = null,
     val lastError: String? = null,
     /** 刚被横滑删掉、还能撤销的那一条；null = 没有可撤销的删除 */
-    val pendingMessageRemoval: PendingMessageRemoval? = null
+    val pendingMessageRemoval: PendingMessageRemoval? = null,
+    /**
+     * 「放弃本轮」已点了一下、正在等用户确认——记的是它针对的那一轮。
+     * 换了一批候选、回了消息屏、进了下一轮，这个 id 就对不上当前轮次，确认条自然失效，
+     * 各条离开结果屏的路径不必各自记得去清它。
+     */
+    val confirmDiscardRoundId: RoundId? = null
 ) {
+    /** 当前结果屏上是否正挂着「确认放弃」条 */
+    val confirmDiscardRound: Boolean
+        get() = confirmDiscardRoundId != null &&
+            (round as? RoundState.Results)?.context?.roundId == confirmDiscardRoundId
+
     val activeAdvice: GuideAdvice
         get() = guideCache?.defaultAdvice ?: DEFAULT_LOCAL_ADVICE
 
@@ -140,7 +152,10 @@ sealed interface FloatingIntent {
     data class ToggleSelectCandidate(val id: CandidateId) : FloatingIntent
     data class CopyCandidate(val id: CandidateId) : FloatingIntent
     data object NextRound : FloatingIntent
+    /** 有候选时只进入确认态；没有候选（或正在生成）才直接放弃 */
     data object DiscardRound : FloatingIntent
+    data object ConfirmDiscardRound : FloatingIntent
+    data object CancelDiscardRound : FloatingIntent
 
     // 02_share 有事分享
     data object OpenShareTags : FloatingIntent

@@ -39,6 +39,7 @@ import androidx.compose.ui.draw.clip
 import androidx.compose.ui.platform.LocalView
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.semantics.Role
+import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import com.lovebrain.app.ReplyCardLayout
 import com.lovebrain.app.core.designsystem.FloatingSemantics
@@ -68,6 +69,8 @@ internal object ResultsTags {
     const val NEXT_ROUND = "floating_next_round"
     const val BACK_TO_MESSAGES = "floating_back_to_messages"
     const val DISCARD = "floating_discard_round"
+    const val CONFIRM_DISCARD = "floating_confirm_discard_round"
+    const val KEEP_ROUND = "floating_keep_round"
 }
 
 @Composable
@@ -187,27 +190,59 @@ private fun ResultActions(
                 horizontalPadding = 4.dp
             )
         }
-        Row(
-            Modifier.fillMaxWidth(),
-            verticalAlignment = Alignment.CenterVertically,
-            horizontalArrangement = Arrangement.spacedBy(4.dp)
-        ) {
-            ReplyLayoutOptions(state.settings.replyCardLayout, onIntent, compact = true)
-            Spacer(Modifier.weight(1f))
-            PanelAction(
-                "返回消息",
-                onClick = { onIntent(FloatingIntent.BackToMessages) },
-                enabled = !state.committingRound,
-                modifier = Modifier.testTag(ResultsTags.BACK_TO_MESSAGES),
-                height = 25.dp, horizontalPadding = 5.dp
-            )
-            PanelAction(
-                "放弃本轮",
-                onClick = { onIntent(FloatingIntent.DiscardRound) },
-                enabled = !state.committingRound,
-                modifier = Modifier.testTag(ResultsTags.DISCARD),
-                height = 25.dp, horizontalPadding = 5.dp
-            )
+        if (state.confirmDiscardRound) {
+            // 「放弃本轮」点过一下：整行换成内联确认条，丢弃多少条候选写在明面上，
+            // 真正执行的那颗做成描边样式，与旁边「继续挑选」明确区分
+            val candidateCount = (state.round as? RoundState.Results)?.candidates?.size ?: 0
+            Row(
+                Modifier.fillMaxWidth()
+                    .background(palette.soft, RoundedCornerShape(MotionTokens.RadiusSm))
+                    .padding(start = 8.dp),
+                verticalAlignment = Alignment.CenterVertically,
+                horizontalArrangement = Arrangement.spacedBy(5.dp)
+            ) {
+                Text(
+                    "将丢弃 $candidateCount 条候选",
+                    Modifier.weight(1f),
+                    style = PanelLabel, color = palette.textSecondary,
+                    maxLines = 1, overflow = TextOverflow.Ellipsis
+                )
+                PanelAction(
+                    "继续挑选",
+                    onClick = { onIntent(FloatingIntent.CancelDiscardRound) },
+                    modifier = Modifier.testTag(ResultsTags.KEEP_ROUND),
+                    height = 28.dp, horizontalPadding = 8.dp
+                )
+                PanelAction(
+                    "确认放弃",
+                    onClick = { onIntent(FloatingIntent.ConfirmDiscardRound) },
+                    modifier = Modifier.testTag(ResultsTags.CONFIRM_DISCARD),
+                    height = 28.dp, horizontalPadding = 8.dp, outlined = true
+                )
+            }
+        } else {
+            Row(
+                Modifier.fillMaxWidth(),
+                verticalAlignment = Alignment.CenterVertically,
+                horizontalArrangement = Arrangement.spacedBy(4.dp)
+            ) {
+                ReplyLayoutOptions(state.settings.replyCardLayout, onIntent, compact = true)
+                Spacer(Modifier.weight(1f))
+                PanelAction(
+                    "返回消息",
+                    onClick = { onIntent(FloatingIntent.BackToMessages) },
+                    enabled = !state.committingRound,
+                    modifier = Modifier.testTag(ResultsTags.BACK_TO_MESSAGES),
+                    height = 25.dp, horizontalPadding = 5.dp
+                )
+                PanelAction(
+                    "放弃本轮",
+                    onClick = { onIntent(FloatingIntent.DiscardRound) },
+                    enabled = !state.committingRound,
+                    modifier = Modifier.testTag(ResultsTags.DISCARD),
+                    height = 25.dp, horizontalPadding = 5.dp
+                )
+            }
         }
     }
 }

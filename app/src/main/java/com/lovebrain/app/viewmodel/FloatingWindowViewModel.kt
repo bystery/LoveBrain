@@ -420,21 +420,22 @@ class FloatingWindowViewModel(
             FloatingIntent.NextRound -> commitNextRound()
             FloatingIntent.DiscardRound -> {
                 if (_uiState.value.committingRound) return
-                // 放弃本轮：在途的回复生成一并作废，否则回包会把已放弃的轮次重新立起来
-                stopReplyGeneration()
-                clearPendingRemoval()
-                if (_uiState.value.screen == PanelScreen.SETTINGS) {
-                    screenBeforeSettings = PanelScreen.INITIAL
+                val round = _uiState.value.round
+                // 刚花完钱生成出来的候选：一次误触不能全部清空。有候选就先进入确认态，
+                // 由用户在结果屏上再点一次「确认放弃」
+                if (round is RoundState.Results && round.candidates.isNotEmpty()) {
+                    val roundId = round.context.roundId
+                    _uiState.update { if (it.confirmDiscardRoundId == roundId) it else it.copy(confirmDiscardRoundId = roundId) }
+                    return
                 }
-                _uiState.update {
-                    it.copy(
-                        round = RoundState.Empty,
-                        screen = if (it.screen == PanelScreen.SETTINGS) PanelScreen.SETTINGS else PanelScreen.INITIAL,
-                        advisorNoteDraft = "",
-                        editingAdvisorNote = false,
-                        lastError = null
-                    )
-                }
+                discardRoundNow()
+            }
+            FloatingIntent.ConfirmDiscardRound -> {
+                if (_uiState.value.committingRound || !_uiState.value.confirmDiscardRound) return
+                discardRoundNow()
+            }
+            FloatingIntent.CancelDiscardRound -> _uiState.update {
+                if (it.confirmDiscardRound) it.copy(confirmDiscardRoundId = null) else it
             }
             FloatingIntent.OpenShareTags -> _uiState.update {
                 it.copy(screen = PanelScreen.INITIAL, sharePhase = SharePhase.TAGS, lastError = null)
@@ -469,6 +470,25 @@ class FloatingWindowViewModel(
             }
             is FloatingIntent.Settings -> settings.dispatch(intent)
             FloatingIntent.DismissError -> _uiState.update { it.copy(lastError = null) }
+        }
+    }
+
+    /** 真正执行「放弃本轮」：清空候选与消息、作废在途生成、回到初始屏 */
+    private fun discardRoundNow() {
+        stopReplyGeneration()
+        clearPendingRemoval()
+        if (_uiState.value.screen == PanelScreen.SETTINGS) {
+            screenBeforeSettings = PanelScreen.INITIAL
+        }
+        _uiState.update {
+            it.copy(
+                round = RoundState.Empty,
+                confirmDiscardRoundId = null,
+                screen = if (it.screen == PanelScreen.SETTINGS) PanelScreen.SETTINGS else PanelScreen.INITIAL,
+                advisorNoteDraft = "",
+                editingAdvisorNote = false,
+                lastError = null
+            )
         }
     }
 

@@ -72,7 +72,8 @@ class FloatingResultsScreenTest {
         generating: Boolean = false,
         streaming: List<ReplyCandidate> = emptyList(),
         committingRound: Boolean = false,
-        stale: Boolean = false
+        stale: Boolean = false,
+        confirmDiscardRoundId: RoundId? = null
     ) = FloatingUiState(
         screen = PanelScreen.RESULTS,
         round = RoundState.Results(
@@ -93,6 +94,7 @@ class FloatingResultsScreenTest {
         providerReady = true,
         replyProgress = if (generating) ReplyGenerationProgress(receivedCount = streaming.size) else null,
         committingRound = committingRound,
+        confirmDiscardRoundId = confirmDiscardRoundId,
         settings = FloatingSettings(replyCardLayout = layout)
     )
 
@@ -210,6 +212,53 @@ class FloatingResultsScreenTest {
                 intents
             )
         }
+    }
+
+    @Test
+    fun `discard asks for confirmation and the confirm row states how many candidates are lost`() {
+        val items = candidates(3)
+        var state by mutableStateOf(results(items))
+        mount { state }
+
+        // 平时没有确认条；点「放弃本轮」只派发 DiscardRound，由 VM 决定要不要进入确认态
+        rule.onNodeWithTag(ResultsTags.CONFIRM_DISCARD).assertDoesNotExist()
+        rule.onNodeWithTag(ResultsTags.DISCARD).performClick()
+        rule.runOnIdle {
+            assertEquals(listOf<FloatingIntent>(FloatingIntent.DiscardRound), intents)
+            state = state.copy(confirmDiscardRoundId = context.roundId)
+        }
+
+        // 确认态：整行换成确认条，条数写在明面上；「放弃本轮」原按钮让位，不会再被误点
+        rule.onNodeWithText("将丢弃 3 条候选").assertIsDisplayed()
+        rule.onNodeWithTag(ResultsTags.DISCARD).assertDoesNotExist()
+        rule.onNodeWithTag(ResultsTags.BACK_TO_MESSAGES).assertDoesNotExist()
+        rule.onNodeWithTag(ResultsTags.CONFIRM_DISCARD).assertIsDisplayed()
+        rule.onNodeWithTag(ResultsTags.KEEP_ROUND).assertIsDisplayed()
+
+        rule.onNodeWithTag(ResultsTags.KEEP_ROUND).performClick()
+        rule.runOnIdle {
+            assertEquals(FloatingIntent.CancelDiscardRound, intents.last())
+            state = state.copy(confirmDiscardRoundId = null)
+        }
+        rule.onNodeWithText("将丢弃 3 条候选").assertDoesNotExist()
+        rule.onNodeWithTag(ResultsTags.DISCARD).assertIsDisplayed()
+    }
+
+    @Test
+    fun `the confirm row disappears on its own once the round it was raised for is gone`() {
+        val items = candidates(2)
+        var state by mutableStateOf(results(items, confirmDiscardRoundId = context.roundId))
+        mount { state }
+        rule.onNodeWithText("将丢弃 2 条候选").assertIsDisplayed()
+
+        // 换了一批候选（新一轮次 id）：旧确认条不得挂在新结果上
+        val regenerated = RoundState.Results(
+            context = RoundContext(RoundId("r2"), person.id), capturedMessages = emptyList(),
+            candidates = candidates(2), generatedMessageIds = emptySet()
+        )
+        rule.runOnIdle { state = state.copy(round = regenerated) }
+        rule.onNodeWithText("将丢弃 2 条候选").assertDoesNotExist()
+        rule.onNodeWithTag(ResultsTags.DISCARD).assertIsDisplayed()
     }
 
     private fun mount(state: () -> FloatingUiState) {
