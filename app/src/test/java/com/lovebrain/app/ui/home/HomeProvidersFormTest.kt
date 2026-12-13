@@ -260,9 +260,15 @@ class HomeProvidersFormTest {
         )
         assertTrue("保存中按钮必须禁用", save.fetchSemanticsNode().config.contains(SemanticsProperties.Disabled))
 
-        val disabled = SemanticsMatcher.keyIsDefined(SemanticsProperties.Disabled)
+        // `home7_key_field` 挂在 LbFieldInput 外层 Box 上，`Disabled` 语义由内层 BasicTextField 给出；
+        // 尾部的 Key 显隐钮保存中同样禁用，按「既禁用又可编辑」把输入框单独钉出来。
         rule.onNodeWithTag(HomeTags.KEY_FIELD).performScrollTo()
-        rule.onAllNodes(hasTestTag(HomeTags.KEY_FIELD) and disabled).assertCountEquals(1)
+        rule.onAllNodes(
+            SemanticsMatcher.keyIsDefined(SemanticsProperties.Disabled) and
+                SemanticsMatcher.keyIsDefined(SemanticsProperties.EditableText) and
+                hasAnyAncestor(hasTestTag(HomeTags.KEY_FIELD)),
+            useUnmergedTree = true
+        ).assertCountEquals(1)
         // 禁用的按钮不响应点击：连点保存不得再派发 SaveProvider
         save.performClick()
         rule.waitForIdle()

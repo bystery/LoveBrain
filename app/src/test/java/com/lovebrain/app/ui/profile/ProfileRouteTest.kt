@@ -297,7 +297,9 @@ class ProfileRouteTest {
 
         // 整棵树里所有可点节点都必须属于确认层：底页的编辑胶囊、抽屉的保存 / 关闭全都让位。
         // 钉「归属」而不是钉数量——确认层自身带点击动作的节点有 4 个（遮罩、卡片各一个吃点击的空 clickable + 两个按钮）。
-        val outside = rule.onAllNodes(hasClickAction() and !hasAnyAncestor(hasTestTag("profile_discard_confirm")))
+        // 遮罩节点自己就挂着 tag，不是自己的祖先：归属判定把它并进来。
+        val discardConfirmLayer = hasTestTag("profile_discard_confirm") or hasAnyAncestor(hasTestTag("profile_discard_confirm"))
+        val outside = rule.onAllNodes(hasClickAction() and !discardConfirmLayer)
         assertTrue(
             "确认层之外仍有可触达的节点：\n" + outside.fetchSemanticsNodes().joinToString("\n") { it.config.toString() },
             outside.fetchSemanticsNodes().isEmpty()

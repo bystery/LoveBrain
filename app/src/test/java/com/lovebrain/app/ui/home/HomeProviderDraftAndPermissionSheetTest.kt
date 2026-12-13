@@ -549,9 +549,15 @@ class HomeProviderDraftAndPermissionSheetTest {
         val target = editing().draft.activeModelId
         val staleGate = CompletableDeferred<Unit>()
         var calls = 0
+        var staleProbeWasCancelled = false
         coEvery { providers.verify(any(), any(), any(), any()) } coAnswers {
             if (++calls == 1) {
-                staleGate.await() // 第一发：挂在闸门上，等被取消
+                try {
+                    staleGate.await() // 第一发：挂在闸门上，等被取消
+                } catch (e: CancellationException) {
+                    staleProbeWasCancelled = true
+                    throw e
+                }
                 ConnectionTestResult(success = true, resolvedUrl = "https://stale.example.com/v1/chat/completions")
             } else {
                 ConnectionTestResult(success = false, message = "API Key 无效，请检查密钥")
@@ -561,9 +567,11 @@ class HomeProviderDraftAndPermissionSheetTest {
         viewModel.dispatch(HomeIntent.VerifyDraftModel(target))
         drain()
         viewModel.dispatch(HomeIntent.VerifyDraftModel(target))
+        // 第二发的 mock 不挂起：drain 里当场跑完，走之前在途集合不会保留任何一格
         drain()
-
-        assertEquals("同一模型在途只算一格", setOf(target), viewModel.uiState.value.verifyingModelIds)
+        assertTrue("最新一发跑完后不得残留检测中", viewModel.uiState.value.verifyingModelIds.isEmpty())
+        // 连点真正掐断了上一发探测的 HTTP，而不是只作废它的回写资格
+        assertTrue("同一模型连点后旧探测协程应被取消", staleProbeWasCancelled)
         // 第一发被取消：即便它的闸门事后放行，也没有任何东西可回写
         staleGate.complete(Unit)
         drain()

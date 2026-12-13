@@ -139,7 +139,7 @@ class ProfileCatalogAndEditingTest {
         repository.saveException = null
         viewModel.dispatch(ProfileIntent.SaveCategoryDraft)
         advanceUntilIdle()
-        assertEquals(listOf("阅读"), repository.state.value.choices["culture"]?.get("culture"))
+        assertEquals(listOf("阅读"), repository.state.value.choices[ProfileCategory.INTERESTS.wireKey]?.get("culture"))
         assertEquals(ProfileSheetMode.Closed, viewModel.uiState.value.sheet)
         assertFalse(viewModel.uiState.value.saving)
     }
