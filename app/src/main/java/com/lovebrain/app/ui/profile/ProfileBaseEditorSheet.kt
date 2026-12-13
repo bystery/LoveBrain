@@ -82,10 +82,9 @@ internal fun ProfileBaseEditorSheet(
         return
     }
 
-    val dismiss = {
-        photos.invalidate()
-        onIntent(ProfileIntent.CloseSheet)
-    }
+    // 只发关闭意图：有未保存修改时 VM 会先弹「放弃修改？」确认层，此刻不能提前作废在途的选图请求；
+    // 暂存头像的清理由 ProfilePhotoPicker 按草稿引用关系结算，不靠这里。
+    val dismiss = { onIntent(ProfileIntent.CloseSheet) }
     ProfileSheet(
         title = "编辑资料",
         tag = "profile_base_sheet",

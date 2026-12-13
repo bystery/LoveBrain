@@ -45,7 +45,12 @@ class ProfileViewModel(private val repository: ProfileRepository) : ViewModel() 
             ProfileIntent.OpenMbtiPicker -> openSheet(ProfileSheetMode.MbtiPicker)
             ProfileIntent.OpenZodiacPicker -> openSheet(ProfileSheetMode.ZodiacPicker)
             is ProfileIntent.OpenCategoryEditor -> openCategory(intent.category)
-            ProfileIntent.CloseSheet -> openSheet(ProfileSheetMode.Closed)
+            ProfileIntent.CloseSheet -> requestClose()
+            ProfileIntent.DiscardEdits -> {
+                // 用户明确放弃：未保存的草稿随抽屉一起丢，确认层一并收起
+                _uiState.update { it.copy(sheet = ProfileSheetMode.Closed, confirmDiscard = false, error = null) }
+            }
+            ProfileIntent.KeepEditing -> _uiState.update { it.copy(confirmDiscard = false) }
             is ProfileIntent.UpdateBaseDraft -> updateEditor { it.copy(draft = intent.draft) }
             ProfileIntent.SaveBaseDraft -> saveBaseDraft()
             ProfileIntent.SaveCategoryDraft -> saveCategoryDraft()
@@ -65,7 +70,21 @@ class ProfileViewModel(private val repository: ProfileRepository) : ViewModel() 
     )
 
     private fun openSheet(sheet: ProfileSheetMode) {
-        _uiState.update { it.copy(sheet = sheet, error = null) }
+        _uiState.update { it.copy(sheet = sheet, error = null, confirmDiscard = false) }
+    }
+
+    /**
+     * 关闭抽屉的统一入口：编辑器里有未保存的修改时先请求确认，其余情况直接关。
+     * `touched` 过去只写不读——误触遮罩 / 返回键 / 关闭钮会把改了一半的资料静默丢光，
+     * 而同一 App 的知识库人物编辑、补充互动、内容编辑全都带脏检查确认。
+     */
+    private fun requestClose() {
+        val sheet = _uiState.value.sheet
+        if (sheet.hasUnsavedEdits) {
+            _uiState.update { it.copy(confirmDiscard = true) }
+        } else {
+            _uiState.update { it.copy(sheet = ProfileSheetMode.Closed, error = null) }
+        }
     }
 
     private fun openBaseEditor() {
@@ -127,7 +146,7 @@ class ProfileViewModel(private val repository: ProfileRepository) : ViewModel() 
                     val next = transform(repository.getProfile())
                     when (val result = repository.saveProfile(next)) {
                         CommitResult.Success -> _uiState.update {
-                            it.withProfile(next).copy(saving = false, sheet = ProfileSheetMode.Closed)
+                            it.withProfile(next).copy(saving = false, sheet = ProfileSheetMode.Closed, confirmDiscard = false)
                         }
                         is CommitResult.Failure -> {
                             _uiState.update { it.copy(saving = false, error = result.message) }
@@ -179,7 +198,10 @@ class ProfileViewModel(private val repository: ProfileRepository) : ViewModel() 
         when (editor) {
             is ProfileSheetMode.BaseEditor -> updateEditor { it.copy(tags = revisedChoices, customTags = revisedCustoms) }
             is ProfileSheetMode.CategoryEditor -> _uiState.update {
-                it.copy(sheet = editor.copy(choices = revisedChoices, customOptions = revisedCustoms), error = null)
+                it.copy(
+                    sheet = editor.copy(choices = revisedChoices, customOptions = revisedCustoms, touched = true),
+                    error = null
+                )
             }
             else -> error("当前抽屉不支持选择标签")
         }

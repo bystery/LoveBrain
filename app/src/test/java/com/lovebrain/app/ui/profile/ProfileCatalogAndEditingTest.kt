@@ -72,7 +72,13 @@ class ProfileCatalogAndEditingTest {
         viewModel.dispatch(ProfileIntent.AddCustomOption(habits, "schedule", "随班次变化"))
         val sheet = viewModel.uiState.value.sheet as ProfileSheetMode.CategoryEditor
         assertEquals(listOf("随班次变化"), sheet.choices["schedule"])
+        // 有未保存的勾选：关闭先要确认，不得把改动静默丢掉
         viewModel.dispatch(ProfileIntent.CloseSheet)
+        assertTrue(viewModel.uiState.value.confirmDiscard)
+        assertTrue("确认期间抽屉必须保持打开", viewModel.uiState.value.hasOpenModal)
+        assertTrue("habits" !in repository.state.value.choices)
+        viewModel.dispatch(ProfileIntent.DiscardEdits)
+        assertEquals(ProfileSheetMode.Closed, viewModel.uiState.value.sheet)
         assertTrue("habits" !in repository.state.value.choices)
     }
 
@@ -148,5 +154,91 @@ class ProfileCatalogAndEditingTest {
         assertEquals("资料暂时无法写入", viewModel.uiState.value.error)
         assertTrue(viewModel.uiState.value.hasOpenModal)
         assertTrue(testScheduler.uncaughtExceptions.isEmpty())
+    }
+
+    // ═══════════ 关闭抽屉的脏检查确认（touched 过去只写不读） ═══════════
+
+    /**
+     * How it breaks red：把 `ProfileIntent.CloseSheet` 的分支改回直接 `openSheet(Closed)`
+     * ⇒ 第二句断言红：改过的资料随一次关闭静默丢光。
+     */
+    @Test
+    fun `closing the base editor with unsaved edits asks before discarding`() = runTest {
+        val repository = TestProfileRepository()
+        val viewModel = ProfileViewModel(repository)
+        collectProfileEffects(viewModel)
+        viewModel.dispatch(ProfileIntent.OpenBaseEditor)
+        val editor = viewModel.uiState.value.sheet as ProfileSheetMode.BaseEditor
+        viewModel.dispatch(ProfileIntent.UpdateBaseDraft(editor.draft.copy(name = "阿明", intro = "改了一半的简介")))
+
+        viewModel.dispatch(ProfileIntent.CloseSheet)
+        assertTrue(viewModel.uiState.value.confirmDiscard)
+        val kept = viewModel.uiState.value.sheet as ProfileSheetMode.BaseEditor
+        assertEquals("确认期间草稿必须原样保留", "阿明", kept.draft.name)
+        assertEquals("改了一半的简介", kept.draft.intro)
+        // 模态锁不能松：确认层叠在抽屉上，底栏此时仍不可切
+        assertTrue(viewModel.uiState.value.hasOpenModal)
+
+        viewModel.dispatch(ProfileIntent.KeepEditing)
+        assertFalse(viewModel.uiState.value.confirmDiscard)
+        assertTrue(viewModel.uiState.value.hasOpenModal)
+        assertEquals("继续编辑后草稿仍在", "阿明", (viewModel.uiState.value.sheet as ProfileSheetMode.BaseEditor).draft.name)
+
+        viewModel.dispatch(ProfileIntent.CloseSheet)
+        assertTrue(viewModel.uiState.value.confirmDiscard)
+        viewModel.dispatch(ProfileIntent.DiscardEdits)
+        assertEquals(ProfileSheetMode.Closed, viewModel.uiState.value.sheet)
+        assertFalse(viewModel.uiState.value.confirmDiscard)
+        assertFalse(viewModel.uiState.value.hasOpenModal)
+        assertEquals("", repository.state.value.name)
+    }
+
+    /** 没改过就直接关：不能每次关抽屉都弹确认。 */
+    @Test
+    fun `closing an untouched editor does not ask`() = runTest {
+        val repository = TestProfileRepository()
+        val viewModel = ProfileViewModel(repository)
+        collectProfileEffects(viewModel)
+        viewModel.dispatch(ProfileIntent.OpenBaseEditor)
+        viewModel.dispatch(ProfileIntent.CloseSheet)
+        assertEquals(ProfileSheetMode.Closed, viewModel.uiState.value.sheet)
+        assertFalse(viewModel.uiState.value.confirmDiscard)
+
+        viewModel.dispatch(ProfileIntent.OpenCategoryEditor(ProfileCategory.INTERESTS))
+        viewModel.dispatch(ProfileIntent.CloseSheet)
+        assertEquals(ProfileSheetMode.Closed, viewModel.uiState.value.sheet)
+        assertFalse(viewModel.uiState.value.confirmDiscard)
+    }
+
+    /** 选择器（选了即落库）不是编辑器：关闭永不弹确认。 */
+    @Test
+    fun `closing a picker never asks for confirmation`() = runTest {
+        val repository = TestProfileRepository()
+        val viewModel = ProfileViewModel(repository)
+        collectProfileEffects(viewModel)
+        viewModel.dispatch(ProfileIntent.OpenMbtiPicker)
+        viewModel.dispatch(ProfileIntent.CloseSheet)
+        assertEquals(ProfileSheetMode.Closed, viewModel.uiState.value.sheet)
+        assertFalse(viewModel.uiState.value.confirmDiscard)
+    }
+
+    /** 保存成功后抽屉关闭，不得留下确认层。 */
+    @Test
+    fun `a successful save closes the sheet without leaving a discard confirmation`() = runTest {
+        val repository = TestProfileRepository()
+        val viewModel = ProfileViewModel(repository)
+        collectProfileEffects(viewModel)
+        viewModel.dispatch(ProfileIntent.OpenBaseEditor)
+        val editor = viewModel.uiState.value.sheet as ProfileSheetMode.BaseEditor
+        viewModel.dispatch(ProfileIntent.UpdateBaseDraft(editor.draft.copy(name = "保存的名字")))
+        viewModel.dispatch(ProfileIntent.CloseSheet)
+        assertTrue(viewModel.uiState.value.confirmDiscard)
+
+        // 确认层还开着时直接点保存（抽屉按钮在确认层下面，这里模拟任何到达 VM 的保存意图）
+        viewModel.dispatch(ProfileIntent.SaveBaseDraft)
+        advanceUntilIdle()
+        assertEquals("保存的名字", repository.state.value.name)
+        assertEquals(ProfileSheetMode.Closed, viewModel.uiState.value.sheet)
+        assertFalse(viewModel.uiState.value.confirmDiscard)
     }
 }

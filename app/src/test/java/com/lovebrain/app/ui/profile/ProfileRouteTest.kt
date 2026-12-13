@@ -235,6 +235,89 @@ class ProfileRouteTest {
         assertFalse(viewModel.uiState.value.coverExpanded)
     }
 
+    // ═══════════ 关闭抽屉的脏检查确认 ═══════════
+
+    /**
+     * How it breaks red：把 `ProfileViewModel.requestClose` 改回直接关闭
+     * ⇒ 第三步后抽屉已经没了，`profile_discard_confirm` 找不到。
+     */
+    @Test
+    fun `closing the editor after an edit asks first and keeps the draft when the user stays`() {
+        mount()
+        rule.onNodeWithText("编辑资料").performClick()
+        rule.onNodeWithContentDescription("昵称").performScrollTo().performTextReplacement("阿明")
+        assertEquals("阿明", (viewModel.uiState.value.sheet as ProfileSheetMode.BaseEditor).draft.name)
+
+        // 误触关闭钮：不得直接丢
+        rule.onNodeWithContentDescription("关闭").performClick()
+        drain()
+        rule.onNodeWithTag("profile_discard_confirm").assertIsDisplayed()
+        rule.onNodeWithTag("profile_base_sheet").assertIsDisplayed()
+        assertTrue(viewModel.uiState.value.hasOpenModal)
+
+        rule.onNodeWithTag("profile_discard_keep").performClick()
+        drain()
+        rule.onNodeWithTag("profile_discard_confirm").assertDoesNotExist()
+        val kept = viewModel.uiState.value.sheet as ProfileSheetMode.BaseEditor
+        assertEquals("选择留下后草稿必须原样还在", "阿明", kept.draft.name)
+
+        // 再关一次并明确放弃：这次才真的关
+        rule.onNodeWithContentDescription("关闭").performClick()
+        drain()
+        rule.onNodeWithTag("profile_discard_ok").performClick()
+        drain()
+        rule.onNodeWithTag("profile_discard_confirm").assertDoesNotExist()
+        rule.onNodeWithTag("profile_base_sheet").assertDoesNotExist()
+        assertFalse(viewModel.uiState.value.hasOpenModal)
+        assertEquals("", repository.state.value.name)
+    }
+
+    /** 返回键：确认层在最上层，按下等于「继续编辑」，而不是把抽屉连同修改一起关掉。 */
+    @Test
+    fun `the back key on the discard confirmation keeps the editor open`() {
+        mount()
+        rule.onNodeWithText("编辑资料").performClick()
+        rule.onNodeWithContentDescription("昵称").performScrollTo().performTextReplacement("阿明")
+        viewModel.dispatch(ProfileIntent.CloseSheet)
+        drain()
+        rule.onNodeWithTag("profile_discard_confirm").assertIsDisplayed()
+
+        rule.activityRule.scenario.onActivity { it.onBackPressedDispatcher.onBackPressed() }
+        drain()
+
+        rule.onNodeWithTag("profile_discard_confirm").assertDoesNotExist()
+        rule.onNodeWithTag("profile_base_sheet").assertIsDisplayed()
+        assertEquals("阿明", (viewModel.uiState.value.sheet as ProfileSheetMode.BaseEditor).draft.name)
+    }
+
+    /** 没改过：关闭直接关，不弹确认（否则每次关抽屉都要多点一下）。 */
+    @Test
+    fun `closing an untouched editor does not show the discard confirmation`() {
+        mount()
+        rule.onNodeWithText("编辑资料").performClick()
+        rule.onNodeWithContentDescription("关闭").performClick()
+        drain()
+        rule.onNodeWithTag("profile_discard_confirm").assertDoesNotExist()
+        rule.onNodeWithTag("profile_base_sheet").assertDoesNotExist()
+    }
+
+    /** 分类编辑器同样受保护：勾了选项再关，先确认。 */
+    @Test
+    fun `closing a category editor with a selection asks first`() {
+        mount()
+        rule.onNodeWithTag("profile_category_interests").performScrollTo().performClick()
+        // 「电影」在兴趣爱好三类里只出现一次（「阅读」同时在 culture 与 weekend，按文本定位会撞）
+        rule.onNodeWithText("电影").performScrollTo().performClick()
+        rule.onNodeWithContentDescription("关闭").performClick()
+        drain()
+        rule.onNodeWithTag("profile_discard_confirm").assertIsDisplayed()
+
+        rule.onNodeWithTag("profile_discard_ok").performClick()
+        drain()
+        rule.onNodeWithTag("profile_category_sheet").assertDoesNotExist()
+        assertEquals(emptyMap<String, List<String>>(), repository.state.value.choices)
+    }
+
     private fun mountWithPhoto() {
         val key = "lb_avatar_test.png"
         val bitmap = Bitmap.createBitmap(32, 48, Bitmap.Config.ARGB_8888)

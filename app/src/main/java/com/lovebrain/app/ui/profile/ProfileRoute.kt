@@ -119,6 +119,18 @@ fun ProfileRoute(
             }
         }
         SnackbarHost(messages, Modifier.align(Alignment.BottomCenter).padding(Spacing.md))
+        if (state.confirmDiscard) {
+            ProfileDiscardConfirm(
+                title = if (state.sheet is ProfileSheetMode.CategoryEditor) "放弃未保存的选择？" else "放弃未保存的修改？",
+                body = "关闭后刚才的修改不会保留。",
+                onKeepEditing = { viewModel.dispatch(ProfileIntent.KeepEditing) },
+                // 明确放弃才取消在途的选图请求；已选进草稿的暂存头像由 ProfilePhotoPicker 按引用关系自行结算
+                onDiscard = {
+                    photos.invalidate()
+                    viewModel.dispatch(ProfileIntent.DiscardEdits)
+                }
+            )
+        }
     }
 }
 
