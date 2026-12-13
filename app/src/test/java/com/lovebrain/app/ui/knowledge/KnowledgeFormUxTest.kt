@@ -193,4 +193,43 @@ class KnowledgeFormUxTest {
             assertFalse("$path 未接入锁定层，不得传 contentLocked", hasNamedArg(call, "contentLocked"))
         }
     }
+
+    // ———————————————— F5：导入导出进行中要有可见反馈 ————————————————
+
+    @Test
+    fun `transfer row shows a busy label only while its own stage is running`() {
+        // 自己进行中：换成进行中文案
+        assertEquals("正在导出…", transferRowTitle("导出全部人物", TransferStage.EXPORTING, TransferStage.EXPORTING))
+        assertEquals("正在读取备份…", transferRowTitle("导入知识库", TransferStage.READING, TransferStage.READING))
+        // 被另一行连带禁用：保留原标题，用户才知道灰掉的是哪一项
+        assertEquals("导入知识库", transferRowTitle("导入知识库", TransferStage.EXPORTING, TransferStage.READING))
+        assertEquals("导出全部人物", transferRowTitle("导出全部人物", TransferStage.READING, TransferStage.EXPORTING))
+        // 空闲：原标题
+        assertEquals("导出这位人物", transferRowTitle("导出这位人物", null, TransferStage.EXPORTING))
+    }
+
+    @Test
+    fun `transfer stage maps the busy flags and rejects a broken state machine`() {
+        assertNull(transferStage(exporting = false, importing = false, applying = false))
+        assertEquals(TransferStage.EXPORTING, transferStage(exporting = true, importing = false, applying = false))
+        assertEquals(TransferStage.READING, transferStage(exporting = false, importing = true, applying = false))
+        assertEquals(TransferStage.IMPORTING, transferStage(exporting = false, importing = false, applying = true))
+        val broken = runCatching { transferStage(exporting = true, importing = true, applying = false) }
+        assertTrue("两个阶段同时为真必须当场失败", broken.isFailure)
+        assertTrue(broken.exceptionOrNull() is IllegalArgumentException)
+    }
+
+    /** 三步都必须真的接上文案：导入行、导出行、确认导入钮各自引用自己的阶段。 */
+    @Test
+    fun `every transfer step routes its title through the busy label`() {
+        val sheet = source("ui/knowledge/TransferSheet.kt")
+        fun rowTitled(idle: String, own: TransferStage) =
+            sheet.contains("transferRowTitle(\"$idle\", stage, TransferStage.${own.name})")
+        assertTrue("导入行必须接上读取中文案", rowTitled("导入知识库", TransferStage.READING))
+        assertTrue("导出行必须接上导出中文案", rowTitled("导出这位人物", TransferStage.EXPORTING))
+        assertTrue("确认导入钮必须接上导入中文案",
+            sheet.contains("transferRowTitle(\"导入 \${current.envelope.records.size} 位人物\", stage, TransferStage.IMPORTING)"))
+        // 阶段必须由带互斥校验的 transferStage 从三个布尔算出，而不是在组合里手写 when 绕过校验
+        assertTrue(sheet.contains("transferStage(exporting = exporting, importing = importing, applying = applying)"))
+    }
 }
