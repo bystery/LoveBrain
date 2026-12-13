@@ -448,6 +448,23 @@ internal fun pillColours(tone: TagTone, palette: LoveBrainPalette): PillColours 
     TagTone.ACTIVE -> PillColours(palette.action, Spec.ON_ACTION, palette.accent.copy(alpha = 0.85f))
 }
 
+/**
+ * 暖色提示的字色与底色：缺项提示条、启动卡上的「去配置」引导共用。
+ *
+ * `warning(#C08435)` 直接当字色在这个暖底上只有 2.6~2.7:1（纸面本身上也才约 3.0:1），小字号下发虚；
+ * 向 dark 调深 60% 才稳过 4.5:1，同时保住暖调辨识度。五套主题逐一实算，见 HomePresentationTest。
+ */
+internal data class HintColours(val ink: Color, val background: Color, val border: Color)
+
+internal fun hintColours(palette: LoveBrainPalette): HintColours {
+    val ink = lerp(palette.warning, palette.dark, 0.60f)
+    return HintColours(
+        ink = ink,
+        background = palette.warning.copy(alpha = 0.14f),
+        border = palette.warning.copy(alpha = 0.26f)
+    )
+}
+
 @Composable
 fun Pill(text: String, tone: TagTone, modifier: Modifier = Modifier) {
     val colours = pillColours(tone, LoveBrainTheme.colors)

@@ -97,6 +97,39 @@ class HomePresentationTest {
         assertTrue("胶囊文字对比度不足 4.5:1：\n${failures.joinToString("\n")}", failures.isEmpty())
     }
 
+    @Test
+    fun `warm hint text stays readable on its own tinted background across all five themes`() {
+        // 缺项提示条（「去配置供应商 / 去授权」）是首页最关键的引导文字，10~13sp 小字。
+        // warning 原色 #C08435 在这个暖底上只有 2.6~2.7:1；回归前这里实算就是红。
+        // 承托色取 paper 与 card 两种：提示条在封面纸面与玻璃卡面之上都出现过。
+        val failures = mutableListOf<String>()
+        ThemeId.entries.forEach { theme ->
+            val palette = LoveBrainDesignTokens.palette(theme)
+            val colours = hintColours(palette)
+            listOf(palette.paper, palette.card).forEach { surface ->
+                val ratio = contrastRatio(colours.ink, colours.background over surface)
+                if (ratio < 4.5f) {
+                    failures += "$theme on #${surface.toArgb().toUInt().toString(16)}: " +
+                        String.format(java.util.Locale.ROOT, "%.2f", ratio)
+                }
+            }
+            // 同一支字也直接落在卡面上（启动卡的「去配置」引导，无暖底）
+            val onCard = contrastRatio(colours.ink, palette.card)
+            if (onCard < 4.5f) failures += "$theme bare on card: " + String.format(java.util.Locale.ROOT, "%.2f", onCard)
+        }
+        assertTrue("暖色提示文字对比度不足 4.5:1：\n${failures.joinToString("\n")}", failures.isEmpty())
+    }
+
+    @Test
+    fun `the raw warning colour is not used as hint text because it cannot reach AA`() {
+        // 这条钉住「为什么要调深」：若有人把 hintColours 的字色改回 palette.warning，本用例说明它为什么不行。
+        // warning 原色在五套主题的纸面上都到不了 4.5:1——所以提示字色必须经过向 dark 的调深。
+        val worst = ThemeId.entries.minOf { theme ->
+            contrastRatio(LoveBrainDesignTokens.palette(theme).warning, LoveBrainDesignTokens.palette(theme).paper)
+        }
+        assertTrue("warning 原色对比度前提变了，hintColours 的调深比例可以重新评估：$worst", worst < 4.5f)
+    }
+
     /** WCAG 相对亮度。 */
     private fun linear(channel: Float): Float =
         if (channel <= 0.04045f) channel / 12.92f else Math.pow(((channel + 0.055f) / 1.055f).toDouble(), 2.4).toFloat()
