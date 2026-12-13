@@ -16,6 +16,7 @@ import io.mockk.every
 import io.mockk.mockk
 import io.mockk.slot
 import io.mockk.verify
+import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.test.runTest
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertTrue
@@ -207,5 +208,41 @@ class SettingsProviderRepositoryTest {
         verify { settings.setWorkerTickets(capture(persisted)) }
         // 测通的那个地址必须就是保存后生成要 POST 的地址——两者不同就是「测通了但用不了」
         assertEquals(verified.resolvedUrl, persisted.captured.single().baseUrl)
+    }
+
+    // ═══════════ 加密存储降级必须对用户可见 ═══════════
+
+    /**
+     * How it breaks red：`readSnapshot()` 不再读 `isEncryptedStorageReady`
+     * ⇒ Keystore 不可用时快照仍报健康，供应商页永远不给警示，
+     * 用户看到的只剩「明明填过 Key，重开后却显示未配置完整」。
+     */
+    @Test
+    fun `snapshot reports degraded storage when the keystore is unavailable`() = runTest {
+        every { settings.isEncryptedStorageReady } returns false
+
+        val repo = SettingsProviderRepository(settings, gateway)
+        assertEquals(true, repo.configurations.first().storageDegraded)
+    }
+
+    @Test
+    fun `snapshot reports healthy storage by default`() = runTest {
+        every { settings.isEncryptedStorageReady } returns true
+
+        val repo = SettingsProviderRepository(settings, gateway)
+        assertEquals(false, repo.configurations.first().storageDegraded)
+    }
+
+    /** 每次落盘后回读的快照也要带上这个标记：降级是进程级状态，不随某一次保存而变。 */
+    @Test
+    fun `snapshot refreshed after a save keeps carrying the degraded flag`() = runTest {
+        every { settings.isEncryptedStorageReady } returns false
+        every { settings.getWorkerTickets() } returns emptyList()
+        every { settings.activeTicketId } returns null
+        val repo = SettingsProviderRepository(settings, gateway)
+
+        repo.save(config(), apiKeyUpdate = "sk-x")
+
+        assertEquals(true, repo.configurations.first().storageDegraded)
     }
 }

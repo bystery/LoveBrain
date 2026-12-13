@@ -149,6 +149,7 @@ object HomeTags {
     const val KEY_FIELD = "home7_key_field"
     const val KEY_TOGGLE = "home7_key_toggle"
     const val SAVE_PROVIDER = "home7_save_provider"
+    const val STORAGE_DEGRADED = "home7_storage_degraded"
     const val WEEK_TIMELINE_DATE = "home7_week_timeline_date"
     const val WEEK_CHART_TICKS = "home7_week_chart_ticks"
 }

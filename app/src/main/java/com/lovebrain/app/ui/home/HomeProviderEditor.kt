@@ -90,6 +90,9 @@ internal fun ProviderFormContent(state: HomeUiState, editor: ProviderEditorState
     ) {
         Column(modifier = Modifier.testTag(HomeTags.PROVIDER_FORM)) {
             FormIntro(isNew = isNew, draftName = draft.name)
+            if (state.providers.storageDegraded) {
+                StorageDegradedBanner(Modifier.padding(bottom = Spec.FORM_GROUP_BOTTOM), tag = HomeTags.STORAGE_DEGRADED)
+            }
             // 表单块自带底距，这里不再叠统一间隔
             BasicGroup(draft = draft, enabled = !saving, onIntent = onIntent)
             KeyGroup(

@@ -26,7 +26,7 @@ import java.util.concurrent.ConcurrentHashMap
 class SecurePrefs(context: Context) : SettingsStorePort {
 
     private val isEncrypted: Boolean
-    val isEncryptedStorageReady: Boolean get() = isEncrypted
+    override val isEncryptedStorageReady: Boolean get() = isEncrypted
     private val prefs: SharedPreferences
     private val memoryTicketKeyMap = ConcurrentHashMap<String, String>()
     private val json = Json { ignoreUnknownKeys = true }

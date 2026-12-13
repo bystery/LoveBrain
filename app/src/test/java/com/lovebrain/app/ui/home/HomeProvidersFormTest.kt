@@ -34,6 +34,7 @@ import com.lovebrain.app.model.ModelConfig
 import com.lovebrain.app.model.ModelId
 import com.lovebrain.app.model.ProviderConfig
 import com.lovebrain.app.model.ProviderId
+import com.lovebrain.app.model.ProviderSnapshot
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
 import org.junit.Assert.assertTrue
@@ -272,5 +273,52 @@ class HomeProvidersFormTest {
         val save = rule.onNodeWithTag(HomeTags.SAVE_PROVIDER).assertIsDisplayed()
         save.assertTextContains(text(R.string.home7_form_save_changes))
         assertFalse("非保存态按钮不得禁用", save.fetchSemanticsNode().config.contains(SemanticsProperties.Disabled))
+    }
+
+    // ═══════════ 加密存储降级必须对用户可见 ═══════════
+
+    /**
+     * How it breaks red：删掉 `ProviderFormContent` 里的 `if (state.providers.storageDegraded)`
+     * ⇒ 在降级机上填 Key 的用户永远不知道「这个 Key 重启就没」。
+     */
+    @Test
+    fun `the form warns when secure storage is degraded`() {
+        val editor = ProviderEditorState.Editing(originalId = providerId, draft = draft(), apiKeyDraft = "")
+        rule.setContent {
+            LoveBrainTheme {
+                HomeProvidersPage(
+                    state = HomeUiState(
+                        providerEditor = editor,
+                        providers = ProviderSnapshot(storageDegraded = true)
+                    ),
+                    onIntent = { intents += it }
+                )
+            }
+        }
+        rule.waitForIdle()
+
+        rule.onNodeWithTag(HomeTags.STORAGE_DEGRADED).performScrollTo().assertIsDisplayed()
+        rule.onNodeWithText(text(R.string.home7_provider_storage_degraded_title)).assertIsDisplayed()
+    }
+
+    @Test
+    fun `the provider list warns when secure storage is degraded`() {
+        rule.setContent {
+            LoveBrainTheme {
+                HomeProvidersPage(
+                    state = HomeUiState(providers = ProviderSnapshot(storageDegraded = true)),
+                    onIntent = { intents += it }
+                )
+            }
+        }
+        rule.waitForIdle()
+
+        rule.onNodeWithTag(HomeTags.STORAGE_DEGRADED).assertIsDisplayed()
+    }
+
+    @Test
+    fun `no warning is shown while secure storage is healthy`() {
+        mount(originalId = providerId)
+        rule.onNodeWithTag(HomeTags.STORAGE_DEGRADED).assertDoesNotExist()
     }
 }
