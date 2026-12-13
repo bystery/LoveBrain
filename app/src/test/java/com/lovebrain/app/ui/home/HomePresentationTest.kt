@@ -5,6 +5,7 @@ import androidx.compose.ui.graphics.toArgb
 import com.lovebrain.app.core.designsystem.LoveBrainDesignTokens
 import com.lovebrain.app.domain.prompt.AssetRegistry
 import com.lovebrain.app.model.ThemeId
+import com.lovebrain.app.ui.home.HomeSpec as Spec
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertNotNull
 import org.junit.Assert.assertNull
@@ -100,13 +101,16 @@ class HomePresentationTest {
     @Test
     fun `warm hint text stays readable on its own tinted background across all five themes`() {
         // 缺项提示条（「去配置供应商 / 去授权」）是首页最关键的引导文字，10~13sp 小字。
-        // warning 原色 #C08435 在这个暖底上只有 2.6~2.7:1；回归前这里实算就是红。
-        // 承托色取 paper 与 card 两种：提示条在封面纸面与玻璃卡面之上都出现过。
+        // warning 原色在暖底上只有 2.10~2.27:1；回归前这里实算就是红。
+        // 承托色取真实底色：提示条没有自己的不透明底，warning@14% 直接叠在首页整页底色上
+        // （Spec.pageBackground = wall）。wall 比 paper/card 深，只拿 paper/card 算会假绿——
+        // 0.60 的比例在 paper 上 4.53~4.90、在 wall 上只有 3.91~4.13。
         val failures = mutableListOf<String>()
         ThemeId.entries.forEach { theme ->
             val palette = LoveBrainDesignTokens.palette(theme)
             val colours = hintColours(palette)
-            listOf(palette.paper, palette.card).forEach { surface ->
+            // 第一项就是真实承托，直接引用 pageBackground 而不是写死 wall，避免底色再漂移
+            listOf(Spec.pageBackground(palette), palette.paper, palette.card).forEach { surface ->
                 val ratio = contrastRatio(colours.ink, colours.background over surface)
                 if (ratio < 4.5f) {
                     failures += "$theme on #${surface.toArgb().toUInt().toString(16)}: " +
@@ -120,10 +124,24 @@ class HomePresentationTest {
         assertTrue("暖色提示文字对比度不足 4.5:1：\n${failures.joinToString("\n")}", failures.isEmpty())
     }
 
+    /** How it breaks red：把 [hintColours] 的调深比例改回 0.60（或更低）⇒ 最差主题在 wall 上 3.91，本用例红。 */
+    @Test
+    fun `warm hint text clears AA on the real overview page background with margin`() {
+        // 页面底色是最深的承托，也是最容易失守的那个：单独钉住它，并留出一点余量。
+        // 0.76 实算 4.59~4.95；0.72 实算 4.42~4.73（ROSE / GREEN 不达标）。
+        ThemeId.entries.forEach { theme ->
+            val palette = LoveBrainDesignTokens.palette(theme)
+            val colours = hintColours(palette)
+            val onPage = contrastRatio(colours.ink, colours.background over Spec.pageBackground(palette))
+            assertTrue("$theme 暖色提示字在整页底色上只有 $onPage:1，应 ≥ 4.5:1", onPage >= 4.5f)
+        }
+    }
+
     @Test
     fun `the raw warning colour is not used as hint text because it cannot reach AA`() {
         // 这条钉住「为什么要调深」：若有人把 hintColours 的字色改回 palette.warning，本用例说明它为什么不行。
-        // warning 原色在五套主题的纸面上都到不了 4.5:1——所以提示字色必须经过向 dark 的调深。
+        // warning 原色在五套主题的纸面上都到不了 4.5:1（在真实承托 wall 的暖底上更是只有 2.1~2.3:1）——
+        // 所以提示字色必须经过向 dark 的调深。
         val worst = ThemeId.entries.minOf { theme ->
             contrastRatio(LoveBrainDesignTokens.palette(theme).warning, LoveBrainDesignTokens.palette(theme).paper)
         }

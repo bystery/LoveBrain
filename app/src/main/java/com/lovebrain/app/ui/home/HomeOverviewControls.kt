@@ -234,7 +234,10 @@ internal fun SetupHints(state: HomeUiState, onIntent: (HomeIntent) -> Unit) {
     }
 }
 
-/** 缺项提示条：暖色底 + 1dp 边框，右端是文字动作。字色见 [hintColours]（warning 原色在这个底上不达 AA）。 */
+/**
+ * 缺项提示条：暖色底 + 1dp 边框，右端是文字动作。字色见 [hintColours]。
+ * 底色是半透明的 `warning@14%`，没有自己的不透明承托，实际透出整页底色 [Spec.pageBackground]（`wall`）。
+ */
 @Composable
 private fun HintBar(text: String, action: String, tag: String, onClick: () -> Unit) {
     val colours = hintColours(LoveBrainTheme.colors)

@@ -451,13 +451,16 @@ internal fun pillColours(tone: TagTone, palette: LoveBrainPalette): PillColours 
 /**
  * 暖色提示的字色与底色：缺项提示条、启动卡上的「去配置」引导共用。
  *
- * `warning(#C08435)` 直接当字色在这个暖底上只有 2.6~2.7:1（纸面本身上也才约 3.0:1），小字号下发虚；
- * 向 dark 调深 60% 才稳过 4.5:1，同时保住暖调辨识度。五套主题逐一实算，见 HomePresentationTest。
+ * `warning(#C08435)` 直接当字色在暖底上只有 2.10~2.27:1（纸面本身上也才约 3.0:1），小字号下发虚。
+ * 承托是关键：提示条没有自己的不透明底，`warning@14%` 直接叠在首页整页底色 `wall` 上
+ * （[HomeSpec.pageBackground]），`wall` 比 paper/card 都深，所以比例必须按 wall 定：
+ * 向 dark 调深 60% 在 paper 上勉强过线、在 wall 上只有 3.91~4.13:1；调深 76% 五套主题在 wall 上
+ * 实算 4.59~4.95:1，同时保住暖调辨识度。五套主题逐一实算，见 HomePresentationTest。
  */
 internal data class HintColours(val ink: Color, val background: Color, val border: Color)
 
 internal fun hintColours(palette: LoveBrainPalette): HintColours {
-    val ink = lerp(palette.warning, palette.dark, 0.60f)
+    val ink = lerp(palette.warning, palette.dark, 0.76f)
     return HintColours(
         ink = ink,
         background = palette.warning.copy(alpha = 0.14f),
