@@ -491,6 +491,15 @@ class HomeViewModel(
                 )
             } catch (e: CancellationException) {
                 throw e
+            } catch (e: Exception) {
+                // viewModelScope 没有异常处理器：这里不接住，probe 抛出的任何异常都会直接击穿到进程崩溃。
+                // 接住后翻成可见的失败态（按钮复位 + 明确提示），用户知道发生了什么、能重试。
+                if (verifyRequestId != reqId) return@launch
+                verifyRequestId = null
+                _uiState.update {
+                    it.copy(verifyingModelId = null, verificationStatus = ConnectionVerification.FAILED)
+                }
+                _effects.tryEmit(HomeEffect.ShowMessage("连接验证失败：${e.message ?: "未知错误"}"))
             } finally {
                 if (verifyRequestId == reqId) {
                     verifyRequestId = null

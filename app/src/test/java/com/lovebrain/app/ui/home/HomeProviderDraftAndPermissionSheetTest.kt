@@ -381,6 +381,82 @@ class HomeProviderDraftAndPermissionSheetTest {
         assertEquals("列表测连不得凭空打开表单", ProviderEditorState.Closed, viewModel.uiState.value.providerEditor)
     }
 
+    // ═══════════ 探测抛异常：不得击穿进程，也不得把「检测中」永久卡住 ═══════════
+
+    /**
+     * How it breaks red：把 `runVerification` 的 `catch (e: Exception)` 删掉（回到只有 CancellationException 的旧实现）
+     * ⇒ probe 抛出的异常击穿 viewModelScope，`scheduler.uncaughtExceptions` 非空、第一句断言直接红。
+     */
+    @Test
+    fun `a probe that throws is reported as a visible failure instead of crashing the process`() {
+        drain()
+        val (effects, stopCollecting) = collectEffects()
+        try {
+            viewModel.dispatch(HomeIntent.EditProvider(null))
+            val draft = editing().draft
+            coEvery { providers.verify(any(), any(), any(), any()) } throws
+                IllegalStateException("本机安全存储不可用")
+
+            viewModel.dispatch(HomeIntent.VerifyDraftModel(draft.activeModelId))
+            drain()
+
+            assertTrue(
+                "未捕获异常会直接杀掉进程：${mainDispatcher.scheduler.uncaughtExceptions}",
+                mainDispatcher.scheduler.uncaughtExceptions.isEmpty()
+            )
+            assertEquals(ConnectionVerification.FAILED, viewModel.uiState.value.verificationStatus)
+            assertNull("探测异常后不得残留「检测中」", viewModel.uiState.value.verifyingModelId)
+            // 草稿原样保留：失败的是探测，不是表单内容
+            assertEquals(draft, editing().draft)
+            assertEquals(1, effects.count { it is HomeEffect.ShowMessage && it.message.contains("连接验证失败") })
+        } finally {
+            stopCollecting()
+        }
+    }
+
+    /** 异常复位后按钮必须能再点：第二次探测正常返回时结果要落得下去，不被上一次的失败态挡住。 */
+    @Test
+    fun `verification can be retried after a probe exception`() {
+        drain()
+        viewModel.dispatch(HomeIntent.EditProvider(null))
+        val draft = editing().draft
+        coEvery { providers.verify(any(), any(), any(), any()) } throws IllegalStateException("boom")
+        viewModel.dispatch(HomeIntent.VerifyDraftModel(draft.activeModelId))
+        drain()
+        assertEquals(ConnectionVerification.FAILED, viewModel.uiState.value.verificationStatus)
+
+        coEvery { providers.verify(any(), any(), any(), any()) } returns
+            ConnectionTestResult(success = true, resolvedUrl = "https://api.deepseek.com/v1/chat/completions")
+        viewModel.dispatch(HomeIntent.VerifyDraftModel(draft.activeModelId))
+        drain()
+
+        assertEquals(ConnectionVerification.VERIFIED, viewModel.uiState.value.verificationStatus)
+        assertTrue(editing().draft.models.single().verified)
+        assertTrue(mainDispatcher.scheduler.uncaughtExceptions.isEmpty())
+    }
+
+    /** 探测在途时用户已换到另一家：异常同样不得回写新表单的验证态。 */
+    @Test
+    fun `a late probe exception after switching forms leaves the new form untouched`() {
+        drain()
+        viewModel.dispatch(HomeIntent.EditProvider(null))
+        val gate = CompletableDeferred<Unit>()
+        coEvery { providers.verify(any(), any(), any(), any()) } coAnswers { gate.await(); throw IllegalStateException("late") }
+        viewModel.dispatch(HomeIntent.VerifyDraftModel(editing().draft.activeModelId))
+        drain()
+
+        viewModel.dispatch(HomeIntent.CancelProviderEdit)
+        viewModel.dispatch(HomeIntent.EditProvider(null))
+        drain()
+        gate.complete(Unit)
+        drain()
+
+        assertEquals("换表单后的验证态不得被旧探测的异常改写",
+            ConnectionVerification.UNTESTED, viewModel.uiState.value.verificationStatus)
+        assertNull(viewModel.uiState.value.verifyingModelId)
+        assertTrue(mainDispatcher.scheduler.uncaughtExceptions.isEmpty())
+    }
+
     private fun modelIdOfNewProvider(): ModelId = editing().draft.activeModelId
 
     // ═══════════ 问题 4：权限引导抽屉自消 ═══════════
