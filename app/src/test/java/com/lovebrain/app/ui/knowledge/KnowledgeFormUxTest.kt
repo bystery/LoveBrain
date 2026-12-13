@@ -168,7 +168,7 @@ class KnowledgeFormUxTest {
         val sheet = source("ui/knowledge/KnowledgeSheet.kt")
         val lockAt = sheet.indexOf("if (contentLocked) {")
         assertTrue("正文必须保留组合：锁定层只在 contentLocked 为真时叠加", lockAt >= 0)
-        val lock = sheet.substring(lockAt, lockAt + 600)
+        val lock = sheet.substring(lockAt, (lockAt + 600).coerceAtMost(sheet.length))
         assertTrue("锁定层要铺满正文", lock.contains("matchParentSize()"))
         assertTrue("锁定层要对读屏隐藏底下的表单", lock.contains("clearAndSetSemantics"))
         assertTrue("锁定层要吞掉指针事件", lock.contains("PointerEventPass.Initial"))
@@ -223,10 +223,10 @@ class KnowledgeFormUxTest {
     @Test
     fun `every transfer step routes its title through the busy label`() {
         val sheet = source("ui/knowledge/TransferSheet.kt")
-        fun rowTitled(idle: String, own: TransferStage) =
-            sheet.contains("transferRowTitle(\"$idle\", stage, TransferStage.${own.name})")
-        assertTrue("导入行必须接上读取中文案", rowTitled("导入知识库", TransferStage.READING))
-        assertTrue("导出行必须接上导出中文案", rowTitled("导出这位人物", TransferStage.EXPORTING))
+        assertTrue("导入行必须接上读取中文案",
+            sheet.contains("transferRowTitle(\"导入知识库\", stage, TransferStage.READING)"))
+        assertTrue("导出行必须接上导出中文案",
+            sheet.contains("transferRowTitle(if (onlyPersonId != null) \"导出这位人物\" else \"导出全部人物\", stage, TransferStage.EXPORTING)"))
         assertTrue("确认导入钮必须接上导入中文案",
             sheet.contains("transferRowTitle(\"导入 \${current.envelope.records.size} 位人物\", stage, TransferStage.IMPORTING)"))
         // 阶段必须由带互斥校验的 transferStage 从三个布尔算出，而不是在组合里手写 when 绕过校验
