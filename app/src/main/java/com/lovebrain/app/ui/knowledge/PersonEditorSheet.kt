@@ -48,6 +48,17 @@ class EditorCallbacks(
 )
 
 /**
+ * 年龄输入的即时校验：与 `SavePersonUseCase` 是同一条规则（留空合法，否则须在 1–120）。
+ * 输入框只放行数字，所以这里只需判范围；返回 null 表示合法。
+ */
+internal fun ageInputError(raw: String): String? {
+    val age = raw.trim()
+    if (age.isEmpty()) return null
+    val valid = age.toIntOrNull()?.let { it in 1..120 } == true
+    return if (valid) null else "请输入 1–120 之间的年龄，或留空。"
+}
+
+/**
  * 新建 / 编辑人物抽屉。
  *
  * 解锁闭环：保存成功或放弃后 ViewModel 把 `editor` 置回 `Closed`，`hasOpenModal` 随之为 false，
@@ -125,7 +136,15 @@ fun PersonEditorSheet(
         onDispose { photoEpoch++ }
     }
 
-    val update: (PersonDraft) -> Unit = { callbacks.dispatch(KnowledgeIntent.UpdateDraft(it)) }
+    /** 任何改稿的唯一出口。页脚错误说的都是「改之前那份草稿」的问题：一改稿就一并复位——保存失败的由 ViewModel 清，选图失败的在这里清，年龄的是纯派生自然跟上。 */
+    val update: (PersonDraft) -> Unit = {
+        photoError = null
+        callbacks.dispatch(KnowledgeIntent.UpdateDraft(it))
+    }
+
+    // 年龄规则前移到输入框：与 `SavePersonUseCase` 同一条判定、同一句文案，
+    // 填了 0 或 121 立刻红描边，而不是等按了保存才被用例拒绝
+    val ageError = ageInputError(draft.ageText)
 
     KnowledgeSheet(
         title = if (editor is EditorState.Editing) "编辑人物" else "新建人物",
@@ -134,6 +153,9 @@ fun PersonEditorSheet(
         onDismiss = { if (!savingNow) callbacks.dispatch(KnowledgeIntent.RequestCloseEditor) },
         tag = KnowledgeTags.EDITOR_SHEET,
         dismissEnabled = !savingNow,
+        // 三者都是「当前草稿」的错误，改稿即复位：保存失败（ViewModel 在 UpdateDraft 清）、选图失败（update 清）、年龄超范围（派生）
+        error = (save as? SaveStatus.Failed)?.message ?: photoError ?: ageError,
+        errorTag = KnowledgeTags.EDITOR_ERROR,
         footer = {
             PrimaryButton(
                 text = if (editor is EditorState.Editing) "保存修改" else "创建人物",
@@ -175,7 +197,6 @@ fun PersonEditorSheet(
             enabled = !savingNow && !photoPending,
             onSelect = { index ->
                 photoEpoch++
-                photoError = null
                 LoveBrainHaptics.threshold(haptics)
                 // 切回默认立绘只清草稿引用；之前暂存的照片由路由层在结算时按引用关系清掉
                 update(draft.copy(avatarIndex = index, photoPath = null))
@@ -205,6 +226,7 @@ fun PersonEditorSheet(
             onValueChange = { raw -> update(draft.copy(ageText = raw.filter { it.isDigit() }.take(3))) },
             placeholder = "年龄，例如 24",
             enabled = !savingNow,
+            hasError = ageError != null,
             textStyle = KnowledgeText.FieldInput
         )
         Row(modifier = Modifier.padding(top = KnowledgeSpec.FIELD_GAP), horizontalArrangement = Arrangement.spacedBy(KnowledgeSpec.INPUTS_GAP)) {
@@ -244,19 +266,6 @@ fun PersonEditorSheet(
             enabled = !savingNow,
             onSelect = { update(draft.copy(zodiac = it)) }
         )
-
-        val saveError = (save as? SaveStatus.Failed)?.message
-        val shownError = saveError ?: photoError
-        if (shownError != null) {
-            Text(
-                text = shownError,
-                style = KnowledgeText.Error,
-                color = LoveBrainTheme.colors.error,
-                modifier = Modifier
-                    .padding(top = KnowledgeSpec.ERROR_TOP)
-                    .testTag(KnowledgeTags.EDITOR_ERROR)
-            )
-        }
     }
 
     // 脏检查确认浮层：盖在抽屉之上，用 Compose 内嵌层而不是 AlertDialog

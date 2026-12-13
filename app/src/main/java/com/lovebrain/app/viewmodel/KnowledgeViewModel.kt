@@ -115,9 +115,12 @@ class KnowledgeViewModel(
             is KnowledgeIntent.UpdatePersonCatalog -> updatePersonCatalog(intent.id, intent.kind, intent.value)
             is KnowledgeIntent.EditPerson -> openEditor(intent.id)
             is KnowledgeIntent.UpdateDraft -> _uiState.update { state ->
+                // 上次保存失败的红字说的是「改之前的那份草稿」：一改稿就过期了，留在页脚会和
+                // 已经消失的字段红描边自相矛盾。Saving 不动——保存中改稿不改变「正在保存」这件事。
+                val save = if (state.save is SaveStatus.Failed) SaveStatus.Idle else state.save
                 when (val ed = state.editor) {
-                    is EditorState.New -> state.copy(editor = ed.copy(draft = intent.draft, touched = true))
-                    is EditorState.Editing -> state.copy(editor = ed.copy(draft = intent.draft, touched = true))
+                    is EditorState.New -> state.copy(editor = ed.copy(draft = intent.draft, touched = true), save = save)
+                    is EditorState.Editing -> state.copy(editor = ed.copy(draft = intent.draft, touched = true), save = save)
                     EditorState.Closed -> state
                 }
             }

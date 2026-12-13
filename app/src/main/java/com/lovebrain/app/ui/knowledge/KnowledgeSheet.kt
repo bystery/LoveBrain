@@ -127,6 +127,16 @@ internal fun Modifier.knowledgePanelMotion(): Modifier {
 /**
  * 知识库底部抽屉的唯一脚手架（遮罩 + 面板）。
  * 支持大屏宽度约束、48dp 关闭触控热区和双向过渡。
+ *
+ * [error] 是表单级的校验错误：画在**页脚**（保存钮正上方）而不是正文末尾——正文会滚动，
+ * 长表单把错误排在最后一项时用户按了保存却看不到任何反馈。
+ *
+ * [contentLocked] 为真时正文滚不动（拖拽与硬件方向键都由 `verticalScroll(enabled = false)` 拦下），
+ * 正文**保持组合**（保存期间表单原样留在原地）。它**不**拦截、也**不**隐藏正文里各控件的语义：
+ * 读屏的点击走控件自己的语义 `OnClick` 动作、硬件键盘走焦点，都不经过滚动容器，所以锁定期间
+ * 正文里的每个输入框与操作钮必须另外传 `enabled = false`——那是读屏与键盘唯一的闸门。
+ * （`verticalScroll` 在 `enabled = false` 时仍向无障碍发布 `ScrollBy`，这是 Compose 1.6.8 的既有行为：
+ * 它只滚动视口、不改任何草稿，不属于保存期间的风险面。）
  */
 @Composable
 fun KnowledgeSheet(
@@ -139,6 +149,9 @@ fun KnowledgeSheet(
     dismissEnabled: Boolean = true,
     headBottom: Dp = KnowledgeSpec.SHEET_HEAD_BOTTOM,
     footerTop: Dp = KnowledgeSpec.FOOTER_TOP,
+    error: String? = null,
+    errorTag: String? = null,
+    contentLocked: Boolean = false,
     footer: @Composable ColumnScope.() -> Unit = {},
     content: @Composable ColumnScope.() -> Unit
 ) {
@@ -188,11 +201,16 @@ fun KnowledgeSheet(
                     onDismiss = onDismiss,
                     headBottom = headBottom
                 )
+                // 正文始终挂着同一个滚动状态、始终在组合里：锁定只是把它的滚动能力关掉——
+                // 拖拽与硬件方向键由 verticalScroll 自己的 enabled 拦下。拿走来禁用会让滚动区塌成 0 高，
+                // 抽屉在保存的一瞬间缩一下，解锁后滚动位置也归零。
+                // 这里刻意不叠「吞指针的覆盖层」：它拦不住读屏的语义点击与硬件键盘（那是各控件自己的 enabled 管的），
+                // 却会让人误以为表单已经锁死。
                 Column(
                     modifier = Modifier
                         .fillMaxWidth()
                         .weight(1f, fill = false)
-                        .verticalScroll(rememberScrollState())
+                        .verticalScroll(rememberScrollState(), enabled = !contentLocked)
                 ) {
                     content()
                 }
@@ -201,11 +219,27 @@ fun KnowledgeSheet(
                         .fillMaxWidth()
                         .padding(top = footerTop, bottom = KnowledgeSpec.SHEET_PADDING_BOTTOM)
                 ) {
+                    // 错误在保存钮之上：先看到「为什么没保存成」，再看到保存钮
+                    if (error != null) SheetError(error, errorTag)
                     footer()
                 }
             }
         }
     }
+}
+
+/** 表单级错误行：页脚里的单行起、可换行的红字；空错误不占位（由调用方传 null）。 */
+@Composable
+private fun SheetError(message: String, tag: String?) {
+    Text(
+        text = message,
+        style = KnowledgeText.Error,
+        color = LoveBrainTheme.colors.error,
+        modifier = Modifier
+            .fillMaxWidth()
+            .padding(bottom = KnowledgeSpec.FOOTER_ERROR_BOTTOM)
+            .then(if (tag == null) Modifier else Modifier.testTag(tag))
+    )
 }
 
 /** 握手条 + 标题行：大标题、可选副标、右侧 48dp 触控热区关闭钮。 */

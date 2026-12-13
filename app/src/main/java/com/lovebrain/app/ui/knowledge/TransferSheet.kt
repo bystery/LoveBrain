@@ -33,6 +33,34 @@ import java.time.LocalDate
 fun exportFileName(personOnly: Boolean, today: String): String =
     "persona-album-${if (personOnly) "person" else "all"}-$today.zip"
 
+/** 导入导出的进行中文案。这三步都在 IO 线程上跑、可能要好几秒，是全 App 最慢的操作，必须有可见反馈。 */
+enum class TransferStage(val label: String) {
+    EXPORTING("正在导出…"),
+    READING("正在读取备份…"),
+    IMPORTING("正在导入…")
+}
+
+/**
+ * 一行动作此刻显示的标题：自己进行中换成进行中文案，否则保留原标题。
+ * 被另一行连带禁用时**不换文案**——用户需要知道「灰掉的是哪一项」。
+ */
+fun transferRowTitle(idleTitle: String, busy: TransferStage?, own: TransferStage): String =
+    if (busy == own) busy.label else idleTitle
+
+/**
+ * 三个进行中布尔 → 当前阶段。它们在设计上互斥（导入进行中时导出行被禁用，反之亦然）；
+ * 同时有两个为真说明状态机被破坏，宁可当场崩掉也不要显示一句骗人的文案。
+ */
+fun transferStage(exporting: Boolean, importing: Boolean, applying: Boolean): TransferStage? {
+    val active = listOfNotNull(
+        TransferStage.EXPORTING.takeIf { exporting },
+        TransferStage.READING.takeIf { importing },
+        TransferStage.IMPORTING.takeIf { applying }
+    )
+    require(active.size <= 1) { "导入导出同时处于多个阶段：$active" }
+    return active.singleOrNull()
+}
+
 private data class BackupPreview(val source: String, val envelope: KnowledgeExportEnvelope)
 
 /**
@@ -101,6 +129,9 @@ fun TransferSheet(
         }
     }
 
+    /** 此刻正在跑的那一步；null 表示空闲。 */
+    val stage = transferStage(exporting = exporting, importing = importing, applying = applying)
+
     KnowledgeSheet(
         title = when {
             onlyPersonId != null -> "导出人物"
@@ -135,7 +166,7 @@ fun TransferSheet(
                 Text("作为新人物加入收藏，不覆盖现有档案。同名人物也会独立保留。", style = KnowledgeText.TransferNote, color = palette.dark)
             }
             PrimaryButton(
-                text = "导入 ${current.envelope.records.size} 位人物",
+                text = transferRowTitle("导入 ${current.envelope.records.size} 位人物", stage, TransferStage.IMPORTING),
                 enabled = !applying,
                 onClick = {
                     applying = true
@@ -169,7 +200,7 @@ fun TransferSheet(
         if (onlyPersonId == null) {
             ActionRow(
                 icon = LbIcons.Import,
-                title = "导入知识库",
+                title = transferRowTitle("导入知识库", stage, TransferStage.READING),
                 note = "选择备份文件",
                 enabled = !importing && !exporting,
                 tag = KnowledgeTags.IMPORT_ACTION,
@@ -184,7 +215,7 @@ fun TransferSheet(
         }
         ActionRow(
             icon = LbIcons.Export,
-            title = if (onlyPersonId != null) "导出这位人物" else "导出全部人物",
+            title = transferRowTitle(if (onlyPersonId != null) "导出这位人物" else "导出全部人物", stage, TransferStage.EXPORTING),
             note = if (onlyPersonId != null) null else "$peopleCount 位人物",
             enabled = (onlyPersonId != null || peopleCount > 0) && !exporting && !importing,
             tag = if (onlyPersonId != null) KnowledgeTags.EXPORT_PERSON else KnowledgeTags.EXPORT_ALL,

@@ -236,6 +236,14 @@ fun ContentEditorSheet(
         onDismiss = requestClose,
         dismissEnabled = !saving,
         tag = KnowledgeTags.CONTENT_EDITOR,
+        // 校验错误进页脚：正文会滚动，排在表单末尾时按了保存看不到反馈
+        error = error,
+        errorTag = KnowledgeTags.CONTENT_EDITOR_ERROR,
+        // 保存期间正文保持组合、只被锁住：原先 `if (saving) return` 会把表单整张移出，
+        // 滚动区塌成 0 高、抽屉缩一下，失败后输入框的光标位置也全丢。
+        // 锁定层只拦触摸与滚动；读屏点击与硬件键盘走的是各控件自己的 `enabled`，所以正文里
+        // 每个输入框、每颗操作钮都必须传 `enabled = !saving`
+        contentLocked = saving,
         footer = {
             PrimaryButton(
                 text = if (saving) "保存中…" else "保存",
@@ -250,7 +258,6 @@ fun ContentEditorSheet(
             )
         }
     ) {
-        if (saving) return@KnowledgeSheet
         when (kind) {
             ContentEditorKind.OBSERVATION -> {
                 PersonEditorFieldLabel(text = "人格倾向")
@@ -258,6 +265,7 @@ fun ContentEditorSheet(
                     value = obsLabel,
                     onValueChange = { obsLabel = it.take(30); error = null },
                     placeholder = "例如：外冷内热",
+                    enabled = !saving,
                     textStyle = KnowledgeText.FieldInput
                 )
                 PersonEditorFieldLabel(text = "标题")
@@ -265,6 +273,7 @@ fun ContentEditorSheet(
                     value = obsTitle,
                     onValueChange = { obsTitle = it.take(100); error = null },
                     placeholder = "例如：慢热但真诚",
+                    enabled = !saving,
                     textStyle = KnowledgeText.FieldInput
                 )
                 PersonEditorFieldLabel(text = "一句话印象")
@@ -272,6 +281,7 @@ fun ContentEditorSheet(
                     value = obsTrait,
                     onValueChange = { obsTrait = it.take(60); error = null },
                     placeholder = "简短概括 TA 的特质",
+                    enabled = !saving,
                     textStyle = KnowledgeText.FieldInput
                 )
                 PersonEditorFieldLabel(text = "观察描述")
@@ -279,6 +289,7 @@ fun ContentEditorSheet(
                     value = obsDesc,
                     onValueChange = { obsDesc = it.take(1200); error = null },
                     placeholder = "详细描述对方性格与互动感受",
+                    enabled = !saving,
                     maxLines = 5,
                     textStyle = KnowledgeText.FieldInput,
                     modifier = Modifier.heightIn(min = KnowledgeSpec.TEXTAREA_MIN_HEIGHT)
@@ -288,6 +299,7 @@ fun ContentEditorSheet(
                     obsTraits.forEachIndexed { index, item ->
                         StructuredItemCard(
                             title = "小项 ${index + 1}",
+                            enabled = !saving,
                             onDelete = {
                                 obsTraits = obsTraits.toMutableList().also { it.removeAt(index) }
                                 error = null
@@ -300,6 +312,7 @@ fun ContentEditorSheet(
                                     error = null
                                 },
                                 placeholder = "维度（如：沟通）",
+                                enabled = !saving,
                                 textStyle = KnowledgeText.FieldInput
                             )
                             LbFieldInput(
@@ -309,6 +322,7 @@ fun ContentEditorSheet(
                                     error = null
                                 },
                                 placeholder = "表现内容",
+                                enabled = !saving,
                                 maxLines = 3,
                                 textStyle = KnowledgeText.FieldInput
                             )
@@ -317,6 +331,7 @@ fun ContentEditorSheet(
                     if (obsTraits.size < 4) {
                         SecondaryButton(
                             text = "+ 添加观察小项",
+                            enabled = !saving,
                             onClick = {
                                 obsTraits = obsTraits + EditableTraitRow(key = nextKey("trait"))
                                 error = null
@@ -330,6 +345,7 @@ fun ContentEditorSheet(
                     value = obsAdvice,
                     onValueChange = { obsAdvice = it.take(1200); error = null },
                     placeholder = "给自己的相处提示",
+                    enabled = !saving,
                     maxLines = 5,
                     textStyle = KnowledgeText.FieldInput,
                     modifier = Modifier.heightIn(min = KnowledgeSpec.TEXTAREA_MIN_HEIGHT)
@@ -341,6 +357,7 @@ fun ContentEditorSheet(
                     lifeRows.forEachIndexed { index, item ->
                         StructuredItemCard(
                             title = "生活切片 ${index + 1}",
+                            enabled = !saving,
                             onDelete = {
                                 lifeRows = lifeRows.toMutableList().also { it.removeAt(index) }
                                 error = null
@@ -354,6 +371,7 @@ fun ContentEditorSheet(
                                     MiniFilterChip(
                                         label = preset,
                                         selected = item.category == preset,
+                                        enabled = !saving,
                                         onClick = {
                                             lifeRows = lifeRows.toMutableList().also { it[index] = item.copy(category = preset) }
                                             error = null
@@ -368,6 +386,7 @@ fun ContentEditorSheet(
                                     error = null
                                 },
                                 placeholder = "类别（如：日常 / 兴趣 / 饮食）",
+                                enabled = !saving,
                                 textStyle = KnowledgeText.FieldInput
                             )
                             LbFieldInput(
@@ -377,6 +396,7 @@ fun ContentEditorSheet(
                                     error = null
                                 },
                                 placeholder = "具体内容",
+                                enabled = !saving,
                                 maxLines = 4,
                                 textStyle = KnowledgeText.FieldInput,
                                 modifier = Modifier.heightIn(min = KnowledgeSpec.TEXTAREA_MIN_HEIGHT)
@@ -385,6 +405,7 @@ fun ContentEditorSheet(
                     }
                     SecondaryButton(
                         text = "+ 添加生活切片",
+                        enabled = !saving,
                         onClick = {
                             lifeRows = lifeRows + EditableLifeRow(key = nextKey("life"), id = null, category = "日常", content = "")
                             error = null
@@ -399,6 +420,7 @@ fun ContentEditorSheet(
                     memoryRows.forEachIndexed { index, item ->
                         StructuredItemCard(
                             title = "共同记忆 ${index + 1}",
+                            enabled = !saving,
                             onDelete = {
                                 memoryRows = memoryRows.toMutableList().also { it.removeAt(index) }
                                 error = null
@@ -416,12 +438,14 @@ fun ContentEditorSheet(
                                         error = null
                                     },
                                     placeholder = "YYYY-MM-DD",
+                                    enabled = !saving,
                                     textStyle = KnowledgeText.FieldInput,
                                     modifier = Modifier.weight(1f)
                                 )
                                 MiniFilterChip(
                                     label = "今天",
                                     selected = item.fullDate == todayIso(),
+                                    enabled = !saving,
                                     onClick = {
                                         memoryRows = memoryRows.toMutableList().also { it[index] = item.copy(fullDate = todayIso()) }
                                         error = null
@@ -435,6 +459,7 @@ fun ContentEditorSheet(
                                 MemoryStatusOptionChip(
                                     label = "计划中",
                                     selected = item.status == MemoryStatus.PLANNED,
+                                    enabled = !saving,
                                     accentColor = palette.warning,
                                     onClick = {
                                         memoryRows = memoryRows.toMutableList().also { it[index] = item.copy(status = MemoryStatus.PLANNED) }
@@ -445,6 +470,7 @@ fun ContentEditorSheet(
                                 MemoryStatusOptionChip(
                                     label = "已发生",
                                     selected = item.status == MemoryStatus.OCCURRED,
+                                    enabled = !saving,
                                     accentColor = palette.success,
                                     onClick = {
                                         memoryRows = memoryRows.toMutableList().also { it[index] = item.copy(status = MemoryStatus.OCCURRED) }
@@ -455,6 +481,7 @@ fun ContentEditorSheet(
                                 MemoryStatusOptionChip(
                                     label = "已取消",
                                     selected = item.status == MemoryStatus.CANCELLED,
+                                    enabled = !saving,
                                     accentColor = palette.textHint,
                                     onClick = {
                                         memoryRows = memoryRows.toMutableList().also { it[index] = item.copy(status = MemoryStatus.CANCELLED) }
@@ -470,6 +497,7 @@ fun ContentEditorSheet(
                                     error = null
                                 },
                                 placeholder = "事件标题",
+                                enabled = !saving,
                                 textStyle = KnowledgeText.FieldInput
                             )
                             LbFieldInput(
@@ -479,6 +507,7 @@ fun ContentEditorSheet(
                                     error = null
                                 },
                                 placeholder = "详细描述（选填）",
+                                enabled = !saving,
                                 maxLines = 4,
                                 textStyle = KnowledgeText.FieldInput,
                                 modifier = Modifier.heightIn(min = KnowledgeSpec.TEXTAREA_MIN_HEIGHT)
@@ -487,6 +516,7 @@ fun ContentEditorSheet(
                     }
                     SecondaryButton(
                         text = "+ 添加共同记忆",
+                        enabled = !saving,
                         onClick = {
                             memoryRows = memoryRows + EditableMemoryRow(
                                 key = nextKey("mem"),
@@ -510,6 +540,7 @@ fun ContentEditorSheet(
                     value = recentTitle,
                     onValueChange = { recentTitle = it.take(100); error = null },
                     placeholder = "最近状态一句话概括",
+                    enabled = !saving,
                     textStyle = KnowledgeText.FieldInput
                 )
                 PersonEditorFieldLabel(text = "内容")
@@ -517,6 +548,7 @@ fun ContentEditorSheet(
                     value = recentDesc,
                     onValueChange = { recentDesc = it.take(1200); error = null },
                     placeholder = "补充近期动态或节奏变化",
+                    enabled = !saving,
                     maxLines = 5,
                     textStyle = KnowledgeText.FieldInput,
                     modifier = Modifier.heightIn(min = KnowledgeSpec.TEXTAREA_MIN_HEIGHT)
@@ -534,6 +566,7 @@ fun ContentEditorSheet(
                                 onClick = {
                                     recentHighlights = recentHighlights.toMutableList().also { it.removeAt(index) }
                                 },
+                                enabled = !saving,
                                 role = Role.Button,
                                 contentDescription = "移除 $tag",
                                 modifier = Modifier
@@ -561,12 +594,13 @@ fun ContentEditorSheet(
                             value = pendingHighlight,
                             onValueChange = { pendingHighlight = it.take(22) },
                             placeholder = "输入关键词后点添加",
+                            enabled = !saving,
                             textStyle = KnowledgeText.FieldInput,
                             modifier = Modifier.weight(1f)
                         )
                         SecondaryButton(
                             text = "添加",
-                            enabled = pendingHighlight.isNotBlank(),
+                            enabled = pendingHighlight.isNotBlank() && !saving,
                             onClick = {
                                 val next = pendingHighlight.trim().take(22)
                                 if (next.isNotEmpty() && next !in recentHighlights) {
@@ -585,6 +619,7 @@ fun ContentEditorSheet(
                     value = insightTitle,
                     onValueChange = { insightTitle = it.take(100); error = null },
                     placeholder = "关系走势标题",
+                    enabled = !saving,
                     textStyle = KnowledgeText.FieldInput
                 )
                 PersonEditorFieldLabel(text = "内容")
@@ -592,20 +627,12 @@ fun ContentEditorSheet(
                     value = insightDesc,
                     onValueChange = { insightDesc = it.take(1200); error = null },
                     placeholder = "近期互动趋势观察",
+                    enabled = !saving,
                     maxLines = 5,
                     textStyle = KnowledgeText.FieldInput,
                     modifier = Modifier.heightIn(min = KnowledgeSpec.TEXTAREA_MIN_HEIGHT)
                 )
             }
-        }
-
-        error?.let {
-            Text(
-                text = it,
-                style = KnowledgeText.Error,
-                color = palette.error,
-                modifier = Modifier.padding(top = KnowledgeSpec.ERROR_TOP)
-            )
         }
     }
 
@@ -629,6 +656,7 @@ fun ContentEditorSheet(
 @Composable
 private fun StructuredItemCard(
     title: String,
+    enabled: Boolean,
     onDelete: () -> Unit,
     content: @Composable () -> Unit
 ) {
@@ -651,6 +679,7 @@ private fun StructuredItemCard(
             Text(title, style = KnowledgeText.FieldLabel, color = palette.dark)
             PressScaleBox(
                 onClick = onDelete,
+                enabled = enabled,
                 role = Role.Button,
                 contentDescription = "删除$title",
                 modifier = Modifier.heightIn(min = 36.dp).padding(horizontal = 6.dp)
@@ -667,11 +696,12 @@ private fun StructuredItemCard(
 }
 
 @Composable
-private fun MiniFilterChip(label: String, selected: Boolean, onClick: () -> Unit) {
+private fun MiniFilterChip(label: String, selected: Boolean, enabled: Boolean, onClick: () -> Unit) {
     val palette = LoveBrainTheme.colors
     val shape = RoundedCornerShape(14.dp)
     PressScaleBox(
         onClick = onClick,
+        enabled = enabled,
         role = Role.RadioButton,
         modifier = Modifier
             .heightIn(min = 36.dp)
@@ -693,6 +723,7 @@ private fun MiniFilterChip(label: String, selected: Boolean, onClick: () -> Unit
 private fun MemoryStatusOptionChip(
     label: String,
     selected: Boolean,
+    enabled: Boolean,
     accentColor: Color,
     onClick: () -> Unit,
     modifier: Modifier = Modifier
@@ -701,6 +732,7 @@ private fun MemoryStatusOptionChip(
     val shape = RoundedCornerShape(10.dp)
     PressScaleBox(
         onClick = onClick,
+        enabled = enabled,
         role = Role.RadioButton,
         modifier = modifier
             .heightIn(min = AppDimens.TOUCH_TARGET_MIN_DP.dp)

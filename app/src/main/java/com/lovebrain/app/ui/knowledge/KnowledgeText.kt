@@ -117,6 +117,8 @@ object KnowledgeTags {
     const val DISCARD_CONFIRM = "kb_discard_confirm"
     const val CONTENT_EDITOR_SAVE = "kb_content_editor_save"
     const val CONTENT_EDITOR = "kb_content_editor"
+    /** 内容编辑器的表单级错误：落在页脚（保存钮正上方），与 [CONTENT_EDITOR_SAVE] 同在固定区。 */
+    const val CONTENT_EDITOR_ERROR = "kb_content_editor_error"
     const val MANAGE_SHEET = "kb_manage_sheet"
     const val DELETE_CONFIRM = "kb_delete_confirm"
     const val TAB_RAIL = "kb_tab_rail"
