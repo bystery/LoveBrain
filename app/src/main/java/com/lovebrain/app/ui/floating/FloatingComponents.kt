@@ -68,6 +68,7 @@ internal object FloatingTags {
     const val TONE = "floating_tone_"
     const val OPACITY = "floating_opacity"
     const val ADVICE = "floating_advice"
+    const val UNDO_REMOVE = "floating_undo_remove_message"
 }
 
 internal val PanelLabel = LoveBrainType.Body13.copy(fontSize = 11.sp, lineHeight = 15.sp)

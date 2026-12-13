@@ -427,6 +427,129 @@ class FloatingWindowViewModelPhase2Test {
         h.close()
     }
 
+    // ═══════════ 横滑删除的撤销：删掉的消息在窗口期内原位放回 ═══════════
+
+    @Test
+    fun `removing a message can be undone back into its original slot`() {
+        val h = createHarness()
+        h.vm.dispatch(FloatingIntent.CaptureMessage("第一句", MessageRole.OTHER))
+        h.vm.dispatch(FloatingIntent.CaptureMessage("第二句", MessageRole.SELF))
+        h.vm.dispatch(FloatingIntent.CaptureMessage("第三句", MessageRole.OTHER))
+        val before = (h.vm.uiState.value.round as RoundState.Editing).messages
+        val round = h.vm.uiState.value.round
+
+        h.vm.dispatch(FloatingIntent.RemoveMessage(before[1].id))
+        assertEquals(listOf("第一句", "第三句"), (h.vm.uiState.value.round as RoundState.Editing).messages.map { it.text })
+        val pending = h.vm.uiState.value.pendingMessageRemoval
+        assertEquals(before[1], pending?.message)
+        assertEquals(1, pending?.originalIndex)
+
+        h.vm.dispatch(FloatingIntent.UndoRemoveMessage)
+        assertEquals(before, (h.vm.uiState.value.round as RoundState.Editing).messages)
+        assertEquals("撤销放回的是同一轮次，不是另起一轮", round, h.vm.uiState.value.round)
+        assertNull(h.vm.uiState.value.pendingMessageRemoval)
+
+        // 没有待撤销记录时撤销是空操作
+        val settled = h.vm.uiState.value
+        h.vm.dispatch(FloatingIntent.UndoRemoveMessage)
+        assertEquals(settled, h.vm.uiState.value)
+
+        h.close()
+    }
+
+    @Test
+    fun `undoing the removal of the last message brings the round back on the messages screen`() {
+        val h = createHarness()
+        h.vm.dispatch(FloatingIntent.CaptureMessage("唯一一句", MessageRole.OTHER))
+        val only = (h.vm.uiState.value.round as RoundState.Editing).messages.single()
+
+        h.vm.dispatch(FloatingIntent.RemoveMessage(only.id))
+        assertEquals(RoundState.Empty, h.vm.uiState.value.round)
+        assertEquals(PanelScreen.INITIAL, h.vm.uiState.value.screen)
+        assertEquals(only, h.vm.uiState.value.pendingMessageRemoval?.message)
+
+        h.vm.dispatch(FloatingIntent.UndoRemoveMessage)
+        val restored = h.vm.uiState.value.round as RoundState.Editing
+        assertEquals(listOf(only), restored.messages)
+        assertEquals(personA, restored.context.personId)
+        assertEquals(PanelScreen.MESSAGES, h.vm.uiState.value.screen)
+        assertNull(h.vm.uiState.value.pendingMessageRemoval)
+
+        h.close()
+    }
+
+    @Test
+    fun `only the latest removal stays undoable and generating a reply closes the undo window`() {
+        val h = createHarness()
+        h.vm.dispatch(FloatingIntent.CaptureMessage("第一句", MessageRole.OTHER))
+        h.vm.dispatch(FloatingIntent.CaptureMessage("第二句", MessageRole.OTHER))
+        h.vm.dispatch(FloatingIntent.CaptureMessage("第三句", MessageRole.OTHER))
+        val before = (h.vm.uiState.value.round as RoundState.Editing).messages
+
+        // 连删两条：只有后一条可撤销。删掉后列表只剩 [第二句]，
+        // 第三句原索引 2 超出现在长度 ⇒ 夹到末尾放回
+        h.vm.dispatch(FloatingIntent.RemoveMessage(before[0].id))
+        h.vm.dispatch(FloatingIntent.RemoveMessage(before[2].id))
+        assertEquals(before[2], h.vm.uiState.value.pendingMessageRemoval?.message)
+        h.vm.dispatch(FloatingIntent.UndoRemoveMessage)
+        assertEquals(
+            listOf(before[1].id, before[2].id),
+            (h.vm.uiState.value.round as RoundState.Editing).messages.map { it.id }
+        )
+
+        // 进入生成后旧索引不再对应可编辑列表：撤销条必须已作废
+        val remaining = (h.vm.uiState.value.round as RoundState.Editing).messages
+        h.vm.dispatch(FloatingIntent.RemoveMessage(remaining[0].id))
+        assertNotNull(h.vm.uiState.value.pendingMessageRemoval)
+        h.vm.dispatch(FloatingIntent.GenerateReply)
+        runBlocking { awaitTrue { !h.vm.uiState.value.generating } }
+        assertNull(h.vm.uiState.value.pendingMessageRemoval)
+
+        h.close()
+    }
+
+    @Test
+    fun `the undo window expires on its own`() = runBlocking {
+        val h = createHarness()
+        h.vm.dispatch(FloatingIntent.CaptureMessage("第一句", MessageRole.OTHER))
+        h.vm.dispatch(FloatingIntent.CaptureMessage("第二句", MessageRole.OTHER))
+        val before = (h.vm.uiState.value.round as RoundState.Editing).messages
+
+        h.vm.dispatch(FloatingIntent.RemoveMessage(before[0].id))
+        assertNotNull(h.vm.uiState.value.pendingMessageRemoval)
+        // VM 的 scope 跑在测试调度器上：4 秒过期计时靠推进虚拟时间走完
+        testDispatcher.scheduler.advanceTimeBy(FloatingWindowViewModel.REMOVAL_UNDO_WINDOW_MS + 1)
+        testDispatcher.scheduler.runCurrent()
+        assertNull("窗口期到了撤销条必须自己消失", h.vm.uiState.value.pendingMessageRemoval)
+        // 过期后撤销是空操作，删掉的那条不会凭空回来
+        h.vm.dispatch(FloatingIntent.UndoRemoveMessage)
+        assertEquals(listOf(before[1].id), (h.vm.uiState.value.round as RoundState.Editing).messages.map { it.id })
+
+        h.close()
+    }
+
+    @Test
+    fun `switching person or discarding the round drops the pending removal`() {
+        val h = createHarness()
+        h.vm.dispatch(FloatingIntent.CaptureMessage("第一句", MessageRole.OTHER))
+        h.vm.dispatch(FloatingIntent.CaptureMessage("第二句", MessageRole.OTHER))
+        val before = (h.vm.uiState.value.round as RoundState.Editing).messages
+
+        h.vm.dispatch(FloatingIntent.RemoveMessage(before[0].id))
+        assertNotNull(h.vm.uiState.value.pendingMessageRemoval)
+        h.vm.dispatch(FloatingIntent.DiscardRound)
+        assertNull("放弃本轮后旧轮次里删掉的那条不许再被撤销回来", h.vm.uiState.value.pendingMessageRemoval)
+
+        h.vm.dispatch(FloatingIntent.CaptureMessage("新人物前的最后一句", MessageRole.OTHER))
+        val last = (h.vm.uiState.value.round as RoundState.Editing).messages.single()
+        h.vm.dispatch(FloatingIntent.RemoveMessage(last.id))
+        assertNotNull(h.vm.uiState.value.pendingMessageRemoval)
+        h.selectedPersonFlow.value = personB
+        assertNull("换人物：旧人物身上删掉的那条不许再被撤销回来", h.vm.uiState.value.pendingMessageRemoval)
+
+        h.close()
+    }
+
     @Test
     fun `10A advisorNoteDraft never leaks across person switch empty removal or cancel`() {
         val h = createHarness()

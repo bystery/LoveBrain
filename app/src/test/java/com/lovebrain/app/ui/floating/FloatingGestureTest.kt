@@ -23,14 +23,39 @@ class FloatingGestureTest {
         // 没过 slop / 不是横向主导：不落
         assertEquals(SwipeAction.None, messageSwipeAction(8f, 0f))
         assertEquals(SwipeAction.None, messageSwipeAction(40f, 38f))
-        // 同一个方向、不同距离：40dp 切角色，96dp 删除
+        // 同一个方向、不同距离：40dp 切角色，160dp 删除
         assertEquals(SwipeAction.SwitchRole, messageSwipeAction(40.1f, 0f))
         assertEquals(SwipeAction.SwitchRole, messageSwipeAction(95.9f, 2f))
-        assertEquals(SwipeAction.Delete, messageSwipeAction(96f, 0f))
-        assertEquals(SwipeAction.Delete, messageSwipeAction(120f, 10f))
+        assertEquals(SwipeAction.SwitchRole, messageSwipeAction(159.9f, 2f))
+        assertEquals(SwipeAction.Delete, messageSwipeAction(160f, 0f))
+        assertEquals(SwipeAction.Delete, messageSwipeAction(200f, 10f))
         // 左滑同理（方向只决定切成哪一方，不决定动作）
         assertEquals(SwipeAction.SwitchRole, messageSwipeAction(-41f, 0f))
-        assertEquals(SwipeAction.Delete, messageSwipeAction(-96f, 0f))
+        assertEquals(SwipeAction.Delete, messageSwipeAction(-160f, 0f))
+    }
+
+    @Test
+    fun `the role switch corridor is wide enough that a careless swipe never deletes`() {
+        // 删除线必须是角色线的数倍：面板 260–350dp，短滑切归属多滑一截不能丢消息
+        assertTrue(MessageSwipe.DELETE_THRESHOLD_DP >= MessageSwipe.ROLE_THRESHOLD_DP * 3f)
+        // 旧的 96dp 删除线落在安心区内，现在只是切归属
+        assertEquals(SwipeAction.SwitchRole, messageSwipeAction(96f, 0f))
+        assertEquals(SwipeAction.SwitchRole, messageSwipeAction(120f, 10f))
+    }
+
+    @Test
+    fun `a fast flick never deletes no matter how far it travels`() {
+        // 快滑（≥600dp/s）手指落点不可控：哪怕甩过删除线也只切归属，删除必须是慢而长的刻意动作
+        assertEquals(SwipeAction.SwitchRole, messageSwipeAction(170f, 0f, 600f))
+        assertEquals(SwipeAction.SwitchRole, messageSwipeAction(300f, 0f, 5_000f))
+        assertEquals(SwipeAction.SwitchRole, messageSwipeAction(-300f, 0f, -5_000f))
+        // 慢滑过线才删；反向回拉（速度与位移反号）不算快滑，照常按距离判
+        assertEquals(SwipeAction.Delete, messageSwipeAction(170f, 0f, 0f))
+        assertEquals(SwipeAction.Delete, messageSwipeAction(170f, 0f, 599f))
+        assertEquals(SwipeAction.Delete, messageSwipeAction(170f, 0f, -5_000f))
+        // 拖动过程中的越线提示同理：快滑档到松手才读速度，进行中过删除线仍要给「将删除」反馈
+        assertEquals(SwipeAction.Delete, armedSwipeAction(170f, 0f))
+        assertEquals(SwipeAction.SwitchRole, armedSwipeAction(120f, 0f))
     }
 
     @Test
@@ -50,7 +75,7 @@ class FloatingGestureTest {
     fun `drag feedback reads distance only and direction picks the target role`() {
         assertEquals(SwipeAction.None, armedSwipeAction(20f, 0f))
         assertEquals(SwipeAction.SwitchRole, armedSwipeAction(41f, 0f))
-        assertEquals(SwipeAction.Delete, armedSwipeAction(96f, 0f))
+        assertEquals(SwipeAction.Delete, armedSwipeAction(160f, 0f))
         // 速度传 0 时 20dp 不落；松手那一帧给了速度才靠快滑档落
         assertEquals(MessageRole.SELF, swipeRoleTarget(1f))
         assertEquals(MessageRole.OTHER, swipeRoleTarget(-1f))

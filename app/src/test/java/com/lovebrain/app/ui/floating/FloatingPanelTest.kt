@@ -28,6 +28,7 @@ import com.lovebrain.app.domain.prompt.PromptComposer
 import com.lovebrain.app.feature.floating.FloatingIntent
 import com.lovebrain.app.feature.floating.FloatingUiState
 import com.lovebrain.app.feature.floating.PanelScreen
+import com.lovebrain.app.feature.floating.PendingMessageRemoval
 import com.lovebrain.app.feature.floating.RoundState
 import com.lovebrain.app.feature.floating.SharePhase
 import com.lovebrain.app.model.BubbleUiState
@@ -164,20 +165,56 @@ class FloatingPanelTest {
     }
 
     @Test
-    fun `long horizontal swipe deletes after crossing the removal threshold`() {
+    fun `a slow drag past the removal threshold deletes but a fast flick never does`() {
         val message = CapturedMessage("m1", MessageRole.OTHER, "今天下班比较晚")
         mount(FloatingUiState(activePerson = person, screen = PanelScreen.MESSAGES,
             round = RoundState.Editing(context, listOf(message)), providerReady = true))
+        val row = rule.onNodeWithTag(FloatingTags.MESSAGE + message.id)
 
-        val displacement = with(rule.density) { 115.dp.toPx() }
-        rule.onNodeWithTag(FloatingTags.MESSAGE + message.id).performTouchInput {
-            swipe(center, center - Offset(displacement, 0f), durationMillis = 220)
+        // 快甩：位移早就过了删除线，但末段速度够快 ⇒ 只切归属，绝不删
+        val rowBounds = row.fetchSemanticsNode().boundsInRoot
+        row.performTouchInput {
+            swipe(Offset(right - 1f, centerY), Offset(left + 1f, centerY), durationMillis = 80)
         }
         rule.mainClock.advanceTimeBy(600)
         rule.runOnIdle {
-            assertEquals(listOf(FloatingIntent.RemoveMessage(message.id)), intents)
+            assertEquals(
+                "快滑落点不可控：只许切归属", listOf(FloatingIntent.ToggleMessageRole(message.id, MessageRole.OTHER)), intents
+            )
+            assertTrue("快滑用到的位移必须真的越过删除线才有说服力", rowBounds.width - 2f > with(rule.density) { 160.dp.toPx() })
+        }
+
+        // 慢拖同样的距离 ⇒ 删除
+        intents.clear()
+        rule.mainClock.advanceTimeBy(600)
+        row.performTouchInput {
+            swipe(Offset(right - 1f, centerY), Offset(left + 1f, centerY), durationMillis = 1_500)
+        }
+        rule.mainClock.advanceTimeBy(600)
+        rule.runOnIdle {
+            assertEquals("慢而长的刻意滑动才删除", listOf(FloatingIntent.RemoveMessage(message.id)), intents)
             assertEquals(0, inputRequests)
         }
+    }
+
+    @Test
+    fun `the undo row appears after a removal and sends UndoRemoveMessage when tapped`() {
+        val message = CapturedMessage("m1", MessageRole.OTHER, "今天下班比较晚")
+        var state by mutableStateOf(FloatingUiState(activePerson = person, screen = PanelScreen.MESSAGES,
+            round = RoundState.Editing(context, listOf(message)), providerReady = true))
+        mount { state }
+        rule.onNodeWithTag(FloatingTags.UNDO_REMOVE).assertDoesNotExist()
+
+        rule.runOnIdle {
+            state = state.copy(pendingMessageRemoval = PendingMessageRemoval(message, 0))
+        }
+        rule.onNodeWithText("已删除一条消息").assertIsDisplayed()
+        rule.onNodeWithTag(FloatingTags.UNDO_REMOVE).performClick()
+        rule.runOnIdle { assertEquals(listOf<FloatingIntent>(FloatingIntent.UndoRemoveMessage), intents) }
+
+        rule.runOnIdle { state = state.copy(pendingMessageRemoval = null) }
+        rule.mainClock.advanceTimeBy(600)
+        rule.onNodeWithTag(FloatingTags.UNDO_REMOVE).assertDoesNotExist()
     }
 
     @Test

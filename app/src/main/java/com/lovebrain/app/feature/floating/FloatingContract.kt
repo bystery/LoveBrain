@@ -59,6 +59,12 @@ sealed interface RoundState {
     }
 }
 
+/** 悬浮窗一次「删除消息」被撤销的窗口期内，界面上要显示的那一条待撤销记录 */
+data class PendingMessageRemoval(
+    val message: CapturedMessage,
+    val originalIndex: Int
+)
+
 /**
  * 悬浮窗状态：
  * - SETTINGS 屏包含独立「持续意图（persistentIntention）」草稿、开关与保存回执；
@@ -96,7 +102,9 @@ data class FloatingUiState(
     val archivedCandidateCount: Int = 0,
     val archivedRoundCount: Int? = null,
     val usage: UsageSummary? = null,
-    val lastError: String? = null
+    val lastError: String? = null,
+    /** 刚被横滑删掉、还能撤销的那一条；null = 没有可撤销的删除 */
+    val pendingMessageRemoval: PendingMessageRemoval? = null
 ) {
     val activeAdvice: GuideAdvice
         get() = guideCache?.defaultAdvice ?: DEFAULT_LOCAL_ADVICE
@@ -118,6 +126,7 @@ sealed interface FloatingIntent {
     data class CaptureMessage(val text: String, val role: MessageRole = MessageRole.OTHER) : FloatingIntent
     data class ToggleMessageRole(val messageId: String, val role: MessageRole) : FloatingIntent
     data class RemoveMessage(val messageId: String) : FloatingIntent
+    data object UndoRemoveMessage : FloatingIntent
     data class MoveMessage(val messageId: String, val toIndex: Int) : FloatingIntent
     data class SetEditingAdvisorNote(val editing: Boolean) : FloatingIntent
     data class UpdateAdvisorNoteDraft(val note: String) : FloatingIntent

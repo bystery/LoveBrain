@@ -1,5 +1,6 @@
 package com.lovebrain.app.ui.floating
 
+import androidx.compose.animation.AnimatedVisibility
 import androidx.compose.animation.core.animateFloatAsState
 import androidx.compose.foundation.ExperimentalFoundationApi
 import androidx.compose.foundation.background
@@ -50,8 +51,10 @@ import androidx.compose.ui.zIndex
 import com.lovebrain.app.core.designsystem.FloatingSemantics
 import com.lovebrain.app.core.designsystem.LbIcons
 import com.lovebrain.app.core.designsystem.LoveBrainHaptics
+import com.lovebrain.app.core.designsystem.LoveBrainMotion
 import com.lovebrain.app.core.designsystem.LoveBrainTheme
 import com.lovebrain.app.core.designsystem.LoveBrainType
+import com.lovebrain.app.core.designsystem.MotionTokens
 import com.lovebrain.app.feature.floating.FloatingIntent
 import com.lovebrain.app.feature.floating.FloatingUiState
 import com.lovebrain.app.feature.floating.RoundState
@@ -177,6 +180,15 @@ internal fun FloatingMessagesScreen(
             MessageInputRow(state, inputEvents, onIntent)
         }
 
+        // 撤销条放在列表外：长按重排按 visibleItemsInfo 的下标直接对消息下标，列表里不能多出一个头部 item
+        AnimatedVisibility(
+            visible = state.pendingMessageRemoval != null,
+            enter = LoveBrainMotion.drawerIn,
+            exit = LoveBrainMotion.drawerOut
+        ) {
+            RemovalUndoRow(onIntent)
+        }
+
         LazyColumn(
             Modifier
                 .weight(1f, fill = false)
@@ -269,10 +281,34 @@ internal fun FloatingMessagesScreen(
     }
 }
 
+/** 横滑删掉一条消息后的「撤销」条：几秒内可原样放回，过了窗口自动消失。 */
+@Composable
+private fun RemovalUndoRow(onIntent: (FloatingIntent) -> Unit) {
+    val palette = LoveBrainTheme.colors
+    Row(
+        Modifier.fillMaxWidth()
+            .background(palette.soft, RoundedCornerShape(MotionTokens.RadiusSm))
+            .padding(start = 9.dp),
+        verticalAlignment = Alignment.CenterVertically
+    ) {
+        Text(
+            "已删除一条消息",
+            Modifier.weight(1f),
+            style = PanelLabel, color = palette.textSecondary,
+            maxLines = 1, overflow = TextOverflow.Ellipsis
+        )
+        PanelAction(
+            "撤销",
+            onClick = { onIntent(FloatingIntent.UndoRemoveMessage) },
+            modifier = Modifier.testTag(FloatingTags.UNDO_REMOVE),
+            height = 28.dp, horizontalPadding = 9.dp, primary = true
+        )
+    }
+}
+
 /** 消息输入：两行 + heightIn，长文本黏贴与系统大字号都不再被固定单行高度裁掉。 */
 @Composable
-private fun MessageInputRow(
-    state: FloatingUiState,
+private fun MessageInputRow(    state: FloatingUiState,
     inputEvents: PanelInputEvents,
     onIntent: (FloatingIntent) -> Unit
 ) {
