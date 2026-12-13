@@ -6,7 +6,7 @@ import androidx.compose.material3.lightColorScheme
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.CompositionLocalProvider
 import androidx.compose.runtime.Immutable
-import androidx.compose.runtime.staticCompositionLocalOf
+import androidx.compose.runtime.compositionLocalOf
 import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.Shadow
@@ -333,11 +333,14 @@ object FloatingSemantics {
     val SuccessInk = Color(0xFF537044)
 }
 
-val LocalLoveBrainPalette = staticCompositionLocalOf {
+// Why compositionLocalOf 而不是 static：AppShellTheme 在切主题的 240ms 里每帧 provide 一个新的动画调色板。
+// static 提供者的值一变，它直接包住的那层 content 作用域整段重新执行；LoveBrainPalette 是 @Immutable
+// data class，改动态后只有真正读到调色板的作用域跟着动画重组。
+val LocalLoveBrainPalette = compositionLocalOf {
     LoveBrainDesignTokens.palette(ThemeId.DEFAULT)
 }
 
-val LocalLoveBrainThemeId = staticCompositionLocalOf {
+val LocalLoveBrainThemeId = compositionLocalOf {
     ThemeId.DEFAULT
 }
 
