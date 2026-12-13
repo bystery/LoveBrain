@@ -130,6 +130,8 @@ internal fun Modifier.knowledgePanelMotion(): Modifier {
  *
  * [error] 是表单级的校验错误：画在**页脚**（保存钮正上方）而不是正文末尾——正文会滚动，
  * 长表单把错误排在最后一项时用户按了保存却看不到任何反馈。
+ *
+ * [contentLocked] 为真时正文不可点、不可滚、对读屏隐藏，但**保持组合**：保存期间表单原样留在原地。
  */
 @Composable
 fun KnowledgeSheet(
@@ -144,6 +146,7 @@ fun KnowledgeSheet(
     footerTop: Dp = KnowledgeSpec.FOOTER_TOP,
     error: String? = null,
     errorTag: String? = null,
+    contentLocked: Boolean = false,
     footer: @Composable ColumnScope.() -> Unit = {},
     content: @Composable ColumnScope.() -> Unit
 ) {
@@ -193,13 +196,28 @@ fun KnowledgeSheet(
                     onDismiss = onDismiss,
                     headBottom = headBottom
                 )
-                Column(
-                    modifier = Modifier
-                        .fillMaxWidth()
-                        .weight(1f, fill = false)
-                        .verticalScroll(rememberScrollState())
-                ) {
-                    content()
+                // 正文是「滚动列 + 可选的锁定层」叠放：锁定时表单保持组合，只是摸不到——
+                // 把它从组合里拿走来禁用会让滚动区塌成 0 高，抽屉在保存的一瞬间缩一下
+                Box(modifier = Modifier.fillMaxWidth().weight(1f, fill = false)) {
+                    Column(
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .verticalScroll(rememberScrollState())
+                    ) {
+                        content()
+                    }
+                    if (contentLocked) {
+                        Box(
+                            modifier = Modifier
+                                .matchParentSize()
+                                .clearAndSetSemantics { }
+                                .pointerInput(Unit) {
+                                    awaitPointerEventScope {
+                                        while (true) awaitPointerEvent(PointerEventPass.Initial).changes.forEach { it.consume() }
+                                    }
+                                }
+                        )
+                    }
                 }
                 Column(
                     modifier = Modifier

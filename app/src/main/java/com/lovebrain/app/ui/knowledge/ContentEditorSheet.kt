@@ -239,6 +239,9 @@ fun ContentEditorSheet(
         // 校验错误进页脚：正文会滚动，排在表单末尾时按了保存看不到反馈
         error = error,
         errorTag = KnowledgeTags.CONTENT_EDITOR_ERROR,
+        // 保存期间正文保持组合、只被锁住：原先 `if (saving) return` 会把表单整张移出，
+        // 滚动区塌成 0 高、抽屉缩一下，失败后输入框的光标位置也全丢
+        contentLocked = saving,
         footer = {
             PrimaryButton(
                 text = if (saving) "保存中…" else "保存",
@@ -253,7 +256,6 @@ fun ContentEditorSheet(
             )
         }
     ) {
-        if (saving) return@KnowledgeSheet
         when (kind) {
             ContentEditorKind.OBSERVATION -> {
                 PersonEditorFieldLabel(text = "人格倾向")

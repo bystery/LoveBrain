@@ -148,4 +148,49 @@ class KnowledgeFormUxTest {
         assertTrue("手输框必须带 hasError", hasNamedArg(field, "hasError"))
         assertTrue("页脚错误必须回退到 dateError", sheet.contains("error = error ?: dateError"))
     }
+
+    // ———————————————— F4：保存期间表单不得被移出组合 ————————————————
+
+    /**
+     * 内容编辑器原先用 `if (saving) return` 禁用表单：滚动区塌成 0 高、抽屉缩一下，
+     * 保存失败后输入框重新组合、光标位置全丢。现在必须改成把表单锁住而不是拿走。
+     */
+    @Test
+    fun `content editor locks the form while saving instead of removing it`() {
+        val editor = source("ui/knowledge/ContentEditorSheet.kt")
+        assertFalse("不得再用 return 把表单移出组合来禁用", editor.contains("if (saving) return@KnowledgeSheet"))
+        assertTrue("必须把 saving 交给 contentLocked", hasNamedArg(argsOf(editor, "KnowledgeSheet("), "contentLocked"))
+    }
+
+    /** 锁定层必须真的拦住触摸并藏起读屏语义，否则「锁住」只是句空话。 */
+    @Test
+    fun `sheet content lock swallows pointers and hides semantics`() {
+        val sheet = source("ui/knowledge/KnowledgeSheet.kt")
+        val lockAt = sheet.indexOf("if (contentLocked) {")
+        assertTrue("正文必须保留组合：锁定层只在 contentLocked 为真时叠加", lockAt >= 0)
+        val lock = sheet.substring(lockAt, lockAt + 600)
+        assertTrue("锁定层要铺满正文", lock.contains("matchParentSize()"))
+        assertTrue("锁定层要对读屏隐藏底下的表单", lock.contains("clearAndSetSemantics"))
+        assertTrue("锁定层要吞掉指针事件", lock.contains("PointerEventPass.Initial"))
+        // 锁定层叠在正文之上、页脚之前：正文 content() 仍在它之前被组合，没有被跳过
+        val contentAt = sheet.indexOf("content()")
+        assertTrue("正文必须先于锁定层组合", contentAt in 0 until lockAt)
+    }
+
+    /** 其余表单不传 contentLocked 时默认不锁：它们的禁用仍由各自的 `enabled = !saving` 负责。 */
+    @Test
+    fun `content lock is opt-in and off by default`() {
+        val sheet = source("ui/knowledge/KnowledgeSheet.kt")
+        val params = argsOf(sheet, "fun KnowledgeSheet(")
+        assertTrue("contentLocked 必须是可选参数且默认关闭", params.contains("contentLocked: Boolean = false"))
+        listOf(
+            "ui/knowledge/PersonEditorSheet.kt",
+            "ui/knowledge/SupplementSheet.kt",
+            "ui/knowledge/PersonManageSheet.kt",
+            "ui/knowledge/TransferSheet.kt"
+        ).forEach { path ->
+            val call = argsOf(source(path), "KnowledgeSheet(")
+            assertFalse("$path 未接入锁定层，不得传 contentLocked", hasNamedArg(call, "contentLocked"))
+        }
+    }
 }
