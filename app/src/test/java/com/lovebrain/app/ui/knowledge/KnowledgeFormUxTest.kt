@@ -2,7 +2,9 @@ package com.lovebrain.app.ui.knowledge
 
 import com.lovebrain.app.core.testing.SourceScan
 import java.io.File
+import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
+import org.junit.Assert.assertNull
 import org.junit.Assert.assertTrue
 import org.junit.Test
 
@@ -69,5 +71,40 @@ class KnowledgeFormUxTest {
         ).forEach { (path, marker) ->
             assertFalse("$path 正文里仍残留错误渲染：$marker", source(path).contains(marker))
         }
+    }
+
+    // ———————————————— F2：年龄即时校验 ————————————————
+
+    @Test
+    fun `age input error mirrors the save use case rule`() {
+        assertNull("留空是合法的", ageInputError(""))
+        assertNull(ageInputError("1"))
+        assertNull(ageInputError("120"))
+        assertEquals("请输入 1–120 之间的年龄，或留空。", ageInputError("0"))
+        assertEquals("请输入 1–120 之间的年龄，或留空。", ageInputError("121"))
+        assertEquals("请输入 1–120 之间的年龄，或留空。", ageInputError("999"))
+    }
+
+    /** 年龄框必须把错误显式传给输入框（红描边），而不是等按保存才由用例拒绝。 */
+    @Test
+    fun `age field reports an invalid value through hasError`() {
+        val editor = source("ui/knowledge/PersonEditorSheet.kt")
+        assertTrue("年龄错误必须由 ageInputError 从草稿算出", editor.contains("val ageError = ageInputError(draft.ageText)"))
+        val ageArgs = argsOf(editor.substring(editor.indexOf("PersonEditorFieldLabel(text = \"年龄\")")), "LbFieldInput(")
+        assertTrue("年龄输入框必须带 hasError", hasNamedArg(ageArgs, "hasError"))
+        assertTrue("hasError 必须取自 ageError", ageArgs.contains("ageError != null"))
+    }
+
+    /**
+     * 规则只能有一份：输入框的范围与文案必须和 `SavePersonUseCase` 的落库前校验逐字一致，
+     * 否则会出现「界面说合法、保存却拒绝」或反过来。
+     */
+    @Test
+    fun `age rule in the editor stays identical to the save use case`() {
+        val useCase = source("domain/usecase/UseCases.kt")
+        assertTrue(useCase.contains("in 1..120"))
+        assertTrue(useCase.contains(ageInputError("0")!!))
+        val editor = source("ui/knowledge/PersonEditorSheet.kt")
+        assertTrue("输入框校验必须是同一区间", editor.contains("in 1..120"))
     }
 }

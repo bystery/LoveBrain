@@ -48,6 +48,17 @@ class EditorCallbacks(
 )
 
 /**
+ * 年龄输入的即时校验：与 `SavePersonUseCase` 是同一条规则（留空合法，否则须在 1–120）。
+ * 输入框只放行数字，所以这里只需判范围；返回 null 表示合法。
+ */
+internal fun ageInputError(raw: String): String? {
+    val age = raw.trim()
+    if (age.isEmpty()) return null
+    val valid = age.toIntOrNull()?.let { it in 1..120 } == true
+    return if (valid) null else "请输入 1–120 之间的年龄，或留空。"
+}
+
+/**
  * 新建 / 编辑人物抽屉。
  *
  * 解锁闭环：保存成功或放弃后 ViewModel 把 `editor` 置回 `Closed`，`hasOpenModal` 随之为 false，
@@ -127,6 +138,10 @@ fun PersonEditorSheet(
 
     val update: (PersonDraft) -> Unit = { callbacks.dispatch(KnowledgeIntent.UpdateDraft(it)) }
 
+    // 年龄规则前移到输入框：与 `SavePersonUseCase` 同一条判定、同一句文案，
+    // 填了 0 或 121 立刻红描边，而不是等按了保存才被用例拒绝
+    val ageError = ageInputError(draft.ageText)
+
     KnowledgeSheet(
         title = if (editor is EditorState.Editing) "编辑人物" else "新建人物",
         subtitle = if (editor is EditorState.Editing) "调整你的专属收藏卡" else "为一个新的故事留个位置",
@@ -135,7 +150,7 @@ fun PersonEditorSheet(
         tag = KnowledgeTags.EDITOR_SHEET,
         dismissEnabled = !savingNow,
         // 保存失败 / 选图失败的错误进页脚：基本资料把正文撑得很长，排在末尾时看不到
-        error = (save as? SaveStatus.Failed)?.message ?: photoError,
+        error = (save as? SaveStatus.Failed)?.message ?: photoError ?: ageError,
         errorTag = KnowledgeTags.EDITOR_ERROR,
         footer = {
             PrimaryButton(
@@ -208,6 +223,7 @@ fun PersonEditorSheet(
             onValueChange = { raw -> update(draft.copy(ageText = raw.filter { it.isDigit() }.take(3))) },
             placeholder = "年龄，例如 24",
             enabled = !savingNow,
+            hasError = ageError != null,
             textStyle = KnowledgeText.FieldInput
         )
         Row(modifier = Modifier.padding(top = KnowledgeSpec.FIELD_GAP), horizontalArrangement = Arrangement.spacedBy(KnowledgeSpec.INPUTS_GAP)) {
