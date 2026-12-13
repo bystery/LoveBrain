@@ -232,4 +232,31 @@ class KnowledgeFormUxTest {
         // 阶段必须由带互斥校验的 transferStage 从三个布尔算出，而不是在组合里手写 when 绕过校验
         assertTrue(sheet.contains("transferStage(exporting = exporting, importing = importing, applying = applying)"))
     }
+
+    // ———————————————— F6：人物卡标签单行省略 ————————————————
+
+    /**
+     * 标签最长 20 字，远宽于网格卡 104dp 的名字块。不限行数时长标签会软换行成多行块，
+     * 第二枚长标签随即被 34dp 的标签区拦腰裁掉（半行字）。
+     * 标签必须单行 + 省略号；宽度由 FlowRow 传入的名字块约束兜住，不需要额外写死最大宽。
+     */
+    @Test
+    fun `poster tags stay on one line and ellipsize instead of wrapping under the clip`() {
+        val card = source("ui/knowledge/PersonCard.kt")
+        val tag = argsOf(card, "private fun PosterTag(")
+        val text = argsOf(card.substring(card.indexOf("private fun PosterTag(")), "Text(")
+        assertTrue("标签文字必须单行", hasNamedArg(text, "maxLines") && text.contains("maxLines = 1"))
+        assertTrue("超宽标签必须省略而不是硬裁", hasNamedArg(text, "overflow") && text.contains("TextOverflow.Ellipsis"))
+        assertFalse("不得写死标签最大宽：三档卡的名字块宽度不同，由 FlowRow 约束兜住", tag.contains("widthIn("))
+    }
+
+    /** 标签区仍保持「最多两行、放不下裁掉」的原型口径：修的是单枚标签的换行，不是放开高度上限。 */
+    @Test
+    fun `tag area keeps its two line cap and clip`() {
+        val card = source("ui/knowledge/PersonCard.kt")
+        val flow = argsOf(card, "FlowRow(")
+        assertTrue(flow.contains("heightIn(max = KnowledgeSpec.TAGS_MAX_HEIGHT)"))
+        assertTrue(flow.contains("clipToBounds()"))
+        assertTrue("仍是原型里的最多三枚", card.contains("summary.tags.take(3)"))
+    }
 }

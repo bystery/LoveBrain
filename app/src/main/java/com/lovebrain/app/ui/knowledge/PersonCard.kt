@@ -252,10 +252,15 @@ private fun CardIdentity(summary: PersonSummary, metrics: PersonCardSize, modifi
 @Composable
 private fun PosterTag(text: String, metrics: PersonCardSize) {
     val shape = RoundedCornerShape(KnowledgeSpec.TAG_RADIUS)
+    // 标签最长 20 字（导入 cleaned(3,20) / AI 回填 take(20)），远宽于网格卡 104dp 的名字块：
+    // 不限行数会软换行成多行块，第二枚长标签随即被 34dp 的标签区拦腰裁掉。
+    // 单行 + 省略号，宽度由 FlowRow 传入的名字块约束兜住
     Text(
         text = text,
         style = metrics.tag,
         color = KnowledgeSpec.TAG_INK,
+        maxLines = 1,
+        overflow = TextOverflow.Ellipsis,
         modifier = Modifier
             .clip(shape)
             .background(KnowledgeSpec.TAG_BACKGROUND)
