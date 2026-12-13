@@ -56,6 +56,19 @@ fun todayIso(): String = LocalDate.now().toString()
 fun isValidSupplementDate(raw: String): Boolean =
     runCatching { LocalDate.parse(raw.trim()) }.isSuccess
 
+/** 日期输入即时校验的文案。 */
+const val SUPPLEMENT_DATE_ERROR: String = "请选择有效的发生日期（YYYY-MM-DD）。"
+
+/**
+ * 日期输入的即时错误：非空且不可解析才报——空串是「清空重敲」的中间态，不在此刻打扰。
+ * 返回 null 表示合法或尚未输入。保存时的空值另行拒绝（日期是必填项）。
+ */
+fun supplementDateInputError(raw: String): String? {
+    val trimmed = raw.trim()
+    if (trimmed.isEmpty()) return null
+    return if (isValidSupplementDate(trimmed)) null else SUPPLEMENT_DATE_ERROR
+}
+
 @Composable
 fun SupplementSheet(
     personId: PersonId,
@@ -97,6 +110,9 @@ fun SupplementSheet(
         }
     }
 
+    // 手输日期即时校验：非法值立刻红描边，而不是等按了保存才报
+    val dateError = supplementDateInputError(date)
+
     KnowledgeSheet(
         title = if (existing != null) "编辑互动" else "补充互动",
         subtitle = null,
@@ -106,8 +122,9 @@ fun SupplementSheet(
         tag = KnowledgeTags.SUPPLEMENT_SHEET,
         headBottom = KnowledgeSpec.SUPP_SHEET_HEAD_BOTTOM,
         footerTop = KnowledgeSpec.SUPP_SHEET_FOOTER_TOP,
-        // 校验错误进页脚：月历展开后正文很长，排在末尾时按了保存看不到反馈
-        error = error,
+        // 校验错误进页脚：月历展开后正文很长，排在末尾时按了保存看不到反馈。
+        // 保存时写入的 error 优先（「请输入内容」这类与日期无关的也要能显示）
+        error = error ?: dateError,
         errorTag = KnowledgeTags.SUPPLEMENT_ERROR,
         footer = {
             PrimaryButton(
@@ -117,7 +134,7 @@ fun SupplementSheet(
                     val trimmedDate = date.trim()
                     val cleanedDate = if (isValidSupplementDate(trimmedDate)) trimmedDate else ""
                     when {
-                        cleanedDate.isEmpty() -> error = "请选择有效的发生日期（YYYY-MM-DD）。"
+                        cleanedDate.isEmpty() -> error = SUPPLEMENT_DATE_ERROR
                         text.isBlank() -> error = "请输入内容。"
                         else -> {
                             showDatePicker = false
@@ -219,6 +236,7 @@ fun SupplementSheet(
         ) {
             InlineDatePickerPanel(
                 selectedDateIso = date,
+                hasError = dateError != null,
                 onSelectDate = { picked ->
                     date = picked
                     error = null
@@ -323,6 +341,7 @@ private fun DateQuickChip(
 @Composable
 private fun InlineDatePickerPanel(
     selectedDateIso: String,
+    hasError: Boolean,
     onSelectDate: (String) -> Unit,
     onManualChange: (String) -> Unit
 ) {
@@ -424,6 +443,7 @@ private fun InlineDatePickerPanel(
             value = selectedDateIso,
             onValueChange = onManualChange,
             placeholder = "YYYY-MM-DD",
+            hasError = hasError,
             textStyle = KnowledgeText.FieldInput
         )
     }

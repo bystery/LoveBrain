@@ -107,4 +107,45 @@ class KnowledgeFormUxTest {
         val editor = source("ui/knowledge/PersonEditorSheet.kt")
         assertTrue("输入框校验必须是同一区间", editor.contains("in 1..120"))
     }
+
+    // ———————————————— F3：日期即时校验 ————————————————
+
+    @Test
+    fun `date input error fires only for a non-empty unparseable value`() {
+        assertNull("合法日期", supplementDateInputError("2026-12-06"))
+        assertNull("两侧空白不影响", supplementDateInputError("  2026-12-06 "))
+        assertNull("空串是清空重敲的中间态，此刻不报", supplementDateInputError(""))
+        assertNull("纯空白同理", supplementDateInputError("   "))
+        assertEquals(SUPPLEMENT_DATE_ERROR, supplementDateInputError("2026-13-40"))
+        assertEquals(SUPPLEMENT_DATE_ERROR, supplementDateInputError("昨天"))
+        assertEquals(SUPPLEMENT_DATE_ERROR, supplementDateInputError("2026-12"))
+    }
+
+    /**
+     * 保存与输入共用同一条文案：否则用户会在输入时看到一句、按保存后又换成另一句。
+     * 判据取形状——保存分支必须引用常量，而不是再抄一遍字面量。
+     */
+    @Test
+    fun `save path reuses the same date error text as the typing path`() {
+        val sheet = source("ui/knowledge/SupplementSheet.kt")
+        assertTrue("保存分支必须引用 SUPPLEMENT_DATE_ERROR", sheet.contains("cleanedDate.isEmpty() -> error = SUPPLEMENT_DATE_ERROR"))
+        assertEquals(
+            "日期文案字面量只能出现一次（常量定义处）",
+            1, Regex("\"请选择有效的发生日期（YYYY-MM-DD）。\"").findAll(sheet).count()
+        )
+    }
+
+    /** 手输框必须带 hasError，且由派生的 dateError 驱动——不再靠按保存才暴露。 */
+    @Test
+    fun `manual date field reports an invalid value through hasError`() {
+        val sheet = source("ui/knowledge/SupplementSheet.kt")
+        assertTrue("dateError 必须由 supplementDateInputError 从当前输入算出",
+            sheet.contains("val dateError = supplementDateInputError(date)"))
+        val call = sheet.substring(sheet.indexOf("InlineDatePickerPanel("))
+        assertTrue("调用点必须把错误传给面板", hasNamedArg(argsOf(call, "InlineDatePickerPanel("), "hasError"))
+        val panel = sheet.substring(sheet.indexOf("private fun InlineDatePickerPanel("))
+        val field = argsOf(panel, "LbFieldInput(")
+        assertTrue("手输框必须带 hasError", hasNamedArg(field, "hasError"))
+        assertTrue("页脚错误必须回退到 dateError", sheet.contains("error = error ?: dateError"))
+    }
 }
