@@ -38,6 +38,7 @@ import androidx.compose.ui.input.key.onPreviewKeyEvent
 import androidx.compose.ui.input.key.type
 import androidx.compose.ui.input.pointer.pointerInput
 import androidx.compose.ui.semantics.SemanticsProperties
+import androidx.compose.ui.semantics.clearAndSetSemantics
 import androidx.compose.ui.semantics.contentDescription
 import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.text.TextRange
@@ -88,7 +89,9 @@ internal fun lbFieldVisualState(
 /**
  * 通用表单与悬浮窗输入框。
  *
- * - 恒 `singleLine = false`：IME 会话带 MULTI_LINE，粘贴换行不被拍平；
+ * - `singleLine` 跟随 `maxLines == 1`：单行框走 Compose 单行分支，节点高恒等于段落高、无纵向滚动，
+ *   文字与光标不再随「空 / 中文 / 英文」上下跳，IME 也不会被标成 MULTI_LINE；
+ *   多行框保持 `singleLine = false`，IME 会话带 MULTI_LINE，粘贴换行不被拍平；
  * - 编辑态（光标/选区/IME 组合）驻留内部 [TextFieldValue]，仅外部 String 真变化时同步，避免输入卡顿丢字；
  * - `maxLines == 1` 时拦截硬件回车，IME 动作键走 Done；
  * - 悬浮窗在文本框实际获焦后接管输入。已获焦时可以轻点重试平台录入焦点。
@@ -130,6 +133,8 @@ fun LbFieldInput(
         filled = value.isNotEmpty()
     )
     val visual = lbFieldVisual(state, palette)
+    // 占位与真实文字共用同一行盒：段落高由同一个公式给出，基线才会重合。
+    val fieldTextStyle = textStyle.merge(TextStyle(lineHeightStyle = LoveBrainText.InputLineHeight))
     val shape = RoundedCornerShape(MotionTokens.RadiusMd)
     val background by animateColorAsState(visual.background, tween(LoveBrainMotion.SELECTION_MS), label = "field background")
     val borderColor by animateColorAsState(
@@ -177,59 +182,71 @@ fun LbFieldInput(
                 .then(if (borderWidth > 0.dp) Modifier.border(borderWidth, borderColor, shape) else Modifier)
                 .padding(horizontal = Spacing.md)
         ) {
-            if (value.isEmpty()) {
-                Text(
-                    text = placeholder,
-                    color = palette.textHint,
-                    style = textStyle,
-                    maxLines = 1,
-                    modifier = Modifier.align(Alignment.CenterStart)
+            val trailingSlot = Modifier.padding(end = if (trailingAction != null) AppDimens.INPUT_TRAILING_SLOT_DP.dp else 0.dp)
+            // 占位与可编辑节点叠放在同一个盒子里、共用同一行盒样式、由同一个父统一居中：
+            // 两者段落高一致时基线必然重合。不再各自 align(CenterStart)——那样两套独立居中，
+            // 节点高度一变文字与光标就整体上下跳。
+            Box(
+                modifier = Modifier.align(Alignment.CenterStart).fillMaxWidth(),
+                contentAlignment = Alignment.CenterStart
+            ) {
+                if (value.isEmpty()) {
+                    Text(
+                        text = placeholder,
+                        color = palette.textHint,
+                        style = fieldTextStyle,
+                        maxLines = if (isRow) 1 else maxLines,
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .then(trailingSlot)
+                            // 占位只负责画：定位约定是 contentDescription 挂在可编辑节点上，不暴露第二个文本节点。
+                            .clearAndSetSemantics { }
+                    )
+                }
+                BasicTextField(
+                    value = fieldValue,
+                    onValueChange = { next ->
+                        fieldValue = next
+                        if (next.text != lastDelivered) {
+                            lastDelivered = next.text
+                            onValueChange(next.text)
+                        }
+                    },
+                    // 单行框走 Compose 单行分支：节点高恒等于段落高、无纵向滚动，IME 不被标成 MULTI_LINE。
+                    singleLine = isRow,
+                    maxLines = maxLines,
+                    keyboardOptions = KeyboardOptions(
+                        imeAction = if (isRow) ImeAction.Done else ImeAction.Default
+                    ),
+                    enabled = enabled,
+                    textStyle = fieldTextStyle.copy(color = visual.textColor),
+                    visualTransformation = if (passwordVisible) VisualTransformation.None
+                        else PasswordVisualTransformation(),
+                    cursorBrush = SolidColor(palette.accent),
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .then(
+                            if (isRow) Modifier.onPreviewKeyEvent { e ->
+                                e.type == KeyEventType.KeyDown &&
+                                    (e.key == Key.Enter || e.key == Key.NumPadEnter)
+                            } else Modifier
+                        )
+                        .onFocusEvent { event ->
+                            val now = event.hasFocus
+                            if (now != focused) {
+                                focused = now
+                                onFocusChange?.invoke(now)
+                            }
+                        }
+                        .focusRequester(editFocusRequester)
+                        .then(trailingSlot)
+                        .semantics { contentDescription = placeholder }
+                        .then(
+                            if (enabled) Modifier
+                            else Modifier.semantics { this[SemanticsProperties.Disabled] = Unit }
+                        )
                 )
             }
-            BasicTextField(
-                value = fieldValue,
-                onValueChange = { next ->
-                    fieldValue = next
-                    if (next.text != lastDelivered) {
-                        lastDelivered = next.text
-                        onValueChange(next.text)
-                    }
-                },
-                singleLine = false,
-                maxLines = maxLines,
-                keyboardOptions = KeyboardOptions(
-                    imeAction = if (isRow) ImeAction.Done else ImeAction.Default
-                ),
-                enabled = enabled,
-                textStyle = textStyle.copy(color = visual.textColor),
-                visualTransformation = if (passwordVisible) VisualTransformation.None
-                    else PasswordVisualTransformation(),
-                cursorBrush = SolidColor(palette.accent),
-                modifier = Modifier
-                    .fillMaxWidth()
-                    .align(Alignment.CenterStart)
-                    .then(if (isRow) Modifier else Modifier.heightIn(min = AppDimens.TOUCH_TARGET_MIN_DP.dp))
-                    .then(
-                        if (isRow) Modifier.onPreviewKeyEvent { e ->
-                            e.type == KeyEventType.KeyDown &&
-                                (e.key == Key.Enter || e.key == Key.NumPadEnter)
-                        } else Modifier
-                    )
-                    .onFocusEvent { event ->
-                        val now = event.hasFocus
-                        if (now != focused) {
-                            focused = now
-                            onFocusChange?.invoke(now)
-                        }
-                    }
-                    .focusRequester(editFocusRequester)
-                    .padding(end = if (trailingAction != null) AppDimens.INPUT_TRAILING_SLOT_DP.dp else 0.dp)
-                    .semantics { contentDescription = placeholder }
-                    .then(
-                        if (enabled) Modifier
-                        else Modifier.semantics { this[SemanticsProperties.Disabled] = Unit }
-                    )
-            )
             trailingAction?.let {
                 Box(modifier = Modifier.align(Alignment.CenterEnd)) { it() }
             }

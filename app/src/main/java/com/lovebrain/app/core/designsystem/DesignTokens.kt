@@ -14,6 +14,7 @@ import androidx.compose.ui.graphics.lerp
 import androidx.compose.ui.text.TextStyle
 import androidx.compose.ui.text.font.FontFamily
 import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.text.style.LineHeightStyle
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import com.lovebrain.app.model.ThemeId
@@ -206,6 +207,16 @@ object LoveBrainText {
     val Body = TextStyle(fontSize = 14.sp, fontWeight = FontWeight.Normal, lineHeight = 20.sp)
     val Caption = TextStyle(fontSize = 12.sp, fontWeight = FontWeight.Normal, lineHeight = 16.sp)
     val Micro = TextStyle(fontSize = 10.sp, fontWeight = FontWeight.Medium, lineHeight = 14.sp)
+
+    /**
+     * 输入框行盒：行高余量上下均分、首末行不裁剪。
+     * Why 必须显式给：Compose 默认 `Trim.Both` 把有字的单行段落裁到字形高度，而空段落吃满
+     * `lineHeight`，文本节点高度随「空 / 中文 / 英文」变化；占位与真实文字也因此各占一套基线。
+     */
+    val InputLineHeight = LineHeightStyle(
+        alignment = LineHeightStyle.Alignment.Center,
+        trim = LineHeightStyle.Trim.None
+    )
 }
 
 /** 衬线字族与数字等宽 `tabular-nums` 的原生落点。 */
