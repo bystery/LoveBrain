@@ -65,6 +65,7 @@ internal object FloatingTags {
     const val GRAB = "floating_grab"
     const val RESIZE = "floating_resize"
     const val MESSAGE = "floating_message_"
+    const val MESSAGE_LIST = "floating_message_list"
     const val PROVIDERS = "floating_providers"
     const val TONE = "floating_tone_"
     const val OPACITY = "floating_opacity"
