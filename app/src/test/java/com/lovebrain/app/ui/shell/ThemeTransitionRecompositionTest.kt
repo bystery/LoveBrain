@@ -25,8 +25,8 @@ import org.robolectric.annotation.Config
  * （`compositionLocalOf`，LoveBrainPalette 为 @Immutable 按值比较）：只有真正读到调色板的作用域跟着动画重组，
  * 没读调色板的子树整段过渡期间保持不动。
  *
- * 这条断言锁的是修复后的性质。把它改回 `staticCompositionLocalOf` 是否会让本用例变红，取决于 Compose 运行时
- * 对 static 提供者作用域内 lambda 调用的跳过策略——本用例未能做反向验证，合入后请用 revert 该提交跑一次确认区分力。
+ * How it breaks red：把 LocalLoveBrainPalette 改回 `staticCompositionLocalOf`，提供者的值一变，它直接包住的
+ * content 作用域整段重新执行，其中被动节点的 `SideEffect` 跟着计数，最后一条断言变红。
  */
 @RunWith(RobolectricTestRunner::class)
 @Config(

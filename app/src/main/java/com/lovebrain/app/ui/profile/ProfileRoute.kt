@@ -77,9 +77,13 @@ fun ProfileRoute(
 
     Box(Modifier.fillMaxSize().testTag("profile_route")) {
         ProfileScreen(state, viewModel::dispatch, onStatusBarDarkIconsChange)
+        // 「放弃修改？」确认层叠在抽屉之上时，抽屉整棵子树对读屏让位：只能触达确认层的两个动作，
+        // 不能先点到被遮住的「保存修改」。清除挂在 AnimatedContent（抽屉的祖先）上才盖得住；
+        // 与 confirmDiscard 同步开关，「继续编辑」后抽屉没换页，立刻恢复可触达。底页由 ProfileScreen 的 hasOpenModal 分支负责。
         AnimatedContent(
             targetState = state.sheet,
             contentKey = { it::class },
+            modifier = if (state.confirmDiscard) Modifier.clearAndSetSemantics { } else Modifier,
             transitionSpec = {
                 (EnterTransition.None togetherWith fadeOut(tween(LoveBrainMotion.EXIT_MS))).using(null)
             },
