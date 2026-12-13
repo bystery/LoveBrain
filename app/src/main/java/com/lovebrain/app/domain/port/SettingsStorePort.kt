@@ -11,9 +11,10 @@ import com.lovebrain.app.model.ThemeId
 interface SettingsStorePort {
     /**
      * 加密存储是否可用。false = Keystore 不可用、API Key 只存在进程内存里（绝不落明文），进程被杀即丢。
-     * 默认 true 只为让不关心这件事的测试替身零改动；唯一生产实现（SecurePrefs）显式给出真实值。
+     * 故意不给默认实现：这是「存储出问题时要说话」的那条横幅的唯一数据源，
+     * 任何实现漏写都会在编译期报错，而不是静默上报「存储健康」。
      */
-    val isEncryptedStorageReady: Boolean get() = true
+    val isEncryptedStorageReady: Boolean
 
     var themeId: ThemeId
     var selectedPersonId: String?
