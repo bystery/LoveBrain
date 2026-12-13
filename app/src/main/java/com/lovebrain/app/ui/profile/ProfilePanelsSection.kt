@@ -26,12 +26,10 @@ import androidx.compose.ui.draw.clip
 import androidx.compose.ui.draw.shadow
 import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
-import androidx.compose.ui.layout.ContentScale
 import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.text.font.FontWeight
-import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import com.lovebrain.app.core.designsystem.LbIcons
@@ -43,10 +41,8 @@ import com.lovebrain.app.feature.profile.ProfileCatalog
 import com.lovebrain.app.feature.profile.ProfileIntent
 import com.lovebrain.app.model.ProfileCategory
 import com.lovebrain.app.model.UserProfile
-import com.lovebrain.app.ui.knowledge.KnowledgeAssetImage
-
-// 09-lb-plan-a.css 的 #d8b98be6 细金边。
-private val ProfileArtworkBorder = Color(0xE6D8B98B)
+import com.lovebrain.app.ui.knowledge.CatalogSymbol
+import com.lovebrain.app.ui.knowledge.CatalogSymbolSkin
 
 @OptIn(ExperimentalLayoutApi::class)
 @Composable
@@ -80,11 +76,17 @@ internal fun ProfileIdentity(profile: UserProfile, onIntent: (ProfileIntent) -> 
             }
         }
         Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-            ProfileIdentityArt(ProfilePicker.MBTI, profile.mbti, Modifier.width(64.dp)) {
-                onIntent(ProfileIntent.OpenMbtiPicker)
-            }
-            ProfileIdentityArt(ProfilePicker.ZODIAC, profile.zodiac, Modifier.width(64.dp)) {
-                onIntent(ProfileIntent.OpenZodiacPicker)
+            ProfilePicker.entries.forEach { picker ->
+                CatalogSymbol(
+                    kind = picker.kind,
+                    value = if (picker == ProfilePicker.MBTI) profile.mbti else profile.zodiac,
+                    skin = ProfileSymbolSkin,
+                    artSize = 56.dp,
+                    onClick = {
+                        onIntent(if (picker == ProfilePicker.MBTI) ProfileIntent.OpenMbtiPicker else ProfileIntent.OpenZodiacPicker)
+                    },
+                    modifier = Modifier.width(72.dp).testTag("profile_picker_${picker.name.lowercase()}")
+                )
             }
         }
         if (profile.intro.isNotBlank()) {
@@ -104,38 +106,16 @@ internal fun ProfileIdentity(profile: UserProfile, onIntent: (ProfileIntent) -> 
     }
 }
 
-@Composable
-private fun ProfileIdentityArt(picker: ProfilePicker, value: String?, modifier: Modifier, onClick: () -> Unit) {
-    val entry = picker.find(value)
-    Column(
-        modifier.clip(RoundedCornerShape(8.dp))
-            .clickable(role = Role.Button, onClickLabel = "选择${picker.label}", onClick = onClick)
-            .testTag("profile_picker_${picker.name.lowercase()}"),
-        horizontalAlignment = Alignment.CenterHorizontally,
-        verticalArrangement = Arrangement.spacedBy(3.dp)
-    ) {
-        Box(Modifier.fillMaxWidth().height(56.dp), contentAlignment = Alignment.Center) {
-            if (entry == null) {
-                Icon(
-                    if (picker == ProfilePicker.MBTI) LbIcons.BadgeBook else LbIcons.Sun,
-                    contentDescription = null, modifier = Modifier.size(34.dp),
-                    tint = Color.White.copy(alpha = 0.73f)
-                )
-            } else {
-                KnowledgeAssetImage(
-                    entry.assetPath,
-                    Modifier.size(56.dp).clip(ProfileArtworkShape)
-                        .border(1.dp, ProfileArtworkBorder, ProfileArtworkShape),
-                    ContentScale.FillBounds
-                )
-            }
-        }
-        Text(
-            entry?.title?.takeIf { picker == ProfilePicker.ZODIAC } ?: entry?.value ?: picker.label,
-            style = LoveBrainType.NavLabelActive, color = Color.White, textAlign = TextAlign.Center
-        )
-    }
-}
+/**
+ * 《我的》页展牌皮肤：暮色底上的白字，无底板无描边。
+ * 结构、字阶、图的圆角与金边全部在共享的 [CatalogSymbol] 与 [CatalogSymbolSpec] 里，这里只给颜色。
+ */
+internal val ProfileSymbolSkin = CatalogSymbolSkin(
+    ink = Color.White,
+    subInk = Color.White.copy(alpha = 0.73f),
+    plate = null,
+    plateBorder = null
+)
 
 internal val ProfilePanelFadeDepth = 158.dp
 

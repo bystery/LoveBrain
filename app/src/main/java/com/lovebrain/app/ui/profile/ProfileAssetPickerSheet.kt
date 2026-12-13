@@ -25,20 +25,25 @@ import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import com.lovebrain.app.core.designsystem.LoveBrainTheme
 import com.lovebrain.app.core.designsystem.LoveBrainType
+import com.lovebrain.app.feature.knowledge.CatalogKind
 import com.lovebrain.app.ui.knowledge.CatalogEntry
+import com.lovebrain.app.ui.knowledge.CatalogSymbolSpec
 import com.lovebrain.app.ui.knowledge.KnowledgeAssetImage
 import com.lovebrain.app.ui.knowledge.KnowledgeCatalog
+import com.lovebrain.app.ui.knowledge.catalogEmptyLabel
 
-internal val ProfileArtworkShape = RoundedCornerShape(percent = 22)
+/** 选择器瓦片里的图鉴图圆角：与展牌图同一个共享规格，不在《我的》页另写一份。 */
+internal val ProfileArtworkShape = CatalogSymbolSpec.ART_SHAPE
 
-internal enum class ProfilePicker(val label: String) {
-    MBTI("MBTI"), ZODIAC("星座");
+internal enum class ProfilePicker(val kind: CatalogKind) {
+    MBTI(CatalogKind.MBTI), ZODIAC(CatalogKind.ZODIAC);
+
+    /** 选择器标题、无障碍标签与展牌未选占位共用的名字，与图鉴键的空位文案同源。 */
+    val label: String
+        get() = catalogEmptyLabel(kind)
 
     val options: List<CatalogEntry>
-        get() = when (this) {
-            MBTI -> KnowledgeCatalog.mbti
-            ZODIAC -> KnowledgeCatalog.zodiac
-        }
+        get() = KnowledgeCatalog.entries(kind)
 
     fun find(value: String?): CatalogEntry? = options.firstOrNull { it.value == value }
 }

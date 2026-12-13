@@ -394,6 +394,8 @@ internal object KnowledgeSpec {
     val NAMEBLOCK_TRAIT_TOP: Dp = 5.dp
     /** `.nameblock{color:#fffaf6}`：封面白字固定暖白。 */
     val COVER_INK: Color = Color(0xFFFFFAF6)
+    /** 封面态展牌图高：`.cover-art .kb-in-cover .symbol svg{height:27px}`；图 + 两行字要钉进 177px 封面的左栏底部。 */
+    val COVER_SYMBOL_ART: Dp = 27.dp
     /** `07`：`.kb-name-with-ring{--kb-ring-size:60px}`。 */
     val RING_SIZE: Dp = 60.dp
     /** `07`：`--kb-ring-gap:16px`（名字块与能量环的间距）。 */
