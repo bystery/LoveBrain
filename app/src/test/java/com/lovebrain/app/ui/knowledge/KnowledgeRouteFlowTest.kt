@@ -587,8 +587,8 @@ class KnowledgeRouteFlowTest {
         tapSave()
         val ageMessage = "请输入 1–120 之间的年龄，或留空。"
         assertTrue(viewModel.uiState.value.save == SaveStatus.Failed(ageMessage))
-        // 合并树里整张抽屉是一个节点、含所有子孙文字：红字按「错误行的后代」在未合并树里精确命中
-        rule.onNode(hasText(ageMessage) and hasAnyAncestor(hasTestTag(KnowledgeTags.EDITOR_ERROR)), useUnmergedTree = true).assertIsDisplayed()
+        // 错误行的 tag 与红字文字落在同一个节点上：文案必须精确等于年龄校验错误
+        rule.onNode(hasText(ageMessage) and hasTestTag(KnowledgeTags.EDITOR_ERROR), useUnmergedTree = true).assertIsDisplayed()
 
         // 改稿：年龄改回合法值，页脚红字必须跟着消失，状态回到 Idle
         age.performScrollTo().performTextReplacement("25")

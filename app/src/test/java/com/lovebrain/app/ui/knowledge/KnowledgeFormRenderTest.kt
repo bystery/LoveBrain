@@ -7,8 +7,8 @@ import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.semantics.SemanticsProperties
 import androidx.compose.ui.test.SemanticsMatcher
+import androidx.compose.ui.test.assert
 import androidx.compose.ui.test.assertCountEquals
-import androidx.compose.ui.test.assertDoesNotExist
 import androidx.compose.ui.test.assertIsDisplayed
 import androidx.compose.ui.test.hasAnyAncestor
 import androidx.compose.ui.test.hasAnyDescendant
@@ -18,8 +18,6 @@ import androidx.compose.ui.test.hasSetTextAction
 import androidx.compose.ui.test.hasTestTag
 import androidx.compose.ui.test.hasText
 import androidx.compose.ui.test.junit4.createComposeRule
-import androidx.compose.ui.test.onAllNodes
-import androidx.compose.ui.test.onNode
 import androidx.compose.ui.test.onNodeWithTag
 import androidx.compose.ui.test.performClick
 import androidx.compose.ui.test.performScrollTo
@@ -264,9 +262,8 @@ class KnowledgeFormRenderTest {
         }
         rule.waitForIdle()
 
-        rule.onNodeWithTag(KnowledgeTags.EDITOR_ERROR, useUnmergedTree = true).assertIsDisplayed()
-        // 合并树里整张抽屉是一个节点、含所有子孙文字：红字必须按「错误行的后代」在未合并树里精确命中
-        rule.onNode(hasText("磁盘已满") and hasAnyAncestor(hasTestTag(KnowledgeTags.EDITOR_ERROR)), useUnmergedTree = true).assertIsDisplayed()
+        // 错误行的 tag 与红字文字落在同一个节点上：文案必须精确等于失败原因
+        rule.onNode(hasText("磁盘已满") and hasTestTag(KnowledgeTags.EDITOR_ERROR), useUnmergedTree = true).assertIsDisplayed()
     }
 
     /**
@@ -286,7 +283,7 @@ class KnowledgeFormRenderTest {
         manual.performTextReplacement("2026-13-40")
         rule.waitForIdle()
         rule.onNodeWithTag(KnowledgeTags.SUPPLEMENT_ERROR, useUnmergedTree = true).assertIsDisplayed()
-        rule.onNode(hasText(SUPPLEMENT_DATE_ERROR) and hasAnyAncestor(hasTestTag(KnowledgeTags.SUPPLEMENT_ERROR)), useUnmergedTree = true)
+        rule.onNode(hasText(SUPPLEMENT_DATE_ERROR) and hasTestTag(KnowledgeTags.SUPPLEMENT_ERROR), useUnmergedTree = true)
             .assertIsDisplayed()
 
         manual.performTextReplacement("2026-12-06")
@@ -334,7 +331,7 @@ class KnowledgeFormRenderTest {
         age.performScrollTo().performTextReplacement("130")
         rule.waitForIdle()
         rule.onNodeWithTag(KnowledgeTags.EDITOR_ERROR, useUnmergedTree = true).assertIsDisplayed()
-        rule.onNode(hasText(ageInputError("130")!!) and hasAnyAncestor(hasTestTag(KnowledgeTags.EDITOR_ERROR)), useUnmergedTree = true)
+        rule.onNode(hasText(ageInputError("130")!!) and hasTestTag(KnowledgeTags.EDITOR_ERROR), useUnmergedTree = true)
             .assertIsDisplayed()
 
         age.performTextReplacement("25")
