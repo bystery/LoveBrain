@@ -45,8 +45,10 @@ import com.lovebrain.app.model.WeeklySummary
 import com.lovebrain.app.viewmodel.HomeViewModel
 import io.mockk.coEvery
 import io.mockk.coVerify
+import io.mockk.eq
 import io.mockk.every
 import io.mockk.mockk
+import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.CompletableDeferred
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
@@ -62,7 +64,6 @@ import kotlinx.coroutines.test.setMain
 import org.junit.After
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
-import org.junit.Assert.assertNull
 import org.junit.Assert.assertTrue
 import org.junit.Before
 import org.junit.Rule
@@ -242,7 +243,7 @@ class HomeProviderDraftAndPermissionSheetTest {
 
         assertEquals("https://api.openai.com/v1", editing().draft.endpoint)
         assertFalse(editing().draft.models.single().verified)
-        assertNull("验证进行中不得残留", viewModel.uiState.value.verifyingModelId)
+        assertTrue("验证进行中不得残留", viewModel.uiState.value.verifyingModelIds.isEmpty())
     }
 
     @Test
@@ -257,11 +258,11 @@ class HomeProviderDraftAndPermissionSheetTest {
 
         viewModel.dispatch(HomeIntent.VerifyDraftModel(editing().draft.activeModelId))
         drain()
-        assertEquals(modelIdOfNewProvider(), viewModel.uiState.value.verifyingModelId)
+        assertEquals(setOf(modelIdOfNewProvider()), viewModel.uiState.value.verifyingModelIds)
 
         gate.complete(Unit)
         drain()
-        assertNull(viewModel.uiState.value.verifyingModelId)
+        assertTrue(viewModel.uiState.value.verifyingModelIds.isEmpty())
     }
 
     @Test
@@ -285,7 +286,7 @@ class HomeProviderDraftAndPermissionSheetTest {
 
         // 表单已关，回写不得把一张已关闭的表单重新撑开
         assertEquals(ProviderEditorState.Closed, viewModel.uiState.value.providerEditor)
-        assertNull(viewModel.uiState.value.verifyingModelId)
+        assertTrue(viewModel.uiState.value.verifyingModelIds.isEmpty())
     }
 
     @Test
@@ -358,7 +359,7 @@ class HomeProviderDraftAndPermissionSheetTest {
 
         assertEquals("旧探测回来后不得改写新表单的验证态",
             ConnectionVerification.UNTESTED, viewModel.uiState.value.verificationStatus)
-        assertNull(viewModel.uiState.value.verifyingModelId)
+        assertTrue(viewModel.uiState.value.verifyingModelIds.isEmpty())
     }
 
     @Test
@@ -405,7 +406,7 @@ class HomeProviderDraftAndPermissionSheetTest {
                 mainDispatcher.scheduler.uncaughtExceptions.isEmpty()
             )
             assertEquals(ConnectionVerification.FAILED, viewModel.uiState.value.verificationStatus)
-            assertNull("探测异常后不得残留「检测中」", viewModel.uiState.value.verifyingModelId)
+            assertTrue("探测异常后不得残留「检测中」", viewModel.uiState.value.verifyingModelIds.isEmpty())
             // 草稿原样保留：失败的是探测，不是表单内容
             assertEquals(draft, editing().draft)
             assertEquals(1, effects.count { it is HomeEffect.ShowMessage && it.message.contains("连接验证失败") })
@@ -453,11 +454,136 @@ class HomeProviderDraftAndPermissionSheetTest {
 
         assertEquals("换表单后的验证态不得被旧探测的异常改写",
             ConnectionVerification.UNTESTED, viewModel.uiState.value.verificationStatus)
-        assertNull(viewModel.uiState.value.verifyingModelId)
+        assertTrue(viewModel.uiState.value.verifyingModelIds.isEmpty())
         assertTrue(mainDispatcher.scheduler.uncaughtExceptions.isEmpty())
     }
 
     private fun modelIdOfNewProvider(): ModelId = editing().draft.activeModelId
+
+    // ═══════════ 问题：并发测连互相覆盖（单值 verifyingModelId） ═══════════
+
+    /** 一张带两个模型的表单：两个模型的探测各自挂在自己的闸门上。 */
+    private fun openEditorWithTwoModels(): Pair<ModelId, ModelId> {
+        val first = ModelId("model_a")
+        val second = ModelId("model_b")
+        providerSnapshots.value = ProviderSnapshot(
+            listOf(
+                ProviderConfig(
+                    id = providerId, name = "我的中转", endpoint = "https://api.example.com/v1",
+                    credentialRef = CredentialRef("secure:prov_1"),
+                    models = listOf(
+                        ModelConfig(id = first, name = "gpt-4o-mini"),
+                        ModelConfig(id = second, name = "moonshot-v1-8k")
+                    ),
+                    activeModelId = first
+                )
+            ),
+            providerId
+        )
+        drain()
+        viewModel.dispatch(HomeIntent.EditProvider(providerId))
+        return first to second
+    }
+
+    /**
+     * How it breaks red：把 [HomeViewModel] 的按模型在途集合换回单值 `verifyingModelId`
+     * ⇒ 点第二个模型的测连后第一个模型立刻掉出「检测中」，第一发探测的 gate 放行后 verified 仍为 false。
+     */
+    @Test
+    fun `two models can be verified concurrently and both results land`() {
+        val (first, second) = openEditorWithTwoModels()
+        val firstGate = CompletableDeferred<Unit>()
+        val secondGate = CompletableDeferred<Unit>()
+        coEvery { providers.verify(any(), any(), eq("gpt-4o-mini"), any()) } coAnswers {
+            firstGate.await()
+            ConnectionTestResult(success = true, resolvedUrl = "https://api.example.com/v1/chat/completions")
+        }
+        coEvery { providers.verify(any(), any(), eq("moonshot-v1-8k"), any()) } coAnswers {
+            secondGate.await()
+            ConnectionTestResult(success = false, message = "API Key 无效，请检查密钥")
+        }
+
+        viewModel.dispatch(HomeIntent.VerifyDraftModel(first))
+        drain()
+        viewModel.dispatch(HomeIntent.VerifyDraftModel(second))
+        drain()
+
+        // 两颗按钮同时在检测中：后点的没有把先点的顶掉
+        assertEquals(setOf(first, second), viewModel.uiState.value.verifyingModelIds)
+
+        // 先放的先落位，只动自己那一格
+        firstGate.complete(Unit)
+        drain()
+        assertEquals("只剩第二个还在检测中", setOf(second), viewModel.uiState.value.verifyingModelIds)
+        val models = editing().draft.models
+        assertTrue("第一个测通应标为已验证", models.first { it.id == first }.verified)
+        assertFalse("第二个还没回来，不得被别人的结果带上", models.first { it.id == second }.verified)
+
+        secondGate.complete(Unit)
+        drain()
+        assertTrue(viewModel.uiState.value.verifyingModelIds.isEmpty())
+        assertFalse("第二个测连失败，不标已验证", editing().draft.models.first { it.id == second }.verified)
+        assertTrue("第一个的结果不被第二个覆盖", editing().draft.models.first { it.id == first }.verified)
+        assertEquals(ConnectionVerification.FAILED, viewModel.uiState.value.verificationStatus)
+    }
+
+    /** 同一模型连点两次：第一发作废并被取消，只有最新一发的结果算数。 */
+    @Test
+    fun `re-tapping the same model cancels the earlier probe and only the latest result counts`() {
+        drain()
+        viewModel.dispatch(HomeIntent.EditProvider(null))
+        val target = editing().draft.activeModelId
+        val staleGate = CompletableDeferred<Unit>()
+        var calls = 0
+        coEvery { providers.verify(any(), any(), any(), any()) } coAnswers {
+            if (++calls == 1) {
+                staleGate.await() // 第一发：挂在闸门上，等被取消
+                ConnectionTestResult(success = true, resolvedUrl = "https://stale.example.com/v1/chat/completions")
+            } else {
+                ConnectionTestResult(success = false, message = "API Key 无效，请检查密钥")
+            }
+        }
+
+        viewModel.dispatch(HomeIntent.VerifyDraftModel(target))
+        drain()
+        viewModel.dispatch(HomeIntent.VerifyDraftModel(target))
+        drain()
+
+        assertEquals("同一模型在途只算一格", setOf(target), viewModel.uiState.value.verifyingModelIds)
+        // 第一发被取消：即便它的闸门事后放行，也没有任何东西可回写
+        staleGate.complete(Unit)
+        drain()
+        assertTrue(viewModel.uiState.value.verifyingModelIds.isEmpty())
+        assertEquals("最新一发失败 ⇒ 不得标已验证", ConnectionVerification.FAILED, viewModel.uiState.value.verificationStatus)
+        assertFalse(editing().draft.models.single().verified)
+        assertEquals("被取消那发带回的地址不得写进草稿", "https://api.deepseek.com/v1/chat/completions", editing().draft.endpoint)
+    }
+
+    /** 关表单真正取消在途探测，而不是只作废回写资格后让 HTTP 白跑。 */
+    @Test
+    fun `closing the editor cancels the in-flight probe`() {
+        drain()
+        viewModel.dispatch(HomeIntent.EditProvider(null))
+        val never = CompletableDeferred<Unit>()
+        var probeWasCancelled = false
+        coEvery { providers.verify(any(), any(), any(), any()) } coAnswers {
+            try {
+                never.await()
+            } catch (e: CancellationException) {
+                probeWasCancelled = true
+                throw e
+            }
+            ConnectionTestResult(success = true)
+        }
+
+        viewModel.dispatch(HomeIntent.VerifyDraftModel(editing().draft.activeModelId))
+        drain()
+        viewModel.dispatch(HomeIntent.CancelProviderEdit)
+        drain()
+
+        assertTrue("关表单后探测协程应被取消", probeWasCancelled)
+        assertTrue(viewModel.uiState.value.verifyingModelIds.isEmpty())
+    }
 
     // ═══════════ 问题：Provider 保存无防重入 ═══════════
 

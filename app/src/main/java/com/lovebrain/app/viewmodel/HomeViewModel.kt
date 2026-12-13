@@ -69,7 +69,13 @@ class HomeViewModel(
     val effects: SharedFlow<HomeEffect> = _effects.asSharedFlow()
 
     private var usageEntriesJob: Job? = null
-    private var verifyRequestId: String? = null
+    /**
+     * 每个模型各自的在途探测：value 是该模型最新一发探测的请求序号，完成时用它复核回写资格。
+     * Why 按模型分开：表单上有几个模型就能同时测几个，各自的结果各回各家；单值门闩会让先点的那颗
+     * 永远等不到结果（后点的把它顶掉），而它的 HTTP 还在白跑。
+     */
+    private val verifications = MutableMap<ModelId, PendingVerification>()
+    private var verificationSeq = 0L
     private var assistantStartRevoked = false
     private var personNavigationRequestId = 0L
 
@@ -371,27 +377,32 @@ class HomeViewModel(
             activeModelId = ModelId("deepseek-chat"),
             timeoutSeconds = 120
         )
-        // 换了一张表：上一张表的在途探测不得再回写任何东西（草稿、验证态、提示语都算）
-        verifyRequestId = null
+        // 换了一张表：上一张表的在途探测全部作废并取消（不再回写任何东西，HTTP 也不再白跑）
+        cancelVerifications()
         _uiState.update {
             it.copy(
                 providerEditor = ProviderEditorState.Editing(originalId = existing?.id, draft = draft),
-                verifyingModelId = null,
+                verifyingModelIds = emptySet(),
                 verificationStatus = ConnectionVerification.UNTESTED
             )
         }
     }
 
     private fun closeProviderEditor() {
-        // 同上：关表单即作废在途探测的回写资格
-        verifyRequestId = null
+        // 同上：关表单即作废并取消在途探测
+        cancelVerifications()
         _uiState.update {
             it.copy(
                 providerEditor = ProviderEditorState.Closed,
-                verifyingModelId = null,
+                verifyingModelIds = emptySet(),
                 verificationStatus = ConnectionVerification.UNTESTED
             )
         }
+    }
+
+    private fun cancelVerifications() {
+        verifications.values.forEach { it.job.cancel() }
+        verifications.clear()
     }
 
     private fun saveProviderDraft() {
@@ -468,8 +479,8 @@ class HomeViewModel(
     }
 
     /**
-     * 连接验证的唯一执行器：置 CHECKING → 探测 → 按 requestId 复核后落结果。
-     * Why 复核：探测期间用户可能关掉表单或点了另一家，旧结果回来不得盖到新的验证状态上。
+     * 连接验证的唯一执行器：置 CHECKING → 探测 → 按请求序号复核后落结果。
+     * 各模型互不影响；同一模型连点只认最新一发（旧的被取消，HTTP 也一并掐断）。
      *
      * @param onResolved 仅测通时调用，参数是收敛后的完整端点；列表入口传 null（不回写任何东西）。
      */
@@ -478,26 +489,30 @@ class HomeViewModel(
         probe: suspend () -> ConnectionTestResult,
         onResolved: ((String) -> Unit)?
     ) {
-        val reqId = UUID.randomUUID().toString()
-        verifyRequestId = reqId
+        // 同一模型的上一发探测作废：序号在下一次完成复核时自然失配，协程也直接取消
+        verifications.remove(modelId)?.job?.cancel()
+        val seq = ++verificationSeq
         _uiState.update {
-            it.copy(verifyingModelId = modelId, verificationStatus = ConnectionVerification.CHECKING)
+            it.copy(
+                verifyingModelIds = it.verifyingModelIds + modelId,
+                verificationStatus = ConnectionVerification.CHECKING
+            )
         }
-        viewModelScope.launch {
+        // 先登记再启动：viewModelScope 走 Main.immediate，probe 若不挂起，协程体会在 launch 返回前同步跑完，
+        // 那一刻复核要能查到本发探测。Job() 只是占位，真正的 Job 在 launch 返回后回填（仅供取消用）。
+        val pending = PendingVerification(seq, Job())
+        verifications[modelId] = pending
+        pending.job = viewModelScope.launch {
             try {
                 val result = probe()
-                if (verifyRequestId != reqId) return@launch
+                // 请求序号复核：期间用户关了表单、换了表单或对同一模型又点了一次，旧结果不得回写
+                if (verifications[modelId]?.takeIf { it.seq == seq } == null) return@launch
                 // 测通必然带回收敛后的完整端点；失败时 resolvedUrl 为空属正常，不进回写
                 if (result.success) {
                     val resolvedUrl = checkNotNull(result.resolvedUrl) { "连接探测成功但未携带 resolvedUrl" }
                     onResolved?.invoke(resolvedUrl)
                 }
-                _uiState.update {
-                    it.copy(
-                        verifyingModelId = null,
-                        verificationStatus = if (result.success) ConnectionVerification.VERIFIED else ConnectionVerification.FAILED
-                    )
-                }
+                finishVerification(modelId, seq, if (result.success) ConnectionVerification.VERIFIED else ConnectionVerification.FAILED)
                 _effects.tryEmit(
                     HomeEffect.ShowMessage(
                         if (result.success) "连接验证成功" else (result.message ?: "连接失败")
@@ -508,24 +523,24 @@ class HomeViewModel(
             } catch (e: Exception) {
                 // viewModelScope 没有异常处理器：这里不接住，probe 抛出的任何异常都会直接击穿到进程崩溃。
                 // 接住后翻成可见的失败态（按钮复位 + 明确提示），用户知道发生了什么、能重试。
-                if (verifyRequestId != reqId) return@launch
-                verifyRequestId = null
-                _uiState.update {
-                    it.copy(verifyingModelId = null, verificationStatus = ConnectionVerification.FAILED)
-                }
+                if (verifications[modelId]?.takeIf { it.seq == seq } == null) return@launch
+                finishVerification(modelId, seq, ConnectionVerification.FAILED)
                 _effects.tryEmit(HomeEffect.ShowMessage("连接验证失败：${e.message ?: "未知错误"}"))
-            } finally {
-                if (verifyRequestId == reqId) {
-                    verifyRequestId = null
-                    _uiState.update { state ->
-                        if (state.verificationStatus == ConnectionVerification.CHECKING) {
-                            state.copy(verifyingModelId = null, verificationStatus = ConnectionVerification.UNTESTED)
-                        } else {
-                            state
-                        }
-                    }
-                }
             }
         }
     }
+
+    /** 完成一发探测：只移除它自己那一格，别的模型的在途探测不受影响。 */
+    private fun finishVerification(modelId: ModelId, seq: Long, status: ConnectionVerification) {
+        if (verifications[modelId]?.seq != seq) return
+        verifications.remove(modelId)
+        _uiState.update {
+            it.copy(
+                verifyingModelIds = it.verifyingModelIds - modelId,
+                verificationStatus = status
+            )
+        }
+    }
+
+    private class PendingVerification(val seq: Long, var job: Job)
 }

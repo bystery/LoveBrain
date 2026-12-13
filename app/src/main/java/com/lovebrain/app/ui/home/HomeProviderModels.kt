@@ -105,7 +105,7 @@ internal fun ModelsGroup(
                     index = index,
                     model = model,
                     draft = draft,
-                    checking = state.verifyingModelId == model.id,
+                    checking = model.id in state.verifyingModelIds,
                     enabled = enabled,
                     onIntent = onIntent
                 )
