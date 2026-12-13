@@ -9,17 +9,13 @@ import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.ExperimentalLayoutApi
 import androidx.compose.foundation.layout.FlowRow
 import androidx.compose.foundation.layout.Row
-import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.fillMaxHeight
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.padding
-import androidx.compose.foundation.layout.size
-import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.layout.widthIn
-import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
@@ -28,16 +24,10 @@ import androidx.compose.ui.BiasAlignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.draw.clipToBounds
-import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.layout.ContentScale
 import androidx.compose.ui.platform.testTag
-import androidx.compose.ui.semantics.Role
-import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
-import androidx.compose.ui.unit.sp
-import com.lovebrain.app.core.designsystem.AppDimens
-import com.lovebrain.app.core.designsystem.LbIcons
 import com.lovebrain.app.core.designsystem.LoveBrainTheme
 import com.lovebrain.app.feature.knowledge.CatalogKind
 import com.lovebrain.app.model.PersonDetail
@@ -46,7 +36,7 @@ import com.lovebrain.app.model.PersonSummary
 /**
  * 人物详情封面：
  * 主题房间图打底，左半压一层深色渐变；立绘占右侧区域、左缘羽化融进深色、保持右侧干净无遮挡装饰；
- * 左侧仅呈现：姓名、年龄·城市·职业、AI 标签与精简 MBTI/星座胶囊；右上阶段标。
+ * 左侧仅呈现：姓名、年龄·城市·职业、AI 标签与 MBTI/星座展牌；右上阶段标。
  *
  * 能量环与五维雷达已移至「相处」Tab 顶部。
  */
@@ -133,7 +123,10 @@ private fun CoverPortrait(summary: PersonSummary?, modifier: Modifier = Modifier
 }
 
 /**
- * 封面左侧信息块：姓名 → 年龄·城市·职业 → AI 标签 → 精简 MBTI/星座胶囊。
+ * 封面左侧信息块：姓名 → 年龄·城市·职业 → AI 标签 → MBTI/星座展牌。
+ *
+ * 展牌行占掉上块之外的剩余高度并把底边钉在左栏底部：上块再高，展牌也只在分到的高度内缩图，
+ * 不会把姓名与标签挤出封面。
  */
 @OptIn(ExperimentalLayoutApi::class)
 @Composable
@@ -151,7 +144,7 @@ private fun CoverLeftIdentity(
 
     Column(
         modifier = modifier,
-        verticalArrangement = Arrangement.SpaceBetween
+        verticalArrangement = Arrangement.Top
     ) {
         Column(verticalArrangement = Arrangement.spacedBy(4.dp)) {
             Text(
@@ -182,21 +175,27 @@ private fun CoverLeftIdentity(
                 }
             }
         }
+        // 占满上块之外的剩余高度、把展牌钉在左栏底部：这个剩余高度同时是展牌的高度上限
         Row(
+            modifier = Modifier.fillMaxWidth().weight(1f),
             horizontalArrangement = Arrangement.spacedBy(6.dp),
-            verticalAlignment = Alignment.CenterVertically
+            verticalAlignment = Alignment.Bottom
         ) {
-            CompactCatalogCapsule(
+            CatalogSymbol(
                 kind = CatalogKind.MBTI,
                 value = summary.mbti,
-                tag = KnowledgeTags.MBTI_BADGE,
-                onClick = callbacks.onPickMbti
+                skin = CoverSymbolSkin,
+                artSize = KnowledgeSpec.COVER_SYMBOL_ART,
+                onClick = callbacks.onPickMbti,
+                modifier = Modifier.testTag(KnowledgeTags.MBTI_BADGE)
             )
-            CompactCatalogCapsule(
+            CatalogSymbol(
                 kind = CatalogKind.ZODIAC,
                 value = summary.zodiac,
-                tag = KnowledgeTags.ZODIAC_BADGE,
-                onClick = callbacks.onPickZodiac
+                skin = CoverSymbolSkin,
+                artSize = KnowledgeSpec.COVER_SYMBOL_ART,
+                onClick = callbacks.onPickZodiac,
+                modifier = Modifier.testTag(KnowledgeTags.ZODIAC_BADGE)
             )
         }
     }
@@ -219,65 +218,13 @@ private fun CoverAiTag(text: String) {
     )
 }
 
-/** 精简 MBTI / 星座胶囊：去大问号占位，点击即选即存，保证 48dp 最小触控高度。 */
-@Composable
-private fun CompactCatalogCapsule(
-    kind: CatalogKind,
-    value: String?,
-    tag: String,
-    onClick: () -> Unit
-) {
-    val label = if (kind == CatalogKind.MBTI) "MBTI" else "星座"
-    val entry = value?.let { KnowledgeCatalog.find(kind, it) }
-    val pillShape = RoundedCornerShape(14.dp)
-    PressScaleBox(
-        onClick = onClick,
-        role = Role.Button,
-        contentDescription = "选择$label",
-        contentAlignment = Alignment.CenterStart,
-        modifier = Modifier
-            .heightIn(min = AppDimens.TOUCH_TARGET_MIN_DP.dp)
-            .testTag(tag)
-    ) {
-        Row(
-            modifier = Modifier
-                .clip(pillShape)
-                .background(Color.Black.copy(alpha = 0.24f))
-                .border(1.dp, Color.White.copy(alpha = 0.28f), pillShape)
-                .padding(horizontal = 8.dp, vertical = 5.dp),
-            verticalAlignment = Alignment.CenterVertically,
-            horizontalArrangement = Arrangement.spacedBy(4.dp)
-        ) {
-            if (entry != null) {
-                KnowledgeAssetImage(
-                    assetPath = entry.assetPath,
-                    modifier = Modifier
-                        .size(18.dp)
-                        .clip(CircleShape),
-                    contentScale = ContentScale.Crop
-                )
-                Text(
-                    text = entry.value,
-                    color = KnowledgeSpec.COVER_INK,
-                    fontSize = 11.sp,
-                    fontWeight = FontWeight.Medium,
-                    maxLines = 1,
-                    overflow = TextOverflow.Ellipsis
-                )
-            } else {
-                KnowledgeIcon(
-                    imageVector = LbIcons.Plus,
-                    tint = KnowledgeSpec.COVER_INK.copy(alpha = 0.85f),
-                    modifier = Modifier.size(12.dp)
-                )
-                Text(
-                    text = label,
-                    color = KnowledgeSpec.COVER_INK.copy(alpha = 0.88f),
-                    fontSize = 11.sp,
-                    fontWeight = FontWeight.Medium,
-                    maxLines = 1
-                )
-            }
-        }
-    }
-}
+/**
+ * 详情封面展牌皮肤：与《我的》页同一套结构、字阶与图的金边圆角，暖白字直接压在主题房间图上，
+ * 无底板无描边（`.cover-art .kb-in-cover .symbol{background:none!important;border:0!important;color:#fff}`）。
+ */
+private val CoverSymbolSkin = CatalogSymbolSkin(
+    ink = KnowledgeSpec.COVER_INK,
+    subInk = KnowledgeSpec.COVER_INK.copy(alpha = 0.73f),
+    plate = null,
+    plateBorder = null
+)
