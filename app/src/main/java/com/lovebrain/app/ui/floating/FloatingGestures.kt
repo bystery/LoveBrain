@@ -41,8 +41,12 @@ internal object MessageSwipe {
     /** 越过这条线 = 切角色（短距离） */
     const val ROLE_THRESHOLD_DP = 40f
 
-    /** 越过这条线 = 滑出删除（同方向、更长距离） */
-    const val DELETE_THRESHOLD_DP = 96f
+    /**
+     * 越过这条线 = 滑出删除（同方向、更长距离）。
+     * 与切角色线之间必须留出足够宽的「安心区」：面板宽 260–350dp，想短滑切归属时多滑一截
+     * 就丢一条消息是不可接受的，所以删除线定在角色线的 4 倍。
+     */
+    const val DELETE_THRESHOLD_DP = 160f
 
     /** 快滑档：同方向、够短距离、末段速度够快也落切角色，不落删除（防误删） */
     const val FLICK_MIN_SPEED_DP_PER_SEC = 600f
@@ -57,7 +61,8 @@ internal object MessageSwipe {
  * 一记横滑最终落哪个动作（纯函数）：同方向、不同距离。
  *
  * - |dx| 没过 slop、或不是横向主导 ⇒ [SwipeAction.None]（纵向滚动照常放行）；
- * - |dx| ≥ 删除线 ⇒ 删除；
+ * - |dx| ≥ 删除线 ⇒ 删除；但**快滑永远落不到删除**——甩出去的那一下手指落点不可控，
+ *   删除必须是「慢而长」的刻意动作；
  * - |dx| ≥ 角色线 ⇒ 切角色；
  * - 都没过，但同方向快滑（≥16dp 且 ≥600dp/s）⇒ 切角色；反向回拉一律不算。
  */
@@ -69,9 +74,10 @@ internal fun messageSwipeAction(
     if (abs(dxDp) <= MessageSwipe.SLOP_DP) return SwipeAction.None
     if (abs(dxDp) <= abs(dyDp) * MessageSwipe.AXIS_RATIO) return SwipeAction.None
     val distance = abs(dxDp)
-    if (distance >= MessageSwipe.DELETE_THRESHOLD_DP) return SwipeAction.Delete
-    if (distance >= MessageSwipe.ROLE_THRESHOLD_DP) return SwipeAction.SwitchRole
     val sameDirection = velocityXDpPerSec != 0f && (dxDp > 0f) == (velocityXDpPerSec > 0f)
+    val flick = sameDirection && abs(velocityXDpPerSec) >= MessageSwipe.FLICK_MIN_SPEED_DP_PER_SEC
+    if (distance >= MessageSwipe.DELETE_THRESHOLD_DP && !flick) return SwipeAction.Delete
+    if (distance >= MessageSwipe.ROLE_THRESHOLD_DP) return SwipeAction.SwitchRole
     return if (sameDirection &&
         distance >= MessageSwipe.FLICK_MIN_TRAVEL_DP &&
         abs(velocityXDpPerSec) >= MessageSwipe.FLICK_MIN_SPEED_DP_PER_SEC

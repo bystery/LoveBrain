@@ -13,6 +13,7 @@ import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
+import androidx.compose.foundation.layout.sizeIn
 import androidx.compose.foundation.selection.selectable
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material3.Icon
@@ -64,10 +65,14 @@ internal object FloatingTags {
     const val GRAB = "floating_grab"
     const val RESIZE = "floating_resize"
     const val MESSAGE = "floating_message_"
+    const val MESSAGE_LIST = "floating_message_list"
+    const val NOTICE = "floating_notice"
+    const val NOTICE_ERROR = "floating_notice_error"
     const val PROVIDERS = "floating_providers"
     const val TONE = "floating_tone_"
     const val OPACITY = "floating_opacity"
     const val ADVICE = "floating_advice"
+    const val UNDO_REMOVE = "floating_undo_remove_message"
 }
 
 internal val PanelLabel = LoveBrainType.Body13.copy(fontSize = 11.sp, lineHeight = 15.sp)
@@ -140,6 +145,40 @@ private fun Modifier.panelClick(enabled: Boolean, selected: Boolean?, onClick: (
     if (selected == null) clickable(enabled = enabled, role = Role.Button, onClick = onClick)
     else selectable(selected, enabled = enabled, role = Role.Button, onClick = onClick)
 
+/**
+ * 悬浮面板里可点目标的触控下限。
+ *
+ * 主应用统一走 `AppDimens.TOUCH_TARGET_MIN_DP = 48`，但面板最矮只有 300dp、宽 260dp，
+ * 照搬 48 会把内容挤没。40dp ≈ 6.3mm，是「够手指稳稳点中」与「面板塞得下」之间的折中；
+ * 视觉高度照旧由各处传入的 `height` 决定，这一格只管热区。
+ */
+internal object PanelTouch {
+    val MIN: Dp = 40.dp
+}
+
+/**
+ * 触控区与可视区分离：热区至少 [PanelTouch.MIN] 见方，里面那块才是画出来、看得见的样子。
+ *
+ * 顺序是关键——`clickable` 必须挂在**外层**触控容器上。挂在内层的话，热区就是内层那 25dp，
+ * 外面这圈透明区只是个摆设。
+ */
+@Composable
+private fun TouchFloor(
+    modifier: Modifier = Modifier,
+    enabled: Boolean,
+    selected: Boolean?,
+    onClick: () -> Unit,
+    content: @Composable () -> Unit
+) {
+    Box(
+        modifier.heightIn(min = PanelTouch.MIN)
+            .panelClick(enabled, selected, onClick),
+        contentAlignment = Alignment.Center
+    ) {
+        content()
+    }
+}
+
 @Composable
 internal fun PanelAction(
     label: String,
@@ -161,29 +200,30 @@ internal fun PanelAction(
         outlined -> palette.card
         else -> palette.soft
     }
-    Box(
-        modifier.heightIn(min = height).loveBrainPress(enabled).clip(shape).background(fill)
-            .border(1.dp, if (filled && enabled) palette.action else if (outlined) palette.ringTrack else palette.line, shape)
-            .loveBrainHover(if (filled) Color.White else palette.accent, enabled)
-            .panelClick(enabled, selected, onClick)
-            .padding(horizontal = horizontalPadding, vertical = 2.dp),
-        contentAlignment = Alignment.Center
-    ) {
-        Text(
-            label,
-            style = when {
-                height >= 36.dp -> PanelButton
-                outlined -> PanelLabel.copy(fontWeight = FontWeight(650))
-                else -> PanelLabel
-            },
-            color = when {
-                !enabled -> palette.textHint
-                filled -> Color.White
-                else -> palette.accentDeep
-            },
-            maxLines = 1,
-            overflow = TextOverflow.Ellipsis
-        )
+    TouchFloor(modifier, enabled, selected, onClick) {
+        Box(
+            Modifier.heightIn(min = height).loveBrainPress(enabled).clip(shape).background(fill)
+                .border(1.dp, if (filled && enabled) palette.action else if (outlined) palette.ringTrack else palette.line, shape)
+                .loveBrainHover(if (filled) Color.White else palette.accent, enabled)
+                .padding(horizontal = horizontalPadding, vertical = 2.dp),
+            contentAlignment = Alignment.Center
+        ) {
+            Text(
+                label,
+                style = when {
+                    height >= 36.dp -> PanelButton
+                    outlined -> PanelLabel.copy(fontWeight = FontWeight(650))
+                    else -> PanelLabel
+                },
+                color = when {
+                    !enabled -> palette.textHint
+                    filled -> Color.White
+                    else -> palette.accentDeep
+                },
+                maxLines = 1,
+                overflow = TextOverflow.Ellipsis
+            )
+        }
     }
 }
 
@@ -217,15 +257,20 @@ internal fun PanelIconButton(
         else -> tint ?: palette.accentDeep
     }
     Box(
-        modifier.size(size).loveBrainPress(enabled).clip(shape).background(fill)
-            .then(if (border != null) Modifier.border(1.dp, border, shape) else Modifier)
-            .loveBrainHover(ink, enabled)
+        modifier.sizeIn(minWidth = PanelTouch.MIN, minHeight = PanelTouch.MIN)
             .then(if (copyState != null) Modifier.semantics { contentDescription = label } else Modifier)
             .panelClick(enabled, selected, onClick),
         contentAlignment = Alignment.Center
     ) {
-        if (copyState == null) Icon(icon, label, Modifier.size(glyph), tint = ink)
-        else LoveBrainCopyMark(copyState, ink, Modifier.size(glyph))
+        Box(
+            Modifier.size(size).loveBrainPress(enabled).clip(shape).background(fill)
+                .then(if (border != null) Modifier.border(1.dp, border, shape) else Modifier)
+                .loveBrainHover(ink, enabled),
+            contentAlignment = Alignment.Center
+        ) {
+            if (copyState == null) Icon(icon, label, Modifier.size(glyph), tint = ink)
+            else LoveBrainCopyMark(copyState, ink, Modifier.size(glyph))
+        }
     }
 }
 

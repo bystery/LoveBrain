@@ -428,6 +428,129 @@ class FloatingWindowViewModelPhase2Test {
         h.close()
     }
 
+    // ═══════════ 横滑删除的撤销：删掉的消息在窗口期内原位放回 ═══════════
+
+    @Test
+    fun `removing a message can be undone back into its original slot`() {
+        val h = createHarness()
+        h.vm.dispatch(FloatingIntent.CaptureMessage("第一句", MessageRole.OTHER))
+        h.vm.dispatch(FloatingIntent.CaptureMessage("第二句", MessageRole.SELF))
+        h.vm.dispatch(FloatingIntent.CaptureMessage("第三句", MessageRole.OTHER))
+        val before = (h.vm.uiState.value.round as RoundState.Editing).messages
+        val round = h.vm.uiState.value.round
+
+        h.vm.dispatch(FloatingIntent.RemoveMessage(before[1].id))
+        assertEquals(listOf("第一句", "第三句"), (h.vm.uiState.value.round as RoundState.Editing).messages.map { it.text })
+        val pending = h.vm.uiState.value.pendingMessageRemoval
+        assertEquals(before[1], pending?.message)
+        assertEquals(1, pending?.originalIndex)
+
+        h.vm.dispatch(FloatingIntent.UndoRemoveMessage)
+        assertEquals(before, (h.vm.uiState.value.round as RoundState.Editing).messages)
+        assertEquals("撤销放回的是同一轮次，不是另起一轮", round, h.vm.uiState.value.round)
+        assertNull(h.vm.uiState.value.pendingMessageRemoval)
+
+        // 没有待撤销记录时撤销是空操作
+        val settled = h.vm.uiState.value
+        h.vm.dispatch(FloatingIntent.UndoRemoveMessage)
+        assertEquals(settled, h.vm.uiState.value)
+
+        h.close()
+    }
+
+    @Test
+    fun `undoing the removal of the last message brings the round back on the messages screen`() {
+        val h = createHarness()
+        h.vm.dispatch(FloatingIntent.CaptureMessage("唯一一句", MessageRole.OTHER))
+        val only = (h.vm.uiState.value.round as RoundState.Editing).messages.single()
+
+        h.vm.dispatch(FloatingIntent.RemoveMessage(only.id))
+        assertEquals(RoundState.Empty, h.vm.uiState.value.round)
+        assertEquals(PanelScreen.INITIAL, h.vm.uiState.value.screen)
+        assertEquals(only, h.vm.uiState.value.pendingMessageRemoval?.message)
+
+        h.vm.dispatch(FloatingIntent.UndoRemoveMessage)
+        val restored = h.vm.uiState.value.round as RoundState.Editing
+        assertEquals(listOf(only), restored.messages)
+        assertEquals(personA, restored.context.personId)
+        assertEquals(PanelScreen.MESSAGES, h.vm.uiState.value.screen)
+        assertNull(h.vm.uiState.value.pendingMessageRemoval)
+
+        h.close()
+    }
+
+    @Test
+    fun `only the latest removal stays undoable and generating a reply closes the undo window`() {
+        val h = createHarness()
+        h.vm.dispatch(FloatingIntent.CaptureMessage("第一句", MessageRole.OTHER))
+        h.vm.dispatch(FloatingIntent.CaptureMessage("第二句", MessageRole.OTHER))
+        h.vm.dispatch(FloatingIntent.CaptureMessage("第三句", MessageRole.OTHER))
+        val before = (h.vm.uiState.value.round as RoundState.Editing).messages
+
+        // 连删两条：只有后一条可撤销。删掉后列表只剩 [第二句]，
+        // 第三句原索引 2 超出现在长度 ⇒ 夹到末尾放回
+        h.vm.dispatch(FloatingIntent.RemoveMessage(before[0].id))
+        h.vm.dispatch(FloatingIntent.RemoveMessage(before[2].id))
+        assertEquals(before[2], h.vm.uiState.value.pendingMessageRemoval?.message)
+        h.vm.dispatch(FloatingIntent.UndoRemoveMessage)
+        assertEquals(
+            listOf(before[1].id, before[2].id),
+            (h.vm.uiState.value.round as RoundState.Editing).messages.map { it.id }
+        )
+
+        // 进入生成后旧索引不再对应可编辑列表：撤销条必须已作废
+        val remaining = (h.vm.uiState.value.round as RoundState.Editing).messages
+        h.vm.dispatch(FloatingIntent.RemoveMessage(remaining[0].id))
+        assertNotNull(h.vm.uiState.value.pendingMessageRemoval)
+        h.vm.dispatch(FloatingIntent.GenerateReply)
+        runBlocking { awaitTrue { !h.vm.uiState.value.generating } }
+        assertNull(h.vm.uiState.value.pendingMessageRemoval)
+
+        h.close()
+    }
+
+    @Test
+    fun `the undo window expires on its own`() = runBlocking {
+        val h = createHarness()
+        h.vm.dispatch(FloatingIntent.CaptureMessage("第一句", MessageRole.OTHER))
+        h.vm.dispatch(FloatingIntent.CaptureMessage("第二句", MessageRole.OTHER))
+        val before = (h.vm.uiState.value.round as RoundState.Editing).messages
+
+        h.vm.dispatch(FloatingIntent.RemoveMessage(before[0].id))
+        assertNotNull(h.vm.uiState.value.pendingMessageRemoval)
+        // VM 的 scope 跑在测试调度器上：4 秒过期计时靠推进虚拟时间走完
+        testDispatcher.scheduler.advanceTimeBy(FloatingWindowViewModel.REMOVAL_UNDO_WINDOW_MS + 1)
+        testDispatcher.scheduler.runCurrent()
+        assertNull("窗口期到了撤销条必须自己消失", h.vm.uiState.value.pendingMessageRemoval)
+        // 过期后撤销是空操作，删掉的那条不会凭空回来
+        h.vm.dispatch(FloatingIntent.UndoRemoveMessage)
+        assertEquals(listOf(before[1].id), (h.vm.uiState.value.round as RoundState.Editing).messages.map { it.id })
+
+        h.close()
+    }
+
+    @Test
+    fun `switching person or discarding the round drops the pending removal`() {
+        val h = createHarness()
+        h.vm.dispatch(FloatingIntent.CaptureMessage("第一句", MessageRole.OTHER))
+        h.vm.dispatch(FloatingIntent.CaptureMessage("第二句", MessageRole.OTHER))
+        val before = (h.vm.uiState.value.round as RoundState.Editing).messages
+
+        h.vm.dispatch(FloatingIntent.RemoveMessage(before[0].id))
+        assertNotNull(h.vm.uiState.value.pendingMessageRemoval)
+        h.vm.dispatch(FloatingIntent.DiscardRound)
+        assertNull("放弃本轮后旧轮次里删掉的那条不许再被撤销回来", h.vm.uiState.value.pendingMessageRemoval)
+
+        h.vm.dispatch(FloatingIntent.CaptureMessage("新人物前的最后一句", MessageRole.OTHER))
+        val last = (h.vm.uiState.value.round as RoundState.Editing).messages.single()
+        h.vm.dispatch(FloatingIntent.RemoveMessage(last.id))
+        assertNotNull(h.vm.uiState.value.pendingMessageRemoval)
+        h.selectedPersonFlow.value = personB
+        assertNull("换人物：旧人物身上删掉的那条不许再被撤销回来", h.vm.uiState.value.pendingMessageRemoval)
+
+        h.close()
+    }
+
     @Test
     fun `10A advisorNoteDraft never leaks across person switch empty removal or cancel`() {
         val h = createHarness()
@@ -679,10 +802,96 @@ class FloatingWindowViewModelPhase2Test {
         assertEquals(listOf("消息一", "消息二"), restored.messages.map { it.text })
         assertEquals("温柔点", restored.advisorNote)
 
-        // 放弃本轮
+        // 回到消息屏后放弃：此刻没有候选可丢，一次点击直接清空，不需要确认
         h.vm.dispatch(FloatingIntent.DiscardRound)
+        assertFalse(h.vm.uiState.value.confirmDiscardRound)
         assertEquals(RoundState.Empty, h.vm.uiState.value.round)
         assertEquals(PanelScreen.INITIAL, h.vm.uiState.value.screen)
+
+        h.close()
+    }
+
+    @Test
+    fun `discarding paid-for results from the results screen needs a second tap`() = runBlocking {
+        val h = createHarness()
+        h.vm.dispatch(FloatingIntent.CaptureMessage("周末有空吗"))
+        h.vm.dispatch(FloatingIntent.GenerateReply)
+        awaitTrue { h.vm.uiState.value.round is RoundState.Results && !h.vm.uiState.value.generating }
+
+        h.vm.dispatch(FloatingIntent.DiscardRound)
+        assertTrue(h.vm.uiState.value.confirmDiscardRound)
+        assertEquals(PanelScreen.RESULTS, h.vm.uiState.value.screen)
+        assertEquals(15, (h.vm.uiState.value.round as RoundState.Results).candidates.size)
+        h.vm.dispatch(FloatingIntent.ConfirmDiscardRound)
+        assertEquals(RoundState.Empty, h.vm.uiState.value.round)
+        assertEquals(PanelScreen.INITIAL, h.vm.uiState.value.screen)
+        assertFalse(h.vm.uiState.value.confirmDiscardRound)
+
+        h.close()
+    }
+
+    // ═══════════ 放弃本轮的确认态 ═══════════
+
+    @Test
+    fun `keeping the round closes the confirm row without touching the results`() = runBlocking {
+        val h = createHarness()
+        h.vm.dispatch(FloatingIntent.CaptureMessage("周末有空吗"))
+        h.vm.dispatch(FloatingIntent.GenerateReply)
+        awaitTrue { h.vm.uiState.value.round is RoundState.Results && !h.vm.uiState.value.generating }
+        val selected = (h.vm.uiState.value.round as RoundState.Results).candidates[0].id
+        h.vm.dispatch(FloatingIntent.ToggleSelectCandidate(selected))
+        val results = h.vm.uiState.value.round
+
+        h.vm.dispatch(FloatingIntent.DiscardRound)
+        assertTrue(h.vm.uiState.value.confirmDiscardRound)
+        h.vm.dispatch(FloatingIntent.CancelDiscardRound)
+        assertFalse(h.vm.uiState.value.confirmDiscardRound)
+        assertEquals("继续挑选：候选、选中、所在屏都原样保留", results, h.vm.uiState.value.round)
+        assertEquals(selected, (h.vm.uiState.value.round as RoundState.Results).selectedId)
+        assertEquals(PanelScreen.RESULTS, h.vm.uiState.value.screen)
+
+        // 确认态下没有点确认就再点一次「放弃本轮」：仍停在确认态，不会当成确认执行
+        h.vm.dispatch(FloatingIntent.DiscardRound)
+        assertTrue(h.vm.uiState.value.confirmDiscardRound)
+        assertTrue(h.vm.uiState.value.round is RoundState.Results)
+
+        h.close()
+    }
+
+    @Test
+    fun `discard needs no confirmation when there is nothing paid for`() = runBlocking {
+        val h = createHarness()
+        // 消息屏上放弃：没有候选，直接清空
+        h.vm.dispatch(FloatingIntent.CaptureMessage("只是聊两句"))
+        h.vm.dispatch(FloatingIntent.DiscardRound)
+        assertEquals(RoundState.Empty, h.vm.uiState.value.round)
+        assertFalse(h.vm.uiState.value.confirmDiscardRound)
+
+        // 「确认放弃」在没有确认态时是空操作，不许凭空清掉当前轮次
+        h.vm.dispatch(FloatingIntent.CaptureMessage("再聊一句"))
+        assertTrue(h.vm.uiState.value.round is RoundState.Editing)
+        h.vm.dispatch(FloatingIntent.ConfirmDiscardRound)
+        assertTrue(h.vm.uiState.value.round is RoundState.Editing)
+
+        h.close()
+    }
+
+    @Test
+    fun `going back to messages retires the discard confirmation`() = runBlocking {
+        val h = createHarness()
+        h.vm.dispatch(FloatingIntent.CaptureMessage("周末有空吗"))
+        h.vm.dispatch(FloatingIntent.GenerateReply)
+        awaitTrue { h.vm.uiState.value.round is RoundState.Results && !h.vm.uiState.value.generating }
+
+        h.vm.dispatch(FloatingIntent.DiscardRound)
+        assertTrue(h.vm.uiState.value.confirmDiscardRound)
+        h.vm.dispatch(FloatingIntent.BackToMessages)
+        assertFalse("回了消息屏：确认条必须随之失效", h.vm.uiState.value.confirmDiscardRound)
+        assertEquals(PanelScreen.MESSAGES, h.vm.uiState.value.screen)
+        assertTrue(h.vm.uiState.value.round is RoundState.Editing)
+        // 此刻「确认放弃」不得再当成有效确认去清空消息
+        h.vm.dispatch(FloatingIntent.ConfirmDiscardRound)
+        assertTrue(h.vm.uiState.value.round is RoundState.Editing)
 
         h.close()
     }
