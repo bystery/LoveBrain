@@ -46,30 +46,31 @@ fun HomeProvidersPage(state: HomeUiState, onIntent: (HomeIntent) -> Unit) {
 /**
  * 加密存储降级警示：Keystore 不可用时 API Key 只活在进程内存，不提示的话用户只会看到
  * 「明明填过 Key，重开应用后却显示未配置完整」。列表态与编辑态都要给出——填 Key 的那一刻最需要知道。
+ * 字色见 [storageDegradedColours]（`error` 原色与 `subText` 在这层红底上都不达 AA）。
  */
 @Composable
 internal fun StorageDegradedBanner(modifier: Modifier = Modifier, tag: String) {
-    val palette = LoveBrainTheme.colors
+    val colours = storageDegradedColours(LoveBrainTheme.colors)
     val shape = RoundedCornerShape(Spec.HINT_RADIUS)
     Column(
         modifier = modifier
             .fillMaxWidth()
             .testTag(tag)
             .clip(shape)
-            .background(palette.error.copy(alpha = 0.08f))
-            .border(1.dp, palette.error.copy(alpha = 0.24f), shape)
+            .background(colours.background)
+            .border(1.dp, colours.border, shape)
             .padding(horizontal = Spec.HINT_HORIZONTAL, vertical = Spec.HINT_VERTICAL + 2.dp),
         verticalArrangement = Arrangement.spacedBy(2.dp)
     ) {
         Text(
             stringResource(R.string.home7_provider_storage_degraded_title),
             style = HomeText.Small.copy(fontWeight = FontWeight.SemiBold),
-            color = palette.error
+            color = colours.title
         )
         Text(
             stringResource(R.string.home7_provider_storage_degraded_body),
             style = HomeText.Small,
-            color = Spec.subText(palette)
+            color = colours.body
         )
     }
 }

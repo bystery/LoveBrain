@@ -468,6 +468,24 @@ internal fun hintColours(palette: LoveBrainPalette): HintColours {
     )
 }
 
+/**
+ * 加密存储降级警示的三色：底 / 标题 / 正文。纯函数，便于对五套主题逐一算对比度。
+ *
+ * 承托是二级页的纸色 `paper`，底色 `error@8%` 叠在其上。`error` 原色在这层自身 8% 的红底上只有
+ * 4.23~4.32:1（五套主题全不达标）；标题向 dark 调深 35% 后实算 5.28~5.47:1，仍是红调。
+ * 正文必须用 [HomeSpec.stateText] 而不是 `subText`：后者在这层红底上只有 3.08~3.38:1。
+ * 这是 11sp 小字，却是「API Key 重启即丢」这条关键信息的唯一载体，所以两行都按 AA 正文要求锁。
+ * 五套主题逐一实算，见 HomePresentationTest。
+ */
+internal data class StorageDegradedColours(val background: Color, val title: Color, val body: Color, val border: Color)
+
+internal fun storageDegradedColours(palette: LoveBrainPalette): StorageDegradedColours = StorageDegradedColours(
+    background = palette.error.copy(alpha = 0.08f),
+    title = lerp(palette.error, palette.dark, 0.35f),
+    body = Spec.stateText(palette),
+    border = palette.error.copy(alpha = 0.24f)
+)
+
 @Composable
 fun Pill(text: String, tone: TagTone, modifier: Modifier = Modifier) {
     val colours = pillColours(tone, LoveBrainTheme.colors)

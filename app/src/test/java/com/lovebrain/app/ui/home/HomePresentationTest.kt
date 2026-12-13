@@ -148,6 +148,34 @@ class HomePresentationTest {
         assertTrue("warning 原色对比度前提变了，hintColours 的调深比例可以重新评估：$worst", worst < 4.5f)
     }
 
+    /**
+     * 加密存储降级警示横幅：`error@8%` 叠在二级页纸色 `paper` 上（HomeSubPage 的背景）。
+     *
+     * How it breaks red：把标题改回 `palette.error` ⇒ 五套主题 4.23~4.32 全红；
+     * 把正文改回 `Spec.subText` ⇒ 五套主题 3.08~3.38 全红。
+     */
+    @Test
+    fun `the storage degraded banner keeps both lines readable on all five themes`() {
+        // 这是 11sp 小字，却是「API Key 重启即丢」这条关键信息的唯一载体，所以按 AA 正文（4.5:1）要求，
+        // 而不是按大字号的 3:1。
+        // 承托 = HomeSubPage 面板底色（HomeComponents.kt 中内联的 palette.paper，横幅只出现在二级页里）。
+        // 这里没有可引用的 Spec 函数，是手写的：若改了 HomeSubPage 的底色，必须同步这一行。
+        val failures = mutableListOf<String>()
+        ThemeId.entries.forEach { theme ->
+            val palette = LoveBrainDesignTokens.palette(theme)
+            val colours = storageDegradedColours(palette)
+            val surface = colours.background over palette.paper
+            listOf("title" to colours.title, "body" to colours.body).forEach { (line, ink) ->
+                val ratio = contrastRatio(ink, surface)
+                if (ratio < 4.5f) {
+                    failures += "$theme $line on #${surface.toArgb().toUInt().toString(16)}: " +
+                        String.format(java.util.Locale.ROOT, "%.2f", ratio)
+                }
+            }
+        }
+        assertTrue("存储降级警示文字对比度不足 4.5:1：\n${failures.joinToString("\n")}", failures.isEmpty())
+    }
+
     /** WCAG 相对亮度。 */
     private fun linear(channel: Float): Float =
         if (channel <= 0.04045f) channel / 12.92f else Math.pow(((channel + 0.055f) / 1.055f).toDouble(), 2.4).toFloat()
