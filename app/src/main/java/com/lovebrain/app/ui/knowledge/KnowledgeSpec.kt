@@ -978,10 +978,13 @@ internal object KnowledgeSpec {
     val FOOTER_NOTE_TOP: Dp = 6.dp
     /** `.sheet-footer small{font-size:9px;line-height:1.5;text-align:center}`。 */
     val FOOTER_NOTE: TextStyle = TextStyle(fontSize = 9.sp, lineHeight = 13.sp)
-    /** `.err{font-size:10px;margin:5px 0 0}`。 */
+    /** `.err{font-size:10px}`。 */
     val ERROR: TextStyle = TextStyle(fontSize = 10.sp, lineHeight = 14.sp)
-    /** `.err{margin-top:5px}`。 */
-    val ERROR_TOP: Dp = 5.dp
+    /**
+     * 页脚错误行与保存钮之间的间距。原型 `.err{margin:5px 0 0}` 只有上间距；错误搬进页脚后
+     * 排在保存钮**之上**，同一口径落到下方：错误行 5dp、按钮紧随其后。
+     */
+    val FOOTER_ERROR_BOTTOM: Dp = 5.dp
 
     // ───────────── 抽屉动作行 `.action` ─────────────
     /** `.action{padding:14px 4px;border-bottom:1px solid var(--line)}`。 */

@@ -237,7 +237,7 @@ private fun SheetError(message: String, tag: String?) {
         color = LoveBrainTheme.colors.error,
         modifier = Modifier
             .fillMaxWidth()
-            .padding(bottom = KnowledgeSpec.FOOTER_NOTE_TOP)
+            .padding(bottom = KnowledgeSpec.FOOTER_ERROR_BOTTOM)
             .then(if (tag == null) Modifier else Modifier.testTag(tag))
     )
 }
