@@ -79,6 +79,26 @@ internal fun panelMovedOrigin(
     (x + dxPx.toInt()).coerceIn(0, (screenW - viewW).coerceAtLeast(0)) to
         (y + dyPx.toInt()).coerceIn(0, (screenH - viewH).coerceAtLeast(0))
 
+/** 一次窗外自动收起的判定（纯函数）：拖动/缩放面板自身的那个手势不算「点到窗外」 */
+internal object OutsideCollapseGuard {
+    /**
+     * 松手后的豁免窗口（ms）。抬指与系统补派的 ACTION_OUTSIDE 不保证同序，
+     * 这一小段时间内到达的 OUTSIDE 一律视为刚才那个拖动 gesture 的尾巴。
+     */
+    const val RELEASE_GRACE_MS = 400L
+
+    fun shouldCollapse(
+        gestureActive: Boolean,
+        gestureEndedAtMs: Long,
+        nowMs: Long,
+        autoCollapseEnabled: Boolean
+    ): Boolean {
+        if (!autoCollapseEnabled || gestureActive) return false
+        if (gestureEndedAtMs < 0L) return true
+        return nowMs - gestureEndedAtMs > RELEASE_GRACE_MS
+    }
+}
+
 /**
  * 军师面板那一扇 overlay 窗口。
  *
@@ -104,7 +124,9 @@ internal class OverlayPanelWindow(
     private val bubbleSizeDp: () -> Int = { BubbleSizeTier.DEFAULT_DP },
     /** 是否在点击面板外部时自动收起（默认 false，仅释放输入不关面板） */
     private val autoCollapseOutside: () -> Boolean = { false },
-    private val onAutoCollapseOutside: () -> Unit = {}
+    private val onAutoCollapseOutside: () -> Unit = {},
+    /** 时钟口子：只给单测替换，生产恒为 uptimeMillis */
+    private val uptimeMillis: () -> Long = { android.os.SystemClock.uptimeMillis() }
 ) : PanelFocusWindow {
 
     private var composeView: PanelComposeView? = null
@@ -126,6 +148,22 @@ internal class OverlayPanelWindow(
     }
 
     private fun isTextToolbarShowing(): Boolean = textToolbarShowingProbe?.invoke() ?: false
+
+    /** 悬浮窗拖动条 / 缩放手柄的手势正在进行中；期间窗外触摸不算「点到外面」 */
+    private var geometryGestureActive = false
+    private var geometryGestureEndedAtMs = -1L
+
+    /** 拖动条 / 缩放手柄按下：从这一刻起 OUTSIDE 不得收起面板 */
+    fun beginGeometryGesture() {
+        geometryGestureActive = true
+    }
+
+    /** 拖动条 / 缩放手柄松手（含取消）：留一小段豁免窗口吸收乱序的 OUTSIDE */
+    fun endGeometryGesture() {
+        if (!geometryGestureActive) return
+        geometryGestureEndedAtMs = uptimeMillis()
+        geometryGestureActive = false
+    }
 
     /** 面板是否处于展示中（窗口状态机由 Service 驱动，这里只记事实） */
     var isShowing = false
@@ -191,7 +229,13 @@ internal class OverlayPanelWindow(
                         if (focus.mode == PanelFocusMode.EDITING) {
                             releaseInput("outside_touch")
                         }
-                        if (autoCollapseOutside() && isShowing) {
+                        if (OutsideCollapseGuard.shouldCollapse(
+                                gestureActive = geometryGestureActive,
+                                gestureEndedAtMs = geometryGestureEndedAtMs,
+                                nowMs = uptimeMillis(),
+                                autoCollapseEnabled = autoCollapseOutside()
+                            ) && isShowing
+                        ) {
                             onAutoCollapseOutside()
                         }
                     }
@@ -252,6 +296,10 @@ internal class OverlayPanelWindow(
         p.width = pw
         p.windowAnimations = if (host.animatorDisabled()) 0 else R.style.PanelWindowAnimation
         if (!host.updateLayout(cv, p)) return false
+        // 上一次的手势可能被系统打断（来电 / 临时隐藏）而没走到松手：每次打开都从干净的手势态开始，
+        // 否则卡在「进行中」的标记会让「点击窗外自动收起」从此失效
+        geometryGestureActive = false
+        geometryGestureEndedAtMs = -1L
         isShowing = true
 
         cv.visibility = View.VISIBLE

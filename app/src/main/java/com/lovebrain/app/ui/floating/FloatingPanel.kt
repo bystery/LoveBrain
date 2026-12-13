@@ -15,6 +15,7 @@ import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
+import androidx.compose.foundation.layout.sizeIn
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
@@ -79,6 +80,8 @@ fun FloatingPanelRoot(
     onOpenAppPage: () -> Unit,
     onCollapse: () -> Unit,
     onMove: (Float, Float) -> Unit,
+    onGeometryGestureStart: () -> Unit,
+    onGeometryGestureEnd: () -> Unit,
     onResize: (Int, Int) -> Unit,
     onResizeEnd: () -> Unit,
     onTemporarilyHide: () -> Unit,
@@ -131,7 +134,8 @@ fun FloatingPanelRoot(
                 FloatingIntent.ConfirmAdvisorNote, FloatingIntent.ClearAdvisorNote,
                 FloatingIntent.GenerateReply, FloatingIntent.RegenerateReply,
                 FloatingIntent.GenerateShare, FloatingIntent.NextRound,
-                FloatingIntent.DiscardRound, FloatingIntent.CloseSettings,
+                FloatingIntent.DiscardRound, FloatingIntent.ConfirmDiscardRound,
+                FloatingIntent.CancelDiscardRound, FloatingIntent.CloseSettings,
                 FloatingIntent.BackToMessages,
                 is FloatingIntent.AddManualMessage, is FloatingIntent.SwitchScreen,
                 is FloatingIntent.SetEditingAdvisorNote, is FloatingIntent.Settings ->
@@ -144,6 +148,8 @@ fun FloatingPanelRoot(
         onOpenAppPage = onOpenAppPage,
         onCollapse = onCollapse,
         onMove = onMove,
+        onGeometryGestureStart = onGeometryGestureStart,
+        onGeometryGestureEnd = onGeometryGestureEnd,
         onResize = onResize,
         onResizeEnd = onResizeEnd,
         onTemporarilyHide = onTemporarilyHide,
@@ -161,6 +167,8 @@ internal fun FloatingPanel(
     onOpenAppPage: () -> Unit,
     onCollapse: () -> Unit,
     onMove: (Float, Float) -> Unit,
+    onGeometryGestureStart: () -> Unit = {},
+    onGeometryGestureEnd: () -> Unit = {},
     onResize: (Int, Int) -> Unit,
     onResizeEnd: () -> Unit,
     onTemporarilyHide: () -> Unit,
@@ -187,11 +195,16 @@ internal fun FloatingPanel(
                     .background(LoveBrainGlass.floatingSurface(palette, opacity))
                     .border(1.dp, palette.line.copy(alpha = 0.75f), shape)
             ) {
+                // 整条都是拖动热区：高度取触控下限，把手本身仍是那 3dp 的细线
                 Box(
-                    Modifier.fillMaxWidth().height(18.dp).testTag(FloatingTags.GRAB)
+                    Modifier.fillMaxWidth().height(PanelTouch.MIN).testTag(FloatingTags.GRAB)
                         .semantics { contentDescription = "拖动移动悬浮窗" }
                         .pointerInput(Unit) {
-                            detectDragGestures { change, displacement ->
+                            detectDragGestures(
+                                onDragStart = { onGeometryGestureStart() },
+                                onDragEnd = { onGeometryGestureEnd() },
+                                onDragCancel = { onGeometryGestureEnd() }
+                            ) { change, displacement ->
                                 change.consume()
                                 move(displacement.x, displacement.y)
                             }
@@ -217,7 +230,10 @@ internal fun FloatingPanel(
                     }
                 }
                 Box(Modifier.fillMaxWidth(), contentAlignment = Alignment.CenterEnd) {
-                    PanelResizeHandle(panelSize, heightLimit, onResize, onResizeEnd)
+                    PanelResizeHandle(
+                        panelSize, heightLimit, onResize, onResizeEnd,
+                        onGeometryGestureStart, onGeometryGestureEnd
+                    )
                 }
             }
             LoveBrainCelebration(archiveCelebration, palette.accent, Modifier.matchParentSize().clip(shape))
@@ -230,15 +246,19 @@ internal fun PanelResizeHandle(
     panelSize: IntSize,
     heightLimit: Int,
     onResize: (Int, Int) -> Unit,
-    onResizeEnd: () -> Unit
+    onResizeEnd: () -> Unit,
+    onGestureStart: () -> Unit = {},
+    onGestureEnd: () -> Unit = {}
 ) {
     val ink = LoveBrainTheme.colors.textHint
     val measuredSize by rememberUpdatedState(panelSize)
     val limit by rememberUpdatedState(heightLimit)
     val resize by rememberUpdatedState(onResize)
     val finish by rememberUpdatedState(onResizeEnd)
-    Canvas(
-        Modifier.size(width = 30.dp, height = 20.dp)
+    // 触控区与画出来的两道斜线分离：宽度取触控下限，高度只留 20dp——
+    // 面板最矮 300dp，这格每多 1dp 都是从内容区扣的；斜线仍是右下角那一小块
+    Box(
+        Modifier.sizeIn(minWidth = PanelTouch.MIN, minHeight = 20.dp)
             .testTag(FloatingTags.RESIZE)
             .semantics { contentDescription = "拖动调整宽度和最大高度" }
             .pointerInput(Unit) {
@@ -248,13 +268,14 @@ internal fun PanelResizeHandle(
                 var verticalResize = false
                 detectDragGestures(
                     onDragStart = {
+                        onGestureStart()
                         start = measuredSize
                         startingLimit = limit
                         displacement = Offset.Zero
                         verticalResize = false
                     },
-                    onDragEnd = { finish() },
-                    onDragCancel = { finish() }
+                    onDragEnd = { onGestureEnd(); finish() },
+                    onDragCancel = { onGestureEnd(); finish() }
                 ) { change, delta ->
                     change.consume()
                     displacement += delta
@@ -262,13 +283,16 @@ internal fun PanelResizeHandle(
                     val height = if (verticalResize) (startingLimit + displacement.y).roundToInt() else startingLimit
                     resize((start.width + displacement.x).roundToInt(), height)
                 }
-            }
+            },
+        contentAlignment = Alignment.BottomEnd
     ) {
-        for (length in listOf(6.dp.toPx(), 11.dp.toPx())) {
-            val endX = size.width - 6.dp.toPx()
-            val endY = size.height - 5.dp.toPx()
-            drawLine(ink, Offset(endX - length, endY), Offset(endX, endY - length),
-                strokeWidth = 1.5.dp.toPx(), cap = StrokeCap.Round)
+        Canvas(Modifier.size(width = 30.dp, height = 20.dp)) {
+            for (length in listOf(6.dp.toPx(), 11.dp.toPx())) {
+                val endX = size.width - 6.dp.toPx()
+                val endY = size.height - 5.dp.toPx()
+                drawLine(ink, Offset(endX - length, endY), Offset(endX, endY - length),
+                    strokeWidth = 1.5.dp.toPx(), cap = StrokeCap.Round)
+            }
         }
     }
 }
@@ -359,9 +383,15 @@ private fun PanelStatus(state: FloatingUiState) {
     }
 }
 
+/**
+ * 面板顶部的提示条。[isError] 时装的是异常原文（`e.message`），长度完全不可控；
+ * 而这一行不滚动也不在滚动区里，一条长错误能把下面的内容区挤没、把「关闭」顶出屏幕。
+ * 所以错误条默认折叠到 [NOTICE_COLLAPSED_LINES] 行并省略，点一下展开/收起。
+ */
 @Composable
 private fun PanelNotice(text: String, isError: Boolean = false, onDismiss: (() -> Unit)? = null) {
     val palette = LoveBrainTheme.colors
+    var expanded by remember(text) { mutableStateOf(!isError) }
     Row(
         Modifier.fillMaxWidth().padding(horizontal = 10.dp)
             .background(palette.soft, RoundedCornerShape(MotionTokens.RadiusSm))
@@ -371,10 +401,22 @@ private fun PanelNotice(text: String, isError: Boolean = false, onDismiss: (() -
     ) {
         Text(
             text,
-            Modifier.weight(1f).padding(vertical = 4.dp),
+            Modifier.weight(1f)
+                .then(if (isError) Modifier.clickable { expanded = !expanded } else Modifier)
+                .padding(vertical = 4.dp)
+                .testTag(if (isError) FloatingTags.NOTICE_ERROR else FloatingTags.NOTICE),
             style = PanelLabel,
-            color = if (isError) palette.error else palette.textPrimary
+            color = if (isError) palette.error else palette.textPrimary,
+            maxLines = if (expanded) NOTICE_EXPANDED_LINES else NOTICE_COLLAPSED_LINES,
+            overflow = TextOverflow.Ellipsis
         )
         if (onDismiss != null) PanelIconButton(LbIcons.Close, "关闭提示", onDismiss, size = 25.dp)
     }
 }
+
+/**
+ * 错误条折叠时最多显示的行数。
+ * 展开态同样封顶：错误条不在滚动区里，不限行数时一条长错误点开就把「关闭」顶出面板。
+ */
+private const val NOTICE_COLLAPSED_LINES = 3
+private const val NOTICE_EXPANDED_LINES = 10

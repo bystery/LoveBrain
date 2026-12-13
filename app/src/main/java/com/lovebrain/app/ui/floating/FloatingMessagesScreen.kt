@@ -1,5 +1,6 @@
 package com.lovebrain.app.ui.floating
 
+import androidx.compose.animation.AnimatedVisibility
 import androidx.compose.animation.core.animateFloatAsState
 import androidx.compose.foundation.ExperimentalFoundationApi
 import androidx.compose.foundation.background
@@ -30,6 +31,7 @@ import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.rememberUpdatedState
 import androidx.compose.runtime.setValue
+import androidx.compose.runtime.snapshotFlow
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
@@ -50,8 +52,10 @@ import androidx.compose.ui.zIndex
 import com.lovebrain.app.core.designsystem.FloatingSemantics
 import com.lovebrain.app.core.designsystem.LbIcons
 import com.lovebrain.app.core.designsystem.LoveBrainHaptics
+import com.lovebrain.app.core.designsystem.LoveBrainMotion
 import com.lovebrain.app.core.designsystem.LoveBrainTheme
 import com.lovebrain.app.core.designsystem.LoveBrainType
+import com.lovebrain.app.core.designsystem.MotionTokens
 import com.lovebrain.app.feature.floating.FloatingIntent
 import com.lovebrain.app.feature.floating.FloatingUiState
 import com.lovebrain.app.feature.floating.RoundState
@@ -80,11 +84,43 @@ internal fun FloatingMessagesScreen(
     val density = LocalDensity.current.density
 
     val list = rememberLazyListState()
-    var previousCount by remember(state.activePerson?.id) { mutableIntStateOf(0) }
+    // 「用户是不是正停在最新那条上」要**先于**新消息插入就有一个读数：
+    // LaunchedEffect 等新条目布局完才跑，那时读到的永远是「贴底」，判定就成了摆设。
+    // 所以用 snapshotFlow 持续把「贴底」维护成一个 state，新增时直接读它。
+    // isScrollInProgress 不分手指滚动和程序滚动：自己发的 scrollToItem 期间它也是 true，
+    // 若不拦，贴底读数会被自己的跟随滚动写成 false，连发两条时第二条就不跟了。
+    val followSlackPx = with(LocalDensity.current) { 8.dp.toPx() }
+    var atLatest by remember(state.activePerson?.id) { mutableStateOf(true) }
+    var programmaticFollow by remember(state.activePerson?.id) { mutableStateOf(false) }
+    LaunchedEffect(list, state.activePerson?.id) {
+        snapshotFlow {
+            val info = list.layoutInfo
+            // 空态占位项不算消息：只看带 String key 的真消息条目
+            val lastMessage = info.visibleItemsInfo.lastOrNull { it.key is String }
+            shouldFollowNewMessage(
+                lastVisibleOffset = lastMessage?.offset,
+                lastVisibleSize = lastMessage?.size,
+                viewportEnd = info.viewportEndOffset,
+                slackPx = followSlackPx
+            )
+        }.collect { if (!programmaticFollow) atLatest = it }
+    }
+    // 首帧（含换人物）直接钉在底部；之后只在本来就贴底时才跟到最新，且用瞬时滚动不播动画
+    var settled by remember(state.activePerson?.id) { mutableStateOf(false) }
     LaunchedEffect(messages.size, state.activePerson?.id) {
-        val grew = messages.size > previousCount
-        previousCount = messages.size
-        if (grew) list.animateScrollToItem(messages.lastIndex)
+        val follow = !settled
+        settled = true
+        if (follow || atLatest) {
+            if (messages.isNotEmpty()) {
+                programmaticFollow = true
+                try {
+                    list.scrollToItem(messages.lastIndex)
+                } finally {
+                    programmaticFollow = false
+                }
+                atLatest = true
+            }
+        }
     }
 
     // ── 长按拖动重排：认人靠 id，画位置靠累计位移 ────────────────────────────
@@ -177,10 +213,20 @@ internal fun FloatingMessagesScreen(
             MessageInputRow(state, inputEvents, onIntent)
         }
 
+        // 撤销条放在列表外：长按重排按 visibleItemsInfo 的下标直接对消息下标，列表里不能多出一个头部 item
+        AnimatedVisibility(
+            visible = state.pendingMessageRemoval != null,
+            enter = LoveBrainMotion.drawerIn,
+            exit = LoveBrainMotion.drawerOut
+        ) {
+            RemovalUndoRow(onIntent)
+        }
+
         LazyColumn(
             Modifier
                 .weight(1f, fill = false)
                 .fillMaxWidth()
+                .testTag(FloatingTags.MESSAGE_LIST)
                 .pointerInput(Unit) {
                     detectDragGesturesAfterLongPress(
                         onDragStart = { offset ->
@@ -269,10 +315,55 @@ internal fun FloatingMessagesScreen(
     }
 }
 
+/**
+ * 消息列表新增一条后要不要跟到最新（纯函数）。
+ *
+ * 只有用户本来就停在底部时才跟；正在往上翻看历史时来了新消息，阅读位置必须留在原地——
+ * 以前是无条件动画滚到底，后台捕获一条就把人从正在看的那句拽走。
+ *
+ * @param lastVisibleOffset / [lastVisibleSize] 增发前最后一个可见项的读数；一项都没有时为 null
+ * @param slackPx 容差（px）：吸收条目间距与像素取整，由调用方按 dp 换算后传入
+ */
+internal fun shouldFollowNewMessage(
+    lastVisibleOffset: Int?,
+    lastVisibleSize: Int?,
+    viewportEnd: Int,
+    slackPx: Float
+): Boolean {
+    val offset = lastVisibleOffset ?: return true
+    val size = lastVisibleSize ?: return true
+    // 末条的底边贴近视口底 = 本来就在看最新
+    return offset + size >= viewportEnd - slackPx
+}
+
+/** 横滑删掉一条消息后的「撤销」条：几秒内可原样放回，过了窗口自动消失。 */
+@Composable
+private fun RemovalUndoRow(onIntent: (FloatingIntent) -> Unit) {
+    val palette = LoveBrainTheme.colors
+    Row(
+        Modifier.fillMaxWidth()
+            .background(palette.soft, RoundedCornerShape(MotionTokens.RadiusSm))
+            .padding(start = 9.dp),
+        verticalAlignment = Alignment.CenterVertically
+    ) {
+        Text(
+            "已删除一条消息",
+            Modifier.weight(1f),
+            style = PanelLabel, color = palette.textSecondary,
+            maxLines = 1, overflow = TextOverflow.Ellipsis
+        )
+        PanelAction(
+            "撤销",
+            onClick = { onIntent(FloatingIntent.UndoRemoveMessage) },
+            modifier = Modifier.testTag(FloatingTags.UNDO_REMOVE),
+            height = 28.dp, horizontalPadding = 9.dp, primary = true
+        )
+    }
+}
+
 /** 消息输入：两行 + heightIn，长文本黏贴与系统大字号都不再被固定单行高度裁掉。 */
 @Composable
-private fun MessageInputRow(
-    state: FloatingUiState,
+private fun MessageInputRow(    state: FloatingUiState,
     inputEvents: PanelInputEvents,
     onIntent: (FloatingIntent) -> Unit
 ) {

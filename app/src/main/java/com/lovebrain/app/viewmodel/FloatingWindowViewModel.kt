@@ -22,6 +22,7 @@ import com.lovebrain.app.feature.floating.FloatingEffect
 import com.lovebrain.app.feature.floating.FloatingIntent
 import com.lovebrain.app.feature.floating.FloatingUiState
 import com.lovebrain.app.feature.floating.FloatingWindowSettings
+import com.lovebrain.app.feature.floating.PendingMessageRemoval
 import com.lovebrain.app.feature.floating.readFloatingWindowSettings
 import com.lovebrain.app.feature.floating.PanelScreen
 import com.lovebrain.app.feature.floating.ReplyGenerationProgress
@@ -48,6 +49,7 @@ import kotlinx.coroutines.Job
 import kotlinx.coroutines.NonCancellable
 import kotlinx.coroutines.SupervisorJob
 import kotlinx.coroutines.cancel
+import kotlinx.coroutines.delay
 import kotlinx.coroutines.flow.MutableSharedFlow
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.SharedFlow
@@ -111,6 +113,8 @@ class FloatingWindowViewModel(
     private var replyPreview: ReplyPreview? = null
     private var activeReplyRequestId: GenerationId? = null
     private val pendingCapturedDuringCommit = mutableListOf<PendingCaptured>()
+    /** 撤销条的超时任务：换一条待撤销记录时取消旧的，人物/轮次作废时也取消 */
+    private var removalExpiryJob: Job? = null
 
     private data class ReplyPreview(
         val id: GenerationId,
@@ -165,16 +169,21 @@ class FloatingWindowViewModel(
                             state.screen == PanelScreen.SETTINGS -> PanelScreen.SETTINGS
                             else -> PanelScreen.INITIAL
                         },
+                        // 人物换了或轮次已不属于当前人物：旧人物身上删掉的那条不许再被撤销回来
+                        pendingMessageRemoval = if (roundValid && !personChanged) state.pendingMessageRemoval else null,
                         advisorNoteDraft = if (!roundValid || personChanged) "" else state.advisorNoteDraft,
                         editingAdvisorNote = if (!roundValid || personChanged) false else state.editingAdvisorNote,
                         inputDraft = if (personChanged) "" else state.inputDraft,
-                        selectedTopicId = if (personChanged) null else state.selectedTopicId
+                        selectedTopicId = if (personChanged) null else state.selectedTopicId,
+                        // 同理：旧人物的「放弃本轮」确认态不带到新人物身上
+                        confirmDiscardRoundId = if (roundValid && !personChanged) state.confirmDiscardRoundId else null
                     )
                 }
                 if (resolved?.id != prevId) {
                     // 换人 = 旧人物身上的一切在途生成都作废：不取消的话回包仍是「当前租约」，
                     // 会把旧人物的候选/分享建议盖到新人物脸上
                     pendingCapturedDuringCommit.clear()
+                    removalExpiryJob?.cancel()
                     stopForegroundOperations()
                     observePersonArtifacts(resolved?.id)
                 }
@@ -286,8 +295,44 @@ class FloatingWindowViewModel(
                 if (_uiState.value.committingRound || coordinator.isBusy(ForegroundOperationCoordinator.OperationType.REPLY)) {
                     return
                 }
+                val round = _uiState.value.round as? RoundState.Editing ?: return
+                val index = round.messages.indexOfFirst { it.id == intent.messageId }
+                if (index < 0) return
+                // 先记下这一条与它的位置，撤销时原样放回；删掉最后一条会让轮次归 Empty，
+                // 所以待撤销记录放在 UiState 而不是轮次里
+                scheduleRemovalExpiry(round.messages[index], index)
                 updateEditingMessages { list ->
                     list.filterNot { it.id == intent.messageId }
+                }
+            }
+            FloatingIntent.UndoRemoveMessage -> {
+                if (_uiState.value.committingRound) return
+                val pending = _uiState.value.pendingMessageRemoval ?: return
+                removalExpiryJob?.cancel()
+                _uiState.update { state ->
+                    val restored = when (val r = state.round) {
+                        // 删光了又撤销：以这一条重新立起同一个人物的轮次
+                        RoundState.Empty -> {
+                            val person = state.activePerson ?: return@update state
+                            RoundState.Editing(
+                                context = RoundContext(RoundId("rnd_${UUID.randomUUID().toString().take(8)}"), person.id),
+                                messages = listOf(pending.message),
+                                advisorNote = ""
+                            )
+                        }
+                        is RoundState.Editing -> r.copy(
+                            messages = r.messages.toMutableList().apply {
+                                add(pending.originalIndex.coerceIn(0, r.messages.size), pending.message)
+                            }
+                        )
+                        // 期间已经生成过回复：旧轮次已被结果取代，撤销不再适用，只清记录
+                        is RoundState.Results -> r
+                    }
+                    state.copy(
+                        round = restored,
+                        pendingMessageRemoval = null,
+                        screen = if (state.round is RoundState.Empty) PanelScreen.MESSAGES else state.screen
+                    )
                 }
             }
             is FloatingIntent.MoveMessage -> {
@@ -377,20 +422,22 @@ class FloatingWindowViewModel(
             FloatingIntent.NextRound -> commitNextRound()
             FloatingIntent.DiscardRound -> {
                 if (_uiState.value.committingRound) return
-                // 放弃本轮：在途的回复生成一并作废，否则回包会把已放弃的轮次重新立起来
-                stopReplyGeneration()
-                if (_uiState.value.screen == PanelScreen.SETTINGS) {
-                    screenBeforeSettings = PanelScreen.INITIAL
+                val round = _uiState.value.round
+                // 刚花完钱生成出来的候选：一次误触不能全部清空。有候选就先进入确认态，
+                // 由用户在结果屏上再点一次「确认放弃」
+                if (round is RoundState.Results && round.candidates.isNotEmpty()) {
+                    val roundId = round.context.roundId
+                    _uiState.update { if (it.confirmDiscardRoundId == roundId) it else it.copy(confirmDiscardRoundId = roundId) }
+                    return
                 }
-                _uiState.update {
-                    it.copy(
-                        round = RoundState.Empty,
-                        screen = if (it.screen == PanelScreen.SETTINGS) PanelScreen.SETTINGS else PanelScreen.INITIAL,
-                        advisorNoteDraft = "",
-                        editingAdvisorNote = false,
-                        lastError = null
-                    )
-                }
+                discardRoundNow()
+            }
+            FloatingIntent.ConfirmDiscardRound -> {
+                if (_uiState.value.committingRound || !_uiState.value.confirmDiscardRound) return
+                discardRoundNow()
+            }
+            FloatingIntent.CancelDiscardRound -> _uiState.update {
+                if (it.confirmDiscardRound) it.copy(confirmDiscardRoundId = null) else it
             }
             FloatingIntent.OpenShareTags -> _uiState.update {
                 it.copy(screen = PanelScreen.INITIAL, sharePhase = SharePhase.TAGS, lastError = null)
@@ -425,6 +472,25 @@ class FloatingWindowViewModel(
             }
             is FloatingIntent.Settings -> settings.dispatch(intent)
             FloatingIntent.DismissError -> _uiState.update { it.copy(lastError = null) }
+        }
+    }
+
+    /** 真正执行「放弃本轮」：清空候选与消息、作废在途生成、回到初始屏 */
+    private fun discardRoundNow() {
+        stopReplyGeneration()
+        clearPendingRemoval()
+        if (_uiState.value.screen == PanelScreen.SETTINGS) {
+            screenBeforeSettings = PanelScreen.INITIAL
+        }
+        _uiState.update {
+            it.copy(
+                round = RoundState.Empty,
+                confirmDiscardRoundId = null,
+                screen = if (it.screen == PanelScreen.SETTINGS) PanelScreen.SETTINGS else PanelScreen.INITIAL,
+                advisorNoteDraft = "",
+                editingAdvisorNote = false,
+                lastError = null
+            )
         }
     }
 
@@ -596,6 +662,32 @@ class FloatingWindowViewModel(
         }
     }
 
+    /**
+     * 记下一条待撤销的删除，[REMOVAL_UNDO_WINDOW_MS] 后自动作废。
+     * 只保留最近一条：连删两条时，前一条的撤销机会让给后一条。
+     */
+    private fun scheduleRemovalExpiry(message: CapturedMessage, index: Int) {
+        removalExpiryJob?.cancel()
+        _uiState.update { it.copy(pendingMessageRemoval = PendingMessageRemoval(message, index)) }
+        removalExpiryJob = scope.launch {
+            delay(REMOVAL_UNDO_WINDOW_MS)
+            // 只清自己这一条：取消与醒来之间若已换上更新的待撤销记录，不许把它一并抹掉
+            _uiState.update { state ->
+                if (state.pendingMessageRemoval?.message?.id == message.id) {
+                    state.copy(pendingMessageRemoval = null)
+                } else state
+            }
+        }
+    }
+
+    /** 轮次被整体放弃或提交：那条待撤销的删除随之作废 */
+    private fun clearPendingRemoval() {
+        removalExpiryJob?.cancel()
+        if (_uiState.value.pendingMessageRemoval != null) {
+            _uiState.update { it.copy(pendingMessageRemoval = null) }
+        }
+    }
+
     private fun launchReplyGeneration() {
         val state = _uiState.value
         if (state.committingRound) return
@@ -616,6 +708,8 @@ class FloatingWindowViewModel(
             _uiState.update { it.copy(lastError = "请先添加对话消息") }
             return
         }
+        // 轮次一旦进入生成，消息列表的索引就不再对应可编辑的列表：撤销条随之作废
+        clearPendingRemoval()
 
         val requestId = "gen_${UUID.randomUUID()}"
         val generationId = GenerationId(requestId)
@@ -982,5 +1076,7 @@ class FloatingWindowViewModel(
     companion object {
         internal const val CAPTURE_APPENDED_NOTICE = "已捕获新消息，可点重生成"
         internal const val NO_ACTIVE_PERSON_NOTICE = "请先在知识库中创建或选择人物"
+        /** 横滑删掉一条消息后，「撤销」条停留的时长 */
+        internal const val REMOVAL_UNDO_WINDOW_MS = 4_000L
     }
 }

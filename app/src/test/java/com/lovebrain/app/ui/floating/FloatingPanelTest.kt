@@ -28,6 +28,7 @@ import com.lovebrain.app.domain.prompt.PromptComposer
 import com.lovebrain.app.feature.floating.FloatingIntent
 import com.lovebrain.app.feature.floating.FloatingUiState
 import com.lovebrain.app.feature.floating.PanelScreen
+import com.lovebrain.app.feature.floating.PendingMessageRemoval
 import com.lovebrain.app.feature.floating.RoundState
 import com.lovebrain.app.feature.floating.SharePhase
 import com.lovebrain.app.model.BubbleUiState
@@ -164,20 +165,56 @@ class FloatingPanelTest {
     }
 
     @Test
-    fun `long horizontal swipe deletes after crossing the removal threshold`() {
+    fun `a slow drag past the removal threshold deletes but a fast flick never does`() {
         val message = CapturedMessage("m1", MessageRole.OTHER, "今天下班比较晚")
         mount(FloatingUiState(activePerson = person, screen = PanelScreen.MESSAGES,
             round = RoundState.Editing(context, listOf(message)), providerReady = true))
+        val row = rule.onNodeWithTag(FloatingTags.MESSAGE + message.id)
 
-        val displacement = with(rule.density) { 115.dp.toPx() }
-        rule.onNodeWithTag(FloatingTags.MESSAGE + message.id).performTouchInput {
-            swipe(center, center - Offset(displacement, 0f), durationMillis = 220)
+        // 快甩：位移早就过了删除线，但末段速度够快 ⇒ 只切归属，绝不删
+        val rowBounds = row.fetchSemanticsNode().boundsInRoot
+        row.performTouchInput {
+            swipe(Offset(right - 1f, centerY), Offset(left + 1f, centerY), durationMillis = 80)
         }
         rule.mainClock.advanceTimeBy(600)
         rule.runOnIdle {
-            assertEquals(listOf(FloatingIntent.RemoveMessage(message.id)), intents)
+            assertEquals(
+                "快滑落点不可控：只许切归属", listOf(FloatingIntent.ToggleMessageRole(message.id, MessageRole.OTHER)), intents
+            )
+            assertTrue("快滑用到的位移必须真的越过删除线才有说服力", rowBounds.width - 2f > with(rule.density) { 160.dp.toPx() })
+        }
+
+        // 慢拖同样的距离 ⇒ 删除
+        intents.clear()
+        rule.mainClock.advanceTimeBy(600)
+        row.performTouchInput {
+            swipe(Offset(right - 1f, centerY), Offset(left + 1f, centerY), durationMillis = 1_500)
+        }
+        rule.mainClock.advanceTimeBy(600)
+        rule.runOnIdle {
+            assertEquals("慢而长的刻意滑动才删除", listOf(FloatingIntent.RemoveMessage(message.id)), intents)
             assertEquals(0, inputRequests)
         }
+    }
+
+    @Test
+    fun `the undo row appears after a removal and sends UndoRemoveMessage when tapped`() {
+        val message = CapturedMessage("m1", MessageRole.OTHER, "今天下班比较晚")
+        var state by mutableStateOf(FloatingUiState(activePerson = person, screen = PanelScreen.MESSAGES,
+            round = RoundState.Editing(context, listOf(message)), providerReady = true))
+        mount { state }
+        rule.onNodeWithTag(FloatingTags.UNDO_REMOVE).assertDoesNotExist()
+
+        rule.runOnIdle {
+            state = state.copy(pendingMessageRemoval = PendingMessageRemoval(message, 0))
+        }
+        rule.onNodeWithText("已删除一条消息").assertIsDisplayed()
+        rule.onNodeWithTag(FloatingTags.UNDO_REMOVE).performClick()
+        rule.runOnIdle { assertEquals(listOf<FloatingIntent>(FloatingIntent.UndoRemoveMessage), intents) }
+
+        rule.runOnIdle { state = state.copy(pendingMessageRemoval = null) }
+        rule.mainClock.advanceTimeBy(600)
+        rule.onNodeWithTag(FloatingTags.UNDO_REMOVE).assertDoesNotExist()
     }
 
     @Test
@@ -345,6 +382,66 @@ class FloatingPanelTest {
         // 账本还没到就显示「回复 0 次」是把「未知」谎报成「零」
         rule.onNodeWithText("回复 0 次", substring = true).assertDoesNotExist()
         rule.onNodeWithText("记忆 0 次", substring = true).assertDoesNotExist()
+    }
+
+    @Test
+    fun `grab and resize gestures report their start and end to the host exactly once`() {
+        val log = mutableListOf<String>()
+        // 这一条要把手势起止回调接出来看，所以不走默认空回调的 mount
+        rule.setContent {
+            Box(Modifier.size(300.dp, 420.dp)) {
+                FloatingPanel(
+                    FloatingUiState(), PanelInputEvents({ inputRequests++ }, { _, _ -> }),
+                    onIntent = { intents += it },
+                    onCopy = {},
+                    onOpenAppPage = {},
+                    onCollapse = {},
+                    onMove = { _, _ -> },
+                    onGeometryGestureStart = { log += "start" },
+                    onGeometryGestureEnd = { log += "end" },
+                    onResize = { _, _ -> },
+                    onResizeEnd = {},
+                    onTemporarilyHide = {},
+                    onCloseWindow = {}
+                )
+            }
+        }
+
+        val distance = with(rule.density) { 40.dp.toPx() }
+        rule.onNodeWithTag(FloatingTags.GRAB).performTouchInput {
+            swipe(center, center + Offset(0f, distance), durationMillis = 300)
+        }
+        rule.onNodeWithTag(FloatingTags.RESIZE).performTouchInput {
+            swipe(center, center + Offset(distance, 0f), durationMillis = 300)
+        }
+        rule.runOnIdle {
+            assertEquals(
+                "拖动条与缩放手柄各自：开始一次、结束一次；宿主据此把拖动排除在窗外点击之外",
+                listOf("start", "end", "start", "end"), log
+            )
+        }
+    }
+
+    @Test
+    fun `a long error notice stays dismissable and does not push the content out of reach`() {
+        val candidates = PromptComposer.REPLY_TONE_LABELS.entries.take(3).mapIndexed { index, (key, tone) ->
+            ReplyCandidate(CandidateId("candidate-$index"), GenerationId("g1"), person.id, key, tone, "回复 ${index + 1}")
+        }
+        val longError = (1..40).joinToString(" ") { "第${it}段供应商返回的错误详情" }
+        mount(FloatingUiState(screen = PanelScreen.RESULTS, activePerson = person, providerReady = true,
+            round = RoundState.Results(context, emptyList(), candidates),
+            settings = FloatingSettings(replyCardLayout = ReplyCardLayout.VERTICAL), lastError = longError))
+
+        // 错误条本身可点（折叠 ⇄ 展开），「关闭提示」可达且能派发 DismissError，候选列表仍在屏内。
+        // 「折叠后只占 3 行高」在 Robolectric 下量不出来（这里中文长串不换行），待真机验证。
+        val notice = rule.onNodeWithTag(FloatingTags.NOTICE_ERROR)
+        assertTrue("错误条必须可点（展开/收起）",
+            notice.fetchSemanticsNode().config.contains(SemanticsActions.OnClick))
+        rule.onNodeWithTag(ResultsTags.LIST).assertIsDisplayed()
+        rule.onNodeWithContentDescription("关闭提示").assertIsDisplayed().performClick()
+        rule.runOnIdle { assertEquals(FloatingIntent.DismissError, intents.last()) }
+        // 错误原文必须完整留在语义树里：折叠只影响显示，不丢信息
+        rule.onNodeWithText(longError).assertExists()
     }
 
     private fun mount(state: FloatingUiState) = mount { state }

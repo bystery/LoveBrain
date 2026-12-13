@@ -5,6 +5,7 @@ import android.app.NotificationManager
 import android.app.PendingIntent
 import android.app.Service
 import android.content.ClipDescription
+import android.content.ClipData
 import android.content.ClipboardManager
 import android.content.Context
 import android.content.Intent
@@ -56,6 +57,25 @@ internal object ClipBurstDedup {
         previousMs: Long,
         windowMs: Long = AppConfig.BURST_DEDUP_WINDOW_MS
     ): Boolean = text == previousText && nowMs - previousMs <= windowMs
+}
+
+/**
+ * 把一条军师回复写进剪贴板，并标成敏感内容（抑制系统自己的剪贴板预览提示）。
+ *
+ * 这里**不弹 Toast**：悬浮窗内的复制按钮会就地变成对勾，系统 Toast 出现在屏幕底部、
+ * 离视线焦点很远，两者叠加是重复反馈。
+ */
+internal fun copyReplyToClipboard(context: Context, text: String) {
+    val cm = context.getSystemService(Context.CLIPBOARD_SERVICE) as ClipboardManager
+    val clip = ClipData.newPlainText("军师回复", text)
+    val extras = PersistableBundle()
+    if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU) {
+        extras.putBoolean(ClipDescription.EXTRA_IS_SENSITIVE, true)
+    } else {
+        extras.putBoolean("android.content.extra.IS_SENSITIVE", true)
+    }
+    clip.description.extras = extras
+    cm.setPrimaryClip(clip)
 }
 
 /**
@@ -346,9 +366,11 @@ class FloatingService : Service(), LifecycleOwner, ViewModelStoreOwner, SavedSta
                     onResize = { newW, newH -> panel.resize(newW, newH) },
                     onResizeEnd = { panel.commitSize() },
                     onMove = { dx, dy -> panel.move(dx, dy) },
+                    onGeometryGestureStart = { panel.beginGeometryGesture() },
+                    onGeometryGestureEnd = { panel.endGeometryGesture() },
                     onCopy = { text ->
                         panel.releaseInput("copy")
-                        if (text.isNotEmpty()) copyToClipboard(text)
+                        if (text.isNotEmpty()) copyReplyToClipboard(this, text)
                     },
                     onReleaseInput = { panel.releaseInput("panel_action") },
                     onOpenAppPage = ::openProviderSettings,
@@ -382,20 +404,6 @@ class FloatingService : Service(), LifecycleOwner, ViewModelStoreOwner, SavedSta
             delay(AppConfig.BUBBLE_IDLE_DIM_MS)
             bubble.onIdleElapsed()
         }
-    }
-
-    private fun copyToClipboard(text: String) {
-        val cm = getSystemService(Context.CLIPBOARD_SERVICE) as ClipboardManager
-        val clip = android.content.ClipData.newPlainText("军师回复", text)
-        val extras = PersistableBundle()
-        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU) {
-            extras.putBoolean(ClipDescription.EXTRA_IS_SENSITIVE, true)
-        } else {
-            extras.putBoolean("android.content.extra.IS_SENSITIVE", true)
-        }
-        clip.description.extras = extras
-        cm.setPrimaryClip(clip)
-        Toast.makeText(this, "已复制", Toast.LENGTH_SHORT).show()
     }
 
     private fun ensureNotificationChannel() {
