@@ -8,6 +8,8 @@ import androidx.compose.runtime.setValue
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.test.assertHeightIsAtLeast
+import androidx.compose.ui.test.assertHeightIsEqualTo
+import androidx.compose.ui.test.assertIsDisplayed
 import androidx.compose.ui.test.assertWidthIsAtLeast
 import androidx.compose.ui.test.click
 import androidx.compose.ui.test.junit4.createComposeRule
@@ -74,9 +76,11 @@ class PanelTouchTargetTest {
         settings = FloatingSettings(replyCardLayout = layout)
     )
 
-    private fun mount(state: () -> FloatingUiState) {
+    // 面板高度参数必须排在 state 前面：尾随 lambda 只会匹配最后一个参数，
+    // 既有调用点全是 `mount { … }`，把它夹在中间会让 lambda 落到 panelHeight 上。
+    private fun mount(panelHeight: Dp = 420.dp, state: () -> FloatingUiState) {
         rule.setContent {
-            Box(Modifier.size(300.dp, 420.dp)) {
+            Box(Modifier.size(300.dp, panelHeight)) {
                 LoveBrainTheme {
                     FloatingPanel(
                         state(), PanelInputEvents({}, { _, _ -> }),
@@ -131,8 +135,27 @@ class PanelTouchTargetTest {
 
         // 拖动条：整条都是热区，高度不再是 18dp
         rule.onNodeWithTag(FloatingTags.GRAB).assertHeightIsAtLeast(min)
-        // 缩放手柄：热区 40dp 见方，画出来的斜线仍在右下角
-        rule.onNodeWithTag(FloatingTags.RESIZE).assertHeightIsAtLeast(min).assertWidthIsAtLeast(min)
+        // 缩放手柄：横向热区仍是触控下限；纵向收到 20dp——这格每多 1dp 都是从 300dp 面板的内容区扣的
+        rule.onNodeWithTag(FloatingTags.RESIZE)
+            .assertHeightIsEqualTo(20.dp)
+            .assertWidthIsAtLeast(min)
+    }
+
+    @Test
+    fun `at the shortest panel height the confirm row and resize handle both stay reachable`() {
+        // 300dp 最坏情况：RESULTS 屏同时叠着折叠的错误条和「将丢弃 N 条候选」确认条。
+        // 这里只钉「没有东西被挤出面板」；候选视口够不够看全一张卡量不出来（Robolectric 下中文长串不换行），待真机验证。
+        val state = results(ReplyCardLayout.VERTICAL).copy(
+            lastError = (1..40).joinToString(" ") { "第${it}段供应商返回的错误详情" },
+            confirmDiscardRoundId = context.roundId
+        )
+        mount(panelHeight = 300.dp) { state }
+
+        rule.onNodeWithTag(ResultsTags.CONFIRM_DISCARD).assertIsDisplayed()
+        rule.onNodeWithTag(ResultsTags.KEEP_ROUND).assertIsDisplayed()
+        // 手柄在面板最底部，错误条在最顶部：两者都在，说明中间的内容区没把它们中的任何一个顶出去
+        rule.onNodeWithTag(FloatingTags.RESIZE).assertIsDisplayed().assertHeightIsEqualTo(20.dp)
+        rule.onNodeWithTag(FloatingTags.NOTICE_ERROR).assertIsDisplayed()
     }
 
     /** 在节点水平居中、离顶边 2dp 处点一下 */

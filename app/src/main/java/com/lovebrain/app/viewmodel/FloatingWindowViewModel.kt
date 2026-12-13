@@ -174,7 +174,9 @@ class FloatingWindowViewModel(
                         advisorNoteDraft = if (!roundValid || personChanged) "" else state.advisorNoteDraft,
                         editingAdvisorNote = if (!roundValid || personChanged) false else state.editingAdvisorNote,
                         inputDraft = if (personChanged) "" else state.inputDraft,
-                        selectedTopicId = if (personChanged) null else state.selectedTopicId
+                        selectedTopicId = if (personChanged) null else state.selectedTopicId,
+                        // 同理：旧人物的「放弃本轮」确认态不带到新人物身上
+                        confirmDiscardRoundId = if (roundValid && !personChanged) state.confirmDiscardRoundId else null
                     )
                 }
                 if (resolved?.id != prevId) {

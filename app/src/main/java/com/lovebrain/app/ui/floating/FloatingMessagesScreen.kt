@@ -87,8 +87,11 @@ internal fun FloatingMessagesScreen(
     // 「用户是不是正停在最新那条上」要**先于**新消息插入就有一个读数：
     // LaunchedEffect 等新条目布局完才跑，那时读到的永远是「贴底」，判定就成了摆设。
     // 所以用 snapshotFlow 持续把「贴底」维护成一个 state，新增时直接读它。
+    // isScrollInProgress 不分手指滚动和程序滚动：自己发的 scrollToItem 期间它也是 true，
+    // 若不拦，贴底读数会被自己的跟随滚动写成 false，连发两条时第二条就不跟了。
     val followSlackPx = with(LocalDensity.current) { 8.dp.toPx() }
     var atLatest by remember(state.activePerson?.id) { mutableStateOf(true) }
+    var programmaticFollow by remember(state.activePerson?.id) { mutableStateOf(false) }
     LaunchedEffect(list, state.activePerson?.id) {
         snapshotFlow {
             val info = list.layoutInfo
@@ -98,10 +101,9 @@ internal fun FloatingMessagesScreen(
                 lastVisibleOffset = lastMessage?.offset,
                 lastVisibleSize = lastMessage?.size,
                 viewportEnd = info.viewportEndOffset,
-                scrollInProgress = list.isScrollInProgress,
                 slackPx = followSlackPx
             )
-        }.collect { atLatest = it }
+        }.collect { if (!programmaticFollow) atLatest = it }
     }
     // 首帧（含换人物）直接钉在底部；之后只在本来就贴底时才跟到最新，且用瞬时滚动不播动画
     var settled by remember(state.activePerson?.id) { mutableStateOf(false) }
@@ -109,7 +111,15 @@ internal fun FloatingMessagesScreen(
         val follow = !settled
         settled = true
         if (follow || atLatest) {
-            if (messages.isNotEmpty()) list.scrollToItem(messages.lastIndex)
+            if (messages.isNotEmpty()) {
+                programmaticFollow = true
+                try {
+                    list.scrollToItem(messages.lastIndex)
+                } finally {
+                    programmaticFollow = false
+                }
+                atLatest = true
+            }
         }
     }
 
@@ -318,10 +328,8 @@ internal fun shouldFollowNewMessage(
     lastVisibleOffset: Int?,
     lastVisibleSize: Int?,
     viewportEnd: Int,
-    scrollInProgress: Boolean,
     slackPx: Float
 ): Boolean {
-    if (scrollInProgress) return false
     val offset = lastVisibleOffset ?: return true
     val size = lastVisibleSize ?: return true
     // 末条的底边贴近视口底 = 本来就在看最新

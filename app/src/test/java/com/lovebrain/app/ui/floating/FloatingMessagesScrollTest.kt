@@ -6,9 +6,12 @@ import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.semantics.SemanticsProperties
 import androidx.compose.ui.test.assertIsDisplayed
+import androidx.compose.ui.test.assertDoesNotExist
 import androidx.compose.ui.test.junit4.createComposeRule
 import androidx.compose.ui.test.onNodeWithTag
+import androidx.compose.ui.test.performScrollToIndex
 import androidx.compose.ui.unit.dp
 import com.lovebrain.app.core.designsystem.LoveBrainTheme
 import com.lovebrain.app.core.testing.UiProbeApplication
@@ -31,8 +34,12 @@ import org.robolectric.RobolectricTestRunner
 import org.robolectric.annotation.Config
 
 /**
- * 消息列表新增一条时跟不跟到底（纯函数逐值钉）：
+ * 消息列表新增一条后要不要跟到最新（纯函数逐值钉）：
  * 本来就停在最新 → 跟；正在往上翻看历史 → 阅读位置留在原地。
+ *
+ * 判据里不再有「正在滚动」这一项：`isScrollInProgress` 分不清手指滚动和程序滚动，
+ * 自己发的跟随滚动也会让它为 true；那层保护改由 Compose 层的 `programmaticFollow` 承担，
+ * 由下面 [FloatingMessagesScrollTest] 的集成用例钉住。
  */
 class FollowNewMessagePureTest {
 
@@ -40,30 +47,28 @@ class FollowNewMessagePureTest {
 
     @Test
     fun `follows when the last visible message sits at the bottom edge`() {
-        assertTrue(shouldFollowNewMessage(lastVisibleOffset = 360, lastVisibleSize = 40, viewportEnd = 400, scrollInProgress = false, slackPx = slack))
+        assertTrue(shouldFollowNewMessage(lastVisibleOffset = 360, lastVisibleSize = 40, viewportEnd = 400, slackPx = slack))
         // 间距与取整的几像素不算「离开底部」
-        assertTrue(shouldFollowNewMessage(lastVisibleOffset = 355, lastVisibleSize = 40, viewportEnd = 400, scrollInProgress = false, slackPx = slack))
+        assertTrue(shouldFollowNewMessage(lastVisibleOffset = 355, lastVisibleSize = 40, viewportEnd = 400, slackPx = slack))
     }
 
     @Test
     fun `does not follow when the reader has scrolled up into history`() {
-        assertFalse(shouldFollowNewMessage(lastVisibleOffset = 300, lastVisibleSize = 40, viewportEnd = 400, scrollInProgress = false, slackPx = slack))
-        // 正在滚动中一律不跟，等松手后再看贴不贴底
-        assertFalse(shouldFollowNewMessage(lastVisibleOffset = 360, lastVisibleSize = 40, viewportEnd = 400, scrollInProgress = true, slackPx = slack))
+        assertFalse(shouldFollowNewMessage(lastVisibleOffset = 300, lastVisibleSize = 40, viewportEnd = 400, slackPx = slack))
     }
 
     @Test
     fun `an empty list follows because there is nothing to read away from`() {
-        assertTrue(shouldFollowNewMessage(lastVisibleOffset = null, lastVisibleSize = null, viewportEnd = 400, scrollInProgress = false, slackPx = slack))
+        assertTrue(shouldFollowNewMessage(lastVisibleOffset = null, lastVisibleSize = null, viewportEnd = 400, slackPx = slack))
     }
 }
 
 /**
- * Compose 层：开局与换人物时列表直接落到底部、贴底时来了新消息继续贴底。
+ * Compose 层：开局与换人物时列表直接落到底部、贴底时来了新消息继续贴底；
+ * 上翻看历史时阅读位置不被拽走；连发两条时第二条也跟到底。
  *
- * 「翻看历史时不跟随」的判据由 [FollowNewMessagePureTest] 钉死；它的 Compose 集成路径未在这里构造——
- * Robolectric 下 `performScrollToIndex` 之后按 testTag 取消息行节点不稳定（行内有可点击头像，语义向祖先合并），
- * 这一条待真机验证。
+ * 阅读位置从列表节点的 [SemanticsProperties.VerticalScrollAxisRange] 读：LazyColumn 的值是
+ * `首可见下标 × 500 + 首项滚动偏移`，所以「值不变」=「首可见项与偏移都没动」。
  */
 @RunWith(RobolectricTestRunner::class)
 @Config(application = UiProbeApplication::class, sdk = [35],
@@ -87,6 +92,11 @@ class FloatingMessagesScrollTest {
 
     private fun tagOf(msg: CapturedMessage) = FloatingTags.MESSAGE + msg.id
 
+    /** 列表当前的阅读位置（px 无关的语义值）：首可见下标 × 500 + 首项滚动偏移 */
+    private fun readingPosition(): Float =
+        rule.onNodeWithTag(FloatingTags.MESSAGE_LIST).fetchSemanticsNode()
+            .config[SemanticsProperties.VerticalScrollAxisRange].value()
+
     @Test
     fun `a message arriving while at the latest keeps the list pinned to the newest`() {
         val initial = messages(30)
@@ -103,6 +113,53 @@ class FloatingMessagesScrollTest {
         state = state.copy(round = RoundState.Editing(contextA, initial + added))
         rule.waitForIdle()
         rule.onNodeWithTag(tagOf(added), useUnmergedTree = true).assertIsDisplayed()
+    }
+
+    @Test
+    fun `a message arriving while reading history leaves the reading position untouched`() {
+        val initial = messages(30)
+        var state by mutableStateOf(state(personA, contextA, initial))
+        rule.setContent {
+            Box(Modifier.size(300.dp, 420.dp)) {
+                LoveBrainTheme { FloatingMessagesScreen(state, PanelInputEvents({}, { _, _ -> }), {}, {}) }
+            }
+        }
+        rule.waitForIdle()
+        rule.onNodeWithTag(FloatingTags.MESSAGE_LIST).performScrollToIndex(5)
+        val before = readingPosition()
+        // 先钉住前提：确实翻进了历史，而不是还在底部
+        assertTrue("前提：首可见项应是第 5 条", before >= 5 * 500 && before < 6 * 500)
+        rule.onNodeWithTag(tagOf(initial.last()), useUnmergedTree = true).assertDoesNotExist()
+
+        val added = CapturedMessage("new-1", MessageRole.OTHER, "看历史时新来的一条")
+        state = state.copy(round = RoundState.Editing(contextA, initial + added))
+        rule.waitForIdle()
+        assertEquals("翻看历史时来了新消息，阅读位置必须留在原地", before, readingPosition())
+        rule.onNodeWithTag(tagOf(added), useUnmergedTree = true).assertDoesNotExist()
+        rule.onNodeWithTag(tagOf(initial[5]), useUnmergedTree = true).assertIsDisplayed()
+    }
+
+    @Test
+    fun `two messages arriving back to back both keep following to the newest`() {
+        val initial = messages(30)
+        var state by mutableStateOf(state(personA, contextA, initial))
+        rule.setContent {
+            Box(Modifier.size(300.dp, 420.dp)) {
+                LoveBrainTheme { FloatingMessagesScreen(state, PanelInputEvents({}, { _, _ -> }), {}, {}) }
+            }
+        }
+        rule.waitForIdle()
+
+        // 两次 size 变化挤在同一拍里：第二条到达时第一条触发的跟随滚动还没落定。
+        // 自己发的 scrollToItem 若把「贴底」读数污染成 false，第二条就停在这里不跟了。
+        val first = CapturedMessage("new-1", MessageRole.OTHER, "连发第一条")
+        val second = CapturedMessage("new-2", MessageRole.OTHER, "连发第二条")
+        rule.runOnIdle {
+            state = state.copy(round = RoundState.Editing(contextA, initial + first))
+            state = state.copy(round = RoundState.Editing(contextA, initial + first + second))
+        }
+        rule.waitForIdle()
+        rule.onNodeWithTag(tagOf(second), useUnmergedTree = true).assertIsDisplayed()
     }
 
     @Test

@@ -5,7 +5,6 @@ import androidx.compose.foundation.Canvas
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
-import androidx.compose.foundation.clickable
 import androidx.compose.foundation.gestures.detectDragGestures
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
@@ -256,9 +255,10 @@ internal fun PanelResizeHandle(
     val limit by rememberUpdatedState(heightLimit)
     val resize by rememberUpdatedState(onResize)
     val finish by rememberUpdatedState(onResizeEnd)
-    // 触控区与画出来的两道斜线分离：热区取触控下限，斜线仍是右下角那一小块
+    // 触控区与画出来的两道斜线分离：宽度取触控下限，高度只留 20dp——
+    // 面板最矮 300dp，这格每多 1dp 都是从内容区扣的；斜线仍是右下角那一小块
     Box(
-        Modifier.sizeIn(minWidth = PanelTouch.MIN, minHeight = PanelTouch.MIN)
+        Modifier.sizeIn(minWidth = PanelTouch.MIN, minHeight = 20.dp)
             .testTag(FloatingTags.RESIZE)
             .semantics { contentDescription = "拖动调整宽度和最大高度" }
             .pointerInput(Unit) {
@@ -407,12 +407,16 @@ private fun PanelNotice(text: String, isError: Boolean = false, onDismiss: (() -
                 .testTag(if (isError) FloatingTags.NOTICE_ERROR else FloatingTags.NOTICE),
             style = PanelLabel,
             color = if (isError) palette.error else palette.textPrimary,
-            maxLines = if (expanded) Int.MAX_VALUE else NOTICE_COLLAPSED_LINES,
+            maxLines = if (expanded) NOTICE_EXPANDED_LINES else NOTICE_COLLAPSED_LINES,
             overflow = TextOverflow.Ellipsis
         )
         if (onDismiss != null) PanelIconButton(LbIcons.Close, "关闭提示", onDismiss, size = 25.dp)
     }
 }
 
-/** 错误条折叠时最多显示的行数 */
+/**
+ * 错误条折叠时最多显示的行数。
+ * 展开态同样封顶：错误条不在滚动区里，不限行数时一条长错误点开就把「关闭」顶出面板。
+ */
 private const val NOTICE_COLLAPSED_LINES = 3
+private const val NOTICE_EXPANDED_LINES = 10
