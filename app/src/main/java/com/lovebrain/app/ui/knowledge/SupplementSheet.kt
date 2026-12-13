@@ -106,6 +106,9 @@ fun SupplementSheet(
         tag = KnowledgeTags.SUPPLEMENT_SHEET,
         headBottom = KnowledgeSpec.SUPP_SHEET_HEAD_BOTTOM,
         footerTop = KnowledgeSpec.SUPP_SHEET_FOOTER_TOP,
+        // 校验错误进页脚：月历展开后正文很长，排在末尾时按了保存看不到反馈
+        error = error,
+        errorTag = KnowledgeTags.SUPPLEMENT_ERROR,
         footer = {
             PrimaryButton(
                 text = if (saving) "保存中…" else "保存互动",
@@ -251,17 +254,6 @@ fun SupplementSheet(
             textStyle = KnowledgeText.FieldInput,
             modifier = Modifier.heightIn(min = KnowledgeSpec.TEXTAREA_MIN_HEIGHT)
         )
-
-        error?.let {
-            Text(
-                text = it,
-                style = KnowledgeText.Error,
-                color = palette.error,
-                modifier = Modifier
-                    .padding(top = KnowledgeSpec.ERROR_TOP)
-                    .testTag(KnowledgeTags.SUPPLEMENT_ERROR)
-            )
-        }
     }
 
     if (confirmDelete && existing != null) {

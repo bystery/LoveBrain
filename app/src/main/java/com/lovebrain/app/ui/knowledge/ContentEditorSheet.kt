@@ -236,6 +236,9 @@ fun ContentEditorSheet(
         onDismiss = requestClose,
         dismissEnabled = !saving,
         tag = KnowledgeTags.CONTENT_EDITOR,
+        // 校验错误进页脚：正文会滚动，排在表单末尾时按了保存看不到反馈
+        error = error,
+        errorTag = KnowledgeTags.CONTENT_EDITOR_ERROR,
         footer = {
             PrimaryButton(
                 text = if (saving) "保存中…" else "保存",
@@ -597,15 +600,6 @@ fun ContentEditorSheet(
                     modifier = Modifier.heightIn(min = KnowledgeSpec.TEXTAREA_MIN_HEIGHT)
                 )
             }
-        }
-
-        error?.let {
-            Text(
-                text = it,
-                style = KnowledgeText.Error,
-                color = palette.error,
-                modifier = Modifier.padding(top = KnowledgeSpec.ERROR_TOP)
-            )
         }
     }
 

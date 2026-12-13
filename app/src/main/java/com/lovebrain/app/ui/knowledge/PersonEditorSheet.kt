@@ -134,6 +134,9 @@ fun PersonEditorSheet(
         onDismiss = { if (!savingNow) callbacks.dispatch(KnowledgeIntent.RequestCloseEditor) },
         tag = KnowledgeTags.EDITOR_SHEET,
         dismissEnabled = !savingNow,
+        // 保存失败 / 选图失败的错误进页脚：基本资料把正文撑得很长，排在末尾时看不到
+        error = (save as? SaveStatus.Failed)?.message ?: photoError,
+        errorTag = KnowledgeTags.EDITOR_ERROR,
         footer = {
             PrimaryButton(
                 text = if (editor is EditorState.Editing) "保存修改" else "创建人物",
@@ -244,19 +247,6 @@ fun PersonEditorSheet(
             enabled = !savingNow,
             onSelect = { update(draft.copy(zodiac = it)) }
         )
-
-        val saveError = (save as? SaveStatus.Failed)?.message
-        val shownError = saveError ?: photoError
-        if (shownError != null) {
-            Text(
-                text = shownError,
-                style = KnowledgeText.Error,
-                color = LoveBrainTheme.colors.error,
-                modifier = Modifier
-                    .padding(top = KnowledgeSpec.ERROR_TOP)
-                    .testTag(KnowledgeTags.EDITOR_ERROR)
-            )
-        }
     }
 
     // 脏检查确认浮层：盖在抽屉之上，用 Compose 内嵌层而不是 AlertDialog
