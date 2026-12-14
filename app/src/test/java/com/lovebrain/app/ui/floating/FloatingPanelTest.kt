@@ -287,7 +287,7 @@ class FloatingPanelTest {
     }
 
     @Test
-    fun `vertical layout keeps reply text selectable and the next action visible`() {
+    fun `vertical layout keeps reply text read only and copy selects the candidate`() {
         val texts = listOf(
             "终于忙完啦。回家吃点热的，好好休息一下吧。",
             "忙了一天了，回家的路上要是看到喜欢的东西，可以给自己买一点。",
@@ -304,9 +304,11 @@ class FloatingPanelTest {
             rule.onNodeWithTag(FloatingTags.TONE + candidate.id.value, useUnmergedTree = true).assertIsDisplayed()
         }
         rule.onNodeWithText("下一轮").assertIsDisplayed()
-        rule.onNodeWithText(texts[1]).performClick()
+        rule.onNodeWithText(texts[1]).performTouchInput { click() }
+        rule.runOnIdle { assertTrue(intents.isEmpty()) }
+        rule.onNodeWithTag(ResultsTags.COPY + candidates[1].id.value).performClick()
         rule.runOnIdle {
-            assertEquals(listOf(FloatingIntent.ToggleSelectCandidate(candidates[1].id)), intents)
+            assertEquals(listOf(FloatingIntent.CopyCandidate(candidates[1].id)), intents)
         }
     }
 
