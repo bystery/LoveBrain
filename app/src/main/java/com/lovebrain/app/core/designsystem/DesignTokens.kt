@@ -1,5 +1,9 @@
 package com.lovebrain.app.core.designsystem
 
+import androidx.compose.foundation.Indication
+import androidx.compose.foundation.IndicationInstance
+import androidx.compose.foundation.LocalIndication
+import androidx.compose.foundation.interaction.InteractionSource
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Typography
 import androidx.compose.material3.lightColorScheme
@@ -10,6 +14,7 @@ import androidx.compose.runtime.compositionLocalOf
 import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.Shadow
+import androidx.compose.ui.graphics.drawscope.ContentDrawScope
 import androidx.compose.ui.graphics.lerp
 import androidx.compose.ui.text.TextStyle
 import androidx.compose.ui.text.font.FontFamily
@@ -344,6 +349,22 @@ val LocalLoveBrainThemeId = compositionLocalOf {
     ThemeId.DEFAULT
 }
 
+/**
+ * 全局关闭 Material3 默认暗黑按压波纹的 indication：只跑内容绘制，不画任何按压效果。
+ * 按压反馈由各组件自带的 pressScale 缩放承担。Compose 1.6.8 的 Indication API（无 IndicationNodeFactory）。
+ */
+@Immutable
+private object NoIndication : Indication {
+    private object NoIndicationInstance : IndicationInstance {
+        override fun ContentDrawScope.drawIndication() {
+            drawContent()
+        }
+    }
+
+    override fun rememberUpdatedInstance(interactionSource: InteractionSource): IndicationInstance =
+        NoIndicationInstance
+}
+
 object LoveBrainTheme {
     val colors: LoveBrainPalette
         @Composable get() = LocalLoveBrainPalette.current
@@ -384,7 +405,12 @@ fun LoveBrainTheme(
                 bodySmall = LoveBrainText.Caption,
                 labelSmall = LoveBrainText.Micro
             ),
-            content = content
+            // MaterialTheme 1.2.1 内部会重新 provide 默认 ripple，关波纹必须包在它的 content 内层
+            content = {
+                CompositionLocalProvider(LocalIndication provides NoIndication) {
+                    content()
+                }
+            }
         )
     }
 }

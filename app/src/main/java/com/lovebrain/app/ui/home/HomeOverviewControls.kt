@@ -26,7 +26,6 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.alpha
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.draw.drawBehind
-import androidx.compose.ui.draw.shadow
 import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
@@ -43,7 +42,6 @@ import androidx.compose.ui.unit.dp
 import com.lovebrain.app.R
 import com.lovebrain.app.core.designsystem.LbIcons
 import com.lovebrain.app.core.designsystem.LoveBrainCelebration
-import com.lovebrain.app.core.designsystem.LoveBrainElevation
 import com.lovebrain.app.core.designsystem.LoveBrainHaptics
 import com.lovebrain.app.core.designsystem.LoveBrainGlass
 import com.lovebrain.app.core.designsystem.LoveBrainTheme
@@ -100,7 +98,6 @@ internal fun LaunchCard(state: HomeUiState, onIntent: (HomeIntent) -> Unit) {
             .testTag(HomeTags.LAUNCH_CARD)
             .fillMaxWidth()
             .heightIn(min = Spec.LAUNCH_MIN_HEIGHT)
-            .shadow(Spec.LAUNCH_HALO, shape, clip = false, ambientColor = palette.accent.copy(alpha = Spec.LAUNCH_HALO_ALPHA), spotColor = palette.accent.copy(alpha = Spec.LAUNCH_HALO_ALPHA))
             .clip(shape)
             .background(Spec.glassFill(palette))
             .border(Spec.LAUNCH_BORDER, Spec.LAUNCH_BORDER_COLOR, shape)
@@ -197,14 +194,13 @@ internal fun LaunchCard(state: HomeUiState, onIntent: (HomeIntent) -> Unit) {
     }
 }
 
-/** Idle 态标题右侧的圆形箭头：accent→dark 渐变，带浅色描边与柔投影。 */
+/** Idle 态标题右侧的圆形箭头：accent→dark 渐变，层次靠浅色描边（全仓已去硬件阴影）。 */
 @Composable
 private fun ArrowBadge() {
     val palette = LoveBrainTheme.colors
     Box(
         modifier = Modifier
             .size(Spec.LAUNCH_ARROW_SIZE)
-            .shadow(1.dp, CircleShape, clip = false, ambientColor = Color.Black.copy(alpha = 0.27f), spotColor = Color.Black.copy(alpha = 0.27f))
             .clip(CircleShape)
             .background(Brush.linearGradient(listOf(palette.accent, palette.dark)))
             .border(1.dp, Color.White.copy(alpha = 0.60f), CircleShape),
@@ -300,13 +296,6 @@ internal fun UtilityBar(state: HomeUiState, onIntent: (HomeIntent) -> Unit) {
     Row(
         modifier = Modifier
             .fillMaxWidth()
-            .shadow(
-                LoveBrainElevation.Card,
-                shape,
-                clip = false,
-                ambientColor = palette.dark.copy(alpha = Spec.UTILITY_SHADOW_ALPHA),
-                spotColor = palette.dark.copy(alpha = Spec.UTILITY_SHADOW_ALPHA)
-            )
             .clip(shape)
             .background(Spec.glassFill(palette))
             .border(1.dp, Spec.GLASS_EDGE, shape)

@@ -910,10 +910,7 @@ internal object KnowledgeSpec {
     val SHEET_PADDING_H: Dp = 16.dp
     /** `.sheet{padding-bottom:17px}`。 */
     val SHEET_PADDING_BOTTOM: Dp = 17.dp
-    /** `.sheet{box-shadow:0 -9px 35px #30233322}`（向上投影）的 35px 模糊半径，落为阴影抬升高度。 */
-    val SHEET_SHADOW_ELEVATION: Dp = 35.dp
-    /** `.sheet{box-shadow:0 -9px 35px #30233322}`（向上投影）的颜色。 */
-    val SHEET_SHADOW: Color = Color(0xFF302333).copy(alpha = 0x22 / 255f)
+    // `.sheet{box-shadow:…}` 已废：全仓去硬件阴影，层次改由 KnowledgeSheet 的 1dp 主题色描边承担。
     /** `.grip{width:33px;height:4px;border-radius:4px;margin:0 auto 13px}`。 */
     val GRIP_WIDTH: Dp = 33.dp
     /** `.grip{height:4px}`。 */

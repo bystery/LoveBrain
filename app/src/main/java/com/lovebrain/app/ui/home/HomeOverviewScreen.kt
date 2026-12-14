@@ -32,7 +32,6 @@ import androidx.compose.runtime.rememberUpdatedState
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
-import androidx.compose.ui.draw.shadow
 import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.compositeOver
@@ -148,8 +147,6 @@ private fun OverlayPermissionSheet(onIntent: (HomeIntent) -> Unit) {
                 .testTag(HomeTags.PERMISSION_SHEET)
                 .widthIn(max = Spec.SHEET_MAX_WIDTH)
                 .fillMaxWidth()
-                // elevation 用投影档位，不是面板圆角；25dp 的阴影在大屏上会糊成一团
-                .shadow(Spec.SHEET_ELEVATION, shape, clip = false, ambientColor = Color.Black.copy(alpha = 0.15f), spotColor = Color.Black.copy(alpha = 0.15f))
                 .clip(shape)
                 .background(palette.paper)
                 .border(1.dp, LoveBrainGlass.BorderGlass, shape)

@@ -176,7 +176,6 @@ private fun CoverBrandRow(onIntent: (HomeIntent) -> Unit, modifier: Modifier = M
             containerColor = LoveBrainTheme.colors.dark.copy(alpha = 0.48f),
             borderColor = Color.White.copy(alpha = Spec.COVER_BUTTON_BORDER_ALPHA),
             iconTint = Color.White,
-            elevation = Spec.COVER_BUTTON_ELEVATION,
             modifier = Modifier.testTag(HomeTags.THEME_BUTTON)
         )
     }

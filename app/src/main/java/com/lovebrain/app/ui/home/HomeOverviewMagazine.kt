@@ -25,7 +25,6 @@ import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.draw.drawBehind
-import androidx.compose.ui.draw.shadow
 import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.geometry.Size
 import androidx.compose.ui.graphics.Brush
@@ -47,7 +46,6 @@ import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import com.lovebrain.app.R
 import com.lovebrain.app.core.designsystem.LbIcons
-import com.lovebrain.app.core.designsystem.LoveBrainElevation
 import com.lovebrain.app.core.designsystem.LoveBrainGlass
 import com.lovebrain.app.core.designsystem.LoveBrainTheme
 import com.lovebrain.app.core.designsystem.LoveBrainType
@@ -111,7 +109,7 @@ internal fun MagazineGrid(state: HomeUiState, onIntent: (HomeIntent) -> Unit) {
 }
 
 /**
- * 宫格卡壳：22dp 圆角玻璃渐变底 + 细边 + 内高光与微投影，
+ * 宫格卡壳：22dp 圆角玻璃渐变底 + 细边 + 内高光（全仓已去硬件阴影，层次靠 1dp 描边），
  * 卡头为「线框图标 + 标题 + 右上角轻箭头」；整卡可点。
  */
 @Composable
@@ -132,7 +130,6 @@ private fun GridCard(
             .testTag(tag)
             .fillMaxHeight()
             .heightIn(min = Spec.CARD_MIN_HEIGHT)
-            .shadow(LoveBrainElevation.Card, shape, clip = false, ambientColor = palette.dark.copy(alpha = 0.08f), spotColor = palette.dark.copy(alpha = 0.08f))
             .clip(shape)
             .background(Spec.glassFill(palette))
             .border(1.dp, Spec.cardBorder(palette), shape)
