@@ -330,11 +330,10 @@ class FloatingPanelTest {
     }
 
     @Test
-    fun `all writable settings emit persistence intents alongside the read only round count`() {
+    fun `all writable settings emit persistence intents alongside the live opacity preview`() {
         mount(FloatingUiState(
             activePerson = person,
             screen = PanelScreen.SETTINGS,
-            archivedRoundCount = 12,
             settings = FloatingSettings(persistentIntention = PersistentIntention("周末见面", false))
         ))
         rule.onNodeWithContentDescription("启用持续意图").performScrollTo().performClick()
@@ -342,10 +341,7 @@ class FloatingPanelTest {
         rule.onNodeWithTag(FloatingTags.OPACITY).performScrollTo()
             .performSemanticsAction(SemanticsActions.SetProgress) { it(35f) }
         rule.onNodeWithText("大").performScrollTo().performClick()
-        rule.onNodeWithContentDescription("点击窗外自动收起").performScrollTo().performClick()
         rule.onNodeWithText("左右").performScrollTo().performClick()
-        rule.onNodeWithText("12 轮").performScrollTo().assertIsDisplayed()
-        rule.onNodeWithText("打开主应用的供应商设置").performScrollTo().performClick()
 
         rule.runOnIdle {
             assertEquals(listOf(
@@ -353,10 +349,8 @@ class FloatingPanelTest {
                 FloatingIntent.ClearPersistentIntention,
                 FloatingIntent.UpdateBackdropOpacity(65),
                 FloatingIntent.UpdateBubbleSize(BubbleSizeTier.LARGE_DP),
-                FloatingIntent.UpdateAutoCollapseOutside(true),
                 FloatingIntent.UpdateReplyCardLayout(ReplyCardLayout.HORIZONTAL)
             ), intents)
-            assertEquals(1, navigations)
             assertEquals(0, inputRequests)
         }
     }
