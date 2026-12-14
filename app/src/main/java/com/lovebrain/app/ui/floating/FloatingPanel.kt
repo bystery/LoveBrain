@@ -11,12 +11,13 @@ import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.BoxWithConstraints
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
+import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
+import androidx.compose.foundation.layout.offset
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.sizeIn
-import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material3.Text
@@ -46,13 +47,14 @@ import androidx.compose.ui.semantics.contentDescription
 import androidx.compose.ui.semantics.liveRegion
 import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.text.style.TextOverflow
+import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.IntSize
 import androidx.compose.ui.unit.dp
 import com.lovebrain.app.PanelBackdropOpacity
 import com.lovebrain.app.R
+import com.lovebrain.app.core.designsystem.FloatingTokens142
 import com.lovebrain.app.core.designsystem.LbIcons
 import com.lovebrain.app.core.designsystem.LoveBrainCelebration
-import com.lovebrain.app.core.designsystem.LoveBrainGlass
 import com.lovebrain.app.core.designsystem.LoveBrainHaptics
 import com.lovebrain.app.core.designsystem.LoveBrainMotion
 import com.lovebrain.app.core.designsystem.LoveBrainTheme
@@ -183,21 +185,25 @@ internal fun FloatingPanel(
             idleDimmed = false,
             readabilityFloor = false
         )
-        val shape = RoundedCornerShape(MotionTokens.RadiusLg)
-        BoxWithConstraints(Modifier.fillMaxWidth()) {
+        // v1.4.2 面板外壳：24dp 圆角、SurfaceBase × 透明度、Border@50% 描边，左右 16 / 底 12 的内边距。
+        // 顶部内边距为 0——那一段由拖动带自己占进布局（见下面 DragBand）。
+        val shape = RoundedCornerShape(FloatingTokens142.RadiusXl)
+        BoxWithConstraints(Modifier.fillMaxSize()) {
             var panelSize by remember { mutableStateOf(IntSize.Zero) }
             val heightLimit = constraints.maxHeight
             val move by rememberUpdatedState(onMove)
             Column(
-                modifier = Modifier.fillMaxWidth()
+                modifier = Modifier.fillMaxSize()
                     .onSizeChanged { panelSize = it }
                     .clip(shape)
-                    .background(LoveBrainGlass.floatingSurface(palette, opacity))
-                    .border(1.dp, palette.line.copy(alpha = 0.75f), shape)
+                    .background(FloatingTokens142.SurfaceBase.copy(alpha = opacity))
+                    .border(1.dp, FloatingTokens142.Border.copy(alpha = 0.5f), shape)
+                    .padding(start = 16.dp, end = 16.dp, bottom = 12.dp)
             ) {
-                // 整条都是拖动热区：高度取触控下限，把手本身仍是那 3dp 的细线
+                // 整条都是拖动热区：带子自己占位，高度取触控下限；可见的仍是那 4dp 的细槽。
+                // 142 的带子只有 20dp，这里热区取 max(20dp, PanelTouch.MIN)——可视不变，摸得到的那一截加厚。
                 Box(
-                    Modifier.fillMaxWidth().height(PanelTouch.MIN).testTag(FloatingTags.GRAB)
+                    Modifier.fillMaxWidth().height(DragBand.height).testTag(FloatingTags.GRAB)
                         .semantics { contentDescription = "拖动移动悬浮窗" }
                         .pointerInput(Unit) {
                             detectDragGestures(
@@ -209,17 +215,23 @@ internal fun FloatingPanel(
                                 move(displacement.x, displacement.y)
                             }
                         },
-                    contentAlignment = Alignment.Center
+                    contentAlignment = Alignment.TopStart
                 ) {
-                    Box(Modifier.width(30.dp).height(3.dp).background(palette.ringTrack, CircleShape))
+                    // 可见那一格：带子里第 12dp 那一档的 4dp 细槽（142 `DragBand.slot`），摆在带子上沿。
+                    // 统计条（需求 ①）以后挂进这只盒子，由父子层级与拖动分家手势。
+                    Box(
+                        Modifier.offset(y = DragBand.overhangAbove).fillMaxWidth().height(DragBand.slot)
+                            .testTag(STAT_SLOT)
+                    )
                 }
                 PanelHeader(state, onIntent, onCollapse)
                 state.lastError?.let {
                     PanelNotice(it, isError = true, onDismiss = { onIntent(FloatingIntent.DismissError) })
                 }
                 notice?.let { PanelNotice(it) }
-                Box(Modifier.weight(1f, fill = false).fillMaxWidth()
-                    .padding(start = 10.dp, end = 10.dp, top = 3.dp)) {
+                // 主内容区：吃掉拖动带、页头、提示条之外的全部剩余高度——窗口高固定，
+                // 这一块就是每屏各自那块有界区域，屏内自己滚动；内容再多也顶不改窗口尺寸。
+                Box(Modifier.weight(1f).fillMaxWidth().padding(top = 3.dp)) {
                     when (state.screen) {
                         PanelScreen.INITIAL -> FloatingInitialScreen(state, inputEvents, onIntent, onCopy, onOpenAppPage)
                         PanelScreen.MESSAGES -> FloatingMessagesScreen(state, inputEvents, onIntent, onOpenAppPage)
@@ -240,6 +252,25 @@ internal fun FloatingPanel(
         }
     }
 }
+
+/**
+ * 顶部拖动带的三轴（142 `ui/panel/DragHandle.kt` 的 `DragBand`）。
+ * - [slot]：可见的细槽；
+ * - [overhangAbove]：槽之上那一段空白；
+ * - [height]：容器真实占位 = 命中高度。142 是 12 + 4 + 4 = 20dp；这里再与触控下限取大，
+ *   可视位置一寸不动，热区加厚到 [PanelTouch.MIN]。
+ */
+private object DragBand {
+    val overhangAbove = 12.dp
+    val slot = 4.dp
+    val height: Dp = maxOf(20.dp, PanelTouch.MIN)
+}
+
+/**
+ * 拖动带里那只 4dp 细槽的测试锚点。放在本文件（private）：`FloatingComponents.kt` 的
+ * `FloatingTags` 归别的改动包所有，统计条（需求 ①）接入时再迁过去。
+ */
+private const val STAT_SLOT = "floating_stat_slot"
 
 @Composable
 internal fun PanelResizeHandle(

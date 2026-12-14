@@ -7,11 +7,9 @@ import android.view.MotionEvent
 import android.view.View
 import android.view.WindowManager
 import androidx.compose.foundation.layout.Box
-import androidx.compose.foundation.layout.heightIn
+import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.runtime.Composable
-import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.ui.Modifier
-import androidx.compose.ui.platform.LocalDensity
 import com.lovebrain.app.AppConfig
 import com.lovebrain.app.BubbleSizeTier
 import com.lovebrain.app.R
@@ -131,8 +129,7 @@ internal class OverlayPanelWindow(
 
     private var composeView: PanelComposeView? = null
     private var panelW = initialWidth
-    private var panelMaxHeight = initialHeight
-    private val fittedMaxHeight = mutableIntStateOf(0)
+    private var panelH = initialHeight
     private var panelExitAnim: ValueAnimator? = null
     private var isPanelHiding = false
 
@@ -207,7 +204,9 @@ internal class OverlayPanelWindow(
         // FLAG_NOT_FOCUSABLE: Panel 默认不抢宿主 App 输入焦点
         // FLAG_NOT_TOUCH_MODAL: Panel 外部触摸继续交给底层 App
         // FLAG_WATCH_OUTSIDE_TOUCH: 用户点 Panel 外部时收到 ACTION_OUTSIDE → 收起
-        val params = host.overlayParams(pw, WindowManager.LayoutParams.WRAP_CONTENT, panelFlagsFor(PanelFocusMode.PASSIVE)).apply {
+        // 窗口高度是**固定值**（v1.4.2 同语义）：四屏共用同一块窗口矩形，切屏不改窗口尺寸。
+        // 以前高是 WRAP_CONTENT + 内容区 heightIn(max) ⇒ 窗口高 = 每屏内容量，切屏即跳变。
+        val params = host.overlayParams(pw, ph, panelFlagsFor(PanelFocusMode.PASSIVE)).apply {
             x = px
             y = py
             // 悬浮窗美化：面板淡入淡出动画（替代 0=生硬弹出）
@@ -215,9 +214,10 @@ internal class OverlayPanelWindow(
         }
 
         val cv = host.newPanelComposeView(onTouchCancelled = { releaseInput("touch_cancel") }).apply {
+            // 窗口已经给了确切高度：内容铺满它，各屏在各自这块有界区域里自己滚动。
+            // 不再在 Compose 里另设一份「最大高度」——窗口高度只此一个来源（params.height）。
             panelContent = {
-                val maxHeight = with(LocalDensity.current) { fittedMaxHeight.intValue.toDp() }
-                Box(Modifier.heightIn(max = maxHeight), propagateMinConstraints = true) {
+                Box(Modifier.fillMaxSize()) {
                     content()
                 }
             }
@@ -286,14 +286,16 @@ internal class OverlayPanelWindow(
             isShowing = false
             return false
         }
-        val (pw, maxHeight) = fittedSize()
-        fittedMaxHeight.intValue = maxHeight
+        val (pw, ph) = fittedSize()
         if (!restorePosition) {
-            val (px, py) = positionFor(pw, cv.height)
+            val (px, py) = positionFor(pw, ph)
             p.x = px
             p.y = py
         }
+        // 宽高都是固定值，一并写回 LayoutParams：窗口矩形只由 panelW / panelH 决定，
+        // 与哪一屏在显示、那一屏内容有多少都无关（三态 / 四屏切换窗口尺寸不跳变）
         p.width = pw
+        p.height = ph
         p.windowAnimations = if (host.animatorDisabled()) 0 else R.style.PanelWindowAnimation
         if (!host.updateLayout(cv, p)) return false
         // 上一次的手势可能被系统打断（来电 / 临时隐藏）而没走到松手：每次打开都从干净的手势态开始，
@@ -406,7 +408,7 @@ internal class OverlayPanelWindow(
         val cv = composeView ?: return
         val p = cv.layoutParams as? WindowManager.LayoutParams ?: return
         val (x, y) = panelMovedOrigin(
-            p.x, p.y, 0f, 0f, p.width, cv.height, host.screenWidth(), host.screenHeight()
+            p.x, p.y, 0f, 0f, p.width, p.height, host.screenWidth(), host.screenHeight()
         )
         if (p.x == x && p.y == y) return
         p.x = x
@@ -422,21 +424,22 @@ internal class OverlayPanelWindow(
         val (newW, newH) = panelClampedSize(newWpx, newHpx, host::dp)
 
         releaseInput("resize")
-        val (width, maxHeight) = fitToScreen(newW, newH)
-        val oldWidth = p.width
+        val (width, height) = panelFittedSize(newW, newH, host.screenWidth(), host.screenHeight(), host::dp)
+        val (oldWidth, oldHeight) = p.width to p.height
         p.width = width
-        if (width != oldWidth && !host.updateLayout(cv, p)) {
+        p.height = height
+        if (!host.updateLayout(cv, p)) {
             p.width = oldWidth
+            p.height = oldHeight
             return
         }
         panelW = newW
-        panelMaxHeight = newH
-        fittedMaxHeight.intValue = maxHeight
+        panelH = newH
     }
 
     /** 拖拽松手时把当前尺寸交回 Service 落盘 */
     fun commitSize() {
-        persistSize(panelW, panelMaxHeight)
+        persistSize(panelW, panelH)
     }
 
     fun move(dxPx: Float, dyPx: Float) {
@@ -500,10 +503,7 @@ internal class OverlayPanelWindow(
     }
 
     private fun fittedSize(): Pair<Int, Int> =
-        fitToScreen(panelW, panelMaxHeight).also { fittedMaxHeight.intValue = it.second }
-
-    private fun fitToScreen(width: Int, maxHeight: Int): Pair<Int, Int> =
-        panelFittedSize(width, maxHeight, host.screenWidth(), host.screenHeight(), host::dp)
+        panelFittedSize(panelW, panelH, host.screenWidth(), host.screenHeight(), host::dp)
 
     private fun positionFor(pw: Int, ph: Int): Pair<Int, Int> {
         val origin = bubbleOrigin()

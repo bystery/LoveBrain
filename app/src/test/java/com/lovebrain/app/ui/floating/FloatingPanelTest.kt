@@ -7,6 +7,7 @@ import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.geometry.Offset
+import androidx.compose.ui.geometry.Rect
 import androidx.compose.ui.semantics.SemanticsActions
 import androidx.compose.ui.test.assertIsDisplayed
 import androidx.compose.ui.test.junit4.createComposeRule
@@ -122,7 +123,7 @@ class FloatingPanelTest {
     }
 
     @Test
-    fun `resize height starts from the maximum height when content is shorter`() {
+    fun `resize height starts from the fixed window height when content is shorter`() {
         rule.setContent {
             LoveBrainTheme {
                 PanelResizeHandle(
@@ -218,19 +219,23 @@ class FloatingPanelTest {
     }
 
     @Test
-    fun `share tags can grow beyond the old fixed height and their selected state remains actionable`() {
+    fun `share tags stay inside the fixed window and their selected state remains actionable`() {
         var state by mutableStateOf(FloatingUiState(activePerson = person, providerReady = true))
         mount { state }
 
         val pane = rule.onNodeWithTag(FloatingTags.ADVICE)
         val relation = rule.onNodeWithContentDescription("当前阶段 待了解")
         val entry = rule.onNodeWithText("有事分享")
-        val initialHeight = pane.fetchSemanticsNode().boundsInRoot.height
+        val skeletonBefore = rootBounds()
+        val initialPaneHeight = pane.fetchSemanticsNode().boundsInRoot.height
         relation.assertIsDisplayed()
         entry.performClick()
 
+        // 窗口高固定：骨架一寸不动；建议窗仍在滚动柱里按内容长高——变多的是屏内滚动，不是窗口
         rule.runOnIdle { state = state.copy(sharePhase = SharePhase.TAGS) }
-        assertTrue(pane.fetchSemanticsNode().boundsInRoot.height > initialHeight)
+        assertEquals(skeletonBefore, rootBounds())
+        assertTrue(pane.fetchSemanticsNode().boundsInRoot.height > initialPaneHeight)
+        pane.assertIsDisplayed()
         relation.assertIsDisplayed()
         rule.onNodeWithText("生活趣事").performClick()
         rule.onNodeWithContentDescription("生成分享建议").performClick()
@@ -239,6 +244,7 @@ class FloatingPanelTest {
             state = state.copy(sharePhase = SharePhase.RESULTS,
                 shareResults = listOf(ShareResult("今天发现了一家有趣的店", listOf("轻松开场", "自然接话"))))
         }
+        assertEquals(skeletonBefore, rootBounds())
         relation.assertIsDisplayed()
         entry.assertIsDisplayed().performClick()
         rule.onNodeWithContentDescription("复制第 1 条分享建议").assertIsDisplayed()
@@ -445,6 +451,22 @@ class FloatingPanelTest {
     }
 
     private fun mount(state: FloatingUiState) = mount { state }
+
+    /**
+     * 面板骨架那一块矩形：顶边取拖动带上沿，底边取缩放手柄下沿，左右取两者较宽者。
+     * 根上没有 testTag（[FloatingPanel] 的对外签名不能动），拿根 Column 首尾两个直接子节点当代理；
+     * 它与根本身差着根的底部内边距这一常量，所以只用来比「前后一寸不动」，不拿来断言等于窗口。
+     */
+    private fun rootBounds(): Rect {
+        val grab = rule.onNodeWithTag(FloatingTags.GRAB).fetchSemanticsNode().boundsInRoot
+        val resize = rule.onNodeWithTag(FloatingTags.RESIZE).fetchSemanticsNode().boundsInRoot
+        return Rect(
+            left = minOf(grab.left, resize.left),
+            top = grab.top,
+            right = maxOf(grab.right, resize.right),
+            bottom = maxOf(grab.bottom, resize.bottom)
+        )
+    }
 
     private fun mount(state: () -> FloatingUiState) {
         rule.setContent {
