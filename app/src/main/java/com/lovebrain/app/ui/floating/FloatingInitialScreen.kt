@@ -202,9 +202,11 @@ private fun AdvicePane(
 ) {
     val palette = LoveBrainTheme.colors
     val shape = RoundedCornerShape(MotionTokens.RadiusMd)
+    // 底色跟随面板统一透明度：外框多透，建议窗就多透，不留一块实心补丁
+    val surfaceAlpha = LocalPanelSurfaceAlpha.current
     Box(
         modifier.testTag(FloatingTags.ADVICE)
-            .background(palette.card, shape)
+            .background(palette.card.copy(alpha = surfaceAlpha), shape)
             .border(1.dp, palette.line, shape)
             .padding(horizontal = 6.dp, vertical = 5.dp)
             .semantics { liveRegion = LiveRegionMode.Polite },
@@ -254,6 +256,7 @@ private data class ShareGroup(
 @Composable
 private fun ShareTags(state: FloatingUiState, onIntent: (FloatingIntent) -> Unit) {
     val palette = LoveBrainTheme.colors
+    val surfaceAlpha = LocalPanelSurfaceAlpha.current
     val groups = listOf(
         ShareGroup("类型", (state.guideCache?.shareTypes.orEmpty() + ShareTypes).distinct(),
             state.selectedShareTypes) { FloatingIntent.ToggleShareType(it) },
@@ -266,7 +269,14 @@ private fun ShareTags(state: FloatingUiState, onIntent: (FloatingIntent) -> Unit
             val end = lerp(start, palette.accentSoft, 0.22f)
             Row(
                 Modifier.fillMaxWidth().heightIn(min = 28.dp)
-                    .background(Brush.horizontalGradient(listOf(start, end)), RoundedCornerShape(7.dp))
+                    .background(
+                        Brush.horizontalGradient(
+                            // 行底跟面板统一透明度一起淡：把整条渐变的 alpha 乘上同一颗读数
+                            0f to start.copy(alpha = surfaceAlpha),
+                            1f to end.copy(alpha = surfaceAlpha)
+                        ),
+                        RoundedCornerShape(7.dp)
+                    )
                     .padding(start = 5.dp, end = 3.dp),
                 verticalAlignment = Alignment.CenterVertically
             ) {

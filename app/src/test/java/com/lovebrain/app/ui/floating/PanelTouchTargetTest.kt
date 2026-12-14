@@ -130,11 +130,11 @@ class PanelTouchTargetTest {
     }
 
     @Test
-    fun `the grab bar and resize handle reach the touch floor in every dimension`() {
+    fun `the grab handle keeps its compact height and the resize handle its touch floor`() {
         mount { FloatingUiState(activePerson = person) }
 
-        // 拖动条：整条都是热区，高度不再是 18dp
-        rule.onNodeWithTag(FloatingTags.GRAB).assertHeightIsAtLeast(min)
+        // Phase 7 拖动手柄：10dp 极细热区（有意收窄——顶栏空白不再抢拖动，⌠待真机验证手感⌟）
+        rule.onNodeWithTag(FloatingTags.GRAB).assertHeightIsEqualTo(PanelDragHandle.height)
         // 缩放手柄：横向热区仍是触控下限；纵向收到 20dp——这格每多 1dp 都是从 300dp 面板的内容区扣的
         rule.onNodeWithTag(FloatingTags.RESIZE)
             .assertHeightIsEqualTo(20.dp)

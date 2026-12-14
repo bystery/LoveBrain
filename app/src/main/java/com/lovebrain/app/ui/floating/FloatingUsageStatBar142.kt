@@ -62,7 +62,8 @@ import androidx.compose.ui.text.withStyle
 import androidx.compose.ui.unit.Constraints
 import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.dp
-import com.lovebrain.app.core.designsystem.FloatingTokens142
+import androidx.compose.ui.unit.sp
+import com.lovebrain.app.core.designsystem.LoveBrainTheme
 import com.lovebrain.app.feature.floating.FloatingUsageStat
 import kotlin.math.abs
 import kotlin.math.ceil
@@ -560,6 +561,11 @@ internal fun FloatingUsageStatBar142(
 
         val shownPage = pages.getOrNull(current)
         if (shownPage != null && viewportPx > 0) {
+            // 渐隐带淡的是留白，不是数字；底色跟外框同一路透明度——外框多透，遮罩就多透，
+            // 不再是一块固定的浅灰实心渐变（Phase 7：无浅灰不透明渐隐遮罩）。
+            val surfaceFade = LoveBrainTheme.colors.paper.copy(
+                alpha = LocalPanelSurfaceAlpha.current * USAGE_STAT_FADE_EDGE_ALPHA
+            )
             val (fadeLeft, fadeRight) = usageStatFadeSides(
                 fadeLeading = shownPage.fadeLeading,
                 fadeTrailing = shownPage.fadeTrailing,
@@ -577,7 +583,7 @@ internal fun FloatingUsageStatBar142(
                         .testTag(UsageStatTags.FADE_LEADING)
                         .background(
                             Brush.horizontalGradient(
-                                0f to FloatingTokens142.SurfaceBase.copy(alpha = USAGE_STAT_FADE_EDGE_ALPHA),
+                                0f to surfaceFade,
                                 fraction to Color.Transparent
                             )
                         )
@@ -591,7 +597,7 @@ internal fun FloatingUsageStatBar142(
                         .background(
                             Brush.horizontalGradient(
                                 (1f - fraction) to Color.Transparent,
-                                1f to FloatingTokens142.SurfaceBase.copy(alpha = USAGE_STAT_FADE_EDGE_ALPHA)
+                                1f to surfaceFade
                             )
                         )
                 )
@@ -616,21 +622,23 @@ private fun Modifier.measureNaturalWidth(onMeasured: (Int) -> Unit): Modifier =
 
 /**
  * 一格的原子项：标签在前、数值在后，**一段 Text**、一行、不换行、不缩字。
- * 字号与颜色沿用 142：`labelSmall` 10sp，标签 `TextHint` / 数值 `Primary`；只有强调格抬到 SemiBold。
+ * 颜色跟主题走（Phase 7：主题 100% 跟随主 App）：标签 `textHint` / 数值 `textPrimary`，
+ * 强调格（今日费用）抬到 SemiBold 并用 `accentDeep` 点睛。
  */
 @Composable
 private fun UsageStatFieldText(item: UsageStatField, modifier: Modifier = Modifier) {
-    val text = remember(item.label, item.value, item.highlight) {
+    val palette = LoveBrainTheme.colors
+    val text = remember(item.label, item.value, item.highlight, palette) {
         buildAnnotatedString {
-            withStyle(SpanStyle(color = FloatingTokens142.TextHint)) {
+            withStyle(SpanStyle(color = palette.textHint)) {
                 append(item.label)
                 append(' ')
             }
             withStyle(
                 if (item.highlight) {
-                    SpanStyle(color = FloatingTokens142.Primary, fontWeight = FontWeight.SemiBold)
+                    SpanStyle(color = palette.accentDeep, fontWeight = FontWeight.SemiBold)
                 } else {
-                    SpanStyle(color = FloatingTokens142.Primary)
+                    SpanStyle(color = palette.textPrimary)
                 }
             ) {
                 append(item.value)
@@ -640,8 +648,8 @@ private fun UsageStatFieldText(item: UsageStatField, modifier: Modifier = Modifi
     Text(
         text = text,
         modifier = modifier,
-        style = FloatingTokens142.LabelSmall,
-        color = FloatingTokens142.TextHint,
+        style = PanelLabel.copy(fontSize = 10.sp, lineHeight = 14.sp, fontWeight = FontWeight.Medium),
+        color = palette.textHint,
         maxLines = 1,
         softWrap = false
     )

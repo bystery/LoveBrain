@@ -122,6 +122,54 @@ class FloatingPanelTest {
     }
 
     @Test
+    fun `settings header swaps gear for back and centers the title over the stat bar`() {
+        mount(FloatingUiState(activePerson = person, screen = PanelScreen.SETTINGS))
+
+        // 设置页顶栏：⚙️ 换成「返回设置页」，中段是居中的「设置」标题，统计条不在树上
+        rule.onNodeWithContentDescription("返回设置页").assertIsDisplayed()
+        rule.onNodeWithContentDescription("设置").assertDoesNotExist()
+        rule.onNodeWithText("设置").assertIsDisplayed()
+        rule.onNodeWithTag(UsageStatTags.BAR).assertDoesNotExist()
+        rule.onNodeWithContentDescription("收起悬浮窗").assertIsDisplayed()
+    }
+
+    @Test
+    fun `panel pager follows external screen changes and swipes emit SwitchScreen`() {
+        var state by mutableStateOf(FloatingUiState(activePerson = person, providerReady = true))
+        mount { state }
+
+        // 外部 screen → MESSAGES：pager 同步过去，同时语义树上出现消息屏的加号按钮
+        rule.runOnIdle { state = state.copy(screen = PanelScreen.MESSAGES) }
+        rule.waitForIdle()
+        rule.mainClock.advanceTimeBy(600)
+        rule.onNodeWithContentDescription("添加消息").assertIsDisplayed()
+        // 手指向右滑（从第 1 页 MESSAGES 翻回第 0 页 INITIAL）：pager 发 SwitchScreen(INITIAL)
+        intents.clear()
+        val swipeDistance = with(rule.density) { 160.dp.toPx() }
+        rule.onNodeWithTag(PanelPagerTags.ROOT, useUnmergedTree = true)
+            .performTouchInput { swipe(center, center + Offset(swipeDistance, 0f), durationMillis = 300) }
+        rule.mainClock.advanceTimeBy(600)
+        rule.runOnIdle {
+            assertEquals(listOf<FloatingIntent>(FloatingIntent.SwitchScreen(PanelScreen.INITIAL)), intents)
+        }
+        // 回声：意图回流后 state.screen 已是 INITIAL，再同步一次也不二次派发
+        rule.runOnIdle { state = state.copy(screen = PanelScreen.INITIAL) }
+        rule.mainClock.advanceTimeBy(600)
+        rule.runOnIdle { assertEquals(0, inputRequests) }
+    }
+
+    @Test
+    fun `pager is absent on settings and present on the initial screen`() {
+        var state by mutableStateOf(FloatingUiState(activePerson = person, screen = PanelScreen.SETTINGS))
+        mount { state }
+        rule.onNodeWithTag(PanelPagerTags.ROOT, useUnmergedTree = true).assertDoesNotExist()
+
+        rule.runOnIdle { state = state.copy(screen = PanelScreen.INITIAL) }
+        rule.waitForIdle()
+        rule.onNodeWithTag(PanelPagerTags.ROOT, useUnmergedTree = true).assertIsDisplayed()
+    }
+
+    @Test
     fun `corner drag updates size during the gesture and commits once on release`() {
         mount(FloatingUiState())
         val handle = rule.onNodeWithTag(FloatingTags.RESIZE)
@@ -362,7 +410,7 @@ class FloatingPanelTest {
     }
 
     @Test
-    fun `usage bar shows the active person and updates actual billed amounts`() {
+    fun `usage bar lives in the single row header and updates actual billed amounts`() {
         var state by mutableStateOf(
             FloatingUiState(
                 activePerson = person,
@@ -373,11 +421,12 @@ class FloatingPanelTest {
 
         rule.onNodeWithTag(UsageStatTags.BAR).assertIsDisplayed()
         rule.onNodeWithText("今日 ¥1.235").assertIsDisplayed()
-        rule.onNodeWithText(person.name).assertIsDisplayed()
         rule.onNodeWithText("本次 ¥1.235").assertIsDisplayed()
         rule.onNodeWithText("累计 15次").assertIsDisplayed()
         rule.onNodeWithText("已统计 ¥1.235").assertIsDisplayed()
-        // 142 页头不再重复显示金额与归档状态，花费只走顶部统计条
+        // Phase 7：主页顶栏的人物胶囊废除（人物切换移到设置页），顶栏只剩 ⚙️ | 统计 | ⌄
+        rule.onNodeWithText(person.name).assertDoesNotExist()
+        // 页头不再重复显示金额与归档状态，花费只走顶部统计条
         rule.onNodeWithText("¥1.23").assertDoesNotExist()
         rule.onNodeWithText("已归档 12 轮").assertDoesNotExist()
 
