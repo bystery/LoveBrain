@@ -28,6 +28,7 @@ import com.lovebrain.app.core.testing.UiProbeApplication
 import com.lovebrain.app.domain.prompt.PromptComposer
 import com.lovebrain.app.feature.floating.FloatingIntent
 import com.lovebrain.app.feature.floating.FloatingUiState
+import com.lovebrain.app.feature.floating.FloatingUsageStat
 import com.lovebrain.app.feature.floating.PanelScreen
 import com.lovebrain.app.feature.floating.PendingMessageRemoval
 import com.lovebrain.app.feature.floating.RoundState
@@ -45,7 +46,6 @@ import com.lovebrain.app.model.ReplyCandidate
 import com.lovebrain.app.model.RoundContext
 import com.lovebrain.app.model.RoundId
 import com.lovebrain.app.model.ShareResult
-import com.lovebrain.app.model.UsageSummary
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertTrue
 import org.junit.Rule
@@ -102,6 +102,18 @@ class FloatingPanelTest {
         rule.runOnIdle {
             assertEquals(1, collapses)
             assertEquals(0, inputRequests)
+        }
+    }
+
+    @Test
+    fun `v142 header actions keep the forty dp touch floor`() {
+        mount(FloatingUiState(activePerson = person))
+        val minimumTouchPx = with(rule.density) { 40.dp.toPx() }
+
+        listOf("设置", "收起悬浮窗").forEach { label ->
+            val bounds = rule.onNodeWithContentDescription(label).fetchSemanticsNode().boundsInRoot
+            assertTrue("$label 宽度不得小于 40dp", bounds.width >= minimumTouchPx)
+            assertTrue("$label 高度不得小于 40dp", bounds.height >= minimumTouchPx)
         }
     }
 
@@ -345,49 +357,59 @@ class FloatingPanelTest {
     }
 
     @Test
-    fun `the compact header shows the active person and updates actual billed amounts`() {
+    fun `usage bar shows the active person and updates actual billed amounts`() {
         var state by mutableStateOf(
             FloatingUiState(
                 activePerson = person,
-                archivedRoundCount = 12,
-                archivedCandidateCount = 36,
-                usage = UsageSummary(replyCount = 7, memoryCount = 3, measuredAmountMicros = 1_234_567L)
+                usageStat = FloatingUsageStat("¥1.235", "¥1.235", null, 15, "¥1.235")
             )
         )
         mount { state }
 
-        rule.onNodeWithText("¥1.23").assertIsDisplayed()
+        rule.onNodeWithTag(UsageStatTags.BAR).assertIsDisplayed()
+        rule.onNodeWithText("今日 ¥1.235").assertIsDisplayed()
         rule.onNodeWithText(person.name).assertIsDisplayed()
-        rule.onNodeWithText("已归档 12 轮").assertIsDisplayed()
+        rule.onNodeWithText("本次 ¥1.235").assertIsDisplayed()
+        rule.onNodeWithText("累计 15次").assertIsDisplayed()
+        rule.onNodeWithText("已统计 ¥1.235").assertIsDisplayed()
+        // 142 页头不再重复显示金额与归档状态，花费只走顶部统计条
+        rule.onNodeWithText("¥1.23").assertDoesNotExist()
+        rule.onNodeWithText("已归档 12 轮").assertDoesNotExist()
 
-        rule.runOnIdle { state = state.copy(usage = UsageSummary(replyCount = 8, memoryCount = 3, measuredAmountMicros = 2_000_000L)) }
-        rule.onNodeWithText("¥2.00").assertIsDisplayed()
+        rule.runOnIdle {
+            state = state.copy(usageStat = FloatingUsageStat("¥2.000", "¥2.000", null, 16, "¥2.000"))
+        }
+        rule.onNodeWithText("今日 ¥2.000").assertIsDisplayed()
+        rule.onNodeWithText("已统计 ¥2.000").assertIsDisplayed()
+        rule.onNodeWithText("¥2.00").assertDoesNotExist()
     }
 
     @Test
-    fun `an unbilled ledger shows a dash and never a fake zero amount`() {
+    fun `an unbilled usage ledger shows a dash and never a fake zero amount`() {
         mount(
             FloatingUiState(
                 activePerson = person,
-                usage = UsageSummary(replyCount = 4, memoryCount = 1, measuredAmountMicros = null)
+                usageStat = FloatingUsageStat("—", "—", null, 4, "—")
             )
         )
 
-        // 未计费是「不知道花了多少」，不是「没花钱」：绝不能画成 ¥0.00
-        rule.onNodeWithText("—").assertIsDisplayed()
+        // 未计费是「不知道花了多少」，不是「没花钱」：142 统计条的今日/本次/已统计均为「—」
+        rule.onNodeWithText("今日 —").assertIsDisplayed()
+        rule.onNodeWithText("本次 —").assertIsDisplayed()
+        rule.onNodeWithText("已统计 —").assertIsDisplayed()
         rule.onNodeWithText("¥0.00").assertDoesNotExist()
-        // 次数是真实读数，未计费也照常显示
-        rule.onNodeWithText("回复 4 次").assertIsDisplayed()
-        rule.onNodeWithText("记忆 1 次").assertIsDisplayed()
+        // 累计生成次数是真实读数，未计费也照常显示
+        rule.onNodeWithText("累计 4次").assertIsDisplayed()
     }
 
     @Test
-    fun `before the ledger has loaded the header shows a dash and no usage counts`() {
-        mount(FloatingUiState(activePerson = person, usage = null))
+    fun `before the usage ledger has loaded the bar is absent and no counts are invented`() {
+        mount(FloatingUiState(activePerson = person, usageStat = null))
 
-        rule.onNodeWithText("—").assertIsDisplayed()
+        rule.onNodeWithTag(UsageStatTags.BAR).assertDoesNotExist()
         rule.onNodeWithText("¥0.00").assertDoesNotExist()
-        // 账本还没到就显示「回复 0 次」是把「未知」谎报成「零」
+        // 账本还没到就不能把「未知」谎报成「零」
+        rule.onNodeWithText("累计 0次").assertDoesNotExist()
         rule.onNodeWithText("回复 0 次", substring = true).assertDoesNotExist()
         rule.onNodeWithText("记忆 0 次", substring = true).assertDoesNotExist()
     }

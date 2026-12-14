@@ -166,7 +166,10 @@ class FloatingServiceChainUsabilityTest {
         every { candRepo.observeForPerson(any()) } returns flowOf(emptyList())
 
         val settingsStore = mockk<SettingsStorePort>(relaxed = true)
-        val usageRepo = mockk<UsageRepository> { every { usage } returns flowOf(UsageSummary()) }
+        val usageRepo = mockk<UsageRepository> {
+            every { usage } returns flowOf(UsageSummary())
+            every { entries(any()) } returns flowOf(emptyList())
+        }
         val coordinator = ForegroundOperationCoordinator(CoroutineScope(SupervisorJob() + Dispatchers.Default))
 
         val vm = FloatingWindowViewModel(

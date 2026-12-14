@@ -183,6 +183,7 @@ class FloatingInFlightLeaseTest {
         every { personContext.selectedPerson } returns selectedPerson
         val usageRepo = mockk<UsageRepository>()
         every { usageRepo.usage } returns usage
+        every { usageRepo.entries(any()) } returns flowOf(emptyList())
         val commits = mockk<GenerationCommitRepository> {
             coEvery { completeReply(any(), any()) } returns CommitResult.Success
         }

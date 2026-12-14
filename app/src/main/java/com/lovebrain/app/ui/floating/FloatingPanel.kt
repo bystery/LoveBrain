@@ -1,12 +1,10 @@
 package com.lovebrain.app.ui.floating
 
-import androidx.compose.animation.AnimatedVisibility
 import androidx.compose.foundation.Canvas
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.gestures.detectDragGestures
-import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.BoxWithConstraints
 import androidx.compose.foundation.layout.Column
@@ -18,7 +16,6 @@ import androidx.compose.foundation.layout.offset
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.sizeIn
-import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
@@ -40,9 +37,7 @@ import androidx.compose.ui.layout.onSizeChanged
 import androidx.compose.ui.platform.LocalFocusManager
 import androidx.compose.ui.platform.LocalView
 import androidx.compose.ui.platform.testTag
-import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.semantics.LiveRegionMode
-import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.semantics.contentDescription
 import androidx.compose.ui.semantics.liveRegion
 import androidx.compose.ui.semantics.semantics
@@ -51,21 +46,16 @@ import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.IntSize
 import androidx.compose.ui.unit.dp
 import com.lovebrain.app.PanelBackdropOpacity
-import com.lovebrain.app.R
 import com.lovebrain.app.core.designsystem.FloatingTokens142
 import com.lovebrain.app.core.designsystem.LbIcons
 import com.lovebrain.app.core.designsystem.LoveBrainCelebration
 import com.lovebrain.app.core.designsystem.LoveBrainHaptics
-import com.lovebrain.app.core.designsystem.LoveBrainMotion
 import com.lovebrain.app.core.designsystem.LoveBrainTheme
-import com.lovebrain.app.core.designsystem.LoveBrainType
 import com.lovebrain.app.core.designsystem.MotionTokens
 import com.lovebrain.app.feature.floating.FloatingEffect
 import com.lovebrain.app.feature.floating.FloatingIntent
 import com.lovebrain.app.feature.floating.FloatingUiState
 import com.lovebrain.app.feature.floating.PanelScreen
-import com.lovebrain.app.ui.knowledge.PersonPortrait
-import com.lovebrain.app.util.UsagePricer
 import com.lovebrain.app.viewmodel.FloatingWindowViewModel
 import kotlinx.coroutines.delay
 import kotlin.math.abs
@@ -217,14 +207,20 @@ internal fun FloatingPanel(
                         },
                     contentAlignment = Alignment.TopStart
                 ) {
-                    // 可见那一格：带子里第 12dp 那一档的 4dp 细槽（142 `DragBand.slot`），摆在带子上沿。
-                    // 统计条（需求 ①）以后挂进这只盒子，由父子层级与拖动分家手势。
+                    // 142 的 4dp 槽位上绘制一行统计文字；横向手势归子层，竖向仍归外层拖动带。
                     Box(
                         Modifier.offset(y = DragBand.overhangAbove).fillMaxWidth().height(DragBand.slot)
                             .testTag(STAT_SLOT)
-                    )
+                    ) {
+                        FloatingUsageStatBar142(
+                            state.usageStat.toUsageStatFields(),
+                            Modifier.fillMaxWidth().height(DragBand.slot),
+                            onGeometryGestureStart,
+                            onGeometryGestureEnd
+                        )
+                    }
                 }
-                PanelHeader(state, onIntent, onCollapse)
+                FloatingPanelHeader142(state, onIntent, onCollapse)
                 state.lastError?.let {
                     PanelNotice(it, isError = true, onDismiss = { onIntent(FloatingIntent.DismissError) })
                 }
@@ -328,91 +324,6 @@ internal fun PanelResizeHandle(
     }
 }
 
-@Composable
-private fun PanelHeader(
-    state: FloatingUiState,
-    onIntent: (FloatingIntent) -> Unit,
-    onCollapse: () -> Unit
-) {
-    val palette = LoveBrainTheme.colors
-    val settings = state.screen == PanelScreen.SETTINGS
-    var switchingPerson by remember(state.screen, state.activePerson?.id) { mutableStateOf(false) }
-    val person = state.activePerson
-    Row(
-        Modifier.fillMaxWidth().height(40.dp).padding(horizontal = 8.dp),
-        verticalAlignment = Alignment.CenterVertically,
-        horizontalArrangement = Arrangement.spacedBy(6.dp)
-    ) {
-        PanelIconButton(
-            if (settings) LbIcons.FloatingBack else LbIcons.Gear,
-            if (settings) "返回" else "设置",
-            onClick = {
-                onIntent(if (settings) FloatingIntent.CloseSettings else FloatingIntent.SwitchScreen(PanelScreen.SETTINGS))
-            }
-        )
-        if (settings) {
-            Text("悬浮窗设置", Modifier.weight(1f), style = PanelButton, color = palette.accentDeep)
-        } else {
-            Row(
-                Modifier.weight(1f).clip(RoundedCornerShape(MotionTokens.RadiusSm))
-                    .clickable(state.people.isNotEmpty(), role = Role.Button, onClickLabel = "切换当前人物") {
-                        switchingPerson = !switchingPerson
-                    }
-                    .padding(horizontal = 4.dp),
-                horizontalArrangement = Arrangement.spacedBy(6.dp),
-                verticalAlignment = Alignment.CenterVertically
-            ) {
-                if (person != null) {
-                    Box(Modifier.size(28.dp).clip(CircleShape)) {
-                        PersonPortrait(person.avatarIndex, person.photoPath, Modifier.matchParentSize(), maxEdgePx = 96)
-                    }
-                }
-                Text(person?.name ?: "选择人物", Modifier.weight(1f, fill = false),
-                    color = palette.textPrimary, style = PanelButton, maxLines = 1, overflow = TextOverflow.Ellipsis)
-                PanelStatus(state)
-            }
-        }
-        PanelIconButton(LbIcons.ChevronDown, "收起悬浮窗", onCollapse, glyph = 20.dp)
-    }
-    AnimatedVisibility(switchingPerson, enter = LoveBrainMotion.drawerIn, exit = LoveBrainMotion.drawerOut) {
-        FloatingPersonSwitcher(
-            state.people, person?.id,
-            onSelect = {
-                switchingPerson = false
-                onIntent(FloatingIntent.SelectPerson(it))
-            },
-            modifier = Modifier.padding(horizontal = 10.dp),
-            enabled = switchingPerson
-        )
-    }
-}
-
-@Composable
-private fun PanelStatus(state: FloatingUiState) {
-    val palette = LoveBrainTheme.colors
-    val usage = state.usage
-    val measuredAmount = usage?.measuredAmountYuan
-    val amount = if (measuredAmount == null) stringResource(R.string.cost_unknown) else UsagePricer.formatYuan(measuredAmount)
-    Column(Modifier.padding(end = 2.dp)) {
-        Text(amount, color = palette.accentDeep, style = PanelMicro.copy(fontFeatureSettings = LoveBrainType.TABULAR_NUMS),
-            maxLines = 1, softWrap = false)
-        val status = when {
-            state.generating -> "生成中"
-            state.archivedRoundCount != null -> "已归档 ${state.archivedRoundCount} 轮"
-            else -> null
-        }
-        if (status != null) {
-            Text(status, style = PanelMicro, color = palette.textSecondary, maxLines = 1)
-        } else if (usage != null) {
-            Row(horizontalArrangement = Arrangement.spacedBy(4.dp)) {
-                Text(stringResource(R.string.floating_metric_replies, usage.replyCount),
-                    style = PanelMicro, color = palette.textSecondary, maxLines = 1)
-                Text(stringResource(R.string.floating_metric_memory, usage.memoryCount),
-                    style = PanelMicro, color = palette.textSecondary, maxLines = 1)
-            }
-        }
-    }
-}
 
 /**
  * 面板顶部的提示条。[isError] 时装的是异常原文（`e.message`），长度完全不可控；
