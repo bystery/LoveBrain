@@ -4,18 +4,19 @@ import androidx.compose.animation.AnimatedVisibility
 import androidx.compose.animation.core.animateFloatAsState
 import androidx.compose.foundation.ExperimentalFoundationApi
 import androidx.compose.foundation.background
-import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.gestures.detectDragGesturesAfterLongPress
 import androidx.compose.foundation.gestures.scrollBy
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
+import androidx.compose.foundation.layout.BoxWithConstraints
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
+import androidx.compose.foundation.layout.widthIn
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.items
 import androidx.compose.foundation.lazy.rememberLazyListState
@@ -46,15 +47,15 @@ import androidx.compose.ui.semantics.contentDescription
 import androidx.compose.ui.semantics.customActions
 import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.text.style.TextOverflow
+import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.dp
-import androidx.compose.ui.unit.sp
 import androidx.compose.ui.zIndex
-import com.lovebrain.app.core.designsystem.FloatingSemantics
+import com.lovebrain.app.PanelBackdropOpacity
+import com.lovebrain.app.core.designsystem.FloatingTokens142
 import com.lovebrain.app.core.designsystem.LbIcons
 import com.lovebrain.app.core.designsystem.LoveBrainHaptics
 import com.lovebrain.app.core.designsystem.LoveBrainMotion
 import com.lovebrain.app.core.designsystem.LoveBrainTheme
-import com.lovebrain.app.core.designsystem.LoveBrainType
 import com.lovebrain.app.core.designsystem.MotionTokens
 import com.lovebrain.app.feature.floating.FloatingIntent
 import com.lovebrain.app.feature.floating.FloatingUiState
@@ -65,6 +66,8 @@ import com.lovebrain.app.model.PersonSummary
 import com.lovebrain.app.model.UserProfile
 import com.lovebrain.app.ui.knowledge.PersonPortrait
 import kotlinx.coroutines.delay
+
+internal const val MESSAGE_LIST_CONTAINER_TAG = "floating_message_list_container"
 
 /** 输入与动作区按内容测量，消息列表使用窗口剩余高度。 */
 @OptIn(ExperimentalFoundationApi::class)
@@ -223,11 +226,24 @@ internal fun FloatingMessagesScreen(
             RemovalUndoRow(onIntent)
         }
 
-        LazyColumn(
+        // 142 `MessageList`：聊天行坐在一块圆角浅灰底上（`SurfaceInset` × 面板浓度，`LoveBrainShape.lg`，内衬 8dp，无边框）。
+        BoxWithConstraints(
             Modifier
-                .weight(1f, fill = false)
+                .weight(1f)
                 .fillMaxWidth()
-                .testTag(FloatingTags.MESSAGE_LIST)
+                .background(
+                    FloatingTokens142.SurfaceInset.copy(alpha = messageListAlpha(state)),
+                    RoundedCornerShape(FloatingTokens142.RadiusLg)
+                )
+                .padding(8.dp)
+                .testTag(MESSAGE_LIST_CONTAINER_TAG)
+        ) {
+            // 142 气泡最大宽为行宽的 80%；头像保留后仍按完整行宽计算，长句不顶满整行。
+            val bubbleMaxWidth = maxWidth * 0.8f
+            LazyColumn(
+                Modifier
+                    .fillMaxSize()
+                    .testTag(FloatingTags.MESSAGE_LIST)
                 .pointerInput(Unit) {
                     detectDragGesturesAfterLongPress(
                         onDragStart = { offset ->
@@ -255,34 +271,36 @@ internal fun FloatingMessagesScreen(
                         onDragCancel = { endDrag() }
                     )
                 },
-            state = list,
-            verticalArrangement = Arrangement.spacedBy(4.dp)
-        ) {
-            if (messages.isEmpty()) {
-                item {
-                    Text("这里会显示手动添加或已捕获的消息。", style = PanelLabel, color = LoveBrainTheme.colors.muted)
+                state = list,
+                verticalArrangement = Arrangement.spacedBy(4.dp)
+            ) {
+                if (messages.isEmpty()) {
+                    item {
+                        Text("这里会显示手动添加或已捕获的消息。", style = PanelLabel, color = LoveBrainTheme.colors.muted)
+                    }
                 }
-            }
-            items(messages, key = { it.id }) { message ->
-                val isDragged = draggedId == message.id
-                MessageBubble(
-                    message = message,
-                    selfProfile = state.selfProfile,
-                    person = state.activePerson,
-                    enabled = !state.generating && draggedId == null,
-                    isDragged = isDragged,
-                    draggedOffsetY = { dragOffsetY },
-                    onThreshold = haptic,
-                    onSettle = { action, dx ->
-                        when (action) {
-                            SwipeAction.Delete -> onIntent(FloatingIntent.RemoveMessage(message.id))
-                            SwipeAction.SwitchRole ->
-                                onIntent(FloatingIntent.ToggleMessageRole(message.id, swipeRoleTarget(dx)))
-                            SwipeAction.None -> Unit
-                        }
-                    },
-                    modifier = if (isDragged) Modifier.zIndex(1f) else Modifier.animateItemPlacement()
-                )
+                items(messages, key = { it.id }) { message ->
+                    val isDragged = draggedId == message.id
+                    MessageBubble(
+                        message = message,
+                        selfProfile = state.selfProfile,
+                        person = state.activePerson,
+                        bubbleMaxWidth = bubbleMaxWidth,
+                        enabled = !state.generating && draggedId == null,
+                        isDragged = isDragged,
+                        draggedOffsetY = { dragOffsetY },
+                        onThreshold = haptic,
+                        onSettle = { action, dx ->
+                            when (action) {
+                                SwipeAction.Delete -> onIntent(FloatingIntent.RemoveMessage(message.id))
+                                SwipeAction.SwitchRole ->
+                                    onIntent(FloatingIntent.ToggleMessageRole(message.id, swipeRoleTarget(dx)))
+                                SwipeAction.None -> Unit
+                            }
+                        },
+                        modifier = if (isDragged) Modifier.zIndex(1f) else Modifier.animateItemPlacement()
+                    )
+                }
             }
         }
 
@@ -340,6 +358,19 @@ internal fun shouldFollowNewMessage(
     // 末条的底边贴近视口底 = 本来就在看最新
     return offset + size >= viewportEnd - slackPx
 }
+
+/**
+ * 消息区那块大面积底的浓度：面板透明度滑杆压的是「底」，正文与气泡里的字一律满不透明。
+ *
+ * 与 [com.lovebrain.app.ui.floating.FloatingPanel] 根底色走同一把纯函数尺、同一份入参，
+ * 所以两块底逐帧同浓同淡；这里不复用 `FloatingPanel` 的局部变量，是因为消息屏单独挂载
+ * （单测、预览）时也要有正确的读数，缺省即 100%。
+ */
+internal fun messageListAlpha(state: FloatingUiState): Float = PanelBackdropOpacity.effectiveAlpha(
+    opacityPercentRaw = state.settings.backdropOpacityPercent,
+    idleDimmed = false,
+    readabilityFloor = false
+)
 
 /** 横滑删掉一条消息后的「撤销」条：几秒内可原样放回，过了窗口自动消失。 */
 @Composable
@@ -433,6 +464,7 @@ private fun MessageBubble(
     message: CapturedMessage,
     selfProfile: UserProfile?,
     person: PersonSummary?,
+    bubbleMaxWidth: Dp,
     enabled: Boolean,
     isDragged: Boolean,
     draggedOffsetY: () -> Float,
@@ -440,10 +472,9 @@ private fun MessageBubble(
     onSettle: (SwipeAction, Float) -> Unit,
     modifier: Modifier = Modifier
 ) {
-    val palette = LoveBrainTheme.colors
     val mine = message.role == MessageRole.SELF
-    val shape = if (mine) RoundedCornerShape(11.dp, 5.dp, 11.dp, 11.dp)
-        else RoundedCornerShape(5.dp, 11.dp, 11.dp, 11.dp)
+    // 142 `MessageRow`：两侧同形，四角 `LoveBrainShape.md`，无描边
+    val shape = RoundedCornerShape(FloatingTokens142.RadiusMd)
     val swipeState = rememberSwipeRevealState(message.id)
     val lift by animateFloatAsState(if (isDragged) 1.03f else 1f, label = "dragLift")
     val swipe = if (enabled && !isDragged) {
@@ -495,11 +526,14 @@ private fun MessageBubble(
         Text(
             message.text,
             Modifier.weight(1f, fill = false)
-                .background(if (mine) FloatingSemantics.Outgoing else palette.card, shape)
-                .border(1.dp, if (mine) FloatingSemantics.OutgoingLine else palette.line, shape)
-                .padding(horizontal = 8.dp, vertical = 5.dp),
-            style = LoveBrainType.Body13.copy(lineHeight = 19.sp),
-            color = if (mine) FloatingSemantics.OutgoingInk else palette.dark
+                .widthIn(max = bubbleMaxWidth)
+                .background(
+                    if (mine) FloatingTokens142.ChatOutgoingBg else FloatingTokens142.SurfaceCard,
+                    shape
+                )
+                .padding(horizontal = 12.dp, vertical = 6.dp),
+            style = FloatingTokens142.BodyMedium,
+            color = FloatingTokens142.TextPrimary
         )
     }
 }
