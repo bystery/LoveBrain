@@ -6,15 +6,24 @@ import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.geometry.Offset
+import androidx.compose.ui.semantics.SemanticsActions
+import androidx.compose.ui.semantics.SemanticsProperties
+import androidx.compose.ui.test.assertHasClickAction
 import androidx.compose.ui.test.assertIsDisplayed
 import androidx.compose.ui.test.assertIsEnabled
 import androidx.compose.ui.test.assertIsNotEnabled
+import androidx.compose.ui.test.assertHeightIsEqualTo
+import androidx.compose.ui.test.assertWidthIsEqualTo
+import androidx.compose.ui.test.click
 import androidx.compose.ui.test.junit4.createComposeRule
 import androidx.compose.ui.test.onNodeWithContentDescription
+import androidx.compose.ui.test.onRoot
 import androidx.compose.ui.test.onNodeWithTag
 import androidx.compose.ui.test.onNodeWithText
 import androidx.compose.ui.test.performClick
 import androidx.compose.ui.test.performScrollToIndex
+import androidx.compose.ui.test.performTouchInput
 import androidx.compose.ui.unit.dp
 import com.lovebrain.app.ReplyCardLayout
 import com.lovebrain.app.core.designsystem.LoveBrainTheme
@@ -122,7 +131,19 @@ class FloatingResultsScreenTest {
     }
 
     @Test
-    fun `next round follows selection and the view model commit state`() {
+    fun `vertical list fills the remaining fixed panel height`() {
+        mount(results(candidates(1)))
+
+        val root = rule.onRoot().fetchSemanticsNode().boundsInRoot
+        val list = rule.onNodeWithTag(ResultsTags.LIST).fetchSemanticsNode().boundsInRoot
+        val actionsTop = rule.onNodeWithTag(ResultsTags.NEXT_ROUND).fetchSemanticsNode().boundsInRoot.top
+        assertEquals(root.top, list.top, 0.01f)
+        with(rule.density) { assertEquals(6.dp.toPx(), actionsTop - list.bottom, 0.01f) }
+        assertTrue("固定窗口高下列表必须铺满剩余空间：list=$list root=$root", list.height > 300.dp)
+    }
+
+    @Test
+    fun `next round follows the card that was copied and the view model commit state`() {
         val items = candidates(3)
         var state by mutableStateOf(results(items))
         mount { state }
@@ -130,9 +151,10 @@ class FloatingResultsScreenTest {
         val next = rule.onNodeWithTag(ResultsTags.NEXT_ROUND)
         next.assertIsNotEnabled()
 
-        rule.onNodeWithText("回复 1").performClick()
+        // 卡片不再能点选：选中态只随「复制」写入（VM 在 CopyCandidate 时置 selectedId），UI 只派发这一个意图
+        rule.onNodeWithTag(ResultsTags.COPY + items[0].id.value).performClick()
         rule.runOnIdle {
-            assertEquals(listOf<FloatingIntent>(FloatingIntent.ToggleSelectCandidate(items[0].id)), intents)
+            assertEquals(listOf<FloatingIntent>(FloatingIntent.CopyCandidate(items[0].id)), intents)
         }
 
         rule.runOnIdle { state = results(items, selectedId = items[0].id) }
@@ -172,6 +194,103 @@ class FloatingResultsScreenTest {
         rule.runOnIdle {
             assertEquals(listOf<FloatingIntent>(FloatingIntent.CopyCandidate(items[0].id)), intents)
         }
+    }
+
+    @Test
+    fun `the reply card is read only with no tap to polish or edit entry`() {
+        val items = candidates(2)
+        mount(results(items))
+
+        // 整卡不带点击/选中原语：卡片这一层没有任何可点、可选、带角色的语义
+        items.forEach { candidate ->
+            val card = rule.onNodeWithTag(ResultsTags.CARD + candidate.id.value, useUnmergedTree = true)
+            val config = card.fetchSemanticsNode().config
+            assertFalse(config.contains(SemanticsActions.OnClick))
+            assertFalse(config.contains(SemanticsProperties.Selected))
+            assertFalse(config.contains(SemanticsProperties.Role))
+        }
+
+        // 往卡片左上角（标签上方留白，离复制按钮最远）注入真实触摸：不得派发任何意图，
+        // 更进不了 142 那条「点卡 → 调整/改写」链路
+        items.forEach { candidate ->
+            val card = rule.onNodeWithTag(ResultsTags.CARD + candidate.id.value, useUnmergedTree = true)
+            card.performTouchInput { click(Offset(2.dp.toPx(), 2.dp.toPx())) }
+        }
+        rule.onNodeWithText(items[1].text).performTouchInput { click() }
+        rule.runOnIdle {
+            assertEquals("点卡片不得派发任何意图（既不选中，也不进润色/修改）", emptyList<FloatingIntent>(), intents)
+        }
+
+        listOf("润色", "修改", "改写", "调整", "确认改写", "自定义", "赞", "踩").forEach { label ->
+            rule.onNodeWithText(label, substring = true).assertDoesNotExist()
+        }
+        listOf("赞", "踩", "润色", "修改", "改写").forEach { description ->
+            rule.onNodeWithContentDescription(description, substring = true).assertDoesNotExist()
+        }
+    }
+
+    @Test
+    fun `the results page no longer carries the vertical horizontal layout toggle`() {
+        mount(results(candidates(2)))
+        rule.onNodeWithText("上下").assertDoesNotExist()
+        rule.onNodeWithText("左右").assertDoesNotExist()
+        // 导航与放弃本轮的二次确认条原样保留
+        rule.onNodeWithTag(ResultsTags.BACK_TO_MESSAGES).assertIsDisplayed()
+        rule.onNodeWithTag(ResultsTags.DISCARD).assertIsDisplayed()
+    }
+
+    @Test
+    fun `the copy action keeps the 142 box and glyph inside the panel touch floor`() {
+        val items = candidates(1)
+        mount(results(items))
+
+        // 热区 ≥ PanelTouch.MIN，与结果屏其余按钮同一地板；142 的可视盒是 28dp 见方
+        val copy = rule.onNodeWithTag(ResultsTags.COPY + items[0].id.value).assertIsDisplayed()
+        copy.assertHasClickAction()
+        // 触控盒正好是地板大小：142 的 28dp 可视盒居中坐在里面，不多占一寸卡面
+        copy.assertHeightIsEqualTo(PanelTouch.MIN).assertWidthIsEqualTo(PanelTouch.MIN)
+        rule.onNodeWithTag(ResultsTags.COPY_BOX + items[0].id.value, useUnmergedTree = true)
+            .assertWidthIsEqualTo(28.dp).assertHeightIsEqualTo(28.dp)
+        rule.onNodeWithTag(ResultsTags.COPY_GLYPH + items[0].id.value, useUnmergedTree = true)
+            .assertWidthIsEqualTo(13.dp).assertHeightIsEqualTo(13.dp)
+
+        val card = rule.onNodeWithTag(ResultsTags.CARD + items[0].id.value, useUnmergedTree = true)
+            .fetchSemanticsNode().boundsInRoot
+        val touch = copy.fetchSemanticsNode().boundsInRoot
+        val tone = rule.onNodeWithTag(FloatingTags.TONE + items[0].id.value, useUnmergedTree = true)
+            .fetchSemanticsNode().boundsInRoot
+        // 142 的 12dp 内边距与右对齐操作行：可视内容和触控盒都不贴边。
+        with(rule.density) {
+            assertEquals(12.dp.toPx(), tone.left - card.left, 0.01f)
+            assertEquals(12.dp.toPx(), card.right - touch.right, 0.01f)
+            assertEquals(12.dp.toPx(), card.bottom - touch.bottom, 0.01f)
+        }
+        assertTrue("复制应在卡内右下：card=$card touch=$touch",
+            touch.left > card.left + (card.width / 2))
+    }
+
+    @Test
+    fun `the horizontal lane deals fixed 158 by 150 cards`() {
+        val items = candidates(3)
+        mount(results(items, layout = ReplyCardLayout.HORIZONTAL))
+
+        rule.onNodeWithTag(ResultsTags.CARD + items[0].id.value, useUnmergedTree = true)
+            .assertIsDisplayed().assertWidthIsEqualTo(158.dp).assertHeightIsEqualTo(150.dp)
+    }
+
+    @Test
+    fun `the copy tick reverts on its own after about a second`() {
+        mount(results(candidates(1)))
+        val id = "c0"
+
+        rule.onNodeWithTag(ResultsTags.COPY + id).performClick()
+        rule.onNodeWithContentDescription("已复制").assertIsDisplayed()
+
+        // 对勾自己收回、不需要用户点掉；超过 COPY_TICK_MS 后状态名回到「复制回复」
+        rule.mainClock.autoAdvance = false
+        rule.mainClock.advanceTimeBy(COPY_TICK_MS + 1)
+        rule.onNodeWithContentDescription("复制回复").assertIsDisplayed()
+        rule.onNodeWithContentDescription("已复制").assertDoesNotExist()
     }
 
     @Test
