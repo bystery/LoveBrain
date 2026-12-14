@@ -21,6 +21,7 @@ import com.lovebrain.app.domain.usecase.ResolveContext
 import com.lovebrain.app.feature.floating.FloatingEffect
 import com.lovebrain.app.feature.floating.FloatingIntent
 import com.lovebrain.app.feature.floating.FloatingUiState
+import com.lovebrain.app.feature.floating.FloatingUsageStat
 import com.lovebrain.app.feature.floating.FloatingWindowSettings
 import com.lovebrain.app.feature.floating.PendingMessageRemoval
 import com.lovebrain.app.feature.floating.readFloatingWindowSettings
@@ -41,6 +42,8 @@ import com.lovebrain.app.model.RoundContext
 import com.lovebrain.app.model.RoundId
 import com.lovebrain.app.model.ShareGenerationOutcome
 import com.lovebrain.app.model.ShareGenerationRequest
+import com.lovebrain.app.model.UsageEntry
+import com.lovebrain.app.model.UsageFilter
 import com.lovebrain.app.model.UsageKind
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.CoroutineScope
@@ -60,6 +63,9 @@ import kotlinx.coroutines.flow.combine
 import kotlinx.coroutines.flow.update
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
+import java.time.Instant
+import java.time.ZoneId
+import java.util.Locale
 import java.util.UUID
 
 /**
@@ -198,6 +204,18 @@ class FloatingWindowViewModel(
         scope.launch {
             usageRepository.usage.collect { summary ->
                 _uiState.update { it.copy(usage = summary) }
+            }
+        }
+        // 顶部花费统计行要的是逐条账本（「今日」切分、「本次」与「首字」取最近一条），与上面那份汇总同源。
+        // 聚合是纯函数，时刻与时区每次收集时现取：跨天不用另起定时器，下一条账本变动自然滚到新的一天。
+        scope.launch {
+            usageRepository.entries(UsageFilter.ALL).collect { entries ->
+                val usageStat = UsageStatAggregator.aggregate(
+                    entries = entries,
+                    nowMillis = System.currentTimeMillis(),
+                    zone = ZoneId.systemDefault()
+                )
+                _uiState.update { it.copy(usageStat = usageStat) }
             }
         }
     }
@@ -1079,4 +1097,90 @@ class FloatingWindowViewModel(
         /** 横滑删掉一条消息后，「撤销」条停留的时长 */
         internal const val REMOVAL_UNDO_WINDOW_MS = 4_000L
     }
+}
+
+/**
+ * 悬浮窗顶部花费统计行的聚合：逐条账本 → [FloatingUsageStat]，**纯函数**（时刻与时区都是入参）。
+ *
+ * 账本真源是 `UsageRepository.entries(UsageFilter.ALL)`。这一层只做「读数」与「念法」，一个数都不猜：
+ *
+ * - **今日**：时间落在 `[今日零点, 明日零点)` 的可计费金额之和；一条都没有念「—」；
+ * - **本次**：最近一条**前台**生成（回复 / 有事分享）的金额；未计费或没有记录念「—」
+ *   ——后台记忆抽取不算「本次」，用户点完「生成」花的那笔才是；
+ * - **首字**：最近一条带 `firstTokenMillis` 的记录；没有就不画这一格；
+ * - **累计**：前台生成（回复 + 有事分享）次数，与 `UsageFilter.REPLY` 同一把尺；
+ * - **已统计**：全部可计费记录之和，与顶栏金额同源。
+ *
+ * 念法沿用 142 `costReadout` 三岔：未知 →「—」；有记录但不足一分 →「不足 ¥0.01」；足一分 → 三位小数。
+ * **没有「念成 0」这条路**（未知 ≠ 免费）。
+ */
+internal object UsageStatAggregator {
+
+    /** 一分 = 0.01 元：低于这一档两位小数会念成 0.00，所以另走「不足一分」 */
+    private const val CENT_YUAN = 0.01
+    private const val MICROS_PER_YUAN = 1_000_000.0
+
+    const val COST_UNKNOWN = "—"
+    const val COST_BELOW_CENT = "不足 ¥0.01"
+
+    fun aggregate(entries: List<UsageEntry>, nowMillis: Long, zone: ZoneId): FloatingUsageStat {
+        val today = Instant.ofEpochMilli(nowMillis).atZone(zone).toLocalDate()
+        val dayStart = today.atStartOfDay(zone).toInstant().toEpochMilli()
+        val dayEnd = today.plusDays(1).atStartOfDay(zone).toInstant().toEpochMilli()
+
+        var todayMicros = 0L
+        var todayMeasured = false
+        var totalMicros = 0L
+        var totalMeasured = false
+        var generateCount = 0
+        // 「最近一条」：按时间取最新；同一时刻取后遍历到的那条。
+        // 比较时先取快照到局部 val：被 lambda 捕获的 var 不能 smart cast，而且读的应是「赋值前」的旧值
+        var latestForeground: UsageEntry? = null
+        var latestFirstToken: UsageEntry? = null
+
+        entries.forEach { entry ->
+            val micros = entry.amountMicros
+            if (micros != null) {
+                totalMicros += micros
+                totalMeasured = true
+                if (entry.epochMillis >= dayStart && entry.epochMillis < dayEnd) {
+                    todayMicros += micros
+                    todayMeasured = true
+                }
+            }
+            if (entry.kind == UsageKind.REPLY || entry.kind == UsageKind.SHARE) {
+                generateCount++
+                val current = latestForeground
+                if (current == null || entry.epochMillis >= current.epochMillis) {
+                    latestForeground = entry
+                }
+            }
+            val firstToken = entry.firstTokenMillis
+            if (firstToken != null) {
+                val current = latestFirstToken
+                if (current == null || entry.epochMillis >= current.epochMillis) {
+                    latestFirstToken = entry
+                }
+            }
+        }
+
+        return FloatingUsageStat(
+            todayCost = readout(todayMicros, todayMeasured),
+            lastCost = latestForeground?.amountMicros?.let(::formatYuan) ?: COST_UNKNOWN,
+            firstTokenSeconds = latestFirstToken?.firstTokenMillis?.takeIf { it > 0 }?.let { "%.1fs".format(it / 1000.0) },
+            generateCount = generateCount,
+            totalCost = readout(totalMicros, totalMeasured)
+        )
+    }
+
+    /** 「今日」与「已统计」共用：无一条可计价记录念「—」，有但不足一分念「不足 ¥0.01」 */
+    private fun readout(micros: Long, measured: Boolean): String = when {
+        !measured || micros <= 0L -> COST_UNKNOWN
+        micros < CENT_YUAN * MICROS_PER_YUAN -> COST_BELOW_CENT
+        else -> formatYuan(micros)
+    }
+
+    /** 142 面板口径：三位小数、锁 `Locale.US`（小数点恒为 `.`） */
+    private fun formatYuan(micros: Long): String =
+        String.format(Locale.US, "¥%.3f", micros / MICROS_PER_YUAN)
 }

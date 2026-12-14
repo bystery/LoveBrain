@@ -67,11 +67,28 @@ data class PendingMessageRemoval(
 )
 
 /**
+ * 悬浮窗顶部那一行花费统计（142 `UsageStatBar` 的五格），数值全部是**已经格式化好的整串**：
+ * 费用怎么念（「—」未知 /「不足 ¥0.01」/ 金额）在聚合那一步一次定型，界面只负责摆，不认识 Double。
+ *
+ * - [todayCost] 今日 · [lastCost] 本次 · [totalCost] 已统计：未知一律「—」，绝不念成 ¥0.00（未知 ≠ 免费）；
+ * - [firstTokenSeconds] 首字耗时；null = 还没有可读的首字耗时，这一格**不画**（142 同口径）；
+ * - [generateCount] 累计前台生成次数（回复 + 有事分享）。
+ */
+data class FloatingUsageStat(
+    val todayCost: String,
+    val lastCost: String,
+    val firstTokenSeconds: String?,
+    val generateCount: Int,
+    val totalCost: String
+)
+
+/**
  * 悬浮窗状态：
  * - SETTINGS 屏包含独立「持续意图（persistentIntention）」草稿、开关与保存回执；
  * - 01_reply 真流式增量 15 卡直出并带实时进度，「换一批」真实重调模型；
  * - 顶栏费用与用量来自同进程 UsageRepository 真源：[usage] 为 null 表示账本尚未加载，
- *   非 null 但未计费同样显示「—」——两种情况都不是 ¥0.00，绝不伪造金额。
+ *   非 null 但未计费同样显示「—」——两种情况都不是 ¥0.00，绝不伪造金额；
+ * - 顶部花费统计行同样来自 UsageRepository 真源：[usageStat] 为 null 表示逐条账本尚未加载。
  */
 data class FloatingUiState(
     val theme: ThemeId = ThemeId.DEFAULT,
@@ -111,7 +128,9 @@ data class FloatingUiState(
      * 换了一批候选、回了消息屏、进了下一轮，这个 id 就对不上当前轮次，确认条自然失效，
      * 各条离开结果屏的路径不必各自记得去清它。
      */
-    val confirmDiscardRoundId: RoundId? = null
+    val confirmDiscardRoundId: RoundId? = null,
+    /** 顶部花费统计行；null = 逐条账本尚未加载 */
+    val usageStat: FloatingUsageStat? = null
 ) {
     /** 当前结果屏上是否正挂着「确认放弃」条 */
     val confirmDiscardRound: Boolean
