@@ -43,6 +43,7 @@ import com.lovebrain.app.core.designsystem.LoveBrainMotion
 import com.lovebrain.app.core.designsystem.LoveBrainTheme
 import com.lovebrain.app.domain.port.KnowledgeArchivePort
 import com.lovebrain.app.domain.port.PrivateMediaStorePort
+import com.lovebrain.app.domain.port.ProfileRepository
 import com.lovebrain.app.ui.media.LocalPrivateMediaStore
 import com.lovebrain.app.core.testing.UiProbeApplication
 import com.lovebrain.app.domain.port.PersonContextRepository
@@ -67,6 +68,7 @@ import com.lovebrain.app.model.RadarScores
 import com.lovebrain.app.model.RoundId
 import com.lovebrain.app.model.SupplementItem
 import com.lovebrain.app.model.SupplementKind
+import com.lovebrain.app.model.UserProfile
 import com.lovebrain.app.viewmodel.KnowledgeViewModel
 import io.mockk.coEvery
 import io.mockk.every
@@ -151,6 +153,9 @@ class KnowledgeRouteFlowTest {
             candidates = FakeReplyCandidateRepository(),
             backgroundCoordinator = mockk<BackgroundKnowledgeCoordinator>(relaxed = true),
             archive = mockk<KnowledgeArchivePort>(),
+            profile = mockk<ProfileRepository> {
+                every { observeProfile() } returns MutableStateFlow(UserProfile())
+            },
             appScope = kotlinx.coroutines.MainScope()
         )
     }
@@ -207,7 +212,7 @@ class KnowledgeRouteFlowTest {
     )
 
     private fun assertMessageCount(n: Int) {
-        rule.onNodeWithText("$n 条消息 · 筛选结果").performScrollTo().assertIsDisplayed()
+        rule.onNodeWithText("$n 条记录 · 筛选结果").performScrollTo().assertIsDisplayed()
     }
 
     /**
@@ -238,12 +243,14 @@ class KnowledgeRouteFlowTest {
         mount(PersonDetail(summary = person(personId.value), memories = memories, supplements = supplements, chats = manyChats))
         openDetail()
 
-        val target = rule.onNodeWithTag("kb_supplement_row_sup_3")
-        target.performScrollTo().performTouchInput { click(Offset(width * 0.15f, centerY)) }
+        // 融合时间线里补充互动是居中小字条：点它从「人物」Tab 跳纪事并定位
+        val previewRow = rule.onNodeWithTag("kb_supplement_row_sup_3")
+        previewRow.performScrollTo().performTouchInput { click(Offset(width * 0.15f, centerY)) }
         drain()
 
         val screen = viewModel.uiState.value.screen as KnowledgeScreenState.Detail
         assertEquals(KnowledgeTab.RECORD, screen.tab)
+        val target = rule.onNodeWithTag("kb_supplement_row_sup_3")
         target.assertIsDisplayed().assert(SemanticsMatcher.expectValue(SemanticsProperties.StateDescription, "已定位"))
         rule.onNodeWithTag("kb_supplement_row_sup_1").assert(
             SemanticsMatcher.keyNotDefined(SemanticsProperties.StateDescription)
@@ -256,7 +263,7 @@ class KnowledgeRouteFlowTest {
         openDetail()
         selectTab("RECORD")
 
-        rule.onNodeWithText("3 条消息 · 全部记录").performScrollTo().assertIsDisplayed()
+        rule.onNodeWithText("3 条记录 · 全部记录").performScrollTo().assertIsDisplayed()
         rule.onNodeWithText("今天想吃寿喜烧").assertIsDisplayed()
     }
 
@@ -281,7 +288,7 @@ class KnowledgeRouteFlowTest {
 
         searchChats("不存在的词")
         rule.onNodeWithTag(KnowledgeTags.CHAT_EMPTY).assertIsDisplayed()
-        rule.onNodeWithText("没有匹配的聊天记录。").assertIsDisplayed()
+        rule.onNodeWithText("没有匹配的记录。").assertIsDisplayed()
     }
 
     @Test
@@ -296,7 +303,7 @@ class KnowledgeRouteFlowTest {
         rule.onNodeWithText("今天想吃寿喜烧").assertDoesNotExist()
 
         tapAllDates()
-        rule.onNodeWithText("3 条消息 · 全部记录").performScrollTo().assertIsDisplayed()
+        rule.onNodeWithText("3 条记录 · 全部记录").performScrollTo().assertIsDisplayed()
     }
 
     @Test
@@ -892,7 +899,8 @@ class KnowledgeRouteFlowTest {
         openDetail()
         selectTab("RECORD")
 
-        rule.onNodeWithText("编辑").performClick()
+        // 时间线里的补充互动是整条可点的小字条：直接点它弹出编辑抽屉
+        rule.onNodeWithContentDescription("编辑补充互动：见面").performClick()
         drain()
         rule.onNodeWithTag(KnowledgeTags.SUPPLEMENT_SHEET).assertIsDisplayed()
 

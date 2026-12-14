@@ -7,6 +7,7 @@ import androidx.compose.animation.fadeOut
 import androidx.compose.animation.scaleIn
 import androidx.compose.animation.scaleOut
 import androidx.compose.foundation.background
+import androidx.compose.foundation.border
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
@@ -31,7 +32,6 @@ import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
-import androidx.compose.ui.draw.shadow
 import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.platform.testTag
@@ -39,13 +39,13 @@ import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.unit.dp
 import com.lovebrain.app.core.designsystem.LbIcons
 import com.lovebrain.app.core.designsystem.LoveBrainDesignTokens
-import com.lovebrain.app.core.designsystem.LoveBrainElevation
 import com.lovebrain.app.core.designsystem.LoveBrainMotion
 import com.lovebrain.app.core.designsystem.LoveBrainTheme
 import com.lovebrain.app.feature.knowledge.KnowledgeTab
 import com.lovebrain.app.model.PersonDetail
 import com.lovebrain.app.model.ReplyCandidate
 import com.lovebrain.app.model.SupplementItem
+import com.lovebrain.app.model.UserProfile
 
 /** 详情页对外事件；路由层翻译成 `KnowledgeIntent` 或抽屉开关。 */
 class DetailCallbacks(
@@ -82,6 +82,7 @@ fun KnowledgeDetailScreen(
     chatSearchQuery: String,
     selectedChatDay: String?,
     archivedCandidates: List<ReplyCandidate>,
+    selfProfile: UserProfile?,
     callbacks: DetailCallbacks
 ) {
     BackHandler(enabled = backEnabled, onBack = callbacks.onBack)
@@ -172,6 +173,7 @@ fun KnowledgeDetailScreen(
                             chatSearchQuery = chatSearchQuery,
                             selectedChatDay = selectedChatDay,
                             archivedCandidates = archivedCandidates,
+                            selfProfile = selfProfile,
                             focusedSupplementId = focusedSupplementId,
                             callbacks = callbacks,
                             edits = edits
@@ -212,6 +214,7 @@ private fun DetailPanel(
     chatSearchQuery: String,
     selectedChatDay: String?,
     archivedCandidates: List<ReplyCandidate>,
+    selfProfile: UserProfile?,
     focusedSupplementId: String?,
     callbacks: DetailCallbacks,
     edits: DetailEditCallbacks
@@ -236,6 +239,7 @@ private fun DetailPanel(
                 RecordTab(
                     detail = detail,
                     tone = tone,
+                    self = selfProfile,
                     query = chatSearchQuery,
                     selectedDay = selectedChatDay,
                     archivedCandidates = archivedCandidates,
@@ -269,9 +273,9 @@ private fun RecordSupplementFab(
         contentDescription = "补充互动",
         modifier = modifier
             .heightIn(min = KnowledgeSpec.FAB_HEIGHT)
-            .shadow(LoveBrainElevation.FloatingButton, shape, clip = false)
             .clip(shape)
-            .background(palette.accent)
+            .background(palette.paper)
+            .border(KnowledgeSpec.CARD_BORDER_WIDTH, palette.accent, shape)
             .padding(horizontal = 16.dp, vertical = 12.dp)
             .testTag(KnowledgeTags.SUPPLEMENT_OPEN)
     ) {
@@ -281,13 +285,13 @@ private fun RecordSupplementFab(
         ) {
             KnowledgeIcon(
                 imageVector = LbIcons.Plus,
-                tint = KnowledgeSpec.TAB_ACTIVE_INK,
+                tint = palette.accent,
                 modifier = Modifier.size(16.dp)
             )
             Text(
                 text = "补充互动",
                 style = KnowledgeText.Button,
-                color = KnowledgeSpec.TAB_ACTIVE_INK,
+                color = palette.accent,
                 maxLines = 1
             )
         }

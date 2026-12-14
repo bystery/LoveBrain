@@ -157,6 +157,7 @@ class HomeShellLockTest {
             candidates = FakeReplyCandidateRepository(),
             backgroundCoordinator = mockk<BackgroundKnowledgeCoordinator>(relaxed = true),
             archive = mockk<KnowledgeArchivePort>(),
+            profile = mockk<ProfileRepository> { every { observeProfile() } returns flowOf(UserProfile()) },
             appScope = kotlinx.coroutines.MainScope()
         )
         val profileVm = ProfileViewModel(mockk<ProfileRepository> {
