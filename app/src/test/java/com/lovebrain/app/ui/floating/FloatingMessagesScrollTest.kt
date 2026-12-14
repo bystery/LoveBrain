@@ -8,7 +8,6 @@ import androidx.compose.runtime.setValue
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.semantics.SemanticsProperties
 import androidx.compose.ui.test.assertIsDisplayed
-import androidx.compose.ui.test.assertDoesNotExist
 import androidx.compose.ui.test.junit4.createComposeRule
 import androidx.compose.ui.test.onNodeWithTag
 import androidx.compose.ui.test.performScrollToIndex
@@ -47,19 +46,32 @@ class FollowNewMessagePureTest {
 
     @Test
     fun `follows when the last visible message sits at the bottom edge`() {
-        assertTrue(shouldFollowNewMessage(lastVisibleOffset = 360, lastVisibleSize = 40, viewportEnd = 400, slackPx = slack))
+        assertTrue(shouldFollowNewMessage(lastVisibleOffset = 360, lastVisibleSize = 40, lastVisibleIsFinal = true, viewportEnd = 400, slackPx = slack))
         // 间距与取整的几像素不算「离开底部」
-        assertTrue(shouldFollowNewMessage(lastVisibleOffset = 355, lastVisibleSize = 40, viewportEnd = 400, slackPx = slack))
+        assertTrue(shouldFollowNewMessage(lastVisibleOffset = 355, lastVisibleSize = 40, lastVisibleIsFinal = true, viewportEnd = 400, slackPx = slack))
     }
 
     @Test
     fun `does not follow when the reader has scrolled up into history`() {
-        assertFalse(shouldFollowNewMessage(lastVisibleOffset = 300, lastVisibleSize = 40, viewportEnd = 400, slackPx = slack))
+        assertFalse(shouldFollowNewMessage(lastVisibleOffset = 300, lastVisibleSize = 40, lastVisibleIsFinal = true, viewportEnd = 400, slackPx = slack))
+    }
+
+    /**
+     * 真实 LazyColumn 翻历史时的形态：视口被填满，最后一个可见项的底边贴着视口底，
+     * 但它只是列表中段的一条。只看底边会把它误判成「停在最新」。
+     */
+    @Test
+    fun `does not follow when the viewport is full but the last visible message is not the final one`() {
+        assertFalse(
+            shouldFollowNewMessage(
+                lastVisibleOffset = 360, lastVisibleSize = 40, lastVisibleIsFinal = false, viewportEnd = 400, slackPx = slack
+            )
+        )
     }
 
     @Test
     fun `an empty list follows because there is nothing to read away from`() {
-        assertTrue(shouldFollowNewMessage(lastVisibleOffset = null, lastVisibleSize = null, viewportEnd = 400, slackPx = slack))
+        assertTrue(shouldFollowNewMessage(lastVisibleOffset = null, lastVisibleSize = null, lastVisibleIsFinal = false, viewportEnd = 400, slackPx = slack))
     }
 }
 

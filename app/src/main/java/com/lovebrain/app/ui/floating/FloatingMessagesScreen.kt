@@ -100,6 +100,7 @@ internal fun FloatingMessagesScreen(
             shouldFollowNewMessage(
                 lastVisibleOffset = lastMessage?.offset,
                 lastVisibleSize = lastMessage?.size,
+                lastVisibleIsFinal = lastMessage?.index == info.totalItemsCount - 1,
                 viewportEnd = info.viewportEndOffset,
                 slackPx = followSlackPx
             )
@@ -321,17 +322,21 @@ internal fun FloatingMessagesScreen(
  * 只有用户本来就停在底部时才跟；正在往上翻看历史时来了新消息，阅读位置必须留在原地——
  * 以前是无条件动画滚到底，后台捕获一条就把人从正在看的那句拽走。
  *
- * @param lastVisibleOffset / [lastVisibleSize] 增发前最后一个可见项的读数；一项都没有时为 null
+ * @param lastVisibleOffset / [lastVisibleSize] 最后一个可见消息项的读数；一项都没有时为 null
+ * @param lastVisibleIsFinal 那一项是否就是列表的最后一条。LazyColumn 在任何滚动位置都会把视口填满，
+ * 最后一个*可见*项的底边永远贴着视口底，单看底边分不出「停在最新」和「停在中间」。
  * @param slackPx 容差（px）：吸收条目间距与像素取整，由调用方按 dp 换算后传入
  */
 internal fun shouldFollowNewMessage(
     lastVisibleOffset: Int?,
     lastVisibleSize: Int?,
+    lastVisibleIsFinal: Boolean,
     viewportEnd: Int,
     slackPx: Float
 ): Boolean {
     val offset = lastVisibleOffset ?: return true
     val size = lastVisibleSize ?: return true
+    if (!lastVisibleIsFinal) return false
     // 末条的底边贴近视口底 = 本来就在看最新
     return offset + size >= viewportEnd - slackPx
 }
