@@ -65,6 +65,7 @@ private data class EditorDrawerTarget(val editor: EditorState) {
 @Composable
 fun KnowledgeRoute(viewModel: KnowledgeViewModel) {
     val state by viewModel.uiState.collectAsState()
+    val selfProfile by viewModel.selfProfile.collectAsState()
     val palette = LoveBrainTheme.colors
     val context = LocalContext.current
     val haptics = LocalHapticFeedback.current
@@ -205,6 +206,7 @@ fun KnowledgeRoute(viewModel: KnowledgeViewModel) {
                 chatSearchQuery = state.chatSearchQuery,
                 selectedChatDay = state.selectedChatDay,
                 archivedCandidates = state.archivedCandidates,
+                selfProfile = selfProfile,
                 callbacks = DetailCallbacks(
                     onBack = { viewModel.dispatch(KnowledgeIntent.GoList) },
                     onSelectTab = { viewModel.dispatch(KnowledgeIntent.SelectTab(it)) },

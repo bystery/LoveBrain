@@ -3,7 +3,6 @@ package com.lovebrain.app.ui.knowledge
 import androidx.compose.animation.animateContentSize
 import androidx.compose.animation.core.animateFloatAsState
 import androidx.compose.animation.core.tween
-import androidx.compose.foundation.ExperimentalFoundationApi
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
 import androidx.compose.foundation.layout.Arrangement
@@ -14,66 +13,23 @@ import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
-import androidx.compose.foundation.relocation.BringIntoViewRequester
-import androidx.compose.foundation.relocation.bringIntoViewRequester
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
-import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
-import androidx.compose.runtime.remember
 import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.draw.rotate
-import androidx.compose.ui.geometry.Rect
-import androidx.compose.ui.layout.onGloballyPositioned
-import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.text.style.TextOverflow
 import com.lovebrain.app.core.designsystem.LbIcons
 import com.lovebrain.app.core.designsystem.LoveBrainMotion
 import com.lovebrain.app.core.designsystem.LoveBrainTheme
 import com.lovebrain.app.model.ReplyCandidate
-import com.lovebrain.app.model.SupplementItem
-
-/**
- * 纪事里的一条补充互动：未定位时就是普通的 [SupplementRow]；被定位时挂上滚动请求器，
- * 等「人物」Tab 跳过来时把正文开头滚进视口（而不是只把瓦片顶边露出来）。
- */
-@OptIn(ExperimentalFoundationApi::class)
-@Composable
-internal fun RecordSupplement(
-    item: SupplementItem,
-    focused: Boolean,
-    onEdit: () -> Unit
-) {
-    if (!focused) {
-        SupplementRow(item = item, onEdit = onEdit)
-        return
-    }
-
-    val requester = remember { BringIntoViewRequester() }
-    var size by remember { mutableStateOf(Rect.Zero) }
-    val density = LocalDensity.current
-    LaunchedEffect(requester, size, density) {
-        if (size == Rect.Zero) return@LaunchedEffect
-        // 长记录定位到正文开头，并给悬浮按钮留下空间。
-        val leadingHeight = with(density) { minOf(size.height, KnowledgeSpec.FOCUS_LEADING_HEIGHT.toPx()) + KnowledgeSpec.FOCUS_BOTTOM_RESERVE.toPx() }
-        requester.bringIntoView(Rect(0f, 0f, size.width, leadingHeight))
-    }
-    SupplementRow(
-        item = item,
-        modifier = Modifier
-            .bringIntoViewRequester(requester)
-            .onGloballyPositioned { size = Rect(0f, 0f, it.size.width.toFloat(), it.size.height.toFloat()) },
-        onEdit = onEdit,
-        focused = true
-    )
-}
 
 /** 可折叠的「已归档候选」：明确标识它们是 AI 回复存档，不是真实对话。 */
 @Composable

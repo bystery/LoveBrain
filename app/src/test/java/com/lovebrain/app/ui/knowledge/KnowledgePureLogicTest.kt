@@ -224,6 +224,78 @@ class KnowledgePureLogicTest {
         assertEquals(1, countMessages(filterChats(chats, "寿喜烧", null)))
     }
 
+    // ———————————————— 融合时间线 ————————————————
+
+    private fun supplement(id: String, date: String, text: String, kind: SupplementKind = SupplementKind.MEET, createdAtMillis: Long = 0L) =
+        SupplementItem(id, PersonId("p"), date, kind, text, createdAtMillis)
+
+    @Test
+    fun `timeline merge unions chat days and supplement days in descending order`() {
+        val merged = mergeTimelineDays(
+            chats = listOf(ChatGroup("2026-11-26", listOf(message("2026-11-26", "1", "寿喜烧")))),
+            supplements = listOf(supplement("s1", "2026-11-30", "散步"), supplement("s2", "2026-11-26", "喝咖啡"))
+        )
+        assertEquals(listOf("2026-11-30", "2026-11-26"), merged.map { it.dayKey })
+        // 只有补充互动、没有聊天的日期也正常建组
+        assertEquals(0, merged[0].messages.size)
+        assertEquals(1, merged[0].supplements.size)
+        assertEquals(1, merged[1].messages.size)
+        assertEquals(1, merged[1].supplements.size)
+    }
+
+    @Test
+    fun `timeline supplements within a day keep newest createdAtMillis first`() {
+        val merged = mergeTimelineDays(emptyList(), listOf(
+            supplement("sup_z", "2026-03-01", "早", createdAtMillis = 100L),
+            supplement("sup_a", "2026-03-01", "晚", createdAtMillis = 200L)
+        ))
+        assertEquals(listOf("sup_a", "sup_z"), merged.single().supplements.map { it.id })
+    }
+
+    @Test
+    fun `timeline filter applies query and day to both chats and supplements`() {
+        val days = mergeTimelineDays(
+            chats = listOf(
+                ChatGroup("2026-11-26", listOf(message("2026-11-26", "1", "今天想吃寿喜烧"))),
+                ChatGroup("2026-11-20", listOf(message("2026-11-20", "2", "刚看完一部剧")))
+            ),
+            supplements = listOf(supplement("s1", "2026-11-26", "喝咖啡"), supplement("s2", "2026-11-15", "散步"))
+        )
+        // 关键词同时命中聊天与补充互动，两种类型都保留
+        val byQuery = filterTimeline(days, "咖啡", null) { it.kind.label }
+        assertEquals(1, byQuery.size)
+        assertTrue(byQuery[0].messages.isEmpty())
+        assertEquals(listOf("s1"), byQuery[0].supplements.map { it.id })
+        // 日期筛选拿到当天的聊天 + 补充互动
+        val byDay = filterTimeline(days, "", "2026-11-26") { it.kind.label }
+        assertEquals(1, byDay.size)
+        assertEquals(1, byDay[0].messages.size)
+        assertEquals(1, byDay[0].supplements.size)
+        // 全不命中 → 整天丢弃
+        assertTrue(filterTimeline(days, "不存在的词", null) { it.kind.label }.isEmpty())
+        // 种类标签也能命中
+        val byKind = filterTimeline(days, "见面", null) { it.kind.label }
+        assertEquals(listOf("2026-11-26"), byKind.map { it.dayKey })
+    }
+
+    @Test
+    fun `timeline entry count merges messages and supplements`() {
+        val days = mergeTimelineDays(
+            chats = listOf(ChatGroup("2026-11-26", listOf(message("2026-11-26", "1", "a"), message("2026-11-26", "2", "b")))),
+            supplements = listOf(supplement("s1", "2026-11-26", "c"))
+        )
+        assertEquals(3, countTimelineEntries(days))
+    }
+
+    @Test
+    fun `timeline day options union chats and supplements newest first`() {
+        val options = timelineDayOptions(
+            chats = listOf(ChatGroup("2026-11-26", emptyList())),
+            supplements = listOf(supplement("s1", "2026-11-30", "散步"), supplement("s2", "2026-11-26", "喝咖啡"))
+        )
+        assertEquals(listOf("2026-11-30", "2026-11-26"), options)
+    }
+
     @Test
     fun `self messages are mine`() {
         assertTrue(message("d", "1", "x", MessageRole.SELF).isMine())

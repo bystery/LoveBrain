@@ -6,6 +6,7 @@ import com.lovebrain.app.domain.port.KnowledgeArchivePort
 import com.lovebrain.app.domain.port.KnowledgeRepository
 import com.lovebrain.app.domain.port.PersonCatalogField
 import com.lovebrain.app.domain.port.PersonContextRepository
+import com.lovebrain.app.domain.port.ProfileRepository
 import com.lovebrain.app.domain.port.ReplyCandidateRepository
 import com.lovebrain.app.domain.usecase.BackgroundKnowledgeCoordinator
 import com.lovebrain.app.domain.usecase.SavePersonUseCase
@@ -26,6 +27,7 @@ import com.lovebrain.app.model.KnowledgeExportEnvelope
 import com.lovebrain.app.model.PersonDetail
 import com.lovebrain.app.model.PersonDraft
 import com.lovebrain.app.model.PersonId
+import com.lovebrain.app.model.UserProfile
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Job
 import kotlinx.coroutines.flow.MutableSharedFlow
@@ -50,11 +52,15 @@ class KnowledgeViewModel(
     private val candidates: ReplyCandidateRepository,
     private val backgroundCoordinator: BackgroundKnowledgeCoordinator,
     private val archive: KnowledgeArchivePort,
+    private val profile: ProfileRepository,
     private val appScope: CoroutineScope
 ) : ViewModel() {
 
     private val _uiState = MutableStateFlow(KnowledgeUiState())
     val uiState: StateFlow<KnowledgeUiState> = _uiState.asStateFlow()
+
+    /** 「我」的真实资料：纪事页聊天记录右侧头像用它渲染。 */
+    val selfProfile: StateFlow<UserProfile?>
 
     private val _effects = MutableSharedFlow<KnowledgeEffect>(extraBufferCapacity = 16)
     val effects: SharedFlow<KnowledgeEffect> = _effects.asSharedFlow()
@@ -67,6 +73,11 @@ class KnowledgeViewModel(
     private val catalogRequestIds = mutableMapOf<Pair<PersonId, CatalogKind>, Long>()
 
     init {
+        selfProfile = MutableStateFlow<UserProfile?>(null).also { flow ->
+            viewModelScope.launch {
+                profile.observeProfile().collect { value -> flow.value = value }
+            }
+        }
         viewModelScope.launch {
             repository.observeSnapshot().collect { snapshot ->
                 _uiState.update { state ->

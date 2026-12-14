@@ -22,19 +22,23 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.unit.dp
+import com.lovebrain.app.core.designsystem.LbIcons
 import com.lovebrain.app.core.designsystem.LoveBrainTheme
 import com.lovebrain.app.core.designsystem.PersonPalette
 import com.lovebrain.app.model.ChatGroup
 import com.lovebrain.app.model.ChatRecord
 import com.lovebrain.app.model.PersonSummary
+import com.lovebrain.app.model.UserProfile
 
 /** 一天的聊天：居中日期头，下面是这一天的气泡，间隔 8。 */
 @Composable
-internal fun ChatDayGroup(group: ChatGroup, summary: PersonSummary, tone: PersonPalette) {
+internal fun ChatDayGroup(group: ChatGroup, summary: PersonSummary, self: UserProfile?, tone: PersonPalette) {
     Column(modifier = Modifier.fillMaxWidth()) {
         ChatDayHeader(day = group.dayKey)
         Column(verticalArrangement = Arrangement.spacedBy(KnowledgeSpec.CHAT_LIST_GAP)) {
-            group.messages.forEach { message -> ChatBubble(message = message, summary = summary, tone = tone) }
+            group.messages.forEach { message ->
+                ChatBubble(message = message, summary = summary, self = self, tone = tone)
+            }
         }
     }
 }
@@ -67,9 +71,10 @@ private fun ChatDayHeader(day: String) {
  * 左右完全对称的气泡布局：
  * - 对方在左、我方在右，均以顶角对齐头像且尖角靠向己侧头像；
  * - 基于整行可用宽度计算同一气泡最大宽度上限，避免左右气泡最大宽度不等或挤掉右侧头像。
+ * - 我方头像用 [ChatSelfAvatar] 画真实个人头像（资料缺失时回退轻柔默认图标）。
  */
 @Composable
-internal fun ChatBubble(message: ChatRecord, summary: PersonSummary, tone: PersonPalette) {
+internal fun ChatBubble(message: ChatRecord, summary: PersonSummary, self: UserProfile?, tone: PersonPalette) {
     val palette = LoveBrainTheme.colors
     val mine = message.isMine()
     BoxWithConstraints(modifier = Modifier.fillMaxWidth()) {
@@ -118,17 +123,30 @@ internal fun ChatBubble(message: ChatRecord, summary: PersonSummary, tone: Perso
             }
             if (mine) {
                 Spacer(modifier = Modifier.width(KnowledgeSpec.CHAT_ROW_GAP))
-                Box(
-                    modifier = Modifier
-                        .size(KnowledgeSpec.CHAT_AVATAR)
-                        .clip(RoundedCornerShape(KnowledgeSpec.CHAT_AVATAR_RADIUS))
-                        .background(KnowledgeSpec.CHAT_ME_PLATE)
-                        .border(KnowledgeSpec.CARD_BORDER_WIDTH, palette.line, RoundedCornerShape(KnowledgeSpec.CHAT_AVATAR_RADIUS)),
-                    contentAlignment = Alignment.Center
-                ) {
-                    Text("我", style = KnowledgeText.MeBox, color = palette.accent)
-                }
+                ChatSelfAvatar(self = self)
             }
+        }
+    }
+}
+
+/** 我方消息右侧的头像：真实个人资料优先，资料未就绪时回退轻柔默认图标。 */
+@Composable
+private fun ChatSelfAvatar(self: UserProfile?) {
+    val palette = LoveBrainTheme.colors
+    val plate = Modifier
+        .size(KnowledgeSpec.CHAT_AVATAR)
+        .clip(RoundedCornerShape(KnowledgeSpec.CHAT_AVATAR_RADIUS))
+        .background(KnowledgeSpec.CHAT_ME_PLATE)
+        .border(KnowledgeSpec.CARD_BORDER_WIDTH, palette.line, RoundedCornerShape(KnowledgeSpec.CHAT_AVATAR_RADIUS))
+    if (self != null) {
+        PersonPortrait(
+            avatarIndex = self.avatarIndex,
+            photoFileName = self.photoPath,
+            modifier = plate
+        )
+    } else {
+        Box(modifier = plate, contentAlignment = Alignment.Center) {
+            KnowledgeIcon(imageVector = LbIcons.Person, tint = palette.accent, modifier = Modifier.size(16.dp))
         }
     }
 }

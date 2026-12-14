@@ -23,9 +23,12 @@ import com.lovebrain.app.core.designsystem.LbFieldInput
 import com.lovebrain.app.core.designsystem.LbIcons
 import com.lovebrain.app.core.designsystem.LoveBrainTheme
 import com.lovebrain.app.core.designsystem.PersonPalette
+import com.lovebrain.app.model.ChatGroup
 import com.lovebrain.app.model.PersonDetail
+import com.lovebrain.app.model.PersonSummary
 import com.lovebrain.app.model.ReplyCandidate
 import com.lovebrain.app.model.SupplementItem
+import com.lovebrain.app.model.UserProfile
 
 /** 纪事 Tab 的对外事件。 */
 class RecordCallbacks(
@@ -37,12 +40,14 @@ class RecordCallbacks(
 )
 
 /**
- * Tab「纪事」：补充互动卡 → 聊天工具栏（有聊天才显示搜索 + 按天胶囊）→ 聊天列表 → 脚注。
+ * Tab「纪事」：搜索工具栏（有内容才显示）→ 聊天与补充互动融合的按天时间线 → 脚注。
+ * 补充互动不再是顶部独立大卡，而是作为居中小字条融入每一天的分组。
  */
 @Composable
 fun RecordTab(
     detail: PersonDetail,
     tone: PersonPalette,
+    self: UserProfile?,
     query: String,
     selectedDay: String?,
     archivedCandidates: List<ReplyCandidate>,
@@ -51,35 +56,18 @@ fun RecordTab(
 ) {
     val palette = LoveBrainTheme.colors
     val hasChats = detail.chats.isNotEmpty()
-    val visible = filterChats(detail.chats, query, selectedDay)
-    val days = chatDayOptions(detail.chats)
+    val hasSupplements = detail.supplements.isNotEmpty()
+    val days = timelineDayOptions(detail.chats, detail.supplements)
+    val visible = filterTimeline(days, query, selectedDay, supplementKindLabel = { it.kind.label })
 
-    if (detail.supplements.isNotEmpty()) {
-        DetailCard(modifier = Modifier.padding(bottom = KnowledgeSpec.CARD_GAP)) {
-            CardHeader(title = "补充互动", icon = LbIcons.Notebook, note = "${detail.supplements.size} 条")
-            Column(
-                modifier = Modifier.padding(top = KnowledgeSpec.SUPP_ITEMS_TOP),
-                verticalArrangement = Arrangement.spacedBy(KnowledgeSpec.SUPP_ITEM_GAP)
-            ) {
-                sortedSupplements(detail.supplements).forEach { item ->
-                    RecordSupplement(
-                        item = item,
-                        focused = item.id == focusedSupplementId,
-                        onEdit = { callbacks.onEditSupplement(item) }
-                    )
-                }
-            }
-        }
-    }
-
-    if (hasChats) {
+    if (hasChats || hasSupplements) {
         ChatToolbar(query = query, days = days, selectedDay = selectedDay, callbacks = callbacks)
     }
 
     if (visible.isEmpty()) {
         Column(modifier = Modifier.testTag(KnowledgeTags.CHAT_EMPTY)) {
             DetailCard {
-                if (!hasChats) {
+                if (!hasChats && !hasSupplements) {
                     EmptyBlock(
                         text = "还没有聊天记录。",
                         icon = LbIcons.Chat,
@@ -88,7 +76,7 @@ fun RecordTab(
                     )
                 } else {
                     EmptyBlock(
-                        text = "没有匹配的聊天记录。",
+                        text = "没有匹配的记录。",
                         icon = LbIcons.Chat,
                         actionLabel = "清除筛选",
                         onAction = {
@@ -101,12 +89,19 @@ fun RecordTab(
         }
     } else {
         Column(modifier = Modifier.testTag(KnowledgeTags.CHAT_LIST)) {
-            visible.forEach { group ->
-                ChatDayGroup(group = group, summary = detail.summary, tone = tone)
+            visible.forEach { day ->
+                TimelineDayGroup(
+                    day = day,
+                    summary = detail.summary,
+                    self = self,
+                    tone = tone,
+                    focusedSupplementId = focusedSupplementId,
+                    onEditSupplement = callbacks.onEditSupplement
+                )
             }
         }
         Text(
-            text = "${countMessages(visible)} 条消息 · ${if (query.isNotBlank() || selectedDay != null) "筛选结果" else "全部记录"}",
+            text = "${countTimelineEntries(visible)} 条记录 · ${if (query.isNotBlank() || selectedDay != null) "筛选结果" else "全部记录"}",
             style = KnowledgeText.ChatFoot,
             color = KnowledgeInk.ink(palette, KnowledgeInk.SUB),
             textAlign = TextAlign.Center,
@@ -121,7 +116,43 @@ fun RecordTab(
     }
 }
 
-/** 搜索框 + 按天筛选轨道（仅在有聊天记录时显示）。 */
+/** 一天的统一时间线分组：日期头 → 聊天气泡（保持原序）→ 补充互动小字条。 */
+@Composable
+private fun TimelineDayGroup(
+    day: TimelineDay,
+    summary: PersonSummary,
+    self: UserProfile?,
+    tone: PersonPalette,
+    focusedSupplementId: String?,
+    onEditSupplement: (SupplementItem) -> Unit
+) {
+    Column(modifier = Modifier.fillMaxWidth()) {
+        if (day.messages.isNotEmpty()) {
+            ChatDayGroup(
+                group = ChatGroup(dayKey = day.dayKey, messages = day.messages),
+                summary = summary,
+                self = self,
+                tone = tone
+            )
+        }
+        if (day.supplements.isNotEmpty()) {
+            Column(
+                modifier = Modifier.padding(top = if (day.messages.isEmpty()) 0.dp else KnowledgeSpec.CHAT_LIST_GAP),
+                verticalArrangement = Arrangement.spacedBy(KnowledgeSpec.CHAT_LIST_GAP)
+            ) {
+                day.supplements.forEach { item ->
+                    SupplementStrip(
+                        item = item,
+                        focused = item.id == focusedSupplementId,
+                        onEdit = { onEditSupplement(item) }
+                    )
+                }
+            }
+        }
+    }
+}
+
+/** 搜索框 + 按天筛选轨道（仅在时间线有内容时显示）。 */
 @Composable
 private fun ChatToolbar(query: String, days: List<String>, selectedDay: String?, callbacks: RecordCallbacks) {
     LbFieldInput(

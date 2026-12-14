@@ -22,6 +22,7 @@ import androidx.test.core.app.ApplicationProvider
 import com.lovebrain.app.core.designsystem.LoveBrainTheme
 import com.lovebrain.app.domain.port.KnowledgeArchivePort
 import com.lovebrain.app.domain.port.PrivateMediaKey
+import com.lovebrain.app.domain.port.ProfileRepository
 import com.lovebrain.app.data.media.PrivateMediaStore
 import com.lovebrain.app.ui.media.LocalPrivateMediaStore
 import com.lovebrain.app.core.testing.UiProbeApplication
@@ -33,6 +34,7 @@ import com.lovebrain.app.feature.knowledge.EditorState
 import com.lovebrain.app.model.CommitResult
 import com.lovebrain.app.model.PersonId
 import com.lovebrain.app.model.ReplyCandidate
+import com.lovebrain.app.model.UserProfile
 import com.lovebrain.app.viewmodel.KnowledgeViewModel
 import io.mockk.coEvery
 import io.mockk.every
@@ -151,6 +153,9 @@ class KnowledgeRoomTimingTest {
             },
             backgroundCoordinator = mockk<BackgroundKnowledgeCoordinator>(relaxed = true),
             archive = mockk<KnowledgeArchivePort>(),
+            profile = mockk<ProfileRepository> {
+                every { observeProfile() } returns MutableStateFlow(UserProfile())
+            },
             appScope = kotlinx.coroutines.MainScope()
         )
         val privateMedia = PrivateMediaStore(app, room.db)

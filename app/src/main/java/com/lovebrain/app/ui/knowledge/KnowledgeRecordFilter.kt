@@ -48,3 +48,70 @@ fun sortedSupplements(items: List<SupplementItem>): List<SupplementItem> =
 
 /** 消息是否由「我」发出（右气泡）。 */
 fun ChatRecord.isMine(): Boolean = role == MessageRole.SELF
+
+/** 统一时间线里的一天：聊天气泡与补充互动小字条按原始顺序共存。 */
+data class TimelineDay(
+    val dayKey: String,
+    val messages: List<ChatRecord>,
+    val supplements: List<SupplementItem>
+) {
+    val isEmpty: Boolean get() = messages.isEmpty() && supplements.isEmpty()
+}
+
+/**
+ * 把聊天记录与补充互动按 YYYY-MM-DD 融合为统一的按天时间线：
+ * - 只有补充互动、没有聊天的日期也正常建组；
+ * - 组内聊天保持原顺序，补充互动按「同日创建倒序」排在当天聊天之后；
+ * - 输出按日期降序（最近的在前）。
+ */
+fun mergeTimelineDays(chats: List<ChatGroup>, supplements: List<SupplementItem>): List<TimelineDay> {
+    val byDay = linkedMapOf<String, TimelineDay>()
+    chats.forEach { group ->
+        byDay[group.dayKey] = TimelineDay(
+            dayKey = group.dayKey,
+            messages = group.messages,
+            supplements = byDay[group.dayKey]?.supplements.orEmpty()
+        )
+    }
+    sortedSupplements(supplements).forEach { item ->
+        val existing = byDay[item.date]
+        byDay[item.date] = if (existing == null) {
+            TimelineDay(dayKey = item.date, messages = emptyList(), supplements = listOf(item))
+        } else {
+            existing.copy(supplements = existing.supplements + item)
+        }
+    }
+    return byDay.values.sortedByDescending { it.dayKey }
+}
+
+/**
+ * 时间线过滤：关键词与日期同时作用于聊天气泡与补充互动，两者都空的日期整组丢弃。
+ * 补充互动按「种类标签 + 正文」匹配；聊天按正文匹配。
+ */
+fun filterTimeline(
+    days: List<TimelineDay>,
+    query: String,
+    dayKey: String?,
+    supplementKindLabel: (SupplementItem) -> String
+): List<TimelineDay> {
+    val needle = query.trim().lowercase()
+    return days
+        .filter { dayKey == null || it.dayKey == dayKey }
+        .mapNotNull { day ->
+            val keptMessages = day.messages.filter { needle.isEmpty() || it.text.lowercase().contains(needle) }
+            val keptSupplements = day.supplements.filter {
+                needle.isEmpty() || it.text.lowercase().contains(needle) ||
+                    supplementKindLabel(it).lowercase().contains(needle)
+            }
+            if (keptMessages.isEmpty() && keptSupplements.isEmpty()) null
+            else day.copy(messages = keptMessages, supplements = keptSupplements)
+        }
+}
+
+/** 过滤后时间线的总条目数（聊天气泡 + 补充互动小字条）。 */
+fun countTimelineEntries(days: List<TimelineDay>): Int =
+    days.sumOf { it.messages.size + it.supplements.size }
+
+/** 时间线里可选的日期（聊天与补充互动的并集），按天Key降序（最近的在前）。 */
+fun timelineDayOptions(chats: List<ChatGroup>, supplements: List<SupplementItem>): List<String> =
+    mergeTimelineDays(chats, supplements).map { it.dayKey }

@@ -145,6 +145,9 @@ class KnowledgeShellLockTest {
             candidates = FakeReplyCandidateRepository(),
             backgroundCoordinator = backgroundCoordinator(),
             archive = mockk<KnowledgeArchivePort>(),
+            profile = mockk<ProfileRepository> {
+                every { observeProfile() } returns MutableStateFlow(UserProfile())
+            },
             appScope = kotlinx.coroutines.MainScope()
         )
         shellVm = AppShellViewModel(

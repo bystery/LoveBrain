@@ -151,7 +151,7 @@ val appModule = module {
     // ═══ 按业务域拆分的 5 个独立 ViewModel ═══
     viewModel { AppShellViewModel(get(), get(), get()) }
     viewModel { HomeViewModel(get(), get(), get(), get(), get(), get(), get(), get(), get(), get()) }
-    viewModel { KnowledgeViewModel(get(), get(), get(), get(), get(), get(), get()) }
+    viewModel { KnowledgeViewModel(get(), get(), get(), get(), get(), get(), get(), get()) }
     viewModel { ProfileViewModel(get()) }
 
     factory {
