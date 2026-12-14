@@ -33,8 +33,8 @@ import org.robolectric.annotation.GraphicsMode
  * [LbFieldInput] 的几何不变量，用 NATIVE 图形模式量真实字体度量（Roboto + NotoSansCJK）。
  *
  * 只断言对所有字体都成立的不变量，不写死像素值：
- * 空 / 英文两态行盒等高，光标恒贴合整行行盒；中文态行高由字体决定，只断言「不缩、不裁、光标仍在行内」；
- * 多行框首行贴顶，行数变化只向下生长。
+ * 空 / 英文两态行盒等高；拉丁与数字的光标贴字形、不撑到 lineHeight（142 的 `Trim.Both` 行为）；
+ * 中文态行高由字体决定，只断言「不缩、不裁、光标 = 行盒、混排不额外加高」；多行框首行贴顶，行数变化只向下生长。
  */
 @RunWith(RobolectricTestRunner::class)
 @Config(application = UiProbeApplication::class, sdk = [35],
@@ -101,10 +101,13 @@ class LbFieldInputGeometryTest {
     }
 
     /**
-     * 光标矩形按定义是 getLineTop..getLineBottom；这条守住的是「单行框没有纵向裁切」，
-     * 一旦回退成纵向滚动布局，节点比段落矮，光标就会被裁进行盒。
+     * 142 契约：单行有字段落的行盒走 Compose 默认 `Trim.Both`，光标（getLineTop..getLineBottom）因此贴着字形。
+     * `Trim.None` 会把行盒撑满 lineHeight——那正是「光标比数字高」的根因。
+     *
+     * 前三条断言「光标 = 行盒」在两种 Trim 下都成立，守的是「单行框没有纵向裁切」；
+     * 真正区分两种 Trim 的是最后一条：拉丁 / 数字的字形高低于 lineHeight，`Trim.None` 下光标会撑到 lineHeight 而变红。
      */
-    private fun assertCursorSpansLineBox(text: String) {
+    private fun assertCursorHugsGlyphs(text: String) {
         mount(maxLines = 1)
         type(text)
         val layout = layoutOf()
@@ -113,18 +116,48 @@ class LbFieldInputGeometryTest {
         assertEquals("「$text」光标顶边必须贴行盒顶", layout.getLineTop(0), cursor.top, 1f)
         assertEquals("「$text」光标底边必须贴行盒底", layout.getLineBottom(0), cursor.bottom, 1f)
         assertEquals("「$text」文本节点必须装得下整行", layout.getLineBottom(0), editableBounds().height, 1f)
+        val lineHeightPx = with(rule.density) { layout.layoutInput.style.lineHeight.toPx() }
+        assertTrue(
+            "「$text」光标高(${cursor.height})必须贴字形，不得撑到 lineHeight($lineHeightPx)",
+            cursor.height < lineHeightPx - 1f
+        )
     }
 
     // 每种输入各成一条用例：Compose 测试规则禁止同一用例内二次 setContent，多态不能在一个用例里循环挂载。
 
     @Test
-    fun `cursor spans the whole line box for latin text`() = assertCursorSpansLineBox("Abc")
+    fun `cursor hugs the glyphs for latin text`() = assertCursorHugsGlyphs("Abc")
 
     @Test
-    fun `cursor spans the whole line box for cjk text`() = assertCursorSpansLineBox("你好")
+    fun `cursor hugs the glyphs for digits`() = assertCursorHugsGlyphs("1234567890")
 
+    /**
+     * 中文字体（NotoSansCJK）的原生行高高于 lineHeight，库对这种段落不套行高（字节码 `chooseHeight`：
+     * 字体原生高 > lineHeight 时首行即 return），所以中文行盒本就贴字形，`Trim` 对它不起作用——
+     * 「低于 lineHeight」的守卫在这里会误红，不能套用。
+     *
+     * 守的是另一条不变量：含中文的行盒只由中文字体决定。纯中文与中英混排的行盒必须等高、光标恒等于行盒；
+     * 任何给拉丁部分单独加行高余量的样式，都会让混排行盒高过纯中文而变红。
+     */
     @Test
-    fun `cursor spans the whole line box for mixed text`() = assertCursorSpansLineBox("你好Abc")
+    fun `cursor hugs the glyphs for cjk and mixed text`() {
+        mount(maxLines = 1)
+        type("你好")
+        val cjkLayout = layoutOf()
+        val cjk = cjkLayout.getCursorRect(cjkLayout.layoutInput.text.text.length)
+        assertEquals("「你好」单行框只许有一行", 1, cjkLayout.lineCount)
+        assertEquals("「你好」光标顶边必须贴行盒顶", cjkLayout.getLineTop(0), cjk.top, 1f)
+        assertEquals("「你好」光标底边必须贴行盒底", cjkLayout.getLineBottom(0), cjk.bottom, 1f)
+
+        // 同一节点上追加拉丁字符再量（不能二次 setContent）：中英混排的行盒不得比纯中文高
+        type("Abc")
+        val mixedLayout = layoutOf()
+        val mixed = mixedLayout.getCursorRect(mixedLayout.layoutInput.text.text.length)
+        assertEquals("「你好Abc」单行框只许有一行", 1, mixedLayout.lineCount)
+        assertEquals("中英混排的行盒不得比纯中文高（拉丁部分不许被额外加行高余量）", cjk.height, mixed.height, 1f)
+        assertEquals("「你好Abc」光标顶边必须贴行盒顶", mixedLayout.getLineTop(0), mixed.top, 1f)
+        assertEquals("「你好Abc」光标底边必须贴行盒底", mixedLayout.getLineBottom(0), mixed.bottom, 1f)
+    }
 
     @Test
     fun `cjk text is never squeezed below its natural line height`() {
