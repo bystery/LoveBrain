@@ -44,26 +44,44 @@ internal object OpenAiChatWire {
     /** 流结束标记 */
     const val SSE_DONE = "[DONE]"
 
-    /** thinking 参数 wire shape 降级候选列表（高推理档位，末位兜底直出不传参数） */
+    /**
+     * thinking 参数 wire shape 降级候选列表（严格单向推进，绝不重复已失败的形态）。
+     * 0/1 是直出链：首选显式关闭思考——推理模型（Doubao/Qwen3/DeepSeek/Gemini 等）默认
+     * 深思考会让首字干等 20-30s 并白烧思考 token；thinking 参数本身被拒收时降级为不带任何
+     * thinking 族参数。2..5 是思考链：跨厂商 HIGH 档思考参数。
+     */
     private val THINKING_WIRE_SHAPES = listOf(
-        "reasoning_effort",     // 0: OpenAI / Gemini / OpenRouter / vLLM 标准
-        "thinking.type+effort", // 1: Volcano / Ark 及混合网关
-        "thinking.type",        // 2: DeepSeek / Zhipu
-        "enable_thinking",      // 3: Qwen / DashScope
-        "none"                  // 4: 兜底直出（不传任何 thinking 族参数）
+        "thinking.disabled",    // 0: 直出首选——显式 thinking.type=disabled（Volcano/Ark/DeepSeek/Zhipu）
+        "none",                 // 1: 直出兜底——不传任何 thinking 族参数（通用 OpenAI 兼容）
+        "reasoning_effort",     // 2: OpenAI / Gemini / OpenRouter / vLLM 标准
+        "thinking.type+effort", // 3: Volcano / Ark 及混合网关
+        "thinking.type",        // 4: DeepSeek / Zhipu
+        "enable_thinking"       // 5: Qwen / DashScope
     )
 
-    internal val DIRECT_SHAPE_INDEX: Int = THINKING_WIRE_SHAPES.lastIndex
+    /** 直出链首选形状：显式下发 thinking.type=disabled。 */
+    internal val DIRECT_SHAPE_INDEX: Int = 0
 
-    /** 单次请求的思考形态：[enableThinking] 决定是否携带 thinking 族字段，[shapeIndex] 指定参数格式或 `"none"` 直出。 */
+    /** 直出兜底形状：不带任何 thinking 族参数。 */
+    private val DIRECT_FALLBACK_INDEX: Int = 1
+
+    /** 思考链起始形状。 */
+    private val THINKING_SHAPE_START: Int = 2
+
+    /**
+     * 单次请求的思考形态：[enableThinking] 决定是否携带 thinking 族字段，[shapeIndex] 指定参数格式；
+     * [escalatedFromDirect] 标记这条思考请求是直出被「强制要求思考」拒收后的升级重发——
+     * 升级链用低延迟 reasoning_effort=low 保首字速度，任务本就要思考的链路保持 high。
+     */
     data class ThinkingAttempt(
         val enableThinking: Boolean,
-        val shapeIndex: Int
+        val shapeIndex: Int,
+        val escalatedFromDirect: Boolean = false
     )
 
-    /** 根据任务初始偏好返回首次请求形态：开启思考从 shape 0 起步，直出从 `"none"` 起步。 */
+    /** 根据任务初始偏好返回首次请求形态：开启思考从思考链起步，直出从显式 disabled 起步。 */
     fun initialThinkingAttempt(enableThinking: Boolean): ThinkingAttempt =
-        if (enableThinking) ThinkingAttempt(enableThinking = true, shapeIndex = 0)
+        if (enableThinking) ThinkingAttempt(enableThinking = true, shapeIndex = THINKING_SHAPE_START)
         else ThinkingAttempt(enableThinking = false, shapeIndex = DIRECT_SHAPE_INDEX)
 
     /**
@@ -78,10 +96,11 @@ internal object OpenAiChatWire {
      * 用冻结的 [config] 构建请求体，禁止再读取实时工单。
      *
      * 任务级思考模式控制（支持双向自动兜底）：
-     * - [enableThinking] 为 false：首选不发任何 thinking 族字段的直出模式；
-     *   若模型拒收直出并要求思考/推理，调用方自动切入思考参数重试；
-     * - [enableThinking] 为 true：按 [thinkingShapeIndex]
-     *   依次尝试跨厂商 HIGH 档思考参数，全部被拒时自动降级到 `"none"` 直出重发。
+     * - [enableThinking] 为 false：首选显式下发 `thinking.type=disabled`（根治推理模型
+     *   默认深思考导致的首字干等与思考 token 白烧）；thinking 参数被拒收时降级为
+     *   不带任何 thinking 族字段；若模型强制要求思考/推理，调用方自动切入思考参数重试；
+     * - [enableThinking] 为 true：按 [thinkingShapeIndex] 依次尝试跨厂商 HIGH 档思考参数，
+     *   全部被拒时自动降级到 `"none"` 直出重发。
      */
     fun buildRequestBody(
         config: ProviderRequestConfig,
@@ -90,7 +109,8 @@ internal object OpenAiChatWire {
         temperature: Double,
         stream: Boolean,
         enableThinking: Boolean = false,
-        thinkingShapeIndex: Int = 0
+        thinkingShapeIndex: Int = 0,
+        escalatedFromDirect: Boolean = false
     ): String {
         val body = buildJsonObject {
             put("model", config.model)
@@ -100,12 +120,15 @@ internal object OpenAiChatWire {
                 putJsonObject("stream_options") { put("include_usage", true) }
             }
             if (enableThinking) {
+                // 升级链（直出被强制思考拒收后的重发）用低延迟 low 档保首字速度；
+                // 任务本就要求思考的链路保持 high
+                val effort = if (escalatedFromDirect) "low" else "high"
                 when (THINKING_WIRE_SHAPES.getOrNull(thinkingShapeIndex)) {
-                    "reasoning_effort" -> put("reasoning_effort", "high")
+                    "reasoning_effort" -> put("reasoning_effort", effort)
                     "thinking.type+effort" -> {
                         putJsonObject("thinking") {
                             put("type", "enabled")
-                            put("reasoning_effort", "high")
+                            put("reasoning_effort", effort)
                         }
                     }
                     "thinking.type" -> {
@@ -116,6 +139,10 @@ internal object OpenAiChatWire {
                     "enable_thinking" -> put("enable_thinking", true)
                     // "none"：不发送任何 thinking 族参数
                 }
+            } else if (thinkingShapeIndex == DIRECT_SHAPE_INDEX) {
+                putJsonObject("thinking") { put("type", "disabled") }
+            } else {
+                // 直出兜底（"none"）：供应商拒收 thinking 参数时不带任何 thinking 族字段
             }
             putJsonObject("response_format") { put("type", "text") }
             put("messages", buildJsonArray {
@@ -134,19 +161,21 @@ internal object OpenAiChatWire {
 
     /**
      * 当前 wire shape 被供应商拒收后的下一种；已没有下一种则返回 null——
-     * 0..3 为 thinking 参数候选，4("none") 为不带参数直出。
+     * 0..5 依次为：直出显式 disabled → 直出无参 → reasoning_effort → thinking.type+effort
+     * → thinking.type → enable_thinking。
      */
     fun nextThinkingShape(current: Int): Int? =
-        (current + 1).takeIf { it in 0 until THINKING_WIRE_SHAPES.size }
+        (current + 1).takeIf { it in THINKING_WIRE_SHAPES.indices }
 
     /**
      * 一次失败之后该不该切换思考/直出形态重发——流式与非流式两条链共用的唯一判据。
      *
      * 双向自动兜底（严格单向推进，绝不重复已经失败过的形态）：
-     * - 起始思考（[initialThinking] == true）：依次尝试 0 -> 1 -> 2 -> 3 -> 直出(false, 4)，直出仍败则停止；
-     * - 起始直出（[initialThinking] == false）：直出(false, 4) 若因要求思考模式被拒，自动切入思考
-     *   0 -> 1 -> 2 -> 3，试完不再回退到已失败的直出(4)；若因 stream_options/response_format 等无关字段
-     *   失败，返回 null 不重发。
+     * - 起始思考（[initialThinking] == true）：依次尝试 2 -> 3 -> 4 -> 5 -> 直出(1, 无参)，仍败则停止；
+     * - 起始直出（[initialThinking] == false）：显式 disabled(0) 被「要求开启思考」拒收时，
+     *   先降到无参直出(1) 再试；仍被拒（强制思考模型）才升级切入思考链
+     *   2 -> 3 -> 4 -> 5（升级链 reasoning_effort=low 保首字），试完不再回退到已失败的直出；
+     *   若因 stream_options/response_format 等无关字段失败，返回 null 不重发。
      */
     fun shouldRetryNextShape(
         initialThinking: Boolean,
@@ -155,23 +184,56 @@ internal object OpenAiChatWire {
     ): ThinkingAttempt? {
         if (!isThinkingShapeRejection(current, failure)) return null
         return if (current.enableThinking) {
-            val next = nextThinkingShape(current.shapeIndex) ?: return null
-            // 起始就是直出时，直出已失败过，thinking 0..3 试完即止
-            if (!initialThinking && next == DIRECT_SHAPE_INDEX) return null
+            // 思考链 2..5 全部被拒后，兜底回无参直出（与旧「思考降直出」语义一致）
+            val next = if (current.shapeIndex == THINKING_WIRE_SHAPES.lastIndex) {
+                DIRECT_FALLBACK_INDEX
+            } else {
+                nextThinkingShape(current.shapeIndex) ?: return null
+            }
+            // 起始就是直出时，直出已失败过，thinking 2..5 试完即止
+            if (!initialThinking && next == DIRECT_FALLBACK_INDEX) return null
             ThinkingAttempt(
-                enableThinking = next != DIRECT_SHAPE_INDEX,
-                shapeIndex = next
+                enableThinking = next != DIRECT_FALLBACK_INDEX,
+                shapeIndex = next,
+                escalatedFromDirect = current.escalatedFromDirect
             )
         } else {
-            // 仅当任务本就从直出开始时，才允许切入 thinking 链；从 thinking 降级到直出后再败不回头
-            if (initialThinking) return null
-            ThinkingAttempt(enableThinking = true, shapeIndex = 0)
+            // 直出链内部先降级：显式 disabled 被拒 → 无参直出（不算切入思考，effort 语义不变）
+            if (current.shapeIndex == DIRECT_SHAPE_INDEX && !current.escalatedFromDirect) {
+                ThinkingAttempt(enableThinking = false, shapeIndex = DIRECT_FALLBACK_INDEX)
+            } else if (initialThinking) {
+                // 从思考降级到直出后再败不回头切入思考
+                null
+            } else {
+                // 直出（无参兜底也）被强制思考拒收 → 升级切入思考链，effort=low
+                ThinkingAttempt(
+                    enableThinking = true,
+                    shapeIndex = THINKING_SHAPE_START,
+                    escalatedFromDirect = true
+                )
+            }
         }
     }
 
-    fun isThinkingShapeRejection(current: ThinkingAttempt, failure: ProviderFailure): Boolean =
-        !failure.isConfigProblem &&
-            (if (current.enableThinking) failure.thinkingParamRejected else failure.directModeRejected)
+    /** 直出链首选形状会实际发送的 thinking 族参数名（用于归因「被拒的是不是我们发的字段」）。 */
+    private val THINKING_FAMILY_PARAMS = setOf("thinking", "reasoning_effort", "enable_thinking")
+
+    fun isThinkingShapeRejection(current: ThinkingAttempt, failure: ProviderFailure): Boolean {
+        if (failure.isConfigProblem) return false
+        // 直出首选实际发送了 thinking.type=disabled：被拒的须是 thinking 族参数
+        //（按 rejectedParameter 归因，stream_options 等无关字段被拒不重发），
+        // 或模型强制要求开启思考——两种都要换形态重发
+        val rejectedParam = failure.rejectedParameter
+        return when {
+            current.enableThinking -> failure.thinkingParamRejected
+            current.shapeIndex == DIRECT_SHAPE_INDEX ->
+                failure.directModeRejected ||
+                    (failure.thinkingParamRejected && rejectedParam != null &&
+                        rejectedParam in THINKING_FAMILY_PARAMS)
+            // 直出兜底（不带任何参数）：只有强制要求思考才升级
+            else -> failure.directModeRejected
+        }
+    }
 
     /**
      * 使用冻结的 [config] 构建请求，禁止再读取实时工单。

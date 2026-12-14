@@ -44,40 +44,42 @@ class ThinkingWireShapeTest {
     private fun JsonObject.thinkingKeys() =
         keys.filter { it in setOf("thinking", "reasoning_effort", "enable_thinking") }
 
-    // ═══════════ enableThinking == false：绝不注入任何 thinking 族字段 ═══════════
+    // ═══════════ enableThinking == false：首选显式 disabled，拒收后降级为不带任何参数 ═══════════
 
     @Test
-    fun `disabled thinking emits zero thinking family fields`() {
-        val body = body(enableThinking = false)
-        assertTrue("关闭思考时不得向通用 OpenAI 协议注入非标准字段：${body.thinkingKeys()}", body.thinkingKeys().isEmpty())
+    fun `direct mode first attempt explicitly disables thinking`() {
+        val body = body(enableThinking = false, shape = OpenAiChatWire.DIRECT_SHAPE_INDEX)
+        val thinking = body["thinking"]!!.jsonObject
+        assertEquals("disabled", thinking["type"]!!.jsonPrimitive.content)
+        assertFalse(thinking.containsKey("reasoning_effort"))
     }
 
     @Test
-    fun `disabled thinking emits zero thinking fields regardless of shape index`() {
-        (0..5).forEach { shape ->
+    fun `direct mode fallback shape emits zero thinking family fields`() {
+        (1..5).forEach { shape ->
             assertTrue("shape=$shape", body(enableThinking = false, shape = shape).thinkingKeys().isEmpty())
         }
     }
 
     @Test
-    fun `disabled thinking still carries the standard chat completion fields`() {
-        val body = body(enableThinking = false)
+    fun `direct mode still carries the standard chat completion fields`() {
+        val body = body(enableThinking = false, shape = 1)
         assertEquals("m", body["model"]!!.jsonPrimitive.content)
         assertEquals(setOf("model", "temperature", "response_format", "messages"), body.keys)
     }
 
-    // ═══════════ enableThinking == true：按 5 级 shape 依次降级到 none ═══════════
+    // ═══════════ enableThinking == true：按思考链 shape 2..5 依次降级到直出兜底 ═══════════
 
     @Test
-    fun `enabled thinking shape 0 sends reasoning_effort high`() {
-        val body = body(enableThinking = true, shape = 0)
+    fun `enabled thinking shape 2 sends reasoning_effort high`() {
+        val body = body(enableThinking = true, shape = 2)
         assertEquals(listOf("reasoning_effort"), body.thinkingKeys())
         assertEquals("high", body["reasoning_effort"]!!.jsonPrimitive.content)
     }
 
     @Test
-    fun `enabled thinking shape 1 sends thinking type enabled with reasoning_effort high`() {
-        val body = body(enableThinking = true, shape = 1)
+    fun `enabled thinking shape 3 sends thinking type enabled with reasoning_effort high`() {
+        val body = body(enableThinking = true, shape = 3)
         assertEquals(listOf("thinking"), body.thinkingKeys())
         val thinking = body["thinking"]!!.jsonObject
         assertEquals("enabled", thinking["type"]!!.jsonPrimitive.content)
@@ -85,8 +87,8 @@ class ThinkingWireShapeTest {
     }
 
     @Test
-    fun `enabled thinking shape 2 sends thinking type enabled only`() {
-        val body = body(enableThinking = true, shape = 2)
+    fun `enabled thinking shape 4 sends thinking type enabled only`() {
+        val body = body(enableThinking = true, shape = 4)
         assertEquals(listOf("thinking"), body.thinkingKeys())
         val thinking = body["thinking"]!!.jsonObject
         assertEquals("enabled", thinking["type"]!!.jsonPrimitive.content)
@@ -94,25 +96,43 @@ class ThinkingWireShapeTest {
     }
 
     @Test
-    fun `enabled thinking shape 3 sends enable_thinking true`() {
-        val body = body(enableThinking = true, shape = 3)
+    fun `enabled thinking shape 5 sends enable_thinking true`() {
+        val body = body(enableThinking = true, shape = 5)
         assertEquals(listOf("enable_thinking"), body.thinkingKeys())
         assertTrue(body["enable_thinking"]!!.jsonPrimitive.boolean)
     }
 
     @Test
-    fun `enabled thinking shape 4 sends no thinking field at all`() {
-        assertTrue(body(enableThinking = true, shape = 4).thinkingKeys().isEmpty())
+    fun `enabled thinking shape 1 sends no thinking field at all`() {
+        assertTrue(body(enableThinking = true, shape = 1).thinkingKeys().isEmpty())
     }
 
     @Test
-    fun `degradation walks all 5 shapes in order and stops after none`() {
+    fun `escalated thinking retries run on low latency reasoning effort`() {
+        val body = Json.parseToJsonElement(
+            OpenAiChatWire.buildRequestBody(
+                config = config(),
+                systemPrompt = "s",
+                userPrompt = "u",
+                temperature = 0.7,
+                stream = false,
+                enableThinking = true,
+                thinkingShapeIndex = 2,
+                escalatedFromDirect = true
+            )
+        ).jsonObject
+        assertEquals("low", body["reasoning_effort"]!!.jsonPrimitive.content)
+    }
+
+    @Test
+    fun `degradation walks all shapes in order and stops after enable_thinking`() {
         assertEquals(1, OpenAiChatWire.nextThinkingShape(0))
         assertEquals(2, OpenAiChatWire.nextThinkingShape(1))
         assertEquals(3, OpenAiChatWire.nextThinkingShape(2))
         assertEquals(4, OpenAiChatWire.nextThinkingShape(3))
-        assertNull(OpenAiChatWire.nextThinkingShape(4))
+        assertEquals(5, OpenAiChatWire.nextThinkingShape(4))
         assertNull(OpenAiChatWire.nextThinkingShape(5))
+        assertNull(OpenAiChatWire.nextThinkingShape(6))
     }
 
     // ═══════════ 探测体 ═══════════
@@ -152,10 +172,10 @@ class ThinkingWireShapeTest {
         assertEquals(ReplyFailureKind.ParamUnsupported, failure.kind)
     }
 
-    // ═══════════ 双向自动切换：思考退化直出、直出受拒切思考 ═══════════
+    // ═══════════ 双向自动切换：显式 disabled 降无参直出、直出受拒升级思考链 ═══════════
 
     @Test
-    fun `disabled thinking never resends on a 400 even when unrelated field says unsupported`() {
+    fun `direct mode never resends on a 400 about an unrelated field`() {
         listOf(
             "Unknown parameter: 'stream_options'" to 400,
             "unsupported value: response_format" to 400,
@@ -176,25 +196,36 @@ class ThinkingWireShapeTest {
     }
 
     @Test
-    fun `enabled thinking walks all shapes in order to direct none then stops`() {
+    fun `direct explicit disabled falls back to bare direct when the field is rejected`() {
+        val rejected = OpenAiChatWire.classifyApiError("Unknown parameter: 'thinking'", 400)
+        val attempt = OpenAiChatWire.initialThinkingAttempt(enableThinking = false)
+        assertEquals(OpenAiChatWire.ThinkingAttempt(enableThinking = false, shapeIndex = 0), attempt)
+
+        val next = OpenAiChatWire.shouldRetryNextShape(false, attempt, rejected)!!
+        assertEquals(OpenAiChatWire.ThinkingAttempt(enableThinking = false, shapeIndex = 1), next)
+        assertFalse("参数被拒不等于被强制要求思考，不得升级思考链", next.escalatedFromDirect)
+    }
+
+    @Test
+    fun `enabled thinking walks all shapes in order to bare direct then stops`() {
         val rejected = OpenAiChatWire.classifyApiError("Unknown parameter: 'thinking'", 400)
         val requiredOnDirect = OpenAiChatWire.classifyApiError("thinking must be enabled", 400)
 
         var attempt = OpenAiChatWire.initialThinkingAttempt(enableThinking = true)
-        assertEquals(OpenAiChatWire.ThinkingAttempt(enableThinking = true, shapeIndex = 0), attempt)
-
-        attempt = OpenAiChatWire.shouldRetryNextShape(true, attempt, rejected)!!
-        assertEquals(OpenAiChatWire.ThinkingAttempt(enableThinking = true, shapeIndex = 1), attempt)
-
-        attempt = OpenAiChatWire.shouldRetryNextShape(true, attempt, rejected)!!
         assertEquals(OpenAiChatWire.ThinkingAttempt(enableThinking = true, shapeIndex = 2), attempt)
 
         attempt = OpenAiChatWire.shouldRetryNextShape(true, attempt, rejected)!!
         assertEquals(OpenAiChatWire.ThinkingAttempt(enableThinking = true, shapeIndex = 3), attempt)
 
-        // shape 3 之后自动切到无参数直出 (false, 4)
         attempt = OpenAiChatWire.shouldRetryNextShape(true, attempt, rejected)!!
-        assertEquals(OpenAiChatWire.ThinkingAttempt(enableThinking = false, shapeIndex = 4), attempt)
+        assertEquals(OpenAiChatWire.ThinkingAttempt(enableThinking = true, shapeIndex = 4), attempt)
+
+        attempt = OpenAiChatWire.shouldRetryNextShape(true, attempt, rejected)!!
+        assertEquals(OpenAiChatWire.ThinkingAttempt(enableThinking = true, shapeIndex = 5), attempt)
+
+        // shape 5 之后自动切到无参直出 (false, 1)
+        attempt = OpenAiChatWire.shouldRetryNextShape(true, attempt, rejected)!!
+        assertEquals(OpenAiChatWire.ThinkingAttempt(enableThinking = false, shapeIndex = 1), attempt)
 
         // 直出仍败时即使对方再喊需要思考也不许回头死循环
         assertNull(OpenAiChatWire.shouldRetryNextShape(true, attempt, rejected))
@@ -202,26 +233,31 @@ class ThinkingWireShapeTest {
     }
 
     @Test
-    fun `disabled thinking escalates into thinking shapes 0 to 3 when direct is rejected then stops`() {
+    fun `direct mode falls back to bare direct then escalates into low-effort thinking when required`() {
+        val thinkingParamRejected = OpenAiChatWire.classifyApiError("Unknown parameter: 'thinking'", 400)
         val directRejected = OpenAiChatWire.classifyApiError("thinking must be enabled", 400)
-        val shapeRejected = OpenAiChatWire.classifyApiError("Unknown parameter: 'reasoning_effort'", 400)
+        val shapeRejected = OpenAiChatWire.classifyApiError("Invalid parameter: reasoning_effort", 400)
 
         var attempt = OpenAiChatWire.initialThinkingAttempt(enableThinking = false)
-        assertEquals(OpenAiChatWire.ThinkingAttempt(enableThinking = false, shapeIndex = 4), attempt)
+        assertEquals(OpenAiChatWire.ThinkingAttempt(enableThinking = false, shapeIndex = 0), attempt)
 
+        // 显式 disabled 被强制思考拒收 → 先降无参直出
         attempt = OpenAiChatWire.shouldRetryNextShape(false, attempt, directRejected)!!
-        assertEquals(OpenAiChatWire.ThinkingAttempt(enableThinking = true, shapeIndex = 0), attempt)
+        assertEquals(OpenAiChatWire.ThinkingAttempt(enableThinking = false, shapeIndex = 1), attempt)
 
+        // 无参直出仍被强制思考拒收 → 升级思考链 shape 2，effort=low
+        attempt = OpenAiChatWire.shouldRetryNextShape(false, attempt, directRejected)!!
+        assertEquals(OpenAiChatWire.ThinkingAttempt(enableThinking = true, shapeIndex = 2, escalatedFromDirect = true), attempt)
+
+        // 思考链内部继续 3 -> 4 -> 5（保持升级标记）
         attempt = OpenAiChatWire.shouldRetryNextShape(false, attempt, shapeRejected)!!
-        assertEquals(OpenAiChatWire.ThinkingAttempt(enableThinking = true, shapeIndex = 1), attempt)
-
+        assertEquals(OpenAiChatWire.ThinkingAttempt(enableThinking = true, shapeIndex = 3, escalatedFromDirect = true), attempt)
         attempt = OpenAiChatWire.shouldRetryNextShape(false, attempt, shapeRejected)!!
-        assertEquals(OpenAiChatWire.ThinkingAttempt(enableThinking = true, shapeIndex = 2), attempt)
-
+        assertEquals(OpenAiChatWire.ThinkingAttempt(enableThinking = true, shapeIndex = 4, escalatedFromDirect = true), attempt)
         attempt = OpenAiChatWire.shouldRetryNextShape(false, attempt, shapeRejected)!!
-        assertEquals(OpenAiChatWire.ThinkingAttempt(enableThinking = true, shapeIndex = 3), attempt)
+        assertEquals(OpenAiChatWire.ThinkingAttempt(enableThinking = true, shapeIndex = 5, escalatedFromDirect = true), attempt)
 
-        // 0..3 试完后不得再退回已经失败过的直出 4
+        // 2..5 试完后不得再退回已经失败过的直出
         assertNull(OpenAiChatWire.shouldRetryNextShape(false, attempt, shapeRejected))
     }
 
