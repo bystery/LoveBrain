@@ -4,6 +4,7 @@ import androidx.compose.animation.AnimatedVisibility
 import androidx.compose.animation.core.animateFloatAsState
 import androidx.compose.foundation.ExperimentalFoundationApi
 import androidx.compose.foundation.background
+import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.gestures.detectDragGesturesAfterLongPress
 import androidx.compose.foundation.gestures.scrollBy
@@ -43,17 +44,15 @@ import androidx.compose.ui.input.pointer.pointerInput
 import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.platform.LocalView
 import androidx.compose.ui.platform.testTag
-import androidx.compose.ui.semantics.CustomAccessibilityAction
 import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.semantics.contentDescription
-import androidx.compose.ui.semantics.customActions
 import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.dp
+import androidx.compose.ui.unit.sp
 import androidx.compose.ui.zIndex
-import com.lovebrain.app.PanelBackdropOpacity
-import com.lovebrain.app.core.designsystem.FloatingTokens142
+import com.lovebrain.app.core.designsystem.FloatingSemantics
 import com.lovebrain.app.core.designsystem.LbIcons
 import com.lovebrain.app.core.designsystem.LoveBrainHaptics
 import com.lovebrain.app.core.designsystem.LoveBrainMotion
@@ -71,6 +70,13 @@ import kotlinx.coroutines.delay
 
 internal const val MESSAGE_LIST_CONTAINER_TAG = "floating_message_list_container"
 internal const val MESSAGE_BUBBLE_TAG_PREFIX = "floating_message_bubble_"
+internal const val MESSAGE_AVATAR_TAG_PREFIX = "floating_message_avatar_"
+internal const val MESSAGE_DELETE_TAG_PREFIX = "floating_message_delete_"
+internal const val MESSAGE_SUPPLEMENT_TAG = "floating_supplement"
+internal const val MESSAGE_GENERATE_TAG = "floating_generate_reply"
+internal const val MESSAGE_STOP_TAG = "floating_stop_generation"
+internal const val MESSAGE_CONFIRM_NOTE_TAG = "floating_confirm_note"
+internal const val MESSAGE_CLEAR_NOTE_TAG = "floating_clear_note"
 
 /** 输入与动作区按内容测量，消息列表使用窗口剩余高度。 */
 @OptIn(ExperimentalFoundationApi::class)
@@ -244,17 +250,15 @@ internal fun FloatingMessagesScreen(
             RemovalUndoRow(onIntent)
         }
 
-        // 142 `MessageList`：聊天行坐在一块圆角浅灰底上（`SurfaceInset` × 面板浓度，`LoveBrainShape.lg`，内衬 8dp，无边框）。
+        // Phase 7 `message-list`：透明底 + 一根极细描边，不再有整块圆角浅灰底。
+        // 面板浓度只压底色，这里没有底色可压——正文与气泡照常满不透明。
         BoxWithConstraints(
             Modifier
                 .weight(1f)
                 .fillMaxWidth()
-                .background(
-                    FloatingTokens142.SurfaceInset.copy(alpha = messageListAlpha(state)),
-                    RoundedCornerShape(FloatingTokens142.RadiusLg)
-                )
+                .border(1.dp, LoveBrainTheme.colors.line, RoundedCornerShape(MotionTokens.RadiusMd))
                 .testTag(MESSAGE_LIST_CONTAINER_TAG)
-                .padding(8.dp)
+                .padding(3.dp)
         ) {
             // 142 气泡最大宽为行宽的 80%；头像保留后仍按完整行宽计算，长句不顶满整行。
             val bubbleMaxWidth = maxWidth * 0.8f
@@ -307,48 +311,81 @@ internal fun FloatingMessagesScreen(
                         enabled = !state.generating && draggedId == null,
                         isDragged = isDragged,
                         draggedOffsetY = { dragOffsetY },
-                        onThreshold = haptic,
-                        onSettle = { action, dx ->
-                            when (action) {
-                                SwipeAction.Delete -> onIntent(FloatingIntent.RemoveMessage(message.id))
-                                SwipeAction.SwitchRole ->
-                                    onIntent(FloatingIntent.ToggleMessageRole(message.id, swipeRoleTarget(dx)))
-                                SwipeAction.None -> Unit
-                            }
-                        },
+                        onIntent = onIntent,
                         modifier = if (isDragged) Modifier.zIndex(1f) else Modifier.animateItemPlacement()
                     )
                 }
             }
         }
 
-        // 独立、带可见标签的补充入口：不再挂在最后一条消息气泡尾部。
-        SupplementAction(
-            editing = state.editingAdvisorNote,
-            hasNote = note.isNotBlank(),
-            enabled = !state.generating,
-            onIntent = onIntent
-        )
-
+        // 独立、带可见标签的补充入口已并入底部单行操作栏（[MessageActionBar]）。
         if (note.isNotBlank() && !state.editingAdvisorNote) {
             AdvisorNote(note, !state.generating, onIntent)
         }
 
-        when {
-            state.generating -> PanelAction(
-                "停止生成", onClick = { onIntent(FloatingIntent.StopGeneration) },
-                modifier = Modifier.fillMaxWidth(), primary = true
-            )
-            state.editingAdvisorNote -> PanelAction(
-                "确认补充", onClick = { onIntent(FloatingIntent.ConfirmAdvisorNote) },
-                modifier = Modifier.fillMaxWidth(), primary = true
-            )
-            !state.providerReady -> ProviderMissing(onOpenAppPage)
-            else -> PanelAction(
-                "生成回复", onClick = { onIntent(FloatingIntent.GenerateReply) },
-                modifier = Modifier.fillMaxWidth(), primary = true, enabled = messages.isNotEmpty()
-            )
+        MessageActionBar(state, messages.isNotEmpty(), note.isNotBlank(), onIntent, onOpenAppPage)
+    }
+}
+
+/**
+ * 底部单行操作栏（Phase 7 `panel-actions`）：左侧次级「补充」，右侧主按钮。
+ *
+ * 「生成回复 / 停止生成 / 确认补充」挤在同一颗主按钮位上互斥复用；
+ * 供应商未就绪时整个主位换成 [ProviderMissing]——继续画一颗点了没反应的「生成回复」
+ * 是假入口，测试也靠「生成回复」不存在来钉住这一点。
+ */
+@Composable
+private fun MessageActionBar(
+    state: FloatingUiState,
+    hasMessages: Boolean,
+    hasNote: Boolean,
+    onIntent: (FloatingIntent) -> Unit,
+    onOpenAppPage: () -> Unit
+) {
+    if (!state.providerReady && !state.generating && !state.editingAdvisorNote) {
+        ProviderMissing(onOpenAppPage)
+        return
+    }
+    Row(
+        Modifier.fillMaxWidth(),
+        verticalAlignment = Alignment.CenterVertically,
+        horizontalArrangement = Arrangement.spacedBy(6.dp)
+    ) {
+        val supplementLabel = when {
+            state.editingAdvisorNote -> "退出补充"
+            hasNote -> "修改补充"
+            else -> "补充"
         }
+        PanelAction(
+            supplementLabel,
+            onClick = { onIntent(FloatingIntent.SetEditingAdvisorNote(!state.editingAdvisorNote)) },
+            modifier = Modifier.testTag(MESSAGE_SUPPLEMENT_TAG),
+            enabled = !state.generating,
+            selected = state.editingAdvisorNote,
+            height = 34.dp
+        )
+        val (primaryLabel, primaryIntent) = when {
+            state.generating -> "停止生成" to FloatingIntent.StopGeneration
+            state.editingAdvisorNote -> "确认补充" to FloatingIntent.ConfirmAdvisorNote
+            else -> "生成回复" to FloatingIntent.GenerateReply
+        }
+        val primaryTag = when {
+            state.generating -> MESSAGE_STOP_TAG
+            state.editingAdvisorNote -> MESSAGE_CONFIRM_NOTE_TAG
+            else -> MESSAGE_GENERATE_TAG
+        }
+        PanelAction(
+            primaryLabel,
+            onClick = { onIntent(primaryIntent) },
+            modifier = Modifier.weight(1f).testTag(primaryTag),
+            primary = true,
+            enabled = when {
+                state.generating -> true
+                state.editingAdvisorNote -> true
+                else -> hasMessages
+            },
+            height = 34.dp
+        )
     }
 }
 
@@ -376,19 +413,6 @@ internal fun shouldFollowNewMessage(
     // 末条的底边贴近视口底 = 本来就在看最新
     return offset + size >= viewportEnd - slackPx
 }
-
-/**
- * 消息区那块大面积底的浓度：面板透明度滑杆压的是「底」，正文与气泡里的字一律满不透明。
- *
- * 与 [com.lovebrain.app.ui.floating.FloatingPanel] 根底色走同一把纯函数尺、同一份入参，
- * 所以两块底逐帧同浓同淡；这里不复用 `FloatingPanel` 的局部变量，是因为消息屏单独挂载
- * （单测、预览）时也要有正确的读数，缺省即 100%。
- */
-internal fun messageListAlpha(state: FloatingUiState): Float = PanelBackdropOpacity.effectiveAlpha(
-    opacityPercentRaw = state.settings.backdropOpacityPercent,
-    idleDimmed = false,
-    readabilityFloor = false
-)
 
 /** 横滑删掉一条消息后的「撤销」条：几秒内可原样放回，过了窗口自动消失。 */
 @Composable
@@ -425,7 +449,7 @@ private fun MessageInputRow(    state: FloatingUiState,
         PanelField(
             "panel_input", state.inputDraft, "粘贴或输入聊天消息…", inputEvents,
             onChange = { onIntent(FloatingIntent.UpdateInputDraft(it)) },
-            modifier = Modifier.weight(1f).heightIn(min = 48.dp, max = 96.dp),
+            modifier = Modifier.weight(1f).heightIn(min = 36.dp, max = 72.dp),
             enabled = !state.generating,
             maxLines = 2
         )
@@ -459,23 +483,6 @@ private fun AdvisorNoteComposer(
     }
 }
 
-@Composable
-private fun SupplementAction(editing: Boolean, hasNote: Boolean, enabled: Boolean, onIntent: (FloatingIntent) -> Unit) {
-    val label = when {
-        editing -> "退出补充"
-        hasNote -> "修改补充"
-        else -> "给军师补充"
-    }
-    PanelAction(
-        label,
-        onClick = { onIntent(FloatingIntent.SetEditingAdvisorNote(!editing)) },
-        modifier = Modifier.fillMaxWidth(),
-        enabled = enabled,
-        selected = editing,
-        height = 32.dp
-    )
-}
-
 @OptIn(ExperimentalFoundationApi::class)
 @Composable
 private fun MessageBubble(
@@ -486,36 +493,24 @@ private fun MessageBubble(
     enabled: Boolean,
     isDragged: Boolean,
     draggedOffsetY: () -> Float,
-    onThreshold: () -> Unit,
-    onSettle: (SwipeAction, Float) -> Unit,
+    onIntent: (FloatingIntent) -> Unit,
     modifier: Modifier = Modifier
 ) {
+    val palette = LoveBrainTheme.colors
     val mine = message.role == MessageRole.SELF
-    // 142 `MessageRow`：两侧同形，四角 `LoveBrainShape.md`，无描边
-    val shape = RoundedCornerShape(FloatingTokens142.RadiusMd)
-    val swipeState = rememberSwipeRevealState(message.id)
+    // Phase 7 气泡圆角：朝向发言者的一侧是 5dp 短角，其余三角 11dp（other 左上短、mine 右上短）。
+    val shape = if (mine) RoundedCornerShape(11.dp, 5.dp, 11.dp, 11.dp)
+    else RoundedCornerShape(5.dp, 11.dp, 11.dp, 11.dp)
+    val bubbleColor = if (mine) FloatingSemantics.Outgoing else palette.card
+    val bubbleBorder = if (mine) FloatingSemantics.OutgoingLine else palette.line
+    val bubbleInk = if (mine) FloatingSemantics.OutgoingInk else palette.textPrimary
     val lift by animateFloatAsState(if (isDragged) 1.03f else 1f, label = "dragLift")
-    val swipe = if (enabled && !isDragged) {
-        Modifier.swipeMessage(
-            state = swipeState,
-            key = message.id,
-            enabled = true,
-            onThreshold = onThreshold,
-            onSettled = onSettle
-        ).semantics {
-            customActions = listOf(CustomAccessibilityAction("删除消息") {
-                onSettle(SwipeAction.Delete, 0f)
-                true
-            })
-        }
-    } else {
-        Modifier
-    }
+
+    // Phase 7 `message-row`：对方的行是 [头像][气泡]，我方的行是 [气泡][我的头像]。
+    // 头像点击切归属；行尾小删除钮替代旧的横滑删除。横滑让位给三态横滑切屏。
     Row(
         modifier.fillMaxWidth().heightIn(min = 26.dp).testTag(FloatingTags.MESSAGE + message.id)
-            .then(swipe)
             .graphicsLayer {
-                translationX = swipeState.value
                 translationY = if (isDragged) draggedOffsetY() else 0f
                 scaleX = lift
                 scaleY = lift
@@ -523,38 +518,51 @@ private fun MessageBubble(
         verticalAlignment = Alignment.CenterVertically,
         horizontalArrangement = Arrangement.spacedBy(5.dp, if (mine) Alignment.End else Alignment.Start)
     ) {
-        if (mine) {
-            // 10A：自己头像来自 selfProfile（主控对齐 state.selfProfile: UserProfile?）
-            MessageAvatar(
-                avatarIndex = selfProfile?.avatarIndex,
-                photoPath = selfProfile?.photoPath,
-                mine = true,
-                enabled = enabled,
-                onClick = { onSettle(SwipeAction.SwitchRole, -1f) }
-            )
-        } else {
+        if (!mine) {
             MessageAvatar(
                 avatarIndex = person?.avatarIndex,
                 photoPath = person?.photoPath,
                 mine = false,
                 enabled = enabled,
-                onClick = { onSettle(SwipeAction.SwitchRole, 1f) }
+                onClick = { onIntent(FloatingIntent.ToggleMessageRole(message.id, MessageRole.SELF)) },
+                modifier = Modifier.testTag(MESSAGE_AVATAR_TAG_PREFIX + message.id)
             )
         }
-        Box(
-            Modifier.weight(1f, fill = false)
-                .widthIn(max = bubbleMaxWidth)
-                .testTag(MESSAGE_BUBBLE_TAG_PREFIX + message.id)
-                .background(
-                    if (mine) FloatingTokens142.ChatOutgoingBg else FloatingTokens142.SurfaceCard,
-                    shape
-                )
-                .padding(horizontal = 12.dp, vertical = 6.dp)
+        Row(
+            Modifier.weight(1f, fill = false).widthIn(max = bubbleMaxWidth),
+            verticalAlignment = Alignment.CenterVertically,
+            horizontalArrangement = Arrangement.spacedBy(3.dp)
         ) {
-            Text(
-                message.text,
-                style = FloatingTokens142.BodyMedium,
-                color = FloatingTokens142.TextPrimary
+            Box(
+                Modifier.testTag(MESSAGE_BUBBLE_TAG_PREFIX + message.id)
+                    .background(bubbleColor, shape)
+                    .border(1.dp, bubbleBorder, shape)
+                    .padding(horizontal = 8.dp, vertical = 5.dp)
+            ) {
+                Text(message.text, style = PanelLabel.copy(fontSize = 13.sp, lineHeight = 20.sp), color = bubbleInk)
+            }
+            if (enabled) {
+                Box(
+                    Modifier.size(24.dp)
+                        .testTag(MESSAGE_DELETE_TAG_PREFIX + message.id)
+                        .clickable(role = Role.Button) { onIntent(FloatingIntent.RemoveMessage(message.id)) },
+                    contentAlignment = Alignment.Center
+                ) {
+                    Icon(
+                        LbIcons.Trash, "删除消息",
+                        Modifier.size(13.dp), tint = palette.textHint
+                    )
+                }
+            }
+        }
+        if (mine) {
+            MessageAvatar(
+                avatarIndex = selfProfile?.avatarIndex,
+                photoPath = selfProfile?.photoPath,
+                mine = true,
+                enabled = enabled,
+                onClick = { onIntent(FloatingIntent.ToggleMessageRole(message.id, MessageRole.OTHER)) },
+                modifier = Modifier.testTag(MESSAGE_AVATAR_TAG_PREFIX + message.id)
             )
         }
     }
@@ -566,11 +574,12 @@ private fun MessageAvatar(
     photoPath: String?,
     mine: Boolean,
     enabled: Boolean,
-    onClick: () -> Unit
+    onClick: () -> Unit,
+    modifier: Modifier = Modifier
 ) {
     val palette = LoveBrainTheme.colors
     Box(
-        Modifier.size(23.dp).clip(RoundedCornerShape(7.dp)).background(palette.soft)
+        modifier.size(23.dp).clip(RoundedCornerShape(7.dp)).background(palette.soft)
             .clickable(enabled = enabled, role = Role.Button, onClick = onClick)
             .semantics { contentDescription = if (mine) "我，点击切换消息归属" else "对方，点击切换消息归属" },
         contentAlignment = Alignment.Center
@@ -583,34 +592,32 @@ private fun MessageAvatar(
     }
 }
 
+/** 军师补充的一行展示：点击重新打开补充输入；「清空」走行尾小图标，不再用横滑。 */
 @Composable
 private fun AdvisorNote(note: String, enabled: Boolean, onIntent: (FloatingIntent) -> Unit) {
-    val clear = { onIntent(FloatingIntent.ClearAdvisorNote) }
-    // 补充那一行两个方向都只有"清除"一件事：长距离横滑跟手，松手落清；短擦不落。
-    val swipeState = rememberSwipeRevealState("advisor-note")
-    val swipe = if (enabled) {
-        Modifier.swipeMessage(
-            state = swipeState,
-            key = "advisor-note",
-            enabled = true,
-            onThreshold = {},
-            onSettled = { action, _ -> if (action == SwipeAction.Delete) clear() }
-        ).semantics {
-            customActions = listOf(CustomAccessibilityAction("清空补充") {
-                clear()
-                true
-            })
-        }
-    } else {
-        Modifier
-    }
-    Text(
-        "我让军师注意 ${note}",
-        Modifier.fillMaxWidth().then(swipe)
-            .graphicsLayer { translationX = swipeState.value }
+    val palette = LoveBrainTheme.colors
+    Row(
+        Modifier.fillMaxWidth()
+            .clip(RoundedCornerShape(MotionTokens.RadiusSm))
             .clickable(enabled = enabled) { onIntent(FloatingIntent.SetEditingAdvisorNote(true)) }
-            .padding(horizontal = 2.dp, vertical = 3.dp),
-        style = PanelLabel, color = LoveBrainTheme.colors.accentDeep,
-        maxLines = 1, overflow = TextOverflow.Ellipsis
-    )
+            .background(palette.soft)
+            .padding(start = 8.dp, end = 2.dp),
+        verticalAlignment = Alignment.CenterVertically,
+        horizontalArrangement = Arrangement.spacedBy(4.dp)
+    ) {
+        Text(
+            "我让军师注意 ${note}",
+            Modifier.weight(1f).padding(vertical = 4.dp),
+            style = PanelLabel, color = palette.accentDeep,
+            maxLines = 1, overflow = TextOverflow.Ellipsis
+        )
+        Box(
+            Modifier.size(24.dp)
+                .testTag(MESSAGE_CLEAR_NOTE_TAG)
+                .clickable(enabled = enabled, role = Role.Button) { onIntent(FloatingIntent.ClearAdvisorNote) },
+            contentAlignment = Alignment.Center
+        ) {
+            Icon(LbIcons.Close, "清空补充", Modifier.size(13.dp), tint = palette.textHint)
+        }
+    }
 }

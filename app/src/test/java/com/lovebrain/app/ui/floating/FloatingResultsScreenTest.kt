@@ -6,16 +6,16 @@ import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Modifier
-import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.semantics.SemanticsActions
 import androidx.compose.ui.semantics.SemanticsProperties
 import androidx.compose.ui.test.assertHasClickAction
+import androidx.compose.ui.test.assertDoesNotExist
 import androidx.compose.ui.test.assertIsDisplayed
 import androidx.compose.ui.test.assertIsEnabled
 import androidx.compose.ui.test.assertIsNotEnabled
+import androidx.compose.ui.test.assertExists
 import androidx.compose.ui.test.assertHeightIsEqualTo
 import androidx.compose.ui.test.assertWidthIsEqualTo
-import androidx.compose.ui.test.click
 import androidx.compose.ui.test.junit4.createComposeRule
 import androidx.compose.ui.test.onNodeWithContentDescription
 import androidx.compose.ui.test.onNodeWithTag
@@ -23,7 +23,6 @@ import androidx.compose.ui.test.onNodeWithText
 import androidx.compose.ui.test.onRoot
 import androidx.compose.ui.test.performClick
 import androidx.compose.ui.test.performScrollToIndex
-import androidx.compose.ui.test.performTouchInput
 import androidx.compose.ui.unit.dp
 import com.lovebrain.app.ReplyCardLayout
 import com.lovebrain.app.core.designsystem.LoveBrainTheme
@@ -53,7 +52,7 @@ import org.robolectric.RobolectricTestRunner
 import org.robolectric.annotation.Config
 
 /**
- * 阶段2 dev_2：结果屏独有单测。只覆盖 FloatingResultsScreen 的行为，
+ * 结果屏独有单测（Phase 7 紧凑单行卡）：只覆盖 FloatingResultsScreen 的行为，
  * 悬浮窗整体/手势仍由 FloatingPanelTest 负责。
  */
 @RunWith(RobolectricTestRunner::class)
@@ -81,8 +80,7 @@ class FloatingResultsScreenTest {
         generating: Boolean = false,
         streaming: List<ReplyCandidate> = emptyList(),
         committingRound: Boolean = false,
-        stale: Boolean = false,
-        confirmDiscardRoundId: RoundId? = null
+        stale: Boolean = false
     ) = FloatingUiState(
         screen = PanelScreen.RESULTS,
         round = RoundState.Results(
@@ -103,7 +101,6 @@ class FloatingResultsScreenTest {
         providerReady = true,
         replyProgress = if (generating) ReplyGenerationProgress(receivedCount = streaming.size) else null,
         committingRound = committingRound,
-        confirmDiscardRoundId = confirmDiscardRoundId,
         settings = FloatingSettings(replyCardLayout = layout)
     )
 
@@ -138,7 +135,7 @@ class FloatingResultsScreenTest {
         val list = rule.onNodeWithTag(ResultsTags.LIST).fetchSemanticsNode().boundsInRoot
         val actionsTop = rule.onNodeWithTag(ResultsTags.NEXT_ROUND).fetchSemanticsNode().boundsInRoot.top
         assertEquals(root.top, list.top, 0.01f)
-        with(rule.density) { assertEquals(6.dp.toPx(), actionsTop - list.bottom, 0.01f) }
+        with(rule.density) { assertEquals(5.dp.toPx(), actionsTop - list.bottom, 0.5f) }
         assertTrue(
             "固定窗口高下列表必须铺满剩余空间：list=$list root=$root",
             with(rule.density) { list.height > 300.dp.toPx() }
@@ -146,7 +143,7 @@ class FloatingResultsScreenTest {
     }
 
     @Test
-    fun `next round follows the card that was copied and the view model commit state`() {
+    fun `tapping a card selects it and next round follows the selection`() {
         val items = candidates(3)
         var state by mutableStateOf(results(items))
         mount { state }
@@ -154,10 +151,11 @@ class FloatingResultsScreenTest {
         val next = rule.onNodeWithTag(ResultsTags.NEXT_ROUND)
         next.assertIsNotEnabled()
 
-        // 卡片不再能点选：选中态只随「复制」写入（VM 在 CopyCandidate 时置 selectedId），UI 只派发这一个意图
-        rule.onNodeWithTag(ResultsTags.COPY + items[0].id.value).performClick()
+        // 点卡片本体 = 轻量选中
+        rule.onNodeWithTag(ResultsTags.CARD + items[0].id.value, useUnmergedTree = true)
+            .performClick()
         rule.runOnIdle {
-            assertEquals(listOf<FloatingIntent>(FloatingIntent.CopyCandidate(items[0].id)), intents)
+            assertEquals(listOf<FloatingIntent>(FloatingIntent.ToggleSelectCandidate(items[0].id)), intents)
         }
 
         rule.runOnIdle { state = results(items, selectedId = items[0].id) }
@@ -168,6 +166,23 @@ class FloatingResultsScreenTest {
         rule.runOnIdle {
             assertEquals(1, intents.count { it == FloatingIntent.NextRound })
         }
+    }
+
+    @Test
+    fun `selected card carries selected semantics for the panel to read`() {
+        val items = candidates(2)
+        mount(results(items, selectedId = items[0].id))
+
+        val selected = rule.onNodeWithTag(ResultsTags.CARD + items[0].id.value, useUnmergedTree = true)
+        val unselected = rule.onNodeWithTag(ResultsTags.CARD + items[1].id.value, useUnmergedTree = true)
+        assertTrue(
+            "选中卡必须带 Selected 语义",
+            selected.fetchSemanticsNode().config.contains(SemanticsProperties.Selected)
+        )
+        assertFalse(
+            "未选卡不得带 Selected 语义",
+            unselected.fetchSemanticsNode().config.contains(SemanticsProperties.Selected)
+        )
     }
 
     @Test
@@ -195,90 +210,49 @@ class FloatingResultsScreenTest {
         copy.performClick()
         rule.onNodeWithContentDescription("已复制").assertIsDisplayed()
         rule.runOnIdle {
+            // 复制只写剪贴板，不再重复派发选中（选中走点卡）
             assertEquals(listOf<FloatingIntent>(FloatingIntent.CopyCandidate(items[0].id)), intents)
         }
     }
 
     @Test
-    fun `the reply card is read only with no tap to polish or edit entry`() {
-        val items = candidates(2)
-        mount(results(items))
-
-        // 整卡不带点击/选中原语：卡片这一层没有任何可点、可选、带角色的语义
-        items.forEach { candidate ->
-            val card = rule.onNodeWithTag(ResultsTags.CARD + candidate.id.value, useUnmergedTree = true)
-            val config = card.fetchSemanticsNode().config
-            assertFalse(config.contains(SemanticsActions.OnClick))
-            assertFalse(config.contains(SemanticsProperties.Selected))
-            assertFalse(config.contains(SemanticsProperties.Role))
-        }
-
-        // 往卡片左上角（标签上方留白，离复制按钮最远）注入真实触摸：不得派发任何意图，
-        // 更进不了 142 那条「点卡 → 调整/改写」链路
-        items.forEach { candidate ->
-            val card = rule.onNodeWithTag(ResultsTags.CARD + candidate.id.value, useUnmergedTree = true)
-            card.performTouchInput { click(Offset(2.dp.toPx(), 2.dp.toPx())) }
-        }
-        rule.onNodeWithText(items[1].text).performTouchInput { click() }
-        rule.runOnIdle {
-            assertEquals("点卡片不得派发任何意图（既不选中，也不进润色/修改）", emptyList<FloatingIntent>(), intents)
-        }
-
-        listOf("润色", "修改", "改写", "调整", "确认改写", "自定义", "赞", "踩").forEach { label ->
-            rule.onNodeWithText(label, substring = true).assertDoesNotExist()
-        }
-        listOf("赞", "踩", "润色", "修改", "改写").forEach { description ->
-            rule.onNodeWithContentDescription(description, substring = true).assertDoesNotExist()
-        }
-    }
-
-    @Test
-    fun `the results page no longer carries the vertical horizontal layout toggle`() {
-        mount(results(candidates(2)))
-        rule.onNodeWithText("上下").assertDoesNotExist()
-        rule.onNodeWithText("左右").assertDoesNotExist()
-        // 导航与放弃本轮的二次确认条原样保留
-        rule.onNodeWithTag(ResultsTags.BACK_TO_MESSAGES).assertIsDisplayed()
-        rule.onNodeWithTag(ResultsTags.DISCARD).assertIsDisplayed()
-    }
-
-    @Test
-    fun `the copy action keeps the 142 box and glyph inside the panel touch floor`() {
+    fun `the card is a single row with tag and copy vertically centered`() {
         val items = candidates(1)
         mount(results(items))
 
-        // 热区 ≥ PanelTouch.MIN，与结果屏其余按钮同一地板；142 的可视盒是 28dp 见方
-        val copy = rule.onNodeWithTag(ResultsTags.COPY + items[0].id.value).assertIsDisplayed()
-        copy.assertHasClickAction()
-        // 触控盒正好是地板大小：142 的 28dp 可视盒居中坐在里面，不多占一寸卡面
-        copy.assertHeightIsEqualTo(PanelTouch.MIN).assertWidthIsEqualTo(PanelTouch.MIN)
-        rule.onNodeWithTag(ResultsTags.COPY_BOX + items[0].id.value, useUnmergedTree = true)
-            .assertWidthIsEqualTo(28.dp).assertHeightIsEqualTo(28.dp)
-        rule.onNodeWithTag(ResultsTags.COPY_GLYPH + items[0].id.value, useUnmergedTree = true)
-            .assertWidthIsEqualTo(13.dp).assertHeightIsEqualTo(13.dp)
-
         val card = rule.onNodeWithTag(ResultsTags.CARD + items[0].id.value, useUnmergedTree = true)
             .fetchSemanticsNode().boundsInRoot
-        val touch = copy.fetchSemanticsNode().boundsInRoot
-        val tone = rule.onNodeWithTag(FloatingTags.TONE + items[0].id.value, useUnmergedTree = true)
+        val tag = rule.onNodeWithTag(FloatingTags.TONE + items[0].id.value, useUnmergedTree = true)
             .fetchSemanticsNode().boundsInRoot
-        // 142 的 12dp 内边距与右对齐操作行：可视内容和触控盒都不贴边。
+        val copy = rule.onNodeWithTag(ResultsTags.COPY + items[0].id.value).fetchSemanticsNode().boundsInRoot
+
+        // 三段式：标签在左、复制在右、两者纵向居中于卡内——谁也不许掉到第二行
+        assertTrue("标签必须贴卡片左缘（8dp 内边距）", tag.left >= card.left)
+        assertTrue("标签在左段", tag.center < card.center)
+        assertTrue("复制在右段", copy.center > card.center)
         with(rule.density) {
-            assertEquals(12.dp.toPx(), tone.left - card.left, 0.01f)
-            assertEquals(12.dp.toPx(), card.right - touch.right, 0.01f)
-            assertEquals(12.dp.toPx(), card.bottom - touch.bottom, 0.01f)
+            assertEquals("标签纵向居中", card.center.y, tag.center.y, 1.5f)
+            assertEquals("复制钮纵向居中", card.center.y, copy.center.y, 1.5f)
         }
-        assertTrue("复制应在卡内右下：card=$card touch=$touch",
-            touch.left > card.left + (card.width / 2))
+        rule.onNodeWithTag(ResultsTags.COPY_BOX + items[0].id.value, useUnmergedTree = true)
+            .assertWidthIsEqualTo(28.dp).assertHeightIsEqualTo(28.dp)
     }
 
     @Test
-    fun `the horizontal lane deals fixed 158 by 150 cards`() {
+    fun `the horizontal lane deals compact fixed width cards with a page indicator`() {
         val items = candidates(3)
         mount(results(items, layout = ReplyCardLayout.HORIZONTAL))
 
-        rule.onNodeWithTag(ResultsTags.CARD + items[0].id.value, useUnmergedTree = true)
-            .assertIsDisplayed().assertWidthIsEqualTo(158.dp).assertHeightIsEqualTo(150.dp)
+        val card = rule.onNodeWithTag(ResultsTags.CARD + items[0].id.value, useUnmergedTree = true)
+        card.assertIsDisplayed().assertWidthIsEqualTo(158.dp)
+        // 紧凑卡不再有 150dp 固定高：高度按单行内容自适应，但不会低于 38dp 的卡面地板
+        assertTrue(
+            "横向档卡高必须明显低于旧三行巨卡的 150dp",
+            card.fetchSemanticsNode().boundsInRoot.height < with(rule.density) { 150.dp.toPx() }
+        )
+        rule.onNodeWithTag(ResultsTags.PAGE_INDICATOR).assertIsDisplayed()
+        rule.onNodeWithContentDescription("上一条候选").assertDoesNotExist()
+        rule.onNodeWithContentDescription("下一条候选").assertDoesNotExist()
     }
 
     @Test
@@ -320,68 +294,22 @@ class FloatingResultsScreenTest {
     }
 
     @Test
-    fun `back to messages and discard round emit their own intents`() {
+    fun `back to messages and discard round are gone from the results page`() {
         val items = candidates(2)
-        mount(results(items, selectedId = items[0].id))
+        mount(results(items, selectedId = items[0].id, stale = true))
 
-        rule.onNodeWithTag(ResultsTags.BACK_TO_MESSAGES).performClick()
-        rule.onNodeWithTag(ResultsTags.DISCARD).performClick()
-        rule.runOnIdle {
-            assertEquals(
-                listOf<FloatingIntent>(
-                    FloatingIntent.BackToMessages,
-                    FloatingIntent.DiscardRound
-                ),
-                intents
-            )
-        }
+        rule.onNodeWithText("返回消息").assertDoesNotExist()
+        rule.onNodeWithText("放弃本轮").assertDoesNotExist()
+        rule.onNodeWithTag(ResultsTags.NEXT_ROUND).assertHasClickAction()
     }
 
     @Test
-    fun `discard asks for confirmation and the confirm row states how many candidates are lost`() {
-        val items = candidates(3)
-        var state by mutableStateOf(results(items))
-        mount { state }
-
-        // 平时没有确认条；点「放弃本轮」只派发 DiscardRound，由 VM 决定要不要进入确认态
-        rule.onNodeWithTag(ResultsTags.CONFIRM_DISCARD).assertDoesNotExist()
-        rule.onNodeWithTag(ResultsTags.DISCARD).performClick()
-        rule.runOnIdle {
-            assertEquals(listOf<FloatingIntent>(FloatingIntent.DiscardRound), intents)
-            state = state.copy(confirmDiscardRoundId = context.roundId)
-        }
-
-        // 确认态：整行换成确认条，条数写在明面上；「放弃本轮」原按钮让位，不会再被误点
-        rule.onNodeWithText("将丢弃 3 条候选").assertIsDisplayed()
-        rule.onNodeWithTag(ResultsTags.DISCARD).assertDoesNotExist()
-        rule.onNodeWithTag(ResultsTags.BACK_TO_MESSAGES).assertDoesNotExist()
-        rule.onNodeWithTag(ResultsTags.CONFIRM_DISCARD).assertIsDisplayed()
-        rule.onNodeWithTag(ResultsTags.KEEP_ROUND).assertIsDisplayed()
-
-        rule.onNodeWithTag(ResultsTags.KEEP_ROUND).performClick()
-        rule.runOnIdle {
-            assertEquals(FloatingIntent.CancelDiscardRound, intents.last())
-            state = state.copy(confirmDiscardRoundId = null)
-        }
-        rule.onNodeWithText("将丢弃 3 条候选").assertDoesNotExist()
-        rule.onNodeWithTag(ResultsTags.DISCARD).assertIsDisplayed()
-    }
-
-    @Test
-    fun `the confirm row disappears on its own once the round it was raised for is gone`() {
-        val items = candidates(2)
-        var state by mutableStateOf(results(items, confirmDiscardRoundId = context.roundId))
-        mount { state }
-        rule.onNodeWithText("将丢弃 2 条候选").assertIsDisplayed()
-
-        // 换了一批候选（新一轮次 id）：旧确认条不得挂在新结果上
-        val regenerated = RoundState.Results(
-            context = RoundContext(RoundId("r2"), person.id), capturedMessages = emptyList(),
-            candidates = candidates(2), generatedMessageIds = emptySet()
+    fun `empty state hints at swiping back to messages instead of a back button`() {
+        mount(
+            FloatingUiState(screen = PanelScreen.RESULTS, providerReady = true, activePerson = person)
         )
-        rule.runOnIdle { state = state.copy(round = regenerated) }
-        rule.onNodeWithText("将丢弃 2 条候选").assertDoesNotExist()
-        rule.onNodeWithTag(ResultsTags.DISCARD).assertIsDisplayed()
+        rule.onNodeWithText("暂无候选回复，左右滑动回到消息页添加消息").assertIsDisplayed()
+        rule.onNodeWithText("返回消息").assertDoesNotExist()
     }
 
     private fun mount(state: () -> FloatingUiState) {

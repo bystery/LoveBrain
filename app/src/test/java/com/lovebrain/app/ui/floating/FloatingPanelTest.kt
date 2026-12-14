@@ -163,7 +163,7 @@ class FloatingPanelTest {
     }
 
     @Test
-    fun `message swipe changes role and missing provider action uses host navigation`() {
+    fun `avatar tap changes role and missing provider action uses host navigation`() {
         val message = CapturedMessage("m1", MessageRole.OTHER, "今天下班比较晚")
         mount(FloatingUiState(activePerson = person, screen = PanelScreen.MESSAGES,
             round = RoundState.Editing(context, listOf(message))))
@@ -171,9 +171,7 @@ class FloatingPanelTest {
         rule.onNodeWithText("尚未配置可用的模型供应商").assertIsDisplayed()
         rule.onNodeWithText("生成回复").assertDoesNotExist()
         rule.onNodeWithTag(FloatingTags.PROVIDERS).performClick()
-        val row = rule.onNodeWithTag(FloatingTags.MESSAGE + message.id)
-        val displacement = with(rule.density) { 45.dp.toPx() }
-        row.performTouchInput { swipe(center, center + Offset(displacement, 0f), durationMillis = 220) }
+        rule.onNodeWithTag(MESSAGE_AVATAR_TAG_PREFIX + message.id, useUnmergedTree = true).performClick()
         rule.runOnIdle {
             assertEquals(1, navigations)
             assertEquals(listOf(FloatingIntent.ToggleMessageRole(message.id, MessageRole.SELF)), intents)
@@ -182,36 +180,21 @@ class FloatingPanelTest {
     }
 
     @Test
-    fun `a slow drag past the removal threshold deletes but a fast flick never does`() {
+    fun `the small delete button removes a message and the undo row can restore it`() {
         val message = CapturedMessage("m1", MessageRole.OTHER, "今天下班比较晚")
-        mount(FloatingUiState(activePerson = person, screen = PanelScreen.MESSAGES,
+        var state by mutableStateOf(FloatingUiState(activePerson = person, screen = PanelScreen.MESSAGES,
             round = RoundState.Editing(context, listOf(message)), providerReady = true))
-        val row = rule.onNodeWithTag(FloatingTags.MESSAGE + message.id)
+        mount { state }
 
-        // 快甩：位移早就过了删除线，但末段速度够快 ⇒ 只切归属，绝不删
-        val rowBounds = row.fetchSemanticsNode().boundsInRoot
-        row.performTouchInput {
-            swipe(Offset(right - 1f, centerY), Offset(left + 1f, centerY), durationMillis = 80)
-        }
-        rule.mainClock.advanceTimeBy(600)
+        rule.onNodeWithTag(MESSAGE_DELETE_TAG_PREFIX + message.id, useUnmergedTree = true).performClick()
         rule.runOnIdle {
-            assertEquals(
-                "快滑落点不可控：只许切归属", listOf(FloatingIntent.ToggleMessageRole(message.id, MessageRole.OTHER)), intents
-            )
-            assertTrue("快滑用到的位移必须真的越过删除线才有说服力", rowBounds.width - 2f > with(rule.density) { 160.dp.toPx() })
-        }
-
-        // 慢拖同样的距离 ⇒ 删除
-        intents.clear()
-        rule.mainClock.advanceTimeBy(600)
-        row.performTouchInput {
-            swipe(Offset(right - 1f, centerY), Offset(left + 1f, centerY), durationMillis = 1_500)
-        }
-        rule.mainClock.advanceTimeBy(600)
-        rule.runOnIdle {
-            assertEquals("慢而长的刻意滑动才删除", listOf(FloatingIntent.RemoveMessage(message.id)), intents)
+            assertEquals(listOf(FloatingIntent.RemoveMessage(message.id)), intents)
             assertEquals(0, inputRequests)
+            // 删除走撤销条恢复（横滑删除已移除，这里只钉「删除动作可撤销」的入口仍在）
+            state = state.copy(pendingMessageRemoval = PendingMessageRemoval(message, 0))
         }
+        rule.onNodeWithTag(FloatingTags.UNDO_REMOVE).performClick()
+        rule.runOnIdle { assertEquals(FloatingIntent.UndoRemoveMessage, intents.last()) }
     }
 
     @Test
@@ -276,7 +259,7 @@ class FloatingPanelTest {
     }
 
     @Test
-    fun `result controls regenerate return and discard without local pages or feedback actions`() {
+    fun `result controls regenerate and next round without nav or discard entries`() {
         val replyOptions = PromptComposer.REPLY_TONE_LABELS.entries.mapIndexed { index, (key, tone) ->
             ReplyCandidate(CandidateId("candidate-$index"), GenerationId("g1"), person.id, key, tone, "回复 ${index + 1}")
         }
@@ -290,20 +273,16 @@ class FloatingPanelTest {
         rule.onNodeWithText("喜欢").assertDoesNotExist()
         rule.onNodeWithText("不喜欢").assertDoesNotExist()
         rule.onNodeWithText("改写", substring = true).assertDoesNotExist()
-        rule.onNodeWithText("返回消息").performClick()
+        rule.onNodeWithText("返回消息").assertDoesNotExist()
+        rule.onNodeWithText("放弃本轮").assertDoesNotExist()
         rule.onNodeWithText("换一批").performClick()
-        rule.onNodeWithText("放弃本轮").performClick()
         rule.runOnIdle {
-            assertEquals(listOf(
-                FloatingIntent.BackToMessages,
-                FloatingIntent.RegenerateReply,
-                FloatingIntent.DiscardRound
-            ), intents)
+            assertEquals(listOf(FloatingIntent.RegenerateReply), intents)
         }
     }
 
     @Test
-    fun `vertical layout keeps reply text read only and copy selects the candidate`() {
+    fun `vertical layout selects the card on tap and copy still sends CopyCandidate`() {
         val texts = listOf(
             "终于忙完啦。回家吃点热的，好好休息一下吧。",
             "忙了一天了，回家的路上要是看到喜欢的东西，可以给自己买一点。",
@@ -321,8 +300,12 @@ class FloatingPanelTest {
             rule.onNodeWithTag(FloatingTags.TONE + candidate.id.value, useUnmergedTree = true).assertIsDisplayed()
         }
         rule.onNodeWithText("下一轮").assertIsDisplayed()
+        // 点卡选中：卡片不再是纯阅读
         rule.onNodeWithText(texts[1]).performTouchInput { click() }
-        rule.runOnIdle { assertTrue(intents.isEmpty()) }
+        rule.runOnIdle {
+            assertEquals(listOf(FloatingIntent.ToggleSelectCandidate(candidates[1].id)), intents)
+        }
+        intents.clear()
         rule.onNodeWithTag(ResultsTags.COPY + candidates[1].id.value).performClick()
         rule.runOnIdle {
             assertEquals(listOf(FloatingIntent.CopyCandidate(candidates[1].id)), intents)

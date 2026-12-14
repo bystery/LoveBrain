@@ -7,6 +7,7 @@ import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.geometry.Offset
+import androidx.compose.ui.test.assertDoesNotExist
 import androidx.compose.ui.test.assertHeightIsAtLeast
 import androidx.compose.ui.test.assertHeightIsEqualTo
 import androidx.compose.ui.test.assertIsDisplayed
@@ -142,17 +143,16 @@ class PanelTouchTargetTest {
     }
 
     @Test
-    fun `at the shortest panel height the confirm row and resize handle both stay reachable`() {
-        // 300dp 最坏情况：RESULTS 屏同时叠着折叠的错误条和「将丢弃 N 条候选」确认条。
+    fun `at the shortest panel height the compact bottom row and resize handle both stay reachable`() {
+        // 300dp 最坏情况：RESULTS 屏叠着折叠的错误条与单行底部动作。
         // 这里只钉「没有东西被挤出面板」；候选视口够不够看全一张卡量不出来（Robolectric 下中文长串不换行），待真机验证。
         val state = results(ReplyCardLayout.VERTICAL).copy(
-            lastError = (1..40).joinToString(" ") { "第${it}段供应商返回的错误详情" },
-            confirmDiscardRoundId = context.roundId
+            lastError = (1..40).joinToString(" ") { "第${it}段供应商返回的错误详情" }
         )
         mount(panelHeight = 300.dp) { state }
 
-        rule.onNodeWithTag(ResultsTags.CONFIRM_DISCARD).assertIsDisplayed()
-        rule.onNodeWithTag(ResultsTags.KEEP_ROUND).assertIsDisplayed()
+        rule.onNodeWithTag(ResultsTags.REGENERATE).assertIsDisplayed()
+        rule.onNodeWithTag(ResultsTags.NEXT_ROUND).assertIsDisplayed()
         // 手柄在面板最底部，错误条在最顶部：两者都在，说明中间的内容区没把它们中的任何一个顶出去
         rule.onNodeWithTag(FloatingTags.RESIZE).assertIsDisplayed().assertHeightIsEqualTo(20.dp)
         rule.onNodeWithTag(FloatingTags.NOTICE_ERROR).assertIsDisplayed()
@@ -164,32 +164,33 @@ class PanelTouchTargetTest {
     }
 
     @Test
-    fun `back to messages and discard reach the touch floor and their padding ring is tappable`() {
+    fun `the compact bottom row buttons reach the touch floor and their padding ring is tappable`() {
         mount { results(ReplyCardLayout.VERTICAL) }
 
-        rule.onNodeWithTag(ResultsTags.BACK_TO_MESSAGES).assertHeightIsAtLeast(min)
-        rule.onNodeWithTag(ResultsTags.DISCARD).assertHeightIsAtLeast(min)
+        rule.onNodeWithTag(ResultsTags.REGENERATE).assertHeightIsAtLeast(min)
+        rule.onNodeWithTag(ResultsTags.NEXT_ROUND).assertHeightIsAtLeast(min)
 
-        tapNearTopEdge(rule.onNodeWithTag(ResultsTags.BACK_TO_MESSAGES))
-        rule.runOnIdle { assertEquals(listOf<FloatingIntent>(FloatingIntent.BackToMessages), intents) }
+        tapNearTopEdge(rule.onNodeWithTag(ResultsTags.REGENERATE))
+        rule.runOnIdle { assertEquals(listOf<FloatingIntent>(FloatingIntent.RegenerateReply), intents) }
 
-        tapNearTopEdge(rule.onNodeWithTag(ResultsTags.DISCARD))
-        rule.runOnIdle { assertEquals(FloatingIntent.DiscardRound, intents.last()) }
+        // 结果页不再有返回消息 / 放弃本轮：回消息页只走三态横滑
+        rule.onNodeWithText("返回消息").assertDoesNotExist()
+        rule.onNodeWithText("放弃本轮").assertDoesNotExist()
     }
 
     @Test
-    fun `horizontal pager arrows reach the touch floor in both dimensions`() {
+    fun `horizontal lane card taps reach the card without pager arrows`() {
         mount { results(ReplyCardLayout.HORIZONTAL, n = 3) }
 
-        rule.onNodeWithContentDescription("上一条候选").assertHeightIsAtLeast(min).assertWidthIsAtLeast(min)
-        rule.onNodeWithContentDescription("下一条候选").assertHeightIsAtLeast(min).assertWidthIsAtLeast(min)
+        // 翻页箭头已删：横滑直接翻页，只有页码指示
+        rule.onNodeWithContentDescription("上一条候选").assertDoesNotExist()
+        rule.onNodeWithContentDescription("下一条候选").assertDoesNotExist()
+        rule.onNodeWithTag(ResultsTags.PAGE_INDICATOR).assertIsDisplayed()
 
-        // 「下一条」的热区左上角：离左边、上边各 2dp，可视的 25dp 方块之外
-        rule.onNodeWithContentDescription("下一条候选").performTouchInput {
-            click(Offset(2.dp.toPx(), 2.dp.toPx()))
-        }
-        rule.waitForIdle()
-        rule.onNodeWithText("2 / 3").assertExists()
+        // 卡片自身可点（点卡选中），热区不小于触控地板
+        rule.onNodeWithTag(ResultsTags.CARD + "c0", useUnmergedTree = true).assertHeightIsAtLeast(min)
+        rule.onNodeWithTag(ResultsTags.CARD + "c0", useUnmergedTree = true).performTouchInput { click() }
+        rule.runOnIdle { assertEquals(FloatingIntent.ToggleSelectCandidate(CandidateId("c0")), intents.last()) }
     }
 
     @Test
