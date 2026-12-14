@@ -89,6 +89,7 @@ class HomeProviderDraftAndPermissionSheetTest {
     private val app: Context get() = ApplicationProvider.getApplicationContext()
 
     private lateinit var mainDispatcher: TestDispatcher
+    private var hasComposeContent = false
 
     private val providers: ProviderRepository = mockk()
     /** 供应商快照的可变真源：VM 在 init 里就订阅了 configurations，用例改这个流的值，走真实的「快照变更 → 状态更新」路径。 */
@@ -156,7 +157,8 @@ class HomeProviderDraftAndPermissionSheetTest {
 
     private fun drain() {
         mainDispatcher.scheduler.advanceUntilIdle()
-        rule.waitForIdle()
+        // 纯 ViewModel 用例没有 Compose 根，waitForIdle 会永久等根注册；只有真实 UI 用例才需要。
+        if (hasComposeContent) rule.waitForIdle()
     }
 
     private fun editing(): ProviderEditorState.Editing =
@@ -746,6 +748,7 @@ class HomeProviderDraftAndPermissionSheetTest {
 
     @Test
     fun `the permission sheet is gone from the overview once the permission is granted`() {
+        hasComposeContent = true
         rule.setContent {
             val state by viewModel.uiState.collectAsState()
             LoveBrainTheme { HomeOverviewScreen(state, viewModel::dispatch) }
