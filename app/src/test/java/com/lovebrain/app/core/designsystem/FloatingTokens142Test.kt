@@ -61,6 +61,9 @@ class FloatingTokens142Test {
         assertColor("TextHint", 0xFF676572, t.TextHint)
         assertColor("Border", 0xFFCFCED4, t.Border)
         assertColor("BorderLight", 0xFFDFDFE2, t.BorderLight)
+        assertColor("Neutral300", 0xFF807D8C, t.Neutral300)
+        assertColor("White", 0xFFFFFFFF, t.White)
+        assertColor("Transparent", 0x00000000, t.Transparent)
     }
 
     @Test

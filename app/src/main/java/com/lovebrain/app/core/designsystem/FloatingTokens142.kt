@@ -35,6 +35,12 @@ object FloatingTokens142 {
     // ═══ 边框 ═══
     val Border: Color get() = Color.hsl(250f, 0.06f, 0.82f)
     val BorderLight: Color get() = Color.hsl(250f, 0.05f, 0.88f)
+    /** 142 `Neutral300`：设置页开关的关闭轨道色。 */
+    val Neutral300: Color get() = Color.hsl(250f, 0.06f, 0.52f)
+    /** 开关滑块与分段选中文字。 */
+    val White = Color.White
+    /** 未选中格、未选中人物与描边动作的透明底/描边。 */
+    val Transparent = Color.Transparent
 
     // ═══ 状态色 ═══
     val Success: Color get() = Color.hsl(152f, 0.55f, 0.30f)
