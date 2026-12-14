@@ -47,6 +47,9 @@ import com.lovebrain.app.model.ProviderSnapshot
 import com.lovebrain.app.model.ReplyFailureKind
 import com.lovebrain.app.model.StreamEvent
 import com.lovebrain.app.model.ThemeId
+import com.lovebrain.app.model.UsageEntry
+import com.lovebrain.app.model.UsageKind
+import com.lovebrain.app.model.UsageSource
 import com.lovebrain.app.model.UsageSummary
 import com.lovebrain.app.model.UserProfile
 import io.mockk.coEvery
@@ -173,7 +176,9 @@ class FloatingWindowViewModelPhase2Test {
         val selectedPersonFlow: MutableStateFlow<PersonId?>,
         val effects: CopyOnWriteArrayList<FloatingEffect>,
         val streamCallCount: () -> Int,
-        private val effectJob: kotlinx.coroutines.Job
+        private val effectJob: kotlinx.coroutines.Job,
+        /** 逐条用量账本：推进它就是往「顶部花费统计行」喂真实数据 */
+        val usageEntries: MutableStateFlow<List<UsageEntry>> = MutableStateFlow(emptyList())
     ) {
         fun close() {
             effectJob.cancel()
@@ -269,6 +274,10 @@ class FloatingWindowViewModelPhase2Test {
         val usageRepo = mockk<UsageRepository> {
             every { usage } returns flowOf(UsageSummary())
         }
+        // 顶部花费统计行订阅逐条账本（`entries`）：VM 的 init 一构造就收集，没桩会直接抛 MockKException。
+        // 桩挂在一颗可推进的流上，聚合用例靠它喂真实账本
+        val usageEntries = MutableStateFlow<List<UsageEntry>>(emptyList())
+        every { usageRepo.entries(any()) } returns usageEntries
         val commits = mockk<GenerationCommitRepository> {
             coEvery { completeReply(any(), any()) } returns CommitResult.Success
         }
@@ -309,7 +318,8 @@ class FloatingWindowViewModelPhase2Test {
             selectedPersonFlow = selectedPersonFlow,
             effects = effects,
             streamCallCount = { calls },
-            effectJob = effectJob
+            effectJob = effectJob,
+            usageEntries = usageEntries
         )
     }
 
@@ -948,5 +958,180 @@ class FloatingWindowViewModelPhase2Test {
         assertEquals(PanelScreen.RESULTS, h.vm.uiState.value.screen)
 
         h.close()
+    }
+
+    // ═══════════════════ 13 · 顶部花费统计行（142 UsageStatBar）的聚合 ═══════════════════
+
+    private fun usageEntry(
+        at: Long,
+        micros: Long?,
+        kind: UsageKind = UsageKind.REPLY,
+        firstTokenMillis: Long? = null
+    ) = UsageEntry(
+        id = "e_${at}_${kind.name}_$micros",
+        personId = null,
+        providerId = null,
+        modelName = "deepseek-chat",
+        kind = kind,
+        source = UsageSource.MODEL_RESPONSE,
+        epochMillis = at,
+        amountMicros = micros,
+        currency = "CNY",
+        firstTokenMillis = firstTokenMillis
+    )
+
+    /** 本地日历日的零点：与聚合器用的同一把尺（`ZoneId.systemDefault()`） */
+    private fun startOfToday(): Long =
+        java.time.Instant.ofEpochMilli(System.currentTimeMillis()).atZone(java.time.ZoneId.systemDefault())
+            .toLocalDate().atStartOfDay(java.time.ZoneId.systemDefault()).toInstant().toEpochMilli()
+
+    @Test
+    fun `13A usageStat is null until the ledger emits and then reads unknown rather than zero yuan`() {
+        // 聚合器是纯函数，账本为空时每一格都念「—」：未知 ≠ 免费
+        val s = UsageStatAggregator.aggregate(emptyList(), System.currentTimeMillis(), java.time.ZoneId.systemDefault())
+        assertEquals("—", s.todayCost)
+        assertEquals("—", s.lastCost)
+        assertEquals("—", s.totalCost)
+        assertNull(s.firstTokenSeconds)
+        assertEquals(0, s.generateCount)
+        assertEquals(UsageStatAggregator.COST_UNKNOWN, s.todayCost)
+    }
+
+    @Test
+    fun `13B today only sums billable entries inside the local calendar day`() {
+        val dayStart = startOfToday()
+        val now = System.currentTimeMillis()
+        val yesterdayLate = dayStart - 1
+        val zone = java.time.ZoneId.systemDefault()
+        val s = UsageStatAggregator.aggregate(
+            listOf(
+                usageEntry(at = yesterdayLate, micros = 9_000_000),   // 昨天 23:59:59.999 — 不算今日
+                usageEntry(at = dayStart, micros = 1_000_000),        // 今天 00:00:00.000 — 算
+                usageEntry(at = now, micros = 234_000),
+                usageEntry(at = now, micros = null)                   // 未计费 — 不计入金额
+            ),
+            now, zone
+        )
+        assertEquals("¥1.234", s.todayCost)
+        assertEquals("¥10.234", s.totalCost)
+    }
+
+    @Test
+    fun `13C last cost is the newest foreground generation and background memory jobs do not count`() {
+        val now = System.currentTimeMillis()
+        val s = UsageStatAggregator.aggregate(
+            listOf(
+                usageEntry(at = now - 5_000, micros = 111_000, kind = UsageKind.REPLY),
+                // 更晚的后台记忆抽取：不计入「本次」，也不计入「累计」次数
+                usageEntry(at = now - 1_000, micros = 999_000, kind = UsageKind.MEMORY)
+            ),
+            now, java.time.ZoneId.systemDefault()
+        )
+        assertEquals("¥0.111", s.lastCost)
+        assertEquals(1, s.generateCount)
+        assertEquals("¥1.110", s.totalCost)
+    }
+
+    @Test
+    fun `13D an unbilled latest generation reads unknown for last cost and share counts as foreground`() {
+        val now = System.currentTimeMillis()
+        val zone = java.time.ZoneId.systemDefault()
+        val unbilled = UsageStatAggregator.aggregate(listOf(usageEntry(at = now, micros = null)), now, zone)
+        assertEquals("—", unbilled.lastCost)
+        assertEquals(1, unbilled.generateCount)
+
+        val shared = UsageStatAggregator.aggregate(
+            listOf(
+                usageEntry(at = now - 2_000, micros = 50_000, kind = UsageKind.SHARE),
+                usageEntry(at = now - 1_000, micros = 70_000, kind = UsageKind.REPLY)
+            ),
+            now, zone
+        )
+        assertEquals(2, shared.generateCount)
+        assertEquals("¥0.070", shared.lastCost)
+    }
+
+    @Test
+    fun `13E first token seconds come from the newest entry with a positive reading and are omitted otherwise`() {
+        val now = System.currentTimeMillis()
+        val zone = java.time.ZoneId.systemDefault()
+        val timed = UsageStatAggregator.aggregate(
+            listOf(
+                usageEntry(at = now - 2_000, micros = 1_000, firstTokenMillis = 900),
+                usageEntry(at = now - 1_000, micros = 1_000, firstTokenMillis = null),
+                usageEntry(at = now, micros = 1_000, firstTokenMillis = 1_234)
+            ),
+            now, zone
+        )
+        assertEquals("1.2s", timed.firstTokenSeconds)
+        val none = UsageStatAggregator.aggregate(
+            listOf(usageEntry(at = now, micros = 1_000, firstTokenMillis = 0)),
+            now, zone
+        )
+        assertNull(none.firstTokenSeconds)
+    }
+
+    @Test
+    fun `13F a billable sum below one cent is spelled out and exactly one cent is a three-decimal amount`() {
+        val now = System.currentTimeMillis()
+        val zone = java.time.ZoneId.systemDefault()
+        val tiny = UsageStatAggregator.aggregate(listOf(usageEntry(at = now, micros = 4_200)), now, zone)
+        assertEquals("不足 ¥0.01", tiny.todayCost)
+        assertEquals("不足 ¥0.01", tiny.totalCost)
+        // 「本次」是单笔原值，不走「不足一分」那句
+        assertEquals("¥0.004", tiny.lastCost)
+
+        val cent = UsageStatAggregator.aggregate(listOf(usageEntry(at = now, micros = 10_000)), now, zone)
+        assertEquals("¥0.010", cent.todayCost)
+        assertEquals("¥0.010", cent.lastCost)
+        assertEquals("¥0.010", cent.totalCost)
+    }
+
+    @Test
+    fun `13G the day boundary follows the supplied zone`() {
+        // 一笔落在 2026-12-14 00:30 +08:00（= 2026-12-13 16:30Z）的账；「现在」取 2026-12-14 08:00 +08:00（= 00:00Z）。
+        // 上海的「今天」从 12-13 16:00Z 起 ⇒ 算今天；UTC 的「今天」从 12-14 00:00Z 起 ⇒ 还是昨天
+        val shanghai = java.time.ZoneId.of("Asia/Shanghai")
+        val at = java.time.ZonedDateTime.of(2026, 12, 14, 0, 30, 0, 0, shanghai).toInstant().toEpochMilli()
+        val now = java.time.ZonedDateTime.of(2026, 12, 14, 8, 0, 0, 0, shanghai).toInstant().toEpochMilli()
+        val entries = listOf(usageEntry(at = at, micros = 1_000_000))
+
+        assertEquals("¥1.000", UsageStatAggregator.aggregate(entries, now, shanghai).todayCost)
+        val utc = UsageStatAggregator.aggregate(entries, now, java.time.ZoneId.of("UTC"))
+        assertEquals("—", utc.todayCost)
+        // 钱没丢，只是不落在 UTC 的「今天」：已统计与本次照常
+        assertEquals("¥1.000", utc.totalCost)
+        assertEquals("¥1.000", utc.lastCost)
+    }
+
+    @Test
+    fun `13H the view model aggregates the real ledger stream into usageStat and follows updates`() = runBlocking {
+        val h = createHarness()
+        try {
+            // 账本流一发（空账本）就有读数：五格全是「—」而不是 ¥0.000
+            val initial = h.vm.uiState.value.usageStat
+            assertNotNull("账本已发就必须有统计读数", initial)
+            assertEquals("—", initial?.todayCost)
+            assertEquals("—", initial?.lastCost)
+            assertEquals("—", initial?.totalCost)
+            assertNull(initial?.firstTokenSeconds)
+            assertEquals(0, initial?.generateCount)
+
+            // 推进账本：一条今天的前台回复 + 一条后台记忆 ⇒ 读数按聚合口径跟着变
+            val now = System.currentTimeMillis()
+            h.usageEntries.value = listOf(
+                usageEntry(at = now - 60_000, micros = 123_000, kind = UsageKind.REPLY, firstTokenMillis = 812),
+                usageEntry(at = now - 30_000, micros = 2_500_000, kind = UsageKind.MEMORY)
+            )
+            val updated = h.vm.uiState.value.usageStat
+            assertNotNull(updated)
+            assertEquals("¥2.623", updated?.todayCost)
+            assertEquals("¥0.123", updated?.lastCost)
+            assertEquals("0.8s", updated?.firstTokenSeconds)
+            assertEquals(1, updated?.generateCount)
+            assertEquals("¥2.623", updated?.totalCost)
+        } finally {
+            h.close()
+        }
     }
 }
