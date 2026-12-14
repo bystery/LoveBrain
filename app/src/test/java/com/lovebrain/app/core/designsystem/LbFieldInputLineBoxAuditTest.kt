@@ -8,8 +8,9 @@ import org.junit.Test
 import java.io.File
 
 /**
- * [LbFieldInput] 的行盒不变量：占位与真实文字共用同一行盒样式、由同一个父统一摆放
- * （单行框居中、多行框贴顶），单行框走 Compose 单行分支。任何一条回退都会让光标或首行相对输入框上下跳。
+ * [LbFieldInput] 的行盒不变量：占位与真实文字共用同一个样式对象、由同一个父统一摆放
+ * （单行框居中、多行框贴顶），单行框走 Compose 单行分支，行盒走 Compose 默认 `Trim.Both`。
+ * 任何一条回退都会让光标或首行相对输入框上下跳，或让光标高过数字。
  */
 class LbFieldInputLineBoxAuditTest {
 
@@ -30,11 +31,16 @@ class LbFieldInputLineBoxAuditTest {
     }
 
     @Test
-    fun `input line box is center aligned and untrimmed`() {
-        val tokens = masked("DesignTokens.kt").replace(" ", "")
-        val block = tokens.substringAfter("valInputLineHeight=LineHeightStyle(").substringBefore(")")
-        assertTrue("行高余量必须上下均分", block.contains("alignment=LineHeightStyle.Alignment.Center"))
-        assertTrue("首末行不得裁剪，否则有字单行比空段落矮", block.contains("trim=LineHeightStyle.Trim.None"))
+    fun `input line box stays on the compose default trim`() {
+        // 光标高 ≡ 行盒高（AndroidParagraph.getCursorRect = Rect(x, lineTop, x, lineBottom)）。
+        // Trim.None 会把单行有字段落撑到整条 lineHeight，光标因此比数字高；142 从未设过 LineHeightStyle。
+        // 注释里提到这两个词是说明契约，不算违规，所以扫的是掩掉注释的整份源码。
+        val source = masked("LbFieldInput.kt")
+        assertFalse(
+            "行盒样式不得被改写：全文件不许出现 lineHeightStyle / LineHeightStyle / Trim.None",
+            Regex("""lineHeightStyle|LineHeightStyle|Trim\.None""").containsMatchIn(source)
+        )
+        assertFalse("设计令牌里不得再出现输入框专用行盒", masked("DesignTokens.kt").contains("InputLineHeight"))
     }
 
     @Test
@@ -47,10 +53,8 @@ class LbFieldInputLineBoxAuditTest {
     @Test
     fun `placeholder and editable text share one line box style`() {
         val field = field()
-        val merged = Regex(
-            """val\s+fieldTextStyle\s*=\s*textStyle\.merge\(TextStyle\(lineHeightStyle\s*=\s*LoveBrainText\.InputLineHeight\)\)"""
-        )
-        assertTrue("必须先定义共用的行盒样式", merged.containsMatchIn(field))
+        val shared = Regex("""val\s+fieldTextStyle\s*=\s*textStyle\b""")
+        assertTrue("必须先定义共用的行盒样式", shared.containsMatchIn(field))
         val placeholder = callArg(field, "Text")
         assertTrue("占位必须用共用行盒", placeholder.contains("style = fieldTextStyle"))
         assertTrue(

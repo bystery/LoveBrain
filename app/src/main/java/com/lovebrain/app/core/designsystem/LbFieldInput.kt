@@ -93,6 +93,7 @@ internal fun lbFieldVisualState(
  *   文字与光标不再随「空 / 中文 / 英文」上下跳，IME 也不会被标成 MULTI_LINE；
  *   多行框保持 `singleLine = false`，IME 会话带 MULTI_LINE，粘贴换行不被拍平，
  *   且文字贴顶：行数变化只向下生长，首行不位移；
+ * - 行盒走 Compose 默认 `Trim.Both`（与 142 同）：光标高恒等于行盒高、行盒不被撑到 lineHeight，不另加 `LineHeightStyle`；
  * - 编辑态（光标/选区/IME 组合）驻留内部 [TextFieldValue]，仅外部 String 真变化时同步，避免输入卡顿丢字；
  * - `maxLines == 1` 时拦截硬件回车，IME 动作键走 Done；
  * - 悬浮窗在文本框实际获焦后接管输入。已获焦时可以轻点重试平台录入焦点。
@@ -134,8 +135,10 @@ fun LbFieldInput(
         filled = value.isNotEmpty()
     )
     val visual = lbFieldVisual(state, palette)
-    // 占位与真实文字共用同一行盒：段落高由同一个公式给出，基线才会重合。
-    val fieldTextStyle = textStyle.merge(TextStyle(lineHeightStyle = LoveBrainText.InputLineHeight))
+    // 行盒走 Compose 默认（LineHeightStyle.Default = Proportional + Trim.Both），与 142 一致：
+    // 单行有字段落裁到字体原生行高，光标（≡ 行盒高，AndroidParagraph.getCursorRect）因此贴着数字。
+    // 不许加 Trim.None——那会把行盒和光标撑到整条 lineHeight，比数字高出一截。
+    val fieldTextStyle = textStyle
     val shape = RoundedCornerShape(MotionTokens.RadiusMd)
     val background by animateColorAsState(visual.background, tween(LoveBrainMotion.SELECTION_MS), label = "field background")
     val borderColor by animateColorAsState(
