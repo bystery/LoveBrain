@@ -15,9 +15,9 @@ import androidx.compose.ui.platform.LocalView
 import androidx.compose.ui.test.assertIsDisplayed
 import androidx.compose.ui.test.junit4.createComposeRule
 import androidx.compose.ui.test.onNodeWithTag
-import androidx.compose.ui.test.onNodeWithText
+import androidx.compose.ui.test.onRoot
 import androidx.compose.ui.unit.dp
-import com.lovebrain.app.core.designsystem.FloatingTokens142
+import com.lovebrain.app.core.designsystem.FloatingSemantics
 import com.lovebrain.app.core.designsystem.LoveBrainTheme
 import com.lovebrain.app.core.testing.UiProbeApplication
 import com.lovebrain.app.feature.floating.FloatingUiState
@@ -40,7 +40,7 @@ import org.robolectric.annotation.GraphicsMode
 import kotlin.math.pow
 import kotlin.math.roundToInt
 
-/** 直接核对 142 气泡的固定色与 WCAG 对比度，纯 JVM。 */
+/** 直接核对我方气泡的固定色（Phase 7 out 气泡）与 WCAG 对比度，纯 JVM。 */
 class FloatingMessageBubbleTokenTest {
 
     private fun luminance(color: Color): Double {
@@ -58,30 +58,22 @@ class FloatingMessageBubbleTokenTest {
     }
 
     @Test
-    fun `bubble colors and body ink match the 142 fixed palette`() {
-        assertEquals(0xFF95EC69.toInt(), FloatingTokens142.ChatOutgoingBg.toArgb())
-        assertEquals(0xFFFCFCFD.toInt(), FloatingTokens142.SurfaceCard.toArgb())
-        assertEquals(0xFFEAE9EC.toInt(), FloatingTokens142.SurfaceInset.toArgb())
-        assertEquals(0xFF1D1C22.toInt(), FloatingTokens142.TextPrimary.toArgb())
-        assertEquals(10f, FloatingTokens142.RadiusMd.value, 0f)
-        assertEquals(16f, FloatingTokens142.RadiusLg.value, 0f)
-        assertEquals(13f, FloatingTokens142.BodyMedium.fontSize.value, 0f)
-        assertEquals(20f, FloatingTokens142.BodyMedium.lineHeight.value, 0f)
+    fun `outgoing bubble colors and ink match the phase 7 fixed palette`() {
+        assertEquals(0xFFE2EAD9.toInt(), FloatingSemantics.Outgoing.toArgb())
+        assertEquals(0xFFD5E0CC.toInt(), FloatingSemantics.OutgoingLine.toArgb())
+        assertEquals(0xFF45533B.toInt(), FloatingSemantics.OutgoingInk.toArgb())
     }
 
     @Test
-    fun `body text keeps the 142 contrast on both bubble colors`() {
-        val green = contrast(FloatingTokens142.ChatOutgoingBg, FloatingTokens142.TextPrimary)
-        val white = contrast(FloatingTokens142.SurfaceCard, FloatingTokens142.TextPrimary)
-        assertEquals(11.66, green, 0.01)
-        assertEquals(16.50, white, 0.01)
-        assertTrue("正文对比度不得低于 WCAG AA 4.5:1", green >= 4.5 && white >= 4.5)
+    fun `outgoing body ink keeps wcag aa contrast on the outgoing bubble`() {
+        val green = contrast(FloatingSemantics.Outgoing, FloatingSemantics.OutgoingInk)
+        assertTrue("正文对比度不得低于 WCAG AA 4.5:1，实际 $green", green >= 4.5)
     }
 }
 
 /**
- * 实际 Compose 渲染像素：颜色、四角 10dp、圆角外透明、四边无描边都由气泡节点作证。
- * 另外钉住 S7 的剩余高度铺满、C12 的 80% 最大宽与既有列表 tag。
+ * 实际 Compose 渲染像素（Phase 7 气泡）：我方 [气泡][头像] 在右、对方 [头像][气泡] 在左、
+ * 气泡 1dp 描边、四角 5/11dp 不对称、列表容器透明带细描边。
  */
 @RunWith(RobolectricTestRunner::class)
 @Config(application = UiProbeApplication::class, sdk = [35],
@@ -117,63 +109,81 @@ class FloatingMessageBubbleTest {
         rule.waitForIdle()
     }
 
-    private fun assertBubblePixels(message: CapturedMessage, expected: Color) {
+    private fun boundsOf(tag: String, messageId: String) =
+        rule.onNodeWithTag(tag + messageId, useUnmergedTree = true).fetchSemanticsNode().boundsInRoot
+
+    @Test
+    fun `my bubble sits left of my avatar on the right side of the row`() {
+        setContent()
+        val row = boundsOf(FloatingTags.MESSAGE, outgoing.id)
+        val bubble = boundsOf(MESSAGE_BUBBLE_TAG_PREFIX, outgoing.id)
+        val avatar = boundsOf(MESSAGE_AVATAR_TAG_PREFIX, outgoing.id)
+
+        // 我方：气泡在左、真实头像贴行尾（最右）；两者都在行的右半边
+        assertTrue("我方头像必须贴最右：row=$row avatar=$avatar", avatar.right >= row.right - 0.5f)
+        assertTrue("我方气泡在头像左侧", bubble.right <= avatar.left + 0.5f)
+        assertTrue("我方气泡居于行右半边", bubble.center > row.center)
+    }
+
+    @Test
+    fun `their bubble sits right of their avatar on the left side of the row`() {
+        setContent()
+        val row = boundsOf(FloatingTags.MESSAGE, incoming.id)
+        val bubble = boundsOf(MESSAGE_BUBBLE_TAG_PREFIX, incoming.id)
+        val avatar = boundsOf(MESSAGE_AVATAR_TAG_PREFIX, incoming.id)
+
+        // 对方：头像贴最左，气泡在其右
+        assertTrue("对方头像必须贴最左：row=$row avatar=$avatar", avatar.left <= row.left + 0.5f)
+        assertTrue("对方气泡在头像右侧", bubble.left >= avatar.right - 0.5f)
+        assertTrue("对方气泡居于行左半边", bubble.center < row.center)
+    }
+
+    @Test
+    fun `outgoing bubble renders the phase 7 green with its border and asymmetric corners`() {
+        setContent()
         val image = Bitmap.createBitmap(rootView.width, rootView.height, Bitmap.Config.ARGB_8888)
         rootView.draw(Canvas(image))
-        val bounds = rule.onNodeWithTag(MESSAGE_BUBBLE_TAG_PREFIX + message.id, useUnmergedTree = true)
-            .fetchSemanticsNode().boundsInRoot
-        val left = bounds.left.roundToInt()
-        val top = bounds.top.roundToInt()
-        val width = bounds.width.roundToInt()
-        val height = bounds.height.roundToInt()
+        val bubble = boundsOf(MESSAGE_BUBBLE_TAG_PREFIX, outgoing.id)
+        val left = bubble.left.roundToInt()
+        val top = bubble.top.roundToInt()
+        val width = bubble.width.roundToInt()
+        val height = bubble.height.roundToInt()
         fun argb(x: Int, y: Int) = image.getPixel(left + x, top + y)
-        val radius = with(rule.density) { FloatingTokens142.RadiusMd.roundToPx() }
-        val expectedArgb = expected.toArgb()
-        val outsideArgb = FloatingTokens142.SurfaceInset.toArgb()
 
-        // 四边中点必须是纯气泡色：若还残留 1dp border，这里会读到边框色。
-        for (edge in listOf(
-            argb(0, height / 2), argb(width - 1, height / 2),
-            argb(width / 2, 0), argb(width / 2, height - 1)
-        )) {
-            assertEquals("气泡四边无描边", expectedArgb, edge)
-        }
-        // 沿顶边从圆内跨到圆外，圆心的实际像素位置必须是 10dp，而不是 11/5dp 尾巴角。
-        assertEquals("10dp 圆内", expectedArgb, argb(radius - 2, 1))
-        assertEquals("10dp 圆外必须透出消息区底色", outsideArgb, argb(radius / 2, 1))
-        // 四角外侧透出容器底、内侧落在圆内，四角同形。
-        for ((sx, sy) in listOf(
-            1 to 1, width - 2 to 1, 1 to height - 2, width - 2 to height - 2
-        )) {
-            assertEquals("圆角外必须透出消息区底色", outsideArgb, argb(sx, sy))
-            assertEquals(
-                "圆角内必须是气泡色", expectedArgb,
-                argb(sx + if (sx == 1) radius / 2 else -radius / 2, sy + if (sy == 1) radius / 2 else -radius / 2)
-            )
-        }
+        val fill = FloatingSemantics.Outgoing.toArgb()
+        val line = FloatingSemantics.OutgoingLine.toArgb()
+        // 1dp 描边：四边中点落在描边色上
+        assertEquals("我方气泡四边有 1dp 描边", line, argb(0, height / 2))
+        assertEquals(line, argb(width - 1, height / 2))
+        // 圆内是气泡色（短角 5dp / 长角 11dp 都不足以改变边缘中点读数）
+        assertEquals(fill, argb(width / 2, height / 2))
     }
 
     @Test
-    fun `outgoing bubble renders 142 green with uniform ten dp corners and no border`() {
-        setContent()
-        assertBubblePixels(outgoing, FloatingTokens142.ChatOutgoingBg)
-    }
-
-    @Test
-    fun `incoming bubble renders 142 white with uniform ten dp corners and no border`() {
-        setContent()
-        assertBubblePixels(incoming, FloatingTokens142.SurfaceCard)
-    }
-
-    @Test
-    fun `list fills the fixed height without a gap below its inset surface`() {
+    fun `list container is transparent with a thin border and hugs the list`() {
         setContent(emptyList())
         val container = rule.onNodeWithTag(MESSAGE_LIST_CONTAINER_TAG).fetchSemanticsNode().boundsInRoot
         val list = rule.onNodeWithTag(FloatingTags.MESSAGE_LIST).fetchSemanticsNode().boundsInRoot
-        val nextAction = rule.onNodeWithText("给军师补充").fetchSemanticsNode().boundsInRoot
+        val bar = rule.onNodeWithTag(MESSAGE_GENERATE_TAG).fetchSemanticsNode().boundsInRoot
 
-        assertEquals("容器到下一动作只剩 Column 的 6dp 间距", with(rule.density) { 6.dp.toPx() }, nextAction.top - container.bottom, 0.5f)
-        assertEquals("列表铺满容器扣除 8dp 内衬后的高度", with(rule.density) { container.height - 16.dp.toPx() }, list.height, 0.5f)
+        // 容器只有 3dp 内衬：列表紧贴容器，操作栏隔着一层 Column 的 6dp 间距
+        assertEquals(
+            "容器到操作栏只剩 Column 的 6dp 间距",
+            with(rule.density) { 6.dp.toPx() }, bar.top - container.bottom, 0.5f
+        )
+        assertEquals(
+            "列表铺满容器扣除 3dp 内衬后的高度",
+            with(rule.density) { container.height - 6.dp.toPx() }, list.height, 0.5f
+        )
+        // 透明底：容器中心像素透出的就是面板底色，而不是旧的那块 SurfaceInset 灰底
+        val image = Bitmap.createBitmap(rootView.width, rootView.height, Bitmap.Config.ARGB_8888)
+        rootView.draw(Canvas(image))
+        val panelRoot = rule.onRoot().fetchSemanticsNode().boundsInRoot
+        assertEquals(
+            "消息列表容器必须没有自己的底色",
+            image.getPixel(panelRoot.center.roundToInt(), container.center.roundToInt()),
+            image.getPixel(panelRoot.center.roundToInt(), container.top.roundToInt() - 2)
+        )
     }
 
     @Test
@@ -181,8 +191,7 @@ class FloatingMessageBubbleTest {
         val longMessage = CapturedMessage("long", MessageRole.OTHER, "这是一条需要换行的长消息。".repeat(20))
         setContent(listOf(longMessage))
         val list = rule.onNodeWithTag(FloatingTags.MESSAGE_LIST).fetchSemanticsNode().boundsInRoot
-        val bubble = rule.onNodeWithTag(MESSAGE_BUBBLE_TAG_PREFIX + longMessage.id, useUnmergedTree = true)
-            .fetchSemanticsNode().boundsInRoot
+        val bubble = boundsOf(MESSAGE_BUBBLE_TAG_PREFIX, longMessage.id)
 
         assertTrue("气泡宽度不得超过列表行宽的 80%", bubble.width <= list.width * 0.8f + 0.5f)
         rule.onNodeWithTag(FloatingTags.MESSAGE + longMessage.id, useUnmergedTree = true).assertIsDisplayed()

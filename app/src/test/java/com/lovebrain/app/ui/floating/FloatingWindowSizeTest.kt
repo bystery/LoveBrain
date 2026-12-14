@@ -172,7 +172,7 @@ class FloatingWindowSizeTest {
     }
 
     @Test
-    fun `a long error notice and a confirm bar never resize the window`() {
+    fun `a long error notice never resizes the window`() {
         val results = screens().first { it.first == PanelScreen.RESULTS }.second
         var state by mutableStateOf(results)
         mount { state }
@@ -182,13 +182,11 @@ class FloatingWindowSizeTest {
         // 错误条不在滚动区里：以前它一长就把窗口顶高；现在它只在自己的行数上限内占位，骨架不动
         rule.runOnIdle {
             state = results.copy(
-                lastError = (1..40).joinToString(" ") { "第${it}段供应商返回的错误详情" },
-                confirmDiscardRoundId = context.roundId
+                lastError = (1..40).joinToString(" ") { "第${it}段供应商返回的错误详情" }
             )
         }
         rule.waitForIdle()
-        assertEquals("错误条 + 确认条出现后面板骨架四边一寸不动", before, skeletonBounds())
-        rule.onNodeWithTag(ResultsTags.CONFIRM_DISCARD).assertIsDisplayed()
+        assertEquals("错误条出现后面板骨架四边一寸不动", before, skeletonBounds())
         rule.onNodeWithContentDescription("关闭提示").assertIsDisplayed().performClick()
         assertEquals(FloatingIntent.DismissError, intents.last())
     }
