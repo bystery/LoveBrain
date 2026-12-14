@@ -9,6 +9,7 @@ import androidx.compose.foundation.Image
 import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.gestures.detectDragGestures
+import androidx.compose.foundation.interaction.MutableInteractionSource
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.absoluteOffset
@@ -17,6 +18,7 @@ import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.getValue
+import androidx.compose.runtime.remember
 import androidx.compose.runtime.rememberUpdatedState
 import androidx.compose.ui.AbsoluteAlignment
 import androidx.compose.ui.Alignment
@@ -51,26 +53,39 @@ fun FloatingBubbleView(
         readabilityFloor = true
     )
     val badgeOffset = (state.sizeDp * 0.06f).dp
+    // 悬浮球是独立 Compose root，拿不到主题的全局 NoIndication；clickable 又必须先裁圆，
+    // 否则 debug 默认 indication 的方形 ripple 会盖过 90° 圆角炸出整块灰黑方块。
+    // 角标 absoluteOffset 越出球界，故 clickable/clip 只包球本体，角标挂外层免被裁切。
     Box(
         Modifier.size(state.sizeDp.dp)
             .alpha(opacity)
-            .clickable(role = Role.Button, onClick = onBubbleClick)
-            .semantics { contentDescription = "打开 LoveBrain 悬浮面板" }
-            .pointerInput(Unit) {
-                detectDragGestures(
-                    onDragEnd = { stopDrag() },
-                    onDragCancel = { stopDrag() }
-                ) { change, displacement ->
-                    change.consume()
-                    drag(displacement.x, displacement.y)
-                }
-            }
     ) {
-        Image(
-            painter = painterResource(id = R.drawable.ic_attraction_i09),
-            contentDescription = null,
-            modifier = Modifier.fillMaxSize().clip(CircleShape)
-        )
+        Box(
+            Modifier.fillMaxSize()
+                .clip(CircleShape)
+                .clickable(
+                    interactionSource = remember { MutableInteractionSource() },
+                    indication = null,
+                    role = Role.Button,
+                    onClick = onBubbleClick
+                )
+                .semantics { contentDescription = "打开 LoveBrain 悬浮面板" }
+                .pointerInput(Unit) {
+                    detectDragGestures(
+                        onDragEnd = { stopDrag() },
+                        onDragCancel = { stopDrag() }
+                    ) { change, displacement ->
+                        change.consume()
+                        drag(displacement.x, displacement.y)
+                    }
+                }
+        ) {
+            Image(
+                painter = painterResource(id = R.drawable.ic_attraction_i09),
+                contentDescription = null,
+                modifier = Modifier.fillMaxSize().clip(CircleShape)
+            )
+        }
         AnimatedVisibility(
             visible = state.badgeCount > 0,
             modifier = Modifier

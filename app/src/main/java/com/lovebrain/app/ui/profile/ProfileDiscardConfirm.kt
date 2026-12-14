@@ -4,6 +4,7 @@ import androidx.activity.compose.BackHandler
 import androidx.compose.animation.core.animateFloatAsState
 import androidx.compose.animation.core.tween
 import androidx.compose.foundation.background
+import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.interaction.MutableInteractionSource
 import androidx.compose.foundation.layout.Arrangement
@@ -26,13 +27,11 @@ import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
-import androidx.compose.ui.draw.shadow
 import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
-import com.lovebrain.app.core.designsystem.LoveBrainElevation
 import com.lovebrain.app.core.designsystem.LoveBrainMotion
 import com.lovebrain.app.core.designsystem.LoveBrainTheme
 import com.lovebrain.app.core.designsystem.LoveBrainType
@@ -68,8 +67,7 @@ internal fun ProfileDiscardConfirm(
         Column(
             // 最小宽度不得超过可用宽度：分屏 / 折叠态下 maxWidth 可能比 240dp 还窄
             Modifier.widthIn(min = minOf(240.dp, maxWidth - 48.dp), max = minOf(maxWidth - 48.dp, 340.dp))
-                .shadow(LoveBrainElevation.Modal, shape)
-                .clip(shape).background(palette.paper)
+                .clip(shape).background(palette.paper).border(1.dp, palette.line.copy(alpha = 0.7f), shape)
                 .clickable(interactionSource = remember { MutableInteractionSource() }, indication = null, onClick = {})
                 .padding(horizontal = 20.dp, vertical = 18.dp),
             horizontalAlignment = Alignment.CenterHorizontally

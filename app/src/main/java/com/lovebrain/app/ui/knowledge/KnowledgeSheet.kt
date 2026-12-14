@@ -14,6 +14,7 @@ import androidx.compose.animation.slideInVertically
 import androidx.compose.animation.slideOutVertically
 import androidx.compose.animation.togetherWith
 import androidx.compose.foundation.background
+import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.interaction.MutableInteractionSource
 import androidx.compose.foundation.layout.Box
@@ -39,7 +40,6 @@ import androidx.compose.runtime.staticCompositionLocalOf
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
-import androidx.compose.ui.draw.shadow
 import androidx.compose.ui.input.pointer.PointerEventPass
 import androidx.compose.ui.input.pointer.pointerInput
 import androidx.compose.ui.platform.LocalContext
@@ -186,9 +186,9 @@ fun KnowledgeSheet(
                     .fillMaxWidth()
                     .heightIn(max = sheetMaxHeight)
                     .knowledgePanelMotion()
-                    .shadow(KnowledgeSpec.SHEET_SHADOW_ELEVATION, shape, clip = false, ambientColor = KnowledgeSpec.SHEET_SHADOW, spotColor = KnowledgeSpec.SHEET_SHADOW)
                     .clip(shape)
                     .background(palette.paper)
+                    .border(1.dp, palette.line.copy(alpha = 0.7f), shape)
                     .clickable(interactionSource = remember { MutableInteractionSource() }, indication = null, onClick = {})
                     .testTag(tag)
                     .padding(top = KnowledgeSpec.SHEET_PADDING_TOP, start = KnowledgeSpec.SHEET_PADDING_H, end = KnowledgeSpec.SHEET_PADDING_H)

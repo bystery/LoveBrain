@@ -33,7 +33,6 @@ internal object HomeSpec {
     val BRAND_BUTTON_SIZE = 31.dp
     /** 主题按钮压在封面深色压暗层上，使用半透深底提升对比度。 */
     const val COVER_BUTTON_BORDER_ALPHA = 0.60f
-    val COVER_BUTTON_ELEVATION = 2.dp
     val BRAND_ICON = 17.dp
     val BRAND_CAPTION_TOP = 6.dp
     /**
@@ -55,8 +54,6 @@ internal object HomeSpec {
     val LAUNCH_RADIUS = 37.dp
     val LAUNCH_MIN_HEIGHT = 90.dp
     val LAUNCH_BORDER = 1.5.dp
-    /** 1.5dp 边框外再套 2dp 柔光环。 */
-    val LAUNCH_HALO = 2.dp
     val LAUNCH_PADDING_VERTICAL = 12.dp
     val LAUNCH_ORNAMENT_SIZE = 80.dp
     val LAUNCH_ORNAMENT_LEFT = 10.dp
@@ -87,7 +84,6 @@ internal object HomeSpec {
     val UTILITY_BUTTON_PADDING_V = 9.dp
     val UTILITY_STATE_GAP = 6.dp
     val UTILITY_LAMP = 6.dp
-    const val UTILITY_SHADOW_ALPHA = 0.08f
     const val UTILITY_HIGHLIGHT_ALPHA = 0.60f
     val UTILITY_TITLE = TextStyle(
         fontFamily = LoveBrainType.DisplaySerif,
@@ -412,8 +408,6 @@ internal object HomeSpec {
 
     val LAUNCH_BORDER_COLOR: Color = Color(0xFFFFFDF4).copy(alpha = 0.90f)
 
-    const val LAUNCH_HALO_ALPHA = 0.23f
-
     /** 状态灯三色（绿色正常 / 琥珀待配置 / 灰色空闲）。 */
     object Lamp {
         val GREEN: Color = Color(0xFF78956C)
@@ -439,6 +433,4 @@ internal object HomeSpec {
     val COVER_MAX_WIDTH = 640.dp
     /** 嵌在滚动区里的列表高度上限：LazyColumn 必须有界约束，不能从父级继承无限高。 */
     val LIST_MAX_HEIGHT = 360.dp
-    /** 底部抽屉的投影档位（此前误用 25dp 的面板圆角当 elevation，投影糊成一团）。 */
-    val SHEET_ELEVATION = 8.dp
 }

@@ -23,7 +23,6 @@ import androidx.compose.runtime.Composable
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
-import androidx.compose.ui.draw.shadow
 import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.platform.LocalDensity
@@ -33,7 +32,6 @@ import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import com.lovebrain.app.core.designsystem.LbIcons
-import com.lovebrain.app.core.designsystem.LoveBrainElevation
 import com.lovebrain.app.core.designsystem.LoveBrainShadows
 import com.lovebrain.app.core.designsystem.LoveBrainTheme
 import com.lovebrain.app.core.designsystem.LoveBrainType
@@ -133,7 +131,7 @@ internal fun ProfilePanelsSection(profile: UserProfile, onEdit: (ProfileCategory
         val categories = listOf(ProfileCategory.TAGS) + ProfileCategory.entries.filter { it != ProfileCategory.TAGS }
         listOf(categories.take(3), categories.drop(3)).forEach { group ->
             Column(
-                Modifier.fillMaxWidth().shadow(LoveBrainElevation.Card, shape)
+                Modifier.fillMaxWidth()
                     .clip(shape).background(palette.card).border(1.dp, palette.line, shape)
             ) {
                 group.forEachIndexed { index, category ->

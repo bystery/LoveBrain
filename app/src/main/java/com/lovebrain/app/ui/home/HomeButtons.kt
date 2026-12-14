@@ -24,7 +24,6 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.draw.drawBehind
 import androidx.compose.ui.draw.drawWithContent
-import androidx.compose.ui.draw.shadow
 import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.Shape
@@ -198,6 +197,7 @@ fun DangerLink(text: String, onClick: () -> Unit, modifier: Modifier = Modifier,
 /**
  * 圆形/圆角线框图标钮：[label] 进 contentDescription，供读屏与语义测试定位。
  * 默认是二级页顶栏的浅底样式；封面主题钮这类压在深色图上的，由调用方传入暗底 / 白边 / 白图标。
+ * 层次一律靠 1dp 描边，全仓已去硬件阴影（[elevation] 仅保留兼容旧调用的空参，不再画影）。
  */
 @Composable
 fun IconButton(
@@ -225,7 +225,6 @@ fun IconButton(
     ) {
         Box(
             Modifier.size(size)
-                .then(if (elevation > 0.dp) Modifier.shadow(elevation, shape, clip = false, ambientColor = Color.Black.copy(alpha = 0.13f), spotColor = Color.Black.copy(alpha = 0.13f)) else Modifier)
                 .clip(shape)
                 .background(containerColor)
                 .border(1.dp, borderColor, shape),

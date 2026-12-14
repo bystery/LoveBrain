@@ -36,7 +36,6 @@ import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
-import androidx.compose.ui.draw.shadow
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.input.pointer.pointerInput
@@ -46,7 +45,6 @@ import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import com.lovebrain.app.core.designsystem.LbIcons
-import com.lovebrain.app.core.designsystem.LoveBrainElevation
 import com.lovebrain.app.core.designsystem.LoveBrainMotion
 import com.lovebrain.app.core.designsystem.LoveBrainTheme
 import com.lovebrain.app.core.designsystem.LoveBrainType
@@ -90,8 +88,7 @@ internal fun ProfileSheet(
             Column(
                 Modifier.align(Alignment.BottomCenter).widthIn(max = 560.dp).fillMaxWidth().heightIn(max = sheetHeight)
                     .graphicsLayer { translationY = 25.dp.toPx() * (1f - sheetProgress) }
-                    .shadow(LoveBrainElevation.SheetUpward, shape)
-                    .clip(shape).background(palette.paper).testTag(tag)
+                    .clip(shape).background(palette.paper).border(1.dp, palette.line.copy(alpha = 0.7f), shape).testTag(tag)
                     .pointerInput(Unit) { detectTapGestures(onTap = {}) }
             ) {
                 Box(
