@@ -184,6 +184,7 @@ class GenerateReplyUseCase(
 ) {
     suspend operator fun invoke(
         request: GenerationRequest,
+        onPartialCandidate: suspend (key: String, partialText: String) -> Unit = { _, _ -> },
         onCandidate: suspend (ReplyCandidate) -> Unit = {}
     ): GenerationOutcome {
         require(request.kind == UsageKind.REPLY)
@@ -246,16 +247,26 @@ class GenerateReplyUseCase(
                             if (invalidChunk == null) {
                                 val firstNewCard = streamed.size
                                 try {
-                                    parser.append(event.text) { key, text ->
-                                        if (text.isNotBlank() && streamedKeys.add(key) &&
-                                            streamedTexts.add(PromptComposer.normalizedReplyText(text))
-                                        ) {
-                                            val candidate = promptComposer.replyCandidate(
-                                                key, text, request.id, request.round.personId, startedMs
-                                            )
-                                            streamed.add(candidate)
+                                    parser.append(
+                                        event.text,
+                                        onCandidate = { key, text ->
+                                            if (text.isNotBlank() && streamedKeys.add(key) &&
+                                                streamedTexts.add(PromptComposer.normalizedReplyText(text))
+                                            ) {
+                                                val candidate = promptComposer.replyCandidate(
+                                                    key, text, request.id, request.round.personId, startedMs
+                                                )
+                                                streamed.add(candidate)
+                                            }
+                                        },
+                                        onPartial = { key, partial ->
+                                            // 已闭合并发布的 key 不再回吐 partial：JSON 重复 key
+                                            // 时后值更短，回吐会让 UI 已逐字显示的文本倒退
+                                            if (key !in streamedKeys) {
+                                                onPartialCandidate(key, partial)
+                                            }
                                         }
-                                    }
+                                    )
                                 } catch (e: SerializationException) {
                                     // 收完响应以取得计费帧，再按解析失败结束本次生成。
                                     invalidChunk = e
@@ -268,7 +279,8 @@ class GenerateReplyUseCase(
                         is StreamEvent.Complete -> {
                             fullText = event.fullText
                             usage = event.usage
-                            if (firstTokenMs == null) firstTokenMs = event.usage?.firstTokenMillis
+                            // firstTokenMillis 只认真实流式首个 content chunk（Chunk 事件本身只在
+                            // 非空 content 时发射），不从 usage 回填，避免非流式语义混入
                         }
                         is StreamEvent.Error -> {
                             streamFailure = event.failure

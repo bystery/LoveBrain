@@ -133,6 +133,34 @@ class GenerateReplyTimeoutTest {
     }
 
     @Test
+    fun `partial candidate callback streams decoded text incrementally before the card closes`() = runTest {
+        val response = REPLY_JSON
+        val partials = mutableListOf<Pair<String, String>>()
+        val emitted = mutableListOf<ReplyCandidate>()
+        every { gateway.generateStream(any(), any(), any(), any()) } returns flow {
+            // 逐字符投喂，模拟最细粒度的 SSE 分帧
+            response.forEach { emit(StreamEvent.Chunk(it.toString())) }
+            emit(StreamEvent.Complete(response))
+        }
+
+        val outcome = useCase(request(), { key, partial -> partials.add(key to partial) }) { emitted.add(it) }
+
+        assertTrue(outcome is GenerationOutcome.Completed)
+        // partial 只对追踪 key 发生、逐条变长、末条与完整候选一致
+        assertTrue(partials.all { it.first in PromptComposer.REPLY_TONE_LABELS.keys })
+        for ((index, entry) in partials.withIndex()) {
+            val prev = partials.take(index).lastOrNull { it.first == entry.first }?.second.orEmpty()
+            assertTrue("partial 必须单调递增：#$index $entry prev=$prev", entry.second.startsWith(prev))
+        }
+        assertEquals("终于解放了 先吃口热乎的", partials.last { it.first == "recommended" }.second)
+        // 完整候选恰好 15 张，与终态拍平一致
+        assertEquals(15, emitted.size)
+        // firstTokenMillis 只认真实首个 content chunk（Chunk 事件在真实链路只在非空 content 时发射）
+        val firstToken = (outcome as GenerationOutcome.Completed).result.usage.firstTokenMillis
+        assertTrue("firstTokenMillis 必须为非负值", firstToken!! >= 0L)
+    }
+
+    @Test
     fun `a slow drip stream is cut off by the whole round timeout`() = runTest {
         every { gateway.generateStream(any(), any(), any(), any()) } returns slowDrip(30_000L)
 

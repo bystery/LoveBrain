@@ -108,6 +108,7 @@ class DeepSeekRepositoryProviderSnapshotTest {
     fun buildRequestBody_emits_thinking_only_when_enableThinking_is_true() {
         val configA = repo.snapshotProviderConfig()!!
 
+        // 直出首选（shape 0）：显式下发 thinking.type=disabled，阻止推理模型默认深思考
         val disabledJson = Json.parseToJsonElement(
             OpenAiChatWire.buildRequestBody(
                 config = configA,
@@ -118,9 +119,25 @@ class DeepSeekRepositoryProviderSnapshotTest {
                 enableThinking = false
             )
         ).jsonObject
-        assertFalse(disabledJson.containsKey("thinking"))
+        assertEquals("disabled", disabledJson["thinking"]!!.jsonObject["type"]!!.jsonPrimitive.content)
         assertFalse(disabledJson.containsKey("reasoning_effort"))
         assertFalse(disabledJson.containsKey("enable_thinking"))
+
+        // 直出兜底（shape 1，thinking 参数被拒后）：不带任何 thinking 族字段
+        val bareJson = Json.parseToJsonElement(
+            OpenAiChatWire.buildRequestBody(
+                config = configA,
+                systemPrompt = "sys",
+                userPrompt = "usr",
+                temperature = 0.7,
+                stream = false,
+                enableThinking = false,
+                thinkingShapeIndex = 1
+            )
+        ).jsonObject
+        assertFalse(bareJson.containsKey("thinking"))
+        assertFalse(bareJson.containsKey("reasoning_effort"))
+        assertFalse(bareJson.containsKey("enable_thinking"))
 
         val enabledJson = Json.parseToJsonElement(
             OpenAiChatWire.buildRequestBody(
@@ -130,7 +147,7 @@ class DeepSeekRepositoryProviderSnapshotTest {
                 temperature = 0.7,
                 stream = false,
                 enableThinking = true,
-                thinkingShapeIndex = 0
+                thinkingShapeIndex = 2
             )
         ).jsonObject
         assertEquals("high", enabledJson["reasoning_effort"]!!.jsonPrimitive.content)

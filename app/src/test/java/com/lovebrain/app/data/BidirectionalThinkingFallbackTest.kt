@@ -35,7 +35,8 @@ import org.junit.Test
  * 真实驱动 [DeepSeekRepository.generateStream] 与 [DeepSeekRepository.generateRawWithMetadata]，
  * 验证双向自动兜底：
  * 1. 思考模式遇到 400 拒收 thinking 参数时自动降级到无参数直出并成功；
- * 2. 直出模式遇到强制要求思考的 400 时自动切入 thinking 参数链路并成功；
+ * 2. 直出模式首次显式下发 thinking.type=disabled；参数被拒降级无参直出；
+ *    被强制要求思考时自动切入低延迟 (low effort) thinking 链路并成功；
  * 3. 直出模式遇到无关 400（如 stream_options）立刻失败且不重发；
  * 4. 整条链路均失败时绝不死循环，且请求计数/失败计数精确记 1 次。
  */
@@ -104,7 +105,7 @@ class BidirectionalThinkingFallbackTest {
         keys.any { it in setOf("thinking", "reasoning_effort", "enable_thinking") }
 
     @Test
-    fun `stream thinking falls back through all shapes to direct none and succeeds`() = runBlocking {
+    fun `stream thinking falls back through all shapes to bare direct and succeeds`() = runBlocking {
         val bodies = stubWire { reqJson, _ ->
             if (reqJson.hasThinkingKeys()) {
                 httpResponse(400, """{"error":{"message":"Invalid value for thinking"}}""")
@@ -119,7 +120,7 @@ class BidirectionalThinkingFallbackTest {
 
         val events = repo.generateStream("sys", "usr", enableThinking = true, config = config).toList()
 
-        // 前 4 次依次发了 thinking shape 0..3，第 5 次自动切直出（无任何 thinking 字段）成功
+        // 前 4 次依次发了 thinking shape 2..5，第 5 次自动切无参直出成功
         assertEquals(5, bodies.size)
         assertTrue(bodies[0].containsKey("reasoning_effort"))
         assertTrue(bodies[1].containsKey("thinking"))
@@ -133,42 +134,73 @@ class BidirectionalThinkingFallbackTest {
     }
 
     @Test
-    fun `stream direct automatically retries with thinking when server requires thinking`() = runBlocking {
-        val bodies = stubWire { reqJson, _ ->
-            // 模拟仅接受 shape 2 (thinking.type=enabled) 且拒收直出与 reasoning_effort 的模型
-            val thinkingObj = reqJson["thinking"] as? JsonObject
+    fun `stream direct sends explicit disabled first then falls back to bare direct`() = runBlocking {
+        val bodies = stubWire { reqJson, index ->
             when {
-                !reqJson.hasThinkingKeys() ->
-                    httpResponse(400, """{"error":{"message":"non-thinking mode is not supported"}}""")
-                thinkingObj != null && !thinkingObj.containsKey("reasoning_effort") ->
+                // shape 0 显式 thinking.type=disabled：thinking 参数不被认识，拒收
+                index == 0 && reqJson.containsKey("thinking") ->
+                    httpResponse(400, """{"error":{"message":"Unknown parameter: 'thinking'"}}""")
+                else ->
                     httpResponse(
                         200,
-                        "data: {\"choices\":[{\"delta\":{\"content\":\"已思考回答\"}}]}\n\ndata: [DONE]\n\n",
+                        "data: {\"choices\":[{\"delta\":{\"content\":\"直出成功\"}}]}\n\ndata: [DONE]\n\n",
                         "text/event-stream"
                     )
-                else ->
-                    httpResponse(400, """{"error":{"message":"Invalid parameter: reasoning_effort"}}""")
             }
         }
 
         val events = repo.generateStream("sys", "usr", enableThinking = false, config = config).toList()
 
-        // 0: direct -> 1: shape 0 (reasoning_effort) -> 2: shape 1 (thinking+effort) -> 3: shape 2 (thinking.type) 成功
-        assertEquals(4, bodies.size)
-        assertFalse(bodies[0].hasThinkingKeys())
-        assertTrue(bodies[1].containsKey("reasoning_effort"))
-        assertTrue((bodies[2]["thinking"] as JsonObject).containsKey("reasoning_effort"))
-        assertEquals("enabled", (bodies[3]["thinking"] as JsonObject)["type"]!!.toString().trim('"'))
+        // 第 1 次显式 disabled 被拒 → 第 2 次无参直出成功；绝不升级思考链
+        assertEquals(2, bodies.size)
+        assertEquals("disabled", (bodies[0]["thinking"] as JsonObject)["type"]!!.toString().trim('"'))
+        assertFalse(bodies[1].hasThinkingKeys())
+
+        assertTrue(events.any { it is StreamEvent.Chunk && it.text == "直出成功" })
+        val complete = events.last() as StreamEvent.Complete
+        assertEquals("直出成功", complete.fullText)
+    }
+
+    @Test
+    fun `stream direct automatically retries with low-effort thinking when server requires thinking`() = runBlocking {
+        val bodies = stubWire { reqJson, _ ->
+            // 模拟仅接受 shape 4 (thinking.type=enabled，无 reasoning_effort) 的模型：
+            // 一切直出（含显式 disabled）、裸 reasoning_effort、thinking+effort 组合一律拒收
+            val thinkingObj = reqJson["thinking"] as? JsonObject
+            val type = thinkingObj?.get("type")?.toString()?.trim('"')
+            when {
+                type == "enabled" && !thinkingObj.containsKey("reasoning_effort") ->
+                    httpResponse(
+                        200,
+                        "data: {\"choices\":[{\"delta\":{\"content\":\"已思考回答\"}}]}\n\ndata: [DONE]\n\n",
+                        "text/event-stream"
+                    )
+                thinkingObj != null || reqJson.containsKey("reasoning_effort") ->
+                    httpResponse(400, """{"error":{"message":"Invalid parameter: reasoning_effort"}}""")
+                else ->
+                    httpResponse(400, """{"error":{"message":"non-thinking mode is not supported"}}""")
+            }
+        }
+
+        val events = repo.generateStream("sys", "usr", enableThinking = false, config = config).toList()
+
+        // 0: explicit disabled -> 1: bare direct -> 2: shape 2 (reasoning_effort low) -> 3: shape 3 (thinking+effort low)
+        // -> 4: shape 4 (thinking.type) 成功
+        assertEquals(5, bodies.size)
+        assertEquals("disabled", (bodies[0]["thinking"] as JsonObject)["type"]!!.toString().trim('"'))
+        assertFalse(bodies[1].hasThinkingKeys())
+        assertEquals("low", bodies[2]["reasoning_effort"]!!.toString().trim('"'))
+        assertEquals("low", (bodies[3]["thinking"] as JsonObject)["reasoning_effort"]!!.toString().trim('"'))
+        assertEquals("enabled", (bodies[4]["thinking"] as JsonObject)["type"]!!.toString().trim('"'))
 
         val complete = events.last() as StreamEvent.Complete
         assertEquals("已思考回答", complete.fullText)
     }
-
     @Test
     fun `raw direct automatically retries with thinking and counts single request and success`() = runBlocking {
         val bodies = stubWire { reqJson, _ ->
-            if (!reqJson.hasThinkingKeys()) {
-                httpResponse(400, """{"error":{"message":"thinking must be enabled for this model"}}""")
+            if (reqJson.hasThinkingKeys()) {
+                httpResponse(400, """{"error":{"message":"Unknown parameter: 'thinking'"}}""")
             } else {
                 httpResponse(200, """{"choices":[{"message":{"content":"ok"},"finish_reason":"stop"}]}""")
             }
@@ -178,31 +210,40 @@ class BidirectionalThinkingFallbackTest {
 
         assertNull(res.error)
         assertEquals("ok", res.content)
+        // 显式 disabled 被拒 → 无参直出成功；请求计数仍只记 1 次
         assertEquals(2, bodies.size)
-        assertFalse(bodies[0].hasThinkingKeys())
-        assertTrue(bodies[1].containsKey("reasoning_effort"))
+        assertEquals("disabled", (bodies[0]["thinking"] as JsonObject)["type"]!!.toString().trim('"'))
+        assertFalse(bodies[1].hasThinkingKeys())
     }
 
     @Test
     fun `compatible thinking shape is reused only for the same ticket and model`() = runBlocking {
         val bodies = stubWire { reqJson, _ ->
+            // 模拟仅接受 shape 3 (thinking.type=enabled + reasoning_effort) 的模型：
+            // 一切直出（含显式 disabled）与裸 reasoning_effort / 裸 thinking.type 一律拒收
+            val thinkingObj = reqJson["thinking"] as? JsonObject
             when {
                 !reqJson.hasThinkingKeys() ->
                     httpResponse(400, """{"error":{"message":"thinking must be enabled for this model"}}""")
-                reqJson.containsKey("reasoning_effort") ->
-                    httpResponse(400, """{"error":{"message":"Invalid parameter: reasoning_effort"}}""")
-                else ->
+                reqJson.containsKey("reasoning_effort") && thinkingObj != null ->
                     httpResponse(200, """{"choices":[{"message":{"content":"ok"},"finish_reason":"stop"}]}""")
+                else ->
+                    httpResponse(400, """{"error":{"message":"Invalid parameter: reasoning_effort"}}""")
             }
         }
 
         assertTrue(repo.generateRawWithMetadata("sys", "usr", config).isSuccess)
-        assertEquals(3, bodies.size)
+        // 0: explicit disabled -> 1: bare direct -> 2: shape 2 (reasoning_effort) -> 3: shape 3 (thinking+effort) 成功
+        assertEquals(4, bodies.size)
         assertTrue(repo.generateRawWithMetadata("sys", "usr", config).isSuccess)
-        assertEquals(bodies[2], bodies[3])
+        assertEquals("收敛后的形态被同工单复用", bodies[3], bodies[4])
         assertTrue(repo.generateRawWithMetadata("sys", "usr", config.copy(ticketId = "other")).isSuccess)
-        assertEquals(7, bodies.size)
-        assertFalse(bodies[4].hasThinkingKeys())
+        // 换工单缓存失效：重新走 disabled -> bare -> reasoning_effort -> thinking+effort
+        assertEquals(9, bodies.size)
+        assertEquals("disabled", (bodies[5]["thinking"] as JsonObject)["type"]!!.toString().trim('"'))
+        assertFalse(bodies[6].hasThinkingKeys())
+        assertTrue(bodies[7].containsKey("reasoning_effort"))
+        assertTrue(bodies[8].containsKey("thinking"))
     }
 
     @Test
@@ -226,13 +267,14 @@ class BidirectionalThinkingFallbackTest {
 
         val res = repo.generateRawWithMetadata("sys", "usr", config, enableThinking = false)
 
-        // 1 次直出 + 4 种 thinking shape = 共 5 次，绝不重复直出或死循环
-        assertEquals(5, bodies.size)
-        assertFalse(bodies[0].hasThinkingKeys())
-        assertTrue(bodies[1].hasThinkingKeys())
+        // 2 次直出（显式 disabled + 无参）+ 4 种 thinking shape = 共 6 次，绝不重复同一形态或死循环
+        assertEquals(6, bodies.size)
+        assertEquals("disabled", (bodies[0]["thinking"] as JsonObject)["type"]!!.toString().trim('"'))
+        assertFalse(bodies[1].hasThinkingKeys())
         assertTrue(bodies[2].hasThinkingKeys())
         assertTrue(bodies[3].hasThinkingKeys())
         assertTrue(bodies[4].hasThinkingKeys())
+        assertTrue(bodies[5].hasThinkingKeys())
         val err = res.error as ProviderFailureException
         assertEquals(ReplyFailureKind.ParamUnsupported, err.failure.kind)
         assertEquals(ReplyFailureKind.ParamUnsupported.userMessage, err.failure.message)

@@ -161,7 +161,8 @@ class DeepSeekRepository(securePrefs: SecurePrefs) : AiGateway {
                 systemPrompt,
                 userPrompt,
                 attempt.enableThinking,
-                attempt.shapeIndex
+                attempt.shapeIndex,
+                attempt.escalatedFromDirect
             ).collect { event ->
                 retry = (event as? StreamEvent.Error)
                     ?.takeIf { it.partialText.isEmpty() }
@@ -193,11 +194,12 @@ class DeepSeekRepository(securePrefs: SecurePrefs) : AiGateway {
         systemPrompt: String,
         userPrompt: String,
         enableThinking: Boolean,
-        thinkingShapeIndex: Int
+        thinkingShapeIndex: Int,
+        escalatedFromDirect: Boolean = false
     ): Flow<StreamEvent> = callbackFlow {
         val request = requestFor(
             config, systemPrompt, userPrompt, AppConfig.TEMPERATURE_MAIN,
-            stream = true, enableThinking, thinkingShapeIndex
+            stream = true, enableThinking, thinkingShapeIndex, escalatedFromDirect
         )
         val call = CancellableHttpTransport.streamClient(config.streamReadTimeoutSec).newCall(request)
         val accumulated = StringBuilder()
@@ -327,7 +329,8 @@ class DeepSeekRepository(securePrefs: SecurePrefs) : AiGateway {
             val attempt = shape.current
             val request = requestFor(
                 config, systemPrompt, userPrompt, AppConfig.TEMPERATURE_RAW,
-                stream = false, attempt.enableThinking, attempt.shapeIndex
+                stream = false, attempt.enableThinking, attempt.shapeIndex,
+                attempt.escalatedFromDirect
             )
             // CancellationException 必须重新抛出，不计入 failCount
             val attemptFailure = try {
@@ -434,11 +437,13 @@ class DeepSeekRepository(securePrefs: SecurePrefs) : AiGateway {
         temperature: Double,
         stream: Boolean,
         enableThinking: Boolean,
-        thinkingShapeIndex: Int
+        thinkingShapeIndex: Int,
+        escalatedFromDirect: Boolean = false
     ): Request = OpenAiChatWire.buildRequest(
         config,
         OpenAiChatWire.buildRequestBody(
-            config, systemPrompt, userPrompt, temperature, stream, enableThinking, thinkingShapeIndex
+            config, systemPrompt, userPrompt, temperature, stream,
+            enableThinking, thinkingShapeIndex, escalatedFromDirect
         )
     )
 }
