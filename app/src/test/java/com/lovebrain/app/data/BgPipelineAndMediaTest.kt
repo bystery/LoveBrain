@@ -1,6 +1,12 @@
 package com.lovebrain.app.data
 
 import android.content.Context
+import android.content.pm.ProviderInfo
+import android.graphics.Bitmap
+import android.graphics.BitmapFactory
+import android.graphics.Color
+import android.net.Uri
+import androidx.exifinterface.media.ExifInterface
 import androidx.room.Room
 import androidx.test.core.app.ApplicationProvider
 import com.lovebrain.app.core.testing.UiProbeApplication
@@ -8,6 +14,7 @@ import com.lovebrain.app.data.db.LoveBrainDatabase
 import com.lovebrain.app.data.media.PrivateMediaStore
 import com.lovebrain.app.domain.port.AiGateway
 import com.lovebrain.app.domain.port.Clock
+import com.lovebrain.app.domain.port.MediaImportException
 import com.lovebrain.app.domain.port.PrivateMediaKey
 import com.lovebrain.app.domain.port.PromptAssetMissingException
 import com.lovebrain.app.domain.port.PromptSourcePort
@@ -50,7 +57,12 @@ import org.junit.Before
 import org.junit.Test
 import org.junit.runner.RunWith
 import org.robolectric.RobolectricTestRunner
+import org.robolectric.Shadows
 import org.robolectric.annotation.Config
+import org.robolectric.annotation.GraphicsMode
+import org.robolectric.shadows.ShadowContentResolver
+import java.io.ByteArrayOutputStream
+import java.io.File
 
 @RunWith(RobolectricTestRunner::class)
 @Config(application = UiProbeApplication::class)
@@ -240,6 +252,98 @@ class BgPipelineAndMediaTest {
         assertEquals(2, added.size)
         assertEquals(2, added.map { it.id }.distinct().size)
         assertTrue(added.all { it.text == "文字随记" && it.audioPath == null && it.audioMime == null })
+    }
+
+    @Test
+    @GraphicsMode(GraphicsMode.Mode.NATIVE)
+    fun `saveAvatar downsamples large photos accepts null mime corrects exif rotation and rejects non-images`() = runBlocking {
+        val authority = "test.avatar.media"
+        val mimes = mutableMapOf<String, String?>()
+        val provider = object : android.content.ContentProvider() {
+            override fun onCreate() = true
+            override fun getType(uri: Uri): String? = mimes[uri.lastPathSegment]
+            override fun query(uri: Uri, p: Array<out String>?, s: String?, sa: Array<out String>?, o: String?) = null
+            override fun insert(uri: Uri, values: android.content.ContentValues?) = null
+            override fun delete(uri: Uri, selection: String?, selectionArgs: Array<out String>?) = 0
+            override fun update(uri: Uri, values: android.content.ContentValues?, selection: String?, selectionArgs: Array<out String>?) = 0
+        }
+        provider.attachInfo(context, ProviderInfo().apply { this.authority = authority; exported = true })
+        ShadowContentResolver.registerProviderInternal(authority, provider)
+        val resolver = Shadows.shadowOf(context.contentResolver)
+        val store = PrivateMediaStore(context, db)
+
+        fun registerUri(name: String, mime: String?, bytes: ByteArray): Uri {
+            mimes[name] = mime
+            val uri = Uri.parse("content://$authority/$name")
+            resolver.registerInputStreamSupplier(uri) { bytes.inputStream() }
+            return uri
+        }
+
+        // 1. 超 8MB 级别大图（2400x1200）先下采样到 AVATAR_MAX_EDGE=1080 再压缩落盘，不再压缩前直接被拒
+        val largeBitmap = Bitmap.createBitmap(2400, 1200, Bitmap.Config.ARGB_8888).apply {
+            eraseColor(Color.rgb(120, 160, 180))
+        }
+        val largeOut = ByteArrayOutputStream()
+        largeBitmap.compress(Bitmap.CompressFormat.JPEG, 95, largeOut)
+        largeBitmap.recycle()
+        val largeKey = store.saveAvatar(registerUri("large_jpg", "image/jpg", largeOut.toByteArray()).toString())
+        assertTrue(largeKey.endsWith(".jpg"))
+        val decodedLarge = store.openAvatar(largeKey)!!.use { BitmapFactory.decodeStream(it) }
+        assertEquals(PrivateMediaStore.AVATAR_MAX_EDGE, maxOf(decodedLarge.width, decodedLarge.height))
+        decodedLarge.recycle()
+
+        // 2. 竖拍 JPEG 带 EXIF ROTATE_90 落盘后已旋转校正，且兼容 null MIME
+        val portraitBitmap = Bitmap.createBitmap(60, 40, Bitmap.Config.ARGB_8888).apply {
+            eraseColor(Color.rgb(200, 100, 120))
+        }
+        val jpegOut = ByteArrayOutputStream()
+        portraitBitmap.compress(Bitmap.CompressFormat.JPEG, 95, jpegOut)
+        portraitBitmap.recycle()
+        val rotatedBytes = withJpegExifOrientation(jpegOut.toByteArray(), ExifInterface.ORIENTATION_ROTATE_90)
+        val rotatedKey = store.saveAvatar(registerUri("portrait_rot90", null, rotatedBytes).toString())
+        assertTrue(rotatedKey.endsWith(".jpg"))
+        val decodedRotated = store.openAvatar(rotatedKey)!!.use { BitmapFactory.decodeStream(it) }
+        assertEquals("EXIF 90° 旋转后宽应从 60 变为 40", 40, decodedRotated.width)
+        assertEquals("EXIF 90° 旋转后高应从 40 变为 60", 60, decodedRotated.height)
+        decodedRotated.recycle()
+
+        // 3. 竖拍 HEIC/HEIF（无 EXIF APP1 段，依赖竖向尺寸安全旋转）
+        val heifPortrait = Bitmap.createBitmap(50, 80, Bitmap.Config.ARGB_8888).apply {
+            eraseColor(Color.rgb(80, 180, 110))
+        }
+        val heifOut = ByteArrayOutputStream()
+        heifPortrait.compress(Bitmap.CompressFormat.JPEG, 95, heifOut)
+        heifPortrait.recycle()
+        val heifKey = store.saveAvatar(registerUri("portrait_heic", "image/heic", heifOut.toByteArray()).toString())
+        assertTrue(heifKey.endsWith(".jpg"))
+        val decodedHeif = store.openAvatar(heifKey)!!.use { BitmapFactory.decodeStream(it) }
+        assertEquals("竖拍 HEIC 应旋转为正向 80x50", 80, decodedHeif.width)
+        assertEquals("竖拍 HEIC 应旋转为正向 80x50", 50, decodedHeif.height)
+        decodedHeif.recycle()
+
+        // 4. 明确非图片 MIME 与无法解码的假字节一律 fail-fast 拒绝
+        val audioError = runCatching {
+            store.saveAvatar(registerUri("voice", "audio/mpeg", rotatedBytes).toString())
+        }.exceptionOrNull()
+        assertTrue(audioError is MediaImportException)
+
+        val corruptError = runCatching {
+            store.saveAvatar(registerUri("broken", null, "not-a-bitmap".toByteArray()).toString())
+        }.exceptionOrNull()
+        assertTrue(corruptError is MediaImportException)
+    }
+
+    private fun withJpegExifOrientation(jpeg: ByteArray, orientation: Int): ByteArray {
+        val tmp = File(context.cacheDir, "exif_${System.nanoTime()}.jpg")
+        return try {
+            tmp.writeBytes(jpeg)
+            val exif = ExifInterface(tmp)
+            exif.setAttribute(ExifInterface.TAG_ORIENTATION, orientation.toString())
+            exif.saveAttributes()
+            tmp.readBytes()
+        } finally {
+            tmp.delete()
+        }
     }
 
     private suspend fun seed() {

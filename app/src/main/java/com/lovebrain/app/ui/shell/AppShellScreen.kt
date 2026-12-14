@@ -14,10 +14,11 @@ import androidx.compose.foundation.layout.BoxWithConstraints
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.WindowInsets
+import androidx.compose.foundation.layout.asPaddingValues
+import androidx.compose.foundation.layout.consumeWindowInsets
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
-import androidx.compose.foundation.layout.asPaddingValues
 import androidx.compose.foundation.layout.navigationBars
 import androidx.compose.foundation.layout.offset
 import androidx.compose.foundation.layout.padding
@@ -36,7 +37,6 @@ import androidx.compose.runtime.remember
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
-import androidx.compose.ui.draw.shadow
 import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.vector.ImageVector
 import androidx.compose.ui.platform.LocalHapticFeedback
@@ -48,7 +48,6 @@ import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import com.lovebrain.app.R
 import com.lovebrain.app.core.designsystem.LbIcons
-import com.lovebrain.app.core.designsystem.LoveBrainGlass
 import com.lovebrain.app.core.designsystem.LoveBrainHaptics
 import com.lovebrain.app.core.designsystem.LoveBrainMotion
 import com.lovebrain.app.core.designsystem.LoveBrainTheme
@@ -167,6 +166,8 @@ fun AppShellScreen(
             modifier = Modifier
                 .fillMaxSize()
                 .padding(innerPadding)
+                // 消费掉 Scaffold 底栏已占用的底部 insets，避免抽屉内 imePadding() 再次叠加底栏高度
+                .consumeWindowInsets(innerPadding)
                 // 状态栏安全区不由壳层垫：首页封面、我的页壁纸、抽屉遮罩都要通顶，各页面自己让位
         ) {
             when (shellState.route) {
@@ -240,19 +241,11 @@ private fun BottomNavigationBar(
                 .fillMaxWidth()
                 .padding(top = ShellNavTokens.STRIP_TOP_GAP)
                 .height(ShellNavTokens.BAR_HEIGHT)
-                .shadow(
-                    elevation = ShellNavTokens.BAR_SHADOW_ELEVATION,
-                    shape = RoundedCornerShape(ShellNavTokens.BAR_RADIUS),
-                    clip = false,
-                    // Why: 用低透明度黑近似阴影，避免 accent 污染色偏。
-                    ambientColor = ShellNavTokens.BAR_SHADOW_COLOR,
-                    spotColor = ShellNavTokens.BAR_SHADOW_COLOR
-                )
                 .clip(RoundedCornerShape(ShellNavTokens.BAR_RADIUS))
                 .background(palette.navBarSurface)
                 .border(
                     width = ShellNavTokens.BAR_BORDER_WIDTH,
-                    color = LoveBrainGlass.BorderNav,
+                    color = palette.accent.copy(alpha = 0.22f),
                     shape = RoundedCornerShape(ShellNavTokens.BAR_RADIUS)
                 )
                 .padding(horizontal = ShellNavTokens.BAR_PADDING_HORIZONTAL),

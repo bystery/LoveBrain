@@ -102,10 +102,19 @@ class LbFieldInputLineBoxAuditTest {
     }
 
     @Test
-    fun `multi line fields keep a single min height source`() {
-        // 触控最小高度由最外层 Box 提供；可编辑节点上再叠一份 heightIn 会把文字顶到框顶。
+    fun `multi line fields keep a single min height source and pad symmetrically inside the bordered box`() {
+        // 触控最小高度由最外层 Box 提供并向下传播给内框；可编辑节点上再叠一份 heightIn 会把文字顶到框顶。
+        val field = field()
         assertFalse(
-            Regex("""Modifier\.heightIn\(min\s*=\s*AppDimens\.TOUCH_TARGET_MIN_DP\.dp\)""").containsMatchIn(callArg(field(), "BasicTextField"))
+            Regex("""Modifier\.heightIn\(min\s*=\s*AppDimens\.TOUCH_TARGET_MIN_DP\.dp\)""").containsMatchIn(callArg(field, "BasicTextField"))
+        )
+        assertTrue(
+            "外层高度/最小高度约束必须透传到带边框内框",
+            Regex("""propagateMinConstraints\s*=\s*true""").containsMatchIn(field)
+        )
+        assertTrue(
+            "多行模式内框必须补充对称上下内边距，避免文字与光标紧贴上边框",
+            Regex("""vertical\s*=\s*if\s*\(isRow\)\s*0\.dp\s*else\s*10\.dp""").containsMatchIn(field)
         )
     }
 }

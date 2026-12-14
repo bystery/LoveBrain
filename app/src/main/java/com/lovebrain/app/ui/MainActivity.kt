@@ -5,7 +5,6 @@ import android.content.Intent
 import android.net.Uri
 import android.os.Bundle
 import android.provider.Settings
-import android.view.WindowManager
 import android.widget.Toast
 import androidx.activity.ComponentActivity
 import androidx.activity.SystemBarStyle
@@ -44,7 +43,6 @@ import kotlinx.coroutines.flow.MutableStateFlow
 
 /**
  * LoveBrain 单主入口 Activity。
- * 保持 FLAG_SECURE 防聊天与画像截屏泄漏。
  */
 class MainActivity : ComponentActivity() {
 
@@ -62,7 +60,6 @@ class MainActivity : ComponentActivity() {
             navigationBarStyle = SystemBarStyle.light(Color.Transparent.toArgb(), EDGE_NAV_SCRIM)
         )
         super.onCreate(savedInstanceState)
-        window.addFlags(WindowManager.LayoutParams.FLAG_SECURE)
         acceptNavigation(intent)
 
         setContent {

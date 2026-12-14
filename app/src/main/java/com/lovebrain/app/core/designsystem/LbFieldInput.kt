@@ -164,11 +164,12 @@ fun LbFieldInput(
                     Modifier
                 }
             )
-            .overlayInputIntent(if (enabled) onInputIntent else null)
+            .overlayInputIntent(if (enabled) onInputIntent else null),
+        contentAlignment = Alignment.CenterStart,
+        propagateMinConstraints = true
     ) {
         Box(
             modifier = Modifier
-                .align(Alignment.CenterStart)
                 .fillMaxWidth()
                 .then(
                     if (isRow) Modifier.height(AppDimens.INPUT_ROW_HEIGHT_DP.dp)
@@ -184,7 +185,7 @@ fun LbFieldInput(
                 .clip(shape)
                 .background(background)
                 .then(if (borderWidth > 0.dp) Modifier.border(borderWidth, borderColor, shape) else Modifier)
-                .padding(horizontal = Spacing.md)
+                .padding(horizontal = Spacing.md, vertical = if (isRow) 0.dp else 10.dp)
         ) {
             val trailingSlot = Modifier.padding(end = if (trailingAction != null) AppDimens.INPUT_TRAILING_SLOT_DP.dp else 0.dp)
             // 占位与可编辑节点叠放在同一个盒子里、共用同一行盒样式、由同一个父统一摆放：

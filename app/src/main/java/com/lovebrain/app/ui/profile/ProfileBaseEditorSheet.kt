@@ -218,7 +218,8 @@ private fun ProfileAvatarRail(
         val initialColumn = if (uploadSelected) columnCount else initialAvatar / 2
         LazyRow(
             state = rememberLazyListState(initialFirstVisibleItemIndex = (initialColumn - 3).coerceAtLeast(0)),
-            horizontalArrangement = Arrangement.spacedBy(7.dp)
+            horizontalArrangement = Arrangement.spacedBy(7.dp),
+            modifier = Modifier.testTag("profile_avatar_rail")
         ) {
             items(columnCount) { column ->
                 Column(verticalArrangement = Arrangement.spacedBy(7.dp)) {
@@ -261,7 +262,33 @@ private fun ProfileAvatarRail(
             onChangeDraft { it.copy(photoPath = null) }
         }
     }
-    photos.error?.let { Text(it, color = LoveBrainTheme.colors.error, style = LoveBrainType.NavLabel) }
+    photos.error?.let { message ->
+        val palette = LoveBrainTheme.colors
+        val shape = RoundedCornerShape(9.dp)
+        Row(
+            Modifier
+                .fillMaxWidth()
+                .clip(shape)
+                .background(palette.error.copy(alpha = 0.08f))
+                .border(1.dp, palette.error.copy(alpha = 0.24f), shape)
+                .padding(horizontal = 10.dp, vertical = 8.dp)
+                .testTag("profile_photo_error"),
+            horizontalArrangement = Arrangement.spacedBy(6.dp),
+            verticalAlignment = Alignment.CenterVertically
+        ) {
+            Icon(
+                LbIcons.Info,
+                contentDescription = null,
+                modifier = Modifier.size(14.dp),
+                tint = palette.error
+            )
+            Text(
+                text = message,
+                color = palette.error,
+                style = LoveBrainType.Body13.copy(fontSize = 12.sp)
+            )
+        }
+    }
 }
 
 @Composable

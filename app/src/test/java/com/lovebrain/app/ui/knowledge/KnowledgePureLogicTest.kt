@@ -140,14 +140,33 @@ class KnowledgePureLogicTest {
     }
 
     @Test
-    fun `photo mime whitelist accepts png jpeg webp only`() {
+    fun `photo mime rules accept heic heif jpg null and reject explicit non-images`() {
         assertEquals("image/png", PrivateMediaFormat.avatarMime("image/png"))
         assertEquals("image/jpeg", PrivateMediaFormat.avatarMime("image/JPEG"))
+        assertEquals("image/jpeg", PrivateMediaFormat.avatarMime("image/jpg"))
         assertEquals("image/webp", PrivateMediaFormat.avatarMime("image/webp; charset=binary"))
+        assertEquals("image/heic", PrivateMediaFormat.avatarMime("image/heic"))
+        assertEquals("image/heif", PrivateMediaFormat.avatarMime("image/heif; charset=binary"))
+        assertEquals("image/heic", PrivateMediaFormat.avatarMime("image/heic-sequence"))
         assertNull(PrivateMediaFormat.avatarMime("image/gif"))
         assertNull(PrivateMediaFormat.avatarMime("image/svg+xml"))
         assertNull(PrivateMediaFormat.avatarMime("audio/mpeg"))
         assertNull(PrivateMediaFormat.avatarMime(null))
+
+        assertTrue(PrivateMediaFormat.isSupportedAvatarMime("image/heic"))
+        assertTrue(PrivateMediaFormat.isSupportedAvatarMime("image/heif"))
+        assertTrue(PrivateMediaFormat.isSupportedAvatarMime("image/jpg"))
+        assertTrue(PrivateMediaFormat.isSupportedAvatarMime("image/*"))
+        assertTrue(PrivateMediaFormat.isSupportedAvatarMime(null))
+        assertTrue(PrivateMediaFormat.isSupportedAvatarMime("application/octet-stream"))
+        assertFalse(PrivateMediaFormat.isSupportedAvatarMime("audio/mpeg"))
+        assertFalse(PrivateMediaFormat.isSupportedAvatarMime("application/pdf"))
+        assertFalse(PrivateMediaFormat.isSupportedAvatarMime("text/plain"))
+
+        assertTrue(PrivateMediaFormat.isHeifMime("image/heic"))
+        assertTrue(PrivateMediaFormat.isHeifMime("image/heif"))
+        assertFalse(PrivateMediaFormat.isHeifMime("image/jpeg"))
+        assertFalse(PrivateMediaFormat.isHeifMime(null))
     }
 
     @Test

@@ -7,6 +7,7 @@ import androidx.compose.foundation.Image
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
+import androidx.compose.foundation.interaction.MutableInteractionSource
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Row
@@ -30,7 +31,6 @@ import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.draw.drawWithCache
-import androidx.compose.ui.draw.shadow
 import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
@@ -47,7 +47,6 @@ import androidx.compose.ui.unit.Velocity
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import com.lovebrain.app.core.designsystem.LbIcons
-import com.lovebrain.app.core.designsystem.LoveBrainElevation
 import com.lovebrain.app.core.designsystem.LoveBrainGlass
 import com.lovebrain.app.core.designsystem.LoveBrainShadows
 import com.lovebrain.app.core.designsystem.LoveBrainTheme
@@ -131,15 +130,19 @@ internal fun profileWallpaperCrop(image: IntSize, width: Float, seamY: Float): P
 internal fun ProfileEditPill(modifier: Modifier, onClick: () -> Unit) {
     val palette = LoveBrainTheme.colors
     Row(
-        modifier.shadow(LoveBrainElevation.FloatingButton, CircleShape)
-            .clip(CircleShape)
+        modifier.clip(CircleShape)
             .background(Brush.verticalGradient(listOf(
                 Color.White.copy(alpha = 0.20f),
                 palette.dusk.copy(alpha = 0.44f)
             )))
-            .border(1.dp, LoveBrainGlass.BorderGlass, CircleShape)
+            .border(1.dp, palette.accent.copy(alpha = 0.35f), CircleShape)
             .loveBrainPress()
-            .clickable(role = Role.Button, onClick = onClick)
+            .clickable(
+                interactionSource = remember { MutableInteractionSource() },
+                indication = null,
+                role = Role.Button,
+                onClick = onClick
+            )
             .heightIn(min = 48.dp).padding(horizontal = 13.dp, vertical = 7.dp),
         horizontalArrangement = Arrangement.spacedBy(5.dp),
         verticalAlignment = Alignment.CenterVertically
@@ -160,7 +163,7 @@ internal fun ProfilePortrait(avatarIndex: Int, photoPath: String?, modifier: Mod
 }
 
 @Composable
-private fun rememberProfilePortrait(avatarIndex: Int, photoPath: String?): ImageBitmap? {
+internal fun rememberProfilePortrait(avatarIndex: Int, photoPath: String?): ImageBitmap? {
     val photo = rememberPrivateAvatar(photoPath)
     if (photo != null) return photo
     val path = AssetRegistry.roleAvatarPath(avatarIndex)

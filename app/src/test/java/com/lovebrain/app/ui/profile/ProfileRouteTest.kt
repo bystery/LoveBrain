@@ -2,13 +2,19 @@ package com.lovebrain.app.ui.profile
 
 import android.graphics.Bitmap
 import androidx.activity.ComponentActivity
+import androidx.activity.compose.LocalActivityResultRegistryOwner
+import androidx.activity.result.ActivityResultRegistry
+import androidx.activity.result.ActivityResultRegistryOwner
 import androidx.compose.runtime.CompositionLocalProvider
+import androidx.compose.runtime.ProvidedValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.ui.test.assertCountEquals
+import androidx.compose.ui.test.assertHasClickAction
 import androidx.compose.ui.test.assertHasNoClickAction
 import androidx.compose.ui.test.assertIsDisplayed
 import androidx.compose.ui.test.hasAnyAncestor
 import androidx.compose.ui.test.hasClickAction
+import androidx.compose.ui.test.hasContentDescription
 import androidx.compose.ui.test.hasTestTag
 import androidx.compose.ui.test.junit4.createAndroidComposeRule
 import androidx.compose.ui.test.onNodeWithContentDescription
@@ -16,12 +22,14 @@ import androidx.compose.ui.test.onNodeWithTag
 import androidx.compose.ui.test.onNodeWithText
 import androidx.compose.ui.test.performClick
 import androidx.compose.ui.test.performScrollTo
+import androidx.compose.ui.test.performScrollToNode
 import androidx.compose.ui.test.performTextReplacement
 import androidx.compose.ui.test.performTouchInput
 import androidx.compose.ui.test.swipeDown
 import androidx.compose.ui.test.swipeUp
 import com.lovebrain.app.core.designsystem.LoveBrainTheme
 import com.lovebrain.app.core.testing.UiProbeApplication
+import com.lovebrain.app.domain.port.MediaImportException
 import com.lovebrain.app.domain.port.PrivateMediaStorePort
 import com.lovebrain.app.domain.port.ProfileRepository
 import com.lovebrain.app.feature.profile.ProfileCatalog
@@ -33,6 +41,7 @@ import com.lovebrain.app.model.UserProfile
 import com.lovebrain.app.ui.knowledge.LocalKnowledgeImageDispatcher
 import com.lovebrain.app.ui.media.LocalPrivateMediaStore
 import com.lovebrain.app.viewmodel.ProfileViewModel
+import io.mockk.coEvery
 import io.mockk.every
 import io.mockk.mockk
 import java.io.ByteArrayOutputStream
@@ -65,6 +74,25 @@ class ProfileRouteTest {
     private lateinit var repository: TestProfileRepository
     private lateinit var viewModel: ProfileViewModel
     private val theme = mutableStateOf(ThemeId.DEFAULT)
+    private val registry = object : ActivityResultRegistry() {
+        val requestCodeByContract = mutableMapOf<String, Int>()
+
+        override fun <I, O> onLaunch(
+            requestCode: Int,
+            contract: androidx.activity.result.contract.ActivityResultContract<I, O>,
+            input: I,
+            options: androidx.core.app.ActivityOptionsCompat?
+        ) {
+            requestCodeByContract[contract::class.java.name] = requestCode
+        }
+
+        fun deliver(requestCode: Int, resultCode: Int, data: android.content.Intent?) {
+            assertTrue("请求码 $requestCode 上没有注册的回调", dispatchResult(requestCode, resultCode, data))
+        }
+    }
+    private val registryOwner = object : ActivityResultRegistryOwner {
+        override val activityResultRegistry: ActivityResultRegistry get() = this@ProfileRouteTest.registry
+    }
 
     @Before
     fun setUp() {
@@ -163,7 +191,6 @@ class ProfileRouteTest {
     }
 
     @Test
-    @GraphicsMode(GraphicsMode.Mode.NATIVE)
     fun `downward drag on the personal cover expands it`() {
         mountWithPhoto()
         rule.onNodeWithTag("profile_cover").performTouchInput {
@@ -187,6 +214,22 @@ class ProfileRouteTest {
         drain()
         assertFalse(viewModel.uiState.value.coverExpanded)
         rule.onNodeWithText("我的资料").assertIsDisplayed()
+    }
+
+    @Test
+    fun `selecting a preset avatar saves and keeps the profile cover expandable`() {
+        mount()
+        rule.onNodeWithText("编辑资料").performClick()
+        rule.onNodeWithContentDescription("默认头像 2").performClick()
+        rule.onNodeWithTag("profile_save").performClick()
+        drain()
+
+        assertEquals(1, repository.state.value.avatarIndex)
+        assertFalse(viewModel.uiState.value.hasOpenModal)
+        drain()
+        rule.onNodeWithTag("profile_cover").assertHasClickAction()
+        viewModel.dispatch(ProfileIntent.SetCoverExpanded(true))
+        assertTrue(viewModel.uiState.value.coverExpanded)
     }
 
     @Test
@@ -235,6 +278,33 @@ class ProfileRouteTest {
         mount()
         viewModel.dispatch(ProfileIntent.SetCoverExpanded(true))
         assertFalse(viewModel.uiState.value.coverExpanded)
+    }
+
+    @Test
+    fun `system photo pick failure displays prominent inline error in base editor`() {
+        val media = mockk<PrivateMediaStorePort>()
+        every { media.openAvatar(any()) } returns null
+        coEvery { media.saveAvatar(any()) } throws MediaImportException("图片读取失败，请重试。")
+        mount(media = media, registryOwner = registryOwner)
+
+        rule.onNodeWithText("编辑资料").performClick()
+        rule.onNodeWithTag("profile_avatar_rail").performScrollToNode(hasContentDescription("上传自定义照片"))
+        rule.onNodeWithContentDescription("上传自定义照片").performClick()
+        drain()
+
+        val pickContract = "androidx.activity.result.contract.ActivityResultContracts\$PickVisualMedia"
+        val code = checkNotNull(registry.requestCodeByContract[pickContract]) {
+            "未触发系统选图请求"
+        }
+        registry.deliver(
+            code,
+            android.app.Activity.RESULT_OK,
+            android.content.Intent().apply { data = android.net.Uri.parse("content://test.media/bad_photo") }
+        )
+        drain()
+
+        rule.onNodeWithTag("profile_photo_error").assertIsDisplayed()
+        rule.onNodeWithText("图片读取失败，请重试。").assertIsDisplayed()
     }
 
     // ═══════════ 关闭抽屉的脏检查确认 ═══════════
@@ -380,13 +450,16 @@ class ProfileRouteTest {
 
     private fun mount(
         media: PrivateMediaStorePort = mockk(),
+        registryOwner: ActivityResultRegistryOwner? = null,
         onStatusBarDarkIconsChange: (Boolean) -> Unit = {}
     ) {
+        val providers = buildList<ProvidedValue<*>> {
+            add(LocalPrivateMediaStore provides media)
+            add(LocalKnowledgeImageDispatcher provides dispatcher)
+            if (registryOwner != null) add(LocalActivityResultRegistryOwner provides registryOwner)
+        }
         rule.setContent {
-            CompositionLocalProvider(
-                LocalPrivateMediaStore provides media,
-                LocalKnowledgeImageDispatcher provides dispatcher
-            ) {
+            CompositionLocalProvider(*providers.toTypedArray()) {
                 LoveBrainTheme(theme.value) { ProfileRoute(viewModel, onStatusBarDarkIconsChange) }
             }
         }

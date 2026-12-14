@@ -3,7 +3,9 @@ package com.lovebrain.app.data.media
 import android.content.Context
 import android.graphics.Bitmap
 import android.graphics.BitmapFactory
+import android.graphics.Matrix
 import android.net.Uri
+import androidx.exifinterface.media.ExifInterface
 import androidx.room.withTransaction
 import com.lovebrain.app.data.db.LoveBrainDatabase
 import com.lovebrain.app.domain.port.MediaImportException
@@ -11,11 +13,15 @@ import com.lovebrain.app.domain.port.PrivateMediaFormat
 import com.lovebrain.app.domain.port.PrivateMediaFormat.AVATAR_LIMIT
 import com.lovebrain.app.domain.port.PrivateMediaKey
 import com.lovebrain.app.domain.port.PrivateMediaStorePort
+import java.io.ByteArrayInputStream
 import java.io.ByteArrayOutputStream
 import java.io.File
 import java.io.IOException
 import java.io.InputStream
 import java.io.OutputStream
+import java.io.SequenceInputStream
+import java.nio.ByteBuffer
+import java.nio.ByteOrder
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.currentCoroutineContext
@@ -32,21 +38,27 @@ class PrivateMediaStore(
     override suspend fun saveAvatar(sourceUri: String): String {
         return importFile {
             val uri = Uri.parse(sourceUri)
-            val mime = PrivateMediaFormat.avatarMime(resolver.getType(uri))
-                ?: throw MediaImportException("请选择 JPG、PNG 或 WebP 图片。")
-            val bytes = read(uri, AVATAR_LIMIT, "图片需小于 8 MB。")
-            val bitmap = decodeAvatar(bytes) ?: throw MediaImportException("图片读取失败，请重试。")
-            val usePng = mime == "image/png" || bitmap.hasAlpha()
-            val key = PrivateMediaKey.avatar(if (usePng) "png" else "jpg")
-            try {
-                write(key, AVATAR_LIMIT) { stream ->
-                    val format = if (usePng) Bitmap.CompressFormat.PNG else Bitmap.CompressFormat.JPEG
-                    if (!bitmap.compress(format, 90, stream)) throw MediaImportException("图片压缩失败。")
-                }
-            } finally {
-                bitmap.recycle()
+            val rawMime = resolver.getType(uri)
+            if (!PrivateMediaFormat.isSupportedAvatarMime(rawMime)) {
+                throw MediaImportException("请选择 JPG、PNG、WebP 或 HEIC 图片。")
             }
-            key
+            val mime = PrivateMediaFormat.avatarMime(rawMime)
+            resolver.openInputStream(uri)?.use { input ->
+                val decoded = decodeAvatar(input, rawMime)
+                    ?: throw MediaImportException("图片读取失败，请重试。")
+                val oriented = orientAvatar(decoded.bitmap, decoded.rotationDegrees)
+                val usePng = mime == "image/png" || oriented.hasAlpha()
+                val key = PrivateMediaKey.avatar(if (usePng) "png" else "jpg")
+                try {
+                    write(key, AVATAR_LIMIT) { stream ->
+                        val format = if (usePng) Bitmap.CompressFormat.PNG else Bitmap.CompressFormat.JPEG
+                        if (!oriented.compress(format, 90, stream)) throw MediaImportException("图片压缩失败。")
+                    }
+                } finally {
+                    oriented.recycle()
+                }
+                key
+            } ?: throw MediaImportException("所选文件无法读取。")
         }
     }
 
@@ -116,25 +128,6 @@ class PrivateMediaStore(
         }
     }
 
-    private fun read(uri: Uri, limit: Long, oversizeMessage: String): ByteArray {
-        val bytes = resolver.openInputStream(uri)?.use { input ->
-            val output = ByteArrayOutputStream()
-            val buffer = ByteArray(DEFAULT_BUFFER_SIZE)
-            var total = 0L
-            while (true) {
-                val count = input.read(buffer)
-                if (count < 0) break
-                total += count
-                if (total > limit) throw MediaImportException(oversizeMessage)
-                output.write(buffer, 0, count)
-            }
-            output.toByteArray()
-        }
-            ?: throw MediaImportException("所选文件无法读取。")
-        if (bytes.isEmpty()) throw MediaImportException("所选文件为空。")
-        return bytes
-    }
-
     private fun write(key: String, limit: Long, copy: (OutputStream) -> Unit) {
         val file = newFile(key)
         var completed = false
@@ -172,27 +165,119 @@ class PrivateMediaStore(
         if (file.exists() && !file.delete()) throw IOException("无法移除未引用的私密媒体")
     }
 
-    private companion object {
+    internal companion object {
         const val AVATAR_MAX_EDGE = 1080
+        private const val EXIF_HEADER_BYTES = 64 * 1024
+        private val HEIF_STILL_BRANDS = setOf("heic", "heix", "hevc", "hevx", "heim", "heis")
 
-        fun decodeAvatar(bytes: ByteArray): Bitmap? {
+        internal class DecodedAvatar(
+            val bitmap: Bitmap,
+            val rotationDegrees: Int
+        )
+
+        /**
+         * 单遍流式下采样解码（不把原图整块缓存在堆内存，原图 >8MB 也不会在压缩前被拒），
+         * 同时截取前 64KB 头部用于 JPEG/HEIF 的 EXIF 方向校正。
+         */
+        fun decodeAvatar(input: InputStream, rawMime: String?): Bitmap? {
+            val decoded = decodeOrientedAvatar(input, rawMime) ?: return null
+            if (decoded.rotationDegrees == 0) return decoded.bitmap
+            val oriented = orientAvatar(decoded.bitmap, decoded.rotationDegrees)
+            if (oriented !== decoded.bitmap) decoded.bitmap.recycle()
+            return oriented
+        }
+
+        internal fun decodeOrientedAvatar(input: InputStream, rawMime: String?): DecodedAvatar? {
+            val header = ByteArray(EXIF_HEADER_BYTES)
+            var headerSize = 0
+            while (headerSize < header.size) {
+                val count = input.read(header, headerSize, header.size - headerSize)
+                if (count < 0) break
+                headerSize += count
+            }
+            if (headerSize <= 0) return null
+            val buffered = SequenceInputStream(ByteArrayInputStream(header, 0, headerSize), input)
+
             val bounds = BitmapFactory.Options().apply { inJustDecodeBounds = true }
-            BitmapFactory.decodeByteArray(bytes, 0, bytes.size, bounds)
+            BitmapFactory.decodeStream(buffered, null, bounds)
             val edge = maxOf(bounds.outWidth, bounds.outHeight)
             if (bounds.outWidth <= 0 || bounds.outHeight <= 0) return null
+
             var sample = 1
             while (edge / sample > AVATAR_MAX_EDGE * 2) sample *= 2
-            val original = BitmapFactory.decodeByteArray(
-                bytes, 0, bytes.size, BitmapFactory.Options().apply { inSampleSize = sample }
+            val original = BitmapFactory.decodeStream(
+                buffered,
+                null,
+                BitmapFactory.Options().apply { inSampleSize = sample }
             ) ?: return null
+            val scaled = scaleToMaxEdge(original)
+            val rotation = readOrientationDegrees(header, headerSize, rawMime, bounds.outWidth, bounds.outHeight)
+            return DecodedAvatar(scaled, rotation)
+        }
+
+        private fun scaleToMaxEdge(original: Bitmap): Bitmap {
             val longEdge = maxOf(original.width, original.height)
             if (longEdge <= AVATAR_MAX_EDGE) return original
-            return Bitmap.createScaledBitmap(
-                original,
-                (original.width * AVATAR_MAX_EDGE / longEdge).coerceAtLeast(1),
-                (original.height * AVATAR_MAX_EDGE / longEdge).coerceAtLeast(1),
-                true
-            ).also { original.recycle() }
+            val targetWidth = (original.width.toLong() * AVATAR_MAX_EDGE / longEdge).toInt().coerceAtLeast(1)
+            val targetHeight = (original.height.toLong() * AVATAR_MAX_EDGE / longEdge).toInt().coerceAtLeast(1)
+            return Bitmap.createScaledBitmap(original, targetWidth, targetHeight, true).also { original.recycle() }
+        }
+
+        private fun orientAvatar(bitmap: Bitmap, rotationDegrees: Int): Bitmap {
+            val normalized = ((rotationDegrees % 360) + 360) % 360
+            if (normalized == 0) return bitmap
+            val matrix = Matrix().apply { postRotate(normalized.toFloat()) }
+            return Bitmap.createBitmap(bitmap, 0, 0, bitmap.width, bitmap.height, matrix, true).also {
+                if (it !== bitmap) bitmap.recycle()
+            }
+        }
+
+        private fun readOrientationDegrees(
+            header: ByteArray,
+            headerSize: Int,
+            rawMime: String?,
+            width: Int,
+            height: Int
+        ): Int {
+            val isHeif = PrivateMediaFormat.isHeifMime(rawMime) || hasHeifBrand(header, headerSize)
+            val isJpeg = headerSize >= 2 && header[0] == 0xFF.toByte() && header[1] == 0xD8.toByte()
+            if (!isHeif && !isJpeg) return 0
+            val fallback = if (isHeif && height > width) 90 else 0
+            return try {
+                val exif = ExifInterface(ByteArrayInputStream(header, 0, headerSize))
+                val orientation = exif.getAttributeInt(
+                    ExifInterface.TAG_ORIENTATION,
+                    ExifInterface.ORIENTATION_UNDEFINED
+                )
+                when (orientation) {
+                    ExifInterface.ORIENTATION_ROTATE_90 -> 90
+                    ExifInterface.ORIENTATION_ROTATE_180 -> 180
+                    ExifInterface.ORIENTATION_ROTATE_270 -> 270
+                    ExifInterface.ORIENTATION_NORMAL -> 0
+                    else -> fallback
+                }
+            } catch (_: Throwable) {
+                fallback
+            }
+        }
+
+        private fun hasHeifBrand(header: ByteArray, size: Int): Boolean {
+            if (size < 12) return false
+            val isFtyp = header[4] == 'f'.code.toByte() &&
+                header[5] == 't'.code.toByte() &&
+                header[6] == 'y'.code.toByte() &&
+                header[7] == 'p'.code.toByte()
+            if (!isFtyp) return false
+            val major = String(header, 8, 4, Charsets.US_ASCII)
+            if (major in HEIF_STILL_BRANDS) return true
+            val boxSize = ByteBuffer.wrap(header, 0, 4).order(ByteOrder.BIG_ENDIAN).int
+            var offset = 16
+            while (offset + 4 <= size && (boxSize <= 0 || offset < boxSize)) {
+                val brand = String(header, offset, 4, Charsets.US_ASCII)
+                if (brand in HEIF_STILL_BRANDS) return true
+                offset += 4
+            }
+            return false
         }
     }
 }

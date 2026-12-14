@@ -76,10 +76,16 @@ internal fun rememberProfilePhotoPicker(viewModel: ProfileViewModel, state: Prof
             throw e
         } catch (e: MediaImportException) {
             if (pendingId != requestId) throw e
-            error = e.message ?: "所选头像无法导入。"
+            error = e.message ?: "所选图片无法导入，请重试。"
         } catch (e: IOException) {
             if (pendingId != requestId) throw e
-            error = "头像文件读写失败，请重试。"
+            error = "图片文件读写失败，请重试。"
+        } catch (e: SecurityException) {
+            if (pendingId != requestId) throw e
+            error = "没有权限读取所选图片，请重新选择。"
+        } catch (e: IllegalArgumentException) {
+            if (pendingId != requestId) throw e
+            error = "所选图片地址无效，请重新选择。"
         } finally {
             if (pendingId == requestId) {
                 pendingId = null
@@ -103,8 +109,9 @@ internal fun rememberProfilePhotoPicker(viewModel: ProfileViewModel, state: Prof
         busy = pendingId != null,
         error = error,
         launch = {
-            check(pendingId == null) { "已有头像选择请求正在处理" }
+            check(pendingId == null) { "已有图片选择请求正在处理" }
             pendingId = UUID.randomUUID().toString()
+            sourceUri = null
             error = null
             launcher.launch(PickVisualMediaRequest(ActivityResultContracts.PickVisualMedia.ImageOnly))
         },

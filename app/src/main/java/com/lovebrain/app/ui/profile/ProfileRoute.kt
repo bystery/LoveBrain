@@ -55,7 +55,6 @@ import com.lovebrain.app.feature.profile.ProfileIntent
 import com.lovebrain.app.feature.profile.ProfileSheetMode
 import com.lovebrain.app.feature.profile.ProfileUiState
 import com.lovebrain.app.model.ProfileDraft
-import com.lovebrain.app.ui.media.rememberPrivateAvatar
 import com.lovebrain.app.viewmodel.ProfileViewModel
 
 /** Reports the icon contrast for the visible profile top surface. True requests dark icons. */
@@ -151,15 +150,15 @@ internal fun ProfileScreen(
 ) {
     val palette = LoveBrainTheme.colors
     val topInset = profileTopInset()
-    val portrait = rememberPrivateAvatar(state.profile.photoPath)
-    val canReveal = !state.profile.photoPath.isNullOrBlank()
+    val portrait = rememberProfilePortrait(state.profile.avatarIndex, state.profile.photoPath)
+    val canReveal = true
     val reportStatusIcons by rememberUpdatedState(onStatusBarDarkIconsChange)
     DisposableEffect(Unit) { onDispose { reportStatusIcons(false) } }
     val screenSemantics = if (state.hasOpenModal) Modifier.clearAndSetSemantics { } else Modifier
 
     BoxWithConstraints(Modifier.fillMaxSize().background(palette.paper).then(screenSemantics)) {
         val scroll = rememberScrollState()
-        val cover = key(state.profile.photoPath) {
+        val cover = key(state.profile.avatarIndex, state.profile.photoPath) {
             rememberProfileCoverReveal(canReveal && state.coverExpanded) {
                 onIntent(ProfileIntent.SetCoverExpanded(it))
             }

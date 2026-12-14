@@ -28,6 +28,7 @@ import org.junit.runner.RunWith
 import org.robolectric.RobolectricTestRunner
 import org.robolectric.annotation.Config
 import org.robolectric.annotation.GraphicsMode
+import kotlin.math.abs
 
 /**
  * [LbFieldInput] 的几何不变量，用 NATIVE 图形模式量真实字体度量（Roboto + NotoSansCJK）。
@@ -190,11 +191,7 @@ class LbFieldInputGeometryTest {
     }
 
     /**
-     * 多行框首行贴顶：行盒若被垂直居中，每多一行文字块就整体上移半个行高。
-     * 这条量的是首行相对输入框顶边的偏移，从 1 行加到 2 行它必须一动不动。
-     *
-     * 边界：内容高过外层 48dp 触控最小高之后，容器不再有剩余高度，首行会再上移一次（容器没有纵向内边距，
-     * 那点余量是「行盒矮于最小高」的副产物）。那是基线就有的既有边界，不在这条的不变量之内。
+     * 多行框有对称上内边距：首行贴内边距顶，行数增加只向下生长，首行一动不动。
      */
     @Test
     fun `multi line field keeps its first line pinned to the top as lines are added`() {
@@ -204,13 +201,17 @@ class LbFieldInputGeometryTest {
 
         type("\nSecond line")
         assertEquals("第二行不得让首行上下移动", oneLine, topInset(), 1f)
-        // 贴顶意味着文字块上方只剩容器自己的上内边距：首行不能悬在框的中部
-        assertTrue("首行必须贴着输入框顶边（偏移=$oneLine）", oneLine < editableBounds().height)
+        // 贴顶意味着文字块上方只剩容器自己的对称上内边距，不再悬在剩余高度正中
+        val symmetricPaddingPx = with(rule.density) { 10.dp.toPx() }
+        assertTrue(
+            "多行框首行应保留对称上内边距且不悬空（偏移=$oneLine, 上内边距=$symmetricPaddingPx）",
+            oneLine >= symmetricPaddingPx - 1f && oneLine < symmetricPaddingPx + editableBounds().height
+        )
     }
 
     /**
-     * 被调用方撑高的多行框（知识库表单的 62dp textarea）：空态占位与首行文字必须贴顶，
-     * 而不是悬在多出来的高度中间；换行后首行同样不位移。
+     * 被调用方撑高的多行框（知识库表单的 62dp / 120dp textarea）：
+     * 外层最小/固定高度必须透传到带边框内框，文字与光标保持对称上下内边距、不贴上边框也不悬空。
      */
     @Test
     fun `a multi line field stretched taller keeps its first line at the top`() {
@@ -219,13 +220,48 @@ class LbFieldInputGeometryTest {
         val field = rule.onNodeWithTag(fieldTag).fetchSemanticsNode().boundsInRoot
         assertTrue("夹具前提：挂载点必须比一行文字高，否则量不出悬空", field.height > empty.height + 1f)
 
+        val symmetricPaddingPx = with(rule.density) { 10.dp.toPx() }
         val emptyInset = topInset()
-        assertTrue("空态首行必须贴着输入框顶边（偏移=$emptyInset）", emptyInset < empty.height)
+        assertEquals(
+            "撑高多行框空态首行应落在对称上内边距处，不得贴顶边也不得居中悬空",
+            symmetricPaddingPx,
+            emptyInset,
+            1.5f
+        )
 
         type("Abc")
         assertEquals("输入不得让首行上下移动", emptyInset, topInset(), 1f)
 
         type("\nSecond line")
         assertEquals("换行不得让首行上下移动", emptyInset, topInset(), 1f)
+    }
+
+    @Test
+    fun `single line field stays vertically centered inside its bordered box`() {
+        mount(maxLines = 1)
+        type("Abc")
+        val field = rule.onNodeWithTag(fieldTag).fetchSemanticsNode().boundsInRoot
+        val editable = editableBounds()
+        val topGap = editable.top - field.top
+        val bottomGap = field.bottom - editable.bottom
+        assertEquals("外层触控高度保持 48dp", with(rule.density) { 48.dp.toPx() }, field.height, 1f)
+        assertTrue("单行文字不得贴顶边（topGap=$topGap）", topGap > with(rule.density) { 8.dp.toPx() })
+        assertEquals("单行文字必须在容器内严格垂直居中", topGap, bottomGap, 1.5f)
+    }
+
+    @Test
+    fun `multi line field propagates tall external height to the bordered inner box with symmetric padding`() {
+        mount(maxLines = 5, modifier = Modifier.heightIn(min = 120.dp))
+        type("Abc")
+        val field = rule.onNodeWithTag(fieldTag).fetchSemanticsNode().boundsInRoot
+        val editable = editableBounds()
+        val expectedMinPx = with(rule.density) { 120.dp.toPx() }
+        val topGap = editable.top - field.top
+        val bottomGap = field.bottom - editable.bottom
+
+        assertTrue("外层 120dp 最小高度必须生效（actual=${field.height}）", field.height >= expectedMinPx - 1f)
+        assertEquals("多行框文字与光标距上边框应为对称 10dp 内边距", with(rule.density) { 10.dp.toPx() }, topGap, 1.5f)
+        assertEquals("多行框上下留白应对称（顶部 10dp，底部填满剩余空间）", topGap + with(rule.density) { 10.dp.toPx() } + editable.height, field.height, 1.5f)
+        assertTrue("多行框不应把首行垂直居中悬空（topGap=$topGap, bottomGap=$bottomGap）", abs(topGap - with(rule.density) { 10.dp.toPx() }) <= 1.5f)
     }
 }
