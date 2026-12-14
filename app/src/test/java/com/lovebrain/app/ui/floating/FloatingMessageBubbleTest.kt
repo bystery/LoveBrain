@@ -8,6 +8,7 @@ import androidx.compose.runtime.setValue
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.toArgb
+import androidx.compose.ui.graphics.toPixelMap
 import androidx.compose.ui.test.assertIsDisplayed
 import androidx.compose.ui.test.captureToImage
 import androidx.compose.ui.test.junit4.createComposeRule
@@ -161,8 +162,8 @@ class FloatingMessageBubbleTest {
         val list = rule.onNodeWithTag(FloatingTags.MESSAGE_LIST).fetchSemanticsNode().boundsInRoot
         val nextAction = rule.onNodeWithText("给军师补充").fetchSemanticsNode().boundsInRoot
 
-        assertEquals("容器到下一动作只剩 Column 的 6dp 间距", 6f * rule.density, nextAction.top - container.bottom, 0.5f)
-        assertEquals("列表铺满容器扣除 8dp 内衬后的高度", container.height - 16f * rule.density, list.height, 0.5f)
+        assertEquals("容器到下一动作只剩 Column 的 6dp 间距", with(rule.density) { 6.dp.toPx() }, nextAction.top - container.bottom, 0.5f)
+        assertEquals("列表铺满容器扣除 8dp 内衬后的高度", with(rule.density) { container.height - 16.dp.toPx() }, list.height, 0.5f)
     }
 
     @Test

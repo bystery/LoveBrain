@@ -139,7 +139,10 @@ class FloatingResultsScreenTest {
         val actionsTop = rule.onNodeWithTag(ResultsTags.NEXT_ROUND).fetchSemanticsNode().boundsInRoot.top
         assertEquals(root.top, list.top, 0.01f)
         with(rule.density) { assertEquals(6.dp.toPx(), actionsTop - list.bottom, 0.01f) }
-        assertTrue("固定窗口高下列表必须铺满剩余空间：list=$list root=$root", list.height > 300.dp)
+        assertTrue(
+            "固定窗口高下列表必须铺满剩余空间：list=$list root=$root",
+            with(rule.density) { list.height > 300.dp.toPx() }
+        )
     }
 
     @Test
