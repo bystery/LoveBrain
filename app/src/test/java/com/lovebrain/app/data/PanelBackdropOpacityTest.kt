@@ -27,8 +27,8 @@ import kotlin.math.roundToInt
  *    换算只许走那两个口。把落盘轴的数字直接标成"透明度"印出去，屏上"100% 透明"其实是完全不透明。
  * 4. **盘上只许有一颗透明度设置**：再落一颗 opacity 键就是第二个开关，而且两颗各画各的
  *    必然分家——悬浮球跟着这一颗、面板背景跟着那一颗，同一位用户的设置长出两个读数。
- * 5. **悬浮球、面板两层底色与消息区那两块大面积底共用同一颗尺**：面板侧静止就等于用户设的那一档
- *    （能一路到 20%），球那一侧多一颗可读下限（到 50% 为止）——这条不对称是有意的，
+ * 5. **悬浮球、面板外框底与全树大面积底共用同一颗尺**：面板侧静止就等于用户设的那一档
+ *    （能一路到 10%），球那一侧多一颗可读下限（到 50% 为止）——这条不对称是有意的，
  *    球是全屏唯一手势入口，淡到点不中等于功能消失。闲置降遮挡不许再乘第二层，
  *    两次相乘会把图标压到可读下限之下；大面积底只许读面板根部供出来的那颗读数，不许自己再算一层。
  * 6. **它作用在背景层、不作用在整扇窗**：`ComposeView.alpha` 那一条通道归淡入淡出动画，
@@ -58,10 +58,10 @@ class PanelBackdropOpacityTest {
 
     @Test
     fun `the legal range is bounded and every junk value lands back inside it`() {
-        assertEquals("区间下限就是屏上念到的最大透明度 80%（不透明度 20）",
-            20, PanelBackdropOpacity.MIN_PERCENT)
+        assertEquals("区间下限就是屏上念到的最大透明度 90%（不透明度 10）",
+            10, PanelBackdropOpacity.MIN_PERCENT)
         assertEquals("区间上限就是完全不透明", 100, PanelBackdropOpacity.MAX_PERCENT)
-        val junk = listOf(-100, -1, 0, 1, 5, 19, 101, 999, Int.MAX_VALUE, Int.MIN_VALUE)
+        val junk = listOf(-100, -1, 0, 1, 5, 9, 101, 999, Int.MAX_VALUE, Int.MIN_VALUE)
         val escaped = junk.map { it to PanelBackdropOpacity.snapPercent(it) }
             .filter { (_, snapped) -> snapped !in PanelBackdropOpacity.steps }
         assertTrue(
@@ -69,7 +69,7 @@ class PanelBackdropOpacityTest {
             escaped.isEmpty()
         )
         assertEquals("越界向下钳到最淡那一档，而不是照抄 0（0 等于把面板洗没）",
-            20, PanelBackdropOpacity.snapPercent(0))
+            10, PanelBackdropOpacity.snapPercent(0))
         assertEquals("越界向上钳到完全不透明，999 不等于\u201c更实\u201d这一回事",
             100, PanelBackdropOpacity.snapPercent(999))
     }
@@ -79,16 +79,16 @@ class PanelBackdropOpacityTest {
     @Test
     fun `the persisted dimension is an integer percent that round-trips through the float`() {
         val steps = PanelBackdropOpacity.steps
-        assertEquals("刻度是 5% 一档、从下限 20 到 100 的整串（放开下限之后 17 档）",
-            listOf(20, 25, 30, 35, 40, 45, 50, 55, 60, 65, 70, 75, 80, 85, 90, 95, 100), steps)
+        assertEquals("刻度是 5% 一档、从下限 10 到 100 的整串（放开下限之后 19 档）",
+            listOf(10, 15, 20, 25, 30, 35, 40, 45, 50, 55, 60, 65, 70, 75, 80, 85, 90, 95, 100), steps)
         // 选整数存盘的那条理由要能被证伪：滑杆上的每个合法值都必须活着经过一次浮点换算再回来
         val broken = steps.filter { (PanelBackdropOpacity.alphaOf(it) * 100).roundToInt() != it }
         assertTrue("整数 → alpha → 整数这一趟必须有损不到任何一个刻度，坏掉的：$broken", broken.isEmpty())
         // 就近对齐：非刻度值进不来，界面显示的数字与盘上的数字才会一模一样
         assertEquals("42 已在区间内、离 40 更近 ⇒ 对齐到 40，不照抄 42", 40, PanelBackdropOpacity.snapPercent(42))
         assertEquals("63 离 65 更近 ⇒ 对齐到 65", 65, PanelBackdropOpacity.snapPercent(63))
-        assertEquals("10 在区间之外 ⇒ 先钳回最淡那一档，再谈对齐（绝不照抄出一个盘上存不下的数）",
-            20, PanelBackdropOpacity.snapPercent(10))
+        assertEquals("10 恰好压在区间下限上 ⇒ 原样保留（绝不照抄出一个盘上存不下的数）",
+            10, PanelBackdropOpacity.snapPercent(10))
         assertTrue("对齐必须幂等（写盘后再读回来不能再动一次）",
             steps.all { PanelBackdropOpacity.snapPercent(PanelBackdropOpacity.snapPercent(it)) == it })
     }
@@ -104,7 +104,7 @@ class PanelBackdropOpacityTest {
         }
         assertTrue("来回必须逐字相等，否则滑杆会把用户设的值改口：" + bad, bad.isEmpty())
         assertEquals("界面上\u201c最透明\u201d那一头换算回来是区间下限，不是 0",
-            20, PanelBackdropOpacity.fromTransparencyPercent(80))
+            10, PanelBackdropOpacity.fromTransparencyPercent(90))
     }
 
     @Test
@@ -121,35 +121,35 @@ class PanelBackdropOpacityTest {
      * 为什么值得单独钉（而不是只看上面那格"镜像关系"）：镜像关系本身一直成立，
      * 出问题的是**控件用错了那一侧**——把"100 = 完全不透明"那个数直接标成"透明度"印在屏上，
      * 于是屏上"100% 透明度"其实是完全不透明。这一格钉的正是"屏上那三个数住在哪一把轴上"：
-     * 0% = 完全不透明（盘上 100）、40% = 正中（盘上 60）、80% = 这一族允许的最透（盘上 20）。
-     * 80% 这条上界不是口味：它就是"不透明度下限 20"的镜像，也就是用户真机回归点名的那一句
-     * "最大透明度是 80%"。钉住它，等于钉住"滑杆推到底画出去的就是 0.20 而不是别的什么数"。
+     * 0% = 完全不透明（盘上 100）、40% = 正中（盘上 60）、90% = 这一族允许的最透（盘上 10）。
+     * 90% 这条上界不是口味：它就是"不透明度下限 10"的镜像（Phase 7 放宽 0%–90%）。
+     * 钉住它，等于钉住"滑杆推到底画出去的就是 0.10 而不是别的什么数"。
      *
      * 反例各挡一种：
-     * · 显示轴直接印落盘轴 ⇒ 那三个读数变成 100 / 60 / 20，第一组断言当场红；
-     * · 量程手写成 0..100 或 0..40（旧那把轴）⇒ 与换算口现算的两端不符，红在端点那两句；
+     * · 显示轴直接印落盘轴 ⇒ 那三个读数变成 100 / 60 / 10，第一组断言当场红；
+     * · 量程手写成 0..100 或 0..80（旧那把轴）⇒ 与换算口现算的两端不符，红在端点那两句；
      * · 反向换算写成裸减法而不过刻度 ⇒ 刻度外的值不再被对齐，红在最后那一句。
      */
     @Test
-    fun `the readout the slider shows is the transparency scale from zero to eighty`() {
+    fun `the readout the slider shows is the transparency scale from zero to ninety`() {
         assertEquals("完全不透明就是零透明", 0, PanelBackdropOpacity.transparencyOf(100))
         assertEquals("正中：不透明度 60 = 透明 40", 40, PanelBackdropOpacity.transparencyOf(60))
-        assertEquals("这一族允许的最透：不透明度 20 = 透明 80", 80, PanelBackdropOpacity.transparencyOf(20))
+        assertEquals("这一族允许的最透：不透明度 10 = 透明 90", 90, PanelBackdropOpacity.transparencyOf(10))
         // 显示轴整串：把落盘那把尺镜像过去，仍是同一档数、同一 5% 步长，一颗不多一颗不少
         val displayTicks = PanelBackdropOpacity.steps.map { PanelBackdropOpacity.transparencyOf(it) }.reversed()
-        assertEquals((0..80 step 5).toList(), displayTicks)
+        assertEquals((0..90 step 5).toList(), displayTicks)
         assertEquals("显示轴的左端必须是完全不透明那一头",
             0, PanelBackdropOpacity.transparencyOf(PanelBackdropOpacity.MAX_PERCENT))
         assertEquals("显示轴的右端必须是这一族允许的最透那一头",
-            80, PanelBackdropOpacity.transparencyOf(PanelBackdropOpacity.MIN_PERCENT))
+            90, PanelBackdropOpacity.transparencyOf(PanelBackdropOpacity.MIN_PERCENT))
         // 反向口：界面交来的是透明度时，落盘必须回到那一把尺的刻度上
         assertEquals(100, PanelBackdropOpacity.fromTransparencyPercent(0))
         assertEquals(60, PanelBackdropOpacity.fromTransparencyPercent(40))
-        assertEquals(20, PanelBackdropOpacity.fromTransparencyPercent(80))
+        assertEquals(10, PanelBackdropOpacity.fromTransparencyPercent(90))
         assertEquals("界面交出刻度外的透明度（17）也要落回合法刻度，不能裸减法交出 83",
             85, PanelBackdropOpacity.fromTransparencyPercent(17))
         assertEquals("界面交出比这一族允许的最透还透的数（95）也只能落到区间下限，不是 5",
-            20, PanelBackdropOpacity.fromTransparencyPercent(95))
+            10, PanelBackdropOpacity.fromTransparencyPercent(95))
     }
 
     /**
@@ -157,7 +157,7 @@ class PanelBackdropOpacityTest {
      *
      * 三条读数合起来才是这一句：① 逐档往返（不透明度 → 透明度 → 落盘值）原样回来；
      * ② 绕显示轴一趟再取 `alphaOf` / `effectiveAlpha`，与直接按落盘轴取的是同一个数——
-     * 也就是面板那三层作用点（两层底色 + 供出去的读数）与悬浮球画的还是同一颗尺；
+     * 也就是面板那几层作用点（外框底色 + 供出去给全树大面积底的读数）与悬浮球画的还是同一颗尺；
      * ③ 界面万一交出越界的透明度，落盘值也出不去合法刻度（最透只到区间下限那一档的 alpha，
      *   不是"整扇窗看不见"）。
      */
@@ -178,11 +178,11 @@ class PanelBackdropOpacityTest {
             painted.isEmpty()
         )
         assertEquals("越界的显示值落回区间下限，而不是照抄出去",
-            20, PanelBackdropOpacity.fromTransparencyPercent(95))
-        assertEquals("显示轴最透那一头画出来就是区间下限的 alpha（0.20），不是看不见",
-            0.20f, PanelBackdropOpacity.alphaOf(PanelBackdropOpacity.fromTransparencyPercent(80)), 0f)
+            10, PanelBackdropOpacity.fromTransparencyPercent(95))
+        assertEquals("显示轴最透那一头画出来就是区间下限的 alpha（0.10），不是看不见",
+            0.10f, PanelBackdropOpacity.alphaOf(PanelBackdropOpacity.fromTransparencyPercent(90)), 0f)
         // 哨兵：刻度表空了上面全是空转
-        assertEquals(17, PanelBackdropOpacity.steps.size)
+        assertEquals(19, PanelBackdropOpacity.steps.size)
     }
 
     /**
@@ -223,12 +223,12 @@ class PanelBackdropOpacityTest {
     // ═══════════ 5. 有效 alpha：面板底 / 大面积底 / 悬浮球共用的一把尺（球那侧多一颗可读下限）═══════════
 
     @Test
-    fun `the panel backdrop paints exactly the tier the user set all the way down to twenty percent`() {
+    fun `the panel backdrop paints exactly the tier the user set all the way down to ten percent`() {
         // 面板那一侧（不带可读下限的一侧）静止态**严格等于用户设置**，一路到区间下限：
-        // 滑杆推到最透那一格画出去就得是 0.20，不能被谁悄悄托回 0.50——
-        // 那等于把屏上念的"透明度 80%"变成实际的 50%，而这一笔用户要的正是那 80%。
-        assertEquals("最透那一档画出去就是 0.20，不是可读下限 0.50",
-            0.20f, PanelBackdropOpacity.effectiveAlpha(20, idleDimmed = false), 0f)
+        // 滑杆推到最透那一格画出去就得是 0.10，不能被谁悄悄托回 0.50——
+        // 那等于把屏上念的"透明度 90%"变成实际的 50%，而这一笔用户要的正是那 90%。
+        assertEquals("最透那一档画出去就是 0.10，不是可读下限 0.50",
+            0.10f, PanelBackdropOpacity.effectiveAlpha(10, idleDimmed = false), 0f)
         assertEquals(0.60f, PanelBackdropOpacity.effectiveAlpha(60, idleDimmed = false), 0f)
         assertEquals("静止值就是既有那颗 alphaOf 的读数，画侧从此只有一把尺",
             PanelBackdropOpacity.alphaOf(60), PanelBackdropOpacity.effectiveAlpha(60, idleDimmed = false), 0f)
@@ -241,8 +241,8 @@ class PanelBackdropOpacityTest {
         val floor = PanelBackdropOpacity.IDLE_ALPHA_FLOOR
         // 球带可读下限：低档位上球**比用户设的更不透明**，这一条不对称是有意的
         //（球是全屏唯一手势入口，淡到找不着就点不中；面板淡下去用户看得见也滑得回来）。
-        assertEquals("20% 档的球坐在下限上，不是 0.20（摘掉那颗下限这一句就红）",
-            floor, PanelBackdropOpacity.effectiveAlpha(20, idleDimmed = false, readabilityFloor = true), 0f)
+        assertEquals("10% 档的球坐在下限上，不是 0.10（摘掉那颗下限这一句就红）",
+            floor, PanelBackdropOpacity.effectiveAlpha(10, idleDimmed = false, readabilityFloor = true), 0f)
         assertEquals("45% 档同理：静止值也被托住（摘掉下限交出 0.45，红）",
             floor, PanelBackdropOpacity.effectiveAlpha(45, idleDimmed = false, readabilityFloor = true), 0f)
         // 下限不许反过来把高档位也压住：档位本身比下限浓时，静止值还是用户那一格
@@ -250,7 +250,7 @@ class PanelBackdropOpacityTest {
             PanelBackdropOpacity.effectiveAlpha(60, idleDimmed = false, readabilityFloor = true), 0f)
         assertEquals(1f,
             PanelBackdropOpacity.effectiveAlpha(100, idleDimmed = false, readabilityFloor = true), 0f)
-        // 默认值必须是"不带下限"：面板那三层作用点全靠这一条才透得到 20%
+        // 默认值必须是"不带下限"：面板那几层作用点全靠这一条才透得到 10%
         assertTrue("不传 readabilityFloor 时必须能画到区间下限（默认值被人翻过来这一句就红）",
             PanelBackdropOpacity.effectiveAlpha(PanelBackdropOpacity.MIN_PERCENT, idleDimmed = false) < floor)
     }
@@ -269,8 +269,8 @@ class PanelBackdropOpacityTest {
         assertEquals(AppConfig.BUBBLE_IDLE_ALPHA,
             PanelBackdropOpacity.effectiveAlpha(100, idleDimmed = true), 0.0001f)
         // 球那一侧在低档位上没有余地可降：闲置与静止同浓，绝不倒挂成"闲置比静止更不透明"
-        val lowRest = PanelBackdropOpacity.effectiveAlpha(20, idleDimmed = false, readabilityFloor = true)
-        val lowIdle = PanelBackdropOpacity.effectiveAlpha(20, idleDimmed = true, readabilityFloor = true)
+        val lowRest = PanelBackdropOpacity.effectiveAlpha(10, idleDimmed = false, readabilityFloor = true)
+        val lowIdle = PanelBackdropOpacity.effectiveAlpha(10, idleDimmed = true, readabilityFloor = true)
         assertTrue("低档位的闲置不许比静止更不透明（实到 idle=$lowIdle rest=$lowRest）", lowIdle <= lowRest)
     }
 
@@ -294,7 +294,7 @@ class PanelBackdropOpacityTest {
                 atRest < floor
         }
         assertTrue("逐档量（球侧）：$bubbleBad 违反了静止/闲置/可读下限中的某一条", bubbleBad.isEmpty())
-        // 55 是最低那一格"还有余地可降"的档（20..50 已经坐在下限上）：这一句防的是
+        // 55 是最低那一格"还有余地可降"的档（10..50 已经坐在下限上）：这一句防的是
         // "闲置那一层整个被摘掉"——摘掉之后 idle 与 rest 在 55 档相等，当场红。
         assertTrue("55% 档的球闲置必须真的更低（实到 " +
                 "${PanelBackdropOpacity.effectiveAlpha(55, idleDimmed = true, readabilityFloor = true)}）",
@@ -318,7 +318,7 @@ class PanelBackdropOpacityTest {
         }
         assertTrue("档位调浓不许反而更淡，坏样本：$flipped", flipped.isEmpty())
         // 哨兵：刻度表空了上面全是假绿
-        assertEquals(17, PanelBackdropOpacity.steps.size)
+        assertEquals(19, PanelBackdropOpacity.steps.size)
     }
 
     @Test

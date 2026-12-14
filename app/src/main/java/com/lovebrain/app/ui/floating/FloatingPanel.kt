@@ -1,6 +1,7 @@
 package com.lovebrain.app.ui.floating
 
 import androidx.compose.foundation.Canvas
+import androidx.compose.foundation.ExperimentalFoundationApi
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
@@ -12,13 +13,15 @@ import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
-import androidx.compose.foundation.layout.offset
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.sizeIn
+import androidx.compose.foundation.pager.HorizontalPager
+import androidx.compose.foundation.pager.rememberPagerState
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.CompositionLocalProvider
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.collectAsState
 import androidx.compose.runtime.getValue
@@ -27,6 +30,7 @@ import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.rememberUpdatedState
 import androidx.compose.runtime.setValue
+import androidx.compose.runtime.snapshotFlow
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
@@ -46,7 +50,6 @@ import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.IntSize
 import androidx.compose.ui.unit.dp
 import com.lovebrain.app.PanelBackdropOpacity
-import com.lovebrain.app.core.designsystem.FloatingTokens142
 import com.lovebrain.app.core.designsystem.LbIcons
 import com.lovebrain.app.core.designsystem.LoveBrainCelebration
 import com.lovebrain.app.core.designsystem.LoveBrainHaptics
@@ -150,6 +153,16 @@ fun FloatingPanelRoot(
     )
 }
 
+/**
+ * 非 SETTINGS 态的三页横滑骨架：0=INITIAL、1=MESSAGES、2=RESULTS。
+ * SETTINGS 不进 pager（顶栏变标题、无左右滑语义），由外面的分支单独承载。
+ */
+private val PANEL_PAGER_SCREENS = listOf(PanelScreen.INITIAL, PanelScreen.MESSAGES, PanelScreen.RESULTS)
+
+/** pager 页号 ↔ [PanelScreen] 的唯一映射口；SETTINGS 落不进三页里，按 0 保底（调用侧已先分流）。 */
+internal fun panelScreenToPagerPage(screen: PanelScreen): Int =
+    PANEL_PAGER_SCREENS.indexOf(screen).coerceAtLeast(0)
+
 @Composable
 internal fun FloatingPanel(
     state: FloatingUiState,
@@ -175,98 +188,188 @@ internal fun FloatingPanel(
             idleDimmed = false,
             readabilityFloor = false
         )
-        // v1.4.2 面板外壳：24dp 圆角、SurfaceBase × 透明度、Border@50% 描边，左右 16 / 底 12 的内边距。
-        // 顶部内边距为 0——那一段由拖动带自己占进布局（见下面 DragBand）。
-        val shape = RoundedCornerShape(FloatingTokens142.RadiusXl)
-        BoxWithConstraints(Modifier.fillMaxSize()) {
-            var panelSize by remember { mutableStateOf(IntSize.Zero) }
-            val heightLimit = constraints.maxHeight
-            val move by rememberUpdatedState(onMove)
-            Column(
-                modifier = Modifier.fillMaxSize()
-                    .onSizeChanged { panelSize = it }
-                    .clip(shape)
-                    .background(FloatingTokens142.SurfaceBase.copy(alpha = opacity))
-                    .border(1.dp, FloatingTokens142.Border.copy(alpha = 0.5f), shape)
-                    .padding(start = 16.dp, end = 16.dp, bottom = 12.dp)
+        // Phase 7 面板外壳：24dp 圆角、paper × 透明度、line@50% 描边。
+        // 内边距收紧：左右 10 / 底 8（旧版 16 / 12）；顶部内边距为 0——那段由 10dp 极细拖动手柄占进布局。
+        val shape = RoundedCornerShape(PANEL_RADIUS_XL)
+        // 全窗统一透明体系（方案 A）：浓度读数从根部经 CompositionLocal 供进全树，
+        // 按钮 / 输入框 / 卡片 / 提示条 / 渐隐带的大面积底全部读这一颗跟外框一起淡。
+        CompositionLocalProvider(LocalPanelSurfaceAlpha provides opacity) {
+            PanelBody(
+                state, opacity, shape, inputEvents, onIntent, onCopy, onOpenAppPage, onCollapse,
+                onMove, onGeometryGestureStart, onGeometryGestureEnd, onResize, onResizeEnd,
+                onTemporarilyHide, onCloseWindow, notice
+            )
+        }
+        LoveBrainCelebration(archiveCelebration, palette.accent, Modifier.matchParentSize().clip(shape))
+    }
+}
+
+@Composable
+private fun PanelBody(
+    state: FloatingUiState,
+    opacity: Float,
+    shape: RoundedCornerShape,
+    inputEvents: PanelInputEvents,
+    onIntent: (FloatingIntent) -> Unit,
+    onCopy: (String) -> Unit,
+    onOpenAppPage: () -> Unit,
+    onCollapse: () -> Unit,
+    onMove: (Float, Float) -> Unit,
+    onGeometryGestureStart: () -> Unit,
+    onGeometryGestureEnd: () -> Unit,
+    onResize: (Int, Int) -> Unit,
+    onResizeEnd: () -> Unit,
+    onTemporarilyHide: () -> Unit,
+    onCloseWindow: () -> Unit,
+    notice: String?
+) {
+    val palette = LoveBrainTheme.colors
+    BoxWithConstraints(Modifier.fillMaxSize()) {
+        var panelSize by remember { mutableStateOf(IntSize.Zero) }
+        val heightLimit = constraints.maxHeight
+        val move by rememberUpdatedState(onMove)
+        Column(
+            modifier = Modifier.fillMaxSize()
+                .onSizeChanged { panelSize = it }
+                .clip(shape)
+                .background(palette.paper.copy(alpha = opacity))
+                .border(1.dp, palette.line.copy(alpha = 0.5f), shape)
+                .padding(start = 10.dp, end = 10.dp, bottom = 8.dp)
+        ) {
+            // Phase 7 顶部 10dp 极细拖动手柄（`panel-grab-zone`）：整条都是热区，竖向拖动移动悬浮窗；
+            // 可见的只有中央那 3dp 圆头细槽。手势按轴分家：这里只认竖向拖窗，横向归下面的统计条。
+            Box(
+                Modifier.fillMaxWidth().height(PanelDragHandle.height).testTag(FloatingTags.GRAB)
+                    .semantics { contentDescription = "拖动移动悬浮窗" }
+                    .pointerInput(Unit) {
+                        detectDragGestures(
+                            onDragStart = { onGeometryGestureStart() },
+                            onDragEnd = { onGeometryGestureEnd() },
+                            onDragCancel = { onGeometryGestureEnd() }
+                        ) { change, displacement ->
+                            change.consume()
+                            move(displacement.x, displacement.y)
+                        }
+                    },
+                contentAlignment = Alignment.TopCenter
             ) {
-                // 整条都是拖动热区：带子自己占位，高度取触控下限；可见的仍是那 4dp 的细槽。
-                // 142 的带子只有 20dp，这里热区取 max(20dp, PanelTouch.MIN)——可视不变，摸得到的那一截加厚。
-                Box(
-                    Modifier.fillMaxWidth().height(DragBand.height).testTag(FloatingTags.GRAB)
-                        .semantics { contentDescription = "拖动移动悬浮窗" }
-                        .pointerInput(Unit) {
-                            detectDragGestures(
-                                onDragStart = { onGeometryGestureStart() },
-                                onDragEnd = { onGeometryGestureEnd() },
-                                onDragCancel = { onGeometryGestureEnd() }
-                            ) { change, displacement ->
-                                change.consume()
-                                move(displacement.x, displacement.y)
-                            }
-                        },
-                    contentAlignment = Alignment.TopStart
+                Canvas(
+                    Modifier.padding(top = PanelDragHandle.slotTop)
+                        .size(width = PanelDragHandle.slotWidth, height = PanelDragHandle.slotHeight)
                 ) {
-                    // 142 的 4dp 槽位上绘制一行统计文字；横向手势归子层，竖向仍归外层拖动带。
-                    Box(
-                        Modifier.offset(y = DragBand.overhangAbove).fillMaxWidth().height(DragBand.slot)
-                            .testTag(STAT_SLOT)
-                    ) {
-                        FloatingUsageStatBar142(
-                            state.usageStat.toUsageStatFields(),
-                            Modifier.fillMaxWidth().height(DragBand.slot),
-                            onGeometryGestureStart,
-                            onGeometryGestureEnd
-                        )
-                    }
-                }
-                FloatingPanelHeader142(state, onIntent, onCollapse)
-                state.lastError?.let {
-                    PanelNotice(it, isError = true, onDismiss = { onIntent(FloatingIntent.DismissError) })
-                }
-                notice?.let { PanelNotice(it) }
-                // 主内容区：吃掉拖动带、页头、提示条之外的全部剩余高度——窗口高固定，
-                // 这一块就是每屏各自那块有界区域，屏内自己滚动；内容再多也顶不改窗口尺寸。
-                Box(Modifier.weight(1f).fillMaxWidth().padding(top = 3.dp)) {
-                    when (state.screen) {
-                        PanelScreen.INITIAL -> FloatingInitialScreen(state, inputEvents, onIntent, onCopy, onOpenAppPage)
-                        PanelScreen.MESSAGES -> FloatingMessagesScreen(state, inputEvents, onIntent, onOpenAppPage)
-                        PanelScreen.RESULTS -> FloatingResultsScreen(state, onIntent, onOpenAppPage)
-                        PanelScreen.SETTINGS -> FloatingSettingsScreen(
-                            state, inputEvents, onIntent, onOpenAppPage, onTemporarilyHide, onCloseWindow
-                        )
-                    }
-                }
-                Box(Modifier.fillMaxWidth(), contentAlignment = Alignment.CenterEnd) {
-                    PanelResizeHandle(
-                        panelSize, heightLimit, onResize, onResizeEnd,
-                        onGeometryGestureStart, onGeometryGestureEnd
+                    drawLine(
+                        palette.textHint.copy(alpha = 0.55f),
+                        Offset(0f, size.height / 2f),
+                        Offset(size.width, size.height / 2f),
+                        strokeWidth = PanelDragHandle.slotHeight.toPx(),
+                        cap = StrokeCap.Round
                     )
                 }
             }
-            LoveBrainCelebration(archiveCelebration, palette.accent, Modifier.matchParentSize().clip(shape))
+            // Phase 7 单行 36dp 紧凑顶栏：⚙️ | 横滑花费统计 | ⌄。
+            // 统计条是手柄的兄弟层：它的横向换组手势长在它自己那颗粒子上（文件头「手势归属」），
+            // 竖向事件不进 pager 也不进手柄——与 142 `DragHandle.content` 同构的手势分家。
+            FloatingPanelHeader142(state, onIntent, onCollapse)
+            state.lastError?.let {
+                PanelNotice(it, isError = true, onDismiss = { onIntent(FloatingIntent.DismissError) })
+            }
+            notice?.let { PanelNotice(it) }
+            // 主内容区：吃掉拖动手柄、顶栏、提示条之外的全部剩余高度——窗口高固定，
+            // 这一块就是每屏各自那块有界区域，屏内自己滚动；内容再多也顶不改窗口尺寸。
+            Box(Modifier.weight(1f).fillMaxWidth().padding(top = 3.dp)) {
+                if (state.screen == PanelScreen.SETTINGS) {
+                    FloatingSettingsScreen(
+                        state, inputEvents, onIntent, onOpenAppPage, onTemporarilyHide, onCloseWindow
+                    )
+                } else {
+                    FloatingPanelPager(state, inputEvents, onIntent, onCopy, onOpenAppPage)
+                }
+            }
+            Box(Modifier.fillMaxWidth(), contentAlignment = Alignment.CenterEnd) {
+                PanelResizeHandle(
+                    panelSize, heightLimit, onResize, onResizeEnd,
+                    onGeometryGestureStart, onGeometryGestureEnd
+                )
+            }
         }
     }
 }
 
 /**
- * 顶部拖动带的三轴（142 `ui/panel/DragHandle.kt` 的 `DragBand`）。
- * - [slot]：可见的细槽；
- * - [overhangAbove]：槽之上那一段空白；
- * - [height]：容器真实占位 = 命中高度。142 是 12 + 4 + 4 = 20dp；这里再与触控下限取大，
- *   可视位置一寸不动，热区加厚到 [PanelTouch.MIN]。
+ * Phase 7 三态左右滑动骨架：0=INITIAL / 1=MESSAGES / 2=RESULTS。
+ * - 外部 `state.screen` 变化 → `animateScrollToPage` 同步过去；
+ * - 用户滑到新页（`targetPage` 变化）→ 发既有的 [FloatingIntent.SwitchScreen]，由 ViewModel 归位；
+ * - 回声由 `rememberUpdatedState` 的最新 screen 挡住：自己发出去的意图回到 state 后，
+ *   `screen == currentScreen` 成立，不再二次派发。
+ *
+ * offscreen 页按 pager 默认即组合即销毁：屏内的滚动位置不跨页保留——骨架阶段不额外保活，
+ * Wave 2 接 ViewModel 时若需要「滑过去内容原样还在」，再由状态层持有各屏滚动锚点。
  */
-private object DragBand {
-    val overhangAbove = 12.dp
-    val slot = 4.dp
-    val height: Dp = maxOf(20.dp, PanelTouch.MIN)
+@OptIn(ExperimentalFoundationApi::class)
+@Composable
+private fun FloatingPanelPager(
+    state: FloatingUiState,
+    inputEvents: PanelInputEvents,
+    onIntent: (FloatingIntent) -> Unit,
+    onCopy: (String) -> Unit,
+    onOpenAppPage: () -> Unit
+) {
+    val pagerState = rememberPagerState(
+        initialPage = panelScreenToPagerPage(state.screen),
+        pageCount = { PANEL_PAGER_SCREENS.size }
+    )
+    val currentScreen by rememberUpdatedState(state.screen)
+    LaunchedEffect(state.screen) {
+        val target = panelScreenToPagerPage(state.screen)
+        if (pagerState.targetPage != target) {
+            pagerState.animateScrollToPage(target)
+        }
+    }
+    LaunchedEffect(pagerState) {
+        snapshotFlow { pagerState.targetPage }.collect { target ->
+            val screen = PANEL_PAGER_SCREENS[target]
+            if (screen != currentScreen) {
+                onIntent(FloatingIntent.SwitchScreen(screen))
+            }
+        }
+    }
+    HorizontalPager(
+        state = pagerState,
+        modifier = Modifier.testTag(PanelPagerTags.ROOT)
+    ) { page ->
+        Box(Modifier.fillMaxSize()) {
+            when (PANEL_PAGER_SCREENS[page]) {
+                PanelScreen.INITIAL ->
+                    FloatingInitialScreen(state, inputEvents, onIntent, onCopy, onOpenAppPage)
+                PanelScreen.MESSAGES ->
+                    FloatingMessagesScreen(state, inputEvents, onIntent, onOpenAppPage)
+                PanelScreen.RESULTS ->
+                    FloatingResultsScreen(state, onIntent, onOpenAppPage)
+                PanelScreen.SETTINGS -> Unit
+            }
+        }
+    }
+}
+
+/** 三态横滑骨架的测试锚点。 */
+internal object PanelPagerTags {
+    const val ROOT = "panel_pager_root"
 }
 
 /**
- * 拖动带里那只 4dp 细槽的测试锚点。放在本文件（private）：`FloatingComponents.kt` 的
- * `FloatingTags` 归别的改动包所有，统计条（需求 ①）接入时再迁过去。
+ * Phase 7 顶部拖动手柄（`panel-grab-zone`）：10dp 高的极细热区，整条可拖动移动悬浮窗。
+ * 可见的只有中央 30×3dp 的圆头细槽（[slotTop] 留出上方空白，与参考稿 `.panel-grab-zone i` 同构）。
+ * ⚠ 待真机验证：10dp 热区单手拖动的手感（单测的 `performTouchInput` 不等价于真机触摸分发）。
  */
-private const val STAT_SLOT = "floating_stat_slot"
+internal object PanelDragHandle {
+    val height: Dp = 10.dp
+    val slotTop: Dp = 3.dp
+    val slotWidth: Dp = 30.dp
+    val slotHeight: Dp = 3.dp
+}
+
+/** 面板外壳圆角：Phase 7 `radius-lg`（与 142 `RadiusXl` 同值；142 token 已被主题色替换一并摘除）。 */
+private val PANEL_RADIUS_XL = 24.dp
 
 @Composable
 internal fun PanelResizeHandle(
@@ -329,14 +432,16 @@ internal fun PanelResizeHandle(
  * 面板顶部的提示条。[isError] 时装的是异常原文（`e.message`），长度完全不可控；
  * 而这一行不滚动也不在滚动区里，一条长错误能把下面的内容区挤没、把「关闭」顶出屏幕。
  * 所以错误条默认折叠到 [NOTICE_COLLAPSED_LINES] 行并省略，点一下展开/收起。
+ * 底色跟随 [LocalPanelSurfaceAlpha]：外框多透，提示条就多透，不留一块实心补丁。
  */
 @Composable
 private fun PanelNotice(text: String, isError: Boolean = false, onDismiss: (() -> Unit)? = null) {
     val palette = LoveBrainTheme.colors
+    val alpha = LocalPanelSurfaceAlpha.current
     var expanded by remember(text) { mutableStateOf(!isError) }
     Row(
         Modifier.fillMaxWidth().padding(horizontal = 10.dp)
-            .background(palette.soft, RoundedCornerShape(MotionTokens.RadiusSm))
+            .background(palette.soft.copy(alpha = alpha), RoundedCornerShape(MotionTokens.RadiusSm))
             .padding(horizontal = 7.dp)
             .semantics { liveRegion = LiveRegionMode.Polite },
         verticalAlignment = Alignment.CenterVertically

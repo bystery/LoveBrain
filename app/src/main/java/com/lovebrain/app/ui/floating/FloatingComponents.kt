@@ -21,6 +21,7 @@ import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.CompositionLocalProvider
 import androidx.compose.runtime.LaunchedEffect
+import androidx.compose.runtime.compositionLocalOf
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.key
 import androidx.compose.runtime.mutableIntStateOf
@@ -59,6 +60,14 @@ internal data class PanelInputEvents(
     val request: (String) -> Unit,
     val focusChanged: (String, Boolean) -> Unit
 )
+
+/**
+ * 面板全树统一透明度读数（0.10–1.0）：由 `FloatingPanel` 根部经 CompositionLocal 供下去，
+ * 所有**大面积底**（按钮 / 输入框 / 卡片 / 提示条 / 渐隐带）都读这一颗，跟外框一起淡——
+ * 杜绝「外框透到底、内部按钮还是 100% 实心块」的撕裂感。文字与图标不在其列：正文一律满不透明。
+ * 默认 1f：没被 provider 包住时（如单测单独 mount 组件）按完全不透明画，观感不变。
+ */
+internal val LocalPanelSurfaceAlpha = compositionLocalOf { 1f }
 
 internal object FloatingTags {
     const val BADGE = "floating_badge"
@@ -193,6 +202,7 @@ internal fun PanelAction(
     horizontalPadding: Dp = 10.dp
 ) {
     val palette = LoveBrainTheme.colors
+    val alpha = LocalPanelSurfaceAlpha.current
     val filled = primary || selected == true
     val fill = when {
         !enabled -> palette.disabledBg
@@ -202,7 +212,7 @@ internal fun PanelAction(
     }
     TouchFloor(modifier, enabled, selected, onClick) {
         Box(
-            Modifier.heightIn(min = height).loveBrainPress(enabled).clip(shape).background(fill)
+            Modifier.heightIn(min = height).loveBrainPress(enabled).clip(shape).background(fill.copy(alpha = alpha))
                 .border(1.dp, if (filled && enabled) palette.action else if (outlined) palette.ringTrack else palette.line, shape)
                 .loveBrainHover(if (filled) Color.White else palette.accent, enabled)
                 .padding(horizontal = horizontalPadding, vertical = 2.dp),
@@ -245,6 +255,7 @@ internal fun PanelIconButton(
     copyState: Boolean? = null
 ) {
     val palette = LoveBrainTheme.colors
+    val alpha = LocalPanelSurfaceAlpha.current
     val shape = RoundedCornerShape(radius)
     val fill = when {
         !enabled -> palette.disabledBg
@@ -263,7 +274,7 @@ internal fun PanelIconButton(
         contentAlignment = Alignment.Center
     ) {
         Box(
-            Modifier.size(size).loveBrainPress(enabled).clip(shape).background(fill)
+            Modifier.size(size).loveBrainPress(enabled).clip(shape).background(fill.copy(alpha = alpha))
                 .then(if (border != null) Modifier.border(1.dp, border, shape) else Modifier)
                 .loveBrainHover(ink, enabled),
             contentAlignment = Alignment.Center
@@ -280,9 +291,10 @@ internal fun PanelCard(
     content: @Composable ColumnScope.() -> Unit
 ) {
     val palette = LoveBrainTheme.colors
+    val alpha = LocalPanelSurfaceAlpha.current
     val shape = RoundedCornerShape(MotionTokens.RadiusMd)
     Column(
-        modifier.clip(shape).background(palette.card).border(1.dp, palette.line, shape)
+        modifier.clip(shape).background(palette.card.copy(alpha = alpha)).border(1.dp, palette.line, shape)
             .padding(horizontal = 10.dp, vertical = 7.dp),
         verticalArrangement = Arrangement.spacedBy(4.dp),
         content = content
