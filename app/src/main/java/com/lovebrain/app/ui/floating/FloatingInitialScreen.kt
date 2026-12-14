@@ -6,7 +6,6 @@ import androidx.compose.foundation.border
 import androidx.compose.foundation.horizontalScroll
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
-import androidx.compose.foundation.layout.BoxWithConstraints
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.fillMaxSize
@@ -64,67 +63,67 @@ internal fun FloatingInitialScreen(
     val topics = state.guideCache?.topics.orEmpty().ifEmpty { LocalTopics }
     val selected = topics.firstOrNull { it.id == state.selectedTopicId }
     val sharing = state.sharePhase != SharePhase.IDLE
-    BoxWithConstraints(Modifier.fillMaxWidth()) {
-        Column(Modifier.fillMaxWidth().heightIn(max = maxHeight)) {
-            // ➕ 输入行钉住：内容再长、滚动柱再深，添加消息 / 生成分享建议那颗也留在原处。
-            Box(Modifier.fillMaxWidth()) {
-                if (sharing) {
-                    PanelComposer(
-                        "share_material", state.shareMaterial, "输入想分享的事情…", inputEvents,
-                        onChange = { onIntent(FloatingIntent.UpdateShareMaterial(it)) },
-                        actionLabel = "生成分享建议",
-                        onAction = { onIntent(FloatingIntent.GenerateShare) },
-                        enabled = !state.generating,
-                        actionEnabled = state.providerReady && !state.generating
+    // 窗口高度固定（v1.4.2 同语义）：这一屏铺满它，不再自带「最大高度」。外层已是父容器给的有界区域，
+    // 内容再多也只在下面的滚动柱里滚，顶不改窗口尺寸。
+    Column(Modifier.fillMaxSize()) {
+        // ➕ 输入行钉住：内容再长、滚动柱再深，添加消息 / 生成分享建议那颗也留在原处。
+        Box(Modifier.fillMaxWidth()) {
+            if (sharing) {
+                PanelComposer(
+                    "share_material", state.shareMaterial, "输入想分享的事情…", inputEvents,
+                    onChange = { onIntent(FloatingIntent.UpdateShareMaterial(it)) },
+                    actionLabel = "生成分享建议",
+                    onAction = { onIntent(FloatingIntent.GenerateShare) },
+                    enabled = !state.generating,
+                    actionEnabled = state.providerReady && !state.generating
+                )
+            } else {
+                MessageComposer(state, inputEvents, onIntent)
+            }
+        }
+        Column(
+            Modifier.fillMaxWidth().weight(1f).verticalScroll(rememberScrollState()),
+            verticalArrangement = Arrangement.spacedBy(7.dp)
+        ) {
+            Row(
+                Modifier.fillMaxWidth(),
+                verticalAlignment = Alignment.CenterVertically,
+                horizontalArrangement = Arrangement.spacedBy(9.dp)
+            ) {
+                Box(Modifier.width(76.dp), contentAlignment = Alignment.Center) {
+                    RelationRing(state.activePerson?.phase ?: RelationPhase.UNKNOWN, state.activePerson?.scores?.average)
+                }
+                AdvicePane(state, selected, onIntent, onCopy, Modifier.weight(1f))
+            }
+            Row(
+                Modifier.fillMaxWidth().horizontalScroll(rememberScrollState()),
+                horizontalArrangement = Arrangement.spacedBy(5.dp)
+            ) {
+                PanelAction(
+                    "有事分享",
+                    onClick = {
+                        onIntent(if (state.sharePhase == SharePhase.TAGS) FloatingIntent.ExitShare else FloatingIntent.OpenShareTags)
+                    },
+                    height = 28.dp, shape = CircleShape, outlined = true, selected = sharing, enabled = !state.generating
+                )
+                topics.forEach { topic ->
+                    PanelAction(
+                        if (topic.label.startsWith("#")) topic.label else "#${topic.label}",
+                        onClick = {
+                            if (sharing) onIntent(FloatingIntent.ExitShare)
+                            if (!sharing || selected?.id != topic.id) onIntent(FloatingIntent.SelectTopic(topic.id))
+                        },
+                        height = 28.dp, shape = CircleShape,
+                        selected = !sharing && selected?.id == topic.id, enabled = !state.generating
                     )
-                } else {
-                    MessageComposer(state, inputEvents, onIntent)
                 }
             }
-            Column(
-                Modifier.fillMaxWidth().weight(1f, fill = false).verticalScroll(rememberScrollState()),
-                verticalArrangement = Arrangement.spacedBy(7.dp)
-            ) {
-                Row(
-                    Modifier.fillMaxWidth(),
-                    verticalAlignment = Alignment.CenterVertically,
-                    horizontalArrangement = Arrangement.spacedBy(9.dp)
-                ) {
-                    Box(Modifier.width(76.dp), contentAlignment = Alignment.Center) {
-                        RelationRing(state.activePerson?.phase ?: RelationPhase.UNKNOWN, state.activePerson?.scores?.average)
-                    }
-                    AdvicePane(state, selected, onIntent, onCopy, Modifier.weight(1f))
-                }
-                Row(
-                    Modifier.fillMaxWidth().horizontalScroll(rememberScrollState()),
-                    horizontalArrangement = Arrangement.spacedBy(5.dp)
-                ) {
-                    PanelAction(
-                        "有事分享",
-                        onClick = {
-                            onIntent(if (state.sharePhase == SharePhase.TAGS) FloatingIntent.ExitShare else FloatingIntent.OpenShareTags)
-                        },
-                        height = 28.dp, shape = CircleShape, outlined = true, selected = sharing, enabled = !state.generating
-                    )
-                    topics.forEach { topic ->
-                        PanelAction(
-                            if (topic.label.startsWith("#")) topic.label else "#${topic.label}",
-                            onClick = {
-                                if (sharing) onIntent(FloatingIntent.ExitShare)
-                                if (!sharing || selected?.id != topic.id) onIntent(FloatingIntent.SelectTopic(topic.id))
-                            },
-                            height = 28.dp, shape = CircleShape,
-                            selected = !sharing && selected?.id == topic.id, enabled = !state.generating
-                        )
-                    }
-                }
-                when {
-                    sharing && state.generating -> PanelAction(
-                        "停止生成", onClick = { onIntent(FloatingIntent.StopGeneration) },
-                        modifier = Modifier.fillMaxWidth(), primary = true
-                    )
-                    sharing && !state.providerReady -> ProviderMissing(onOpenAppPage)
-                }
+            when {
+                sharing && state.generating -> PanelAction(
+                    "停止生成", onClick = { onIntent(FloatingIntent.StopGeneration) },
+                    modifier = Modifier.fillMaxWidth(), primary = true
+                )
+                sharing && !state.providerReady -> ProviderMissing(onOpenAppPage)
             }
         }
     }
