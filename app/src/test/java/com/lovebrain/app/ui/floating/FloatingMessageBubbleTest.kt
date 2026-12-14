@@ -1,5 +1,8 @@
 package com.lovebrain.app.ui.floating
 
+import android.graphics.Bitmap
+import android.graphics.Canvas
+import android.view.View
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.size
 import androidx.compose.runtime.getValue
@@ -8,9 +11,8 @@ import androidx.compose.runtime.setValue
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.toArgb
-import androidx.compose.ui.graphics.toPixelMap
+import androidx.compose.ui.platform.LocalView
 import androidx.compose.ui.test.assertIsDisplayed
-import androidx.compose.ui.test.captureToImage
 import androidx.compose.ui.test.junit4.createComposeRule
 import androidx.compose.ui.test.onNodeWithTag
 import androidx.compose.ui.test.onNodeWithText
@@ -36,7 +38,7 @@ import org.robolectric.RobolectricTestRunner
 import org.robolectric.annotation.Config
 import org.robolectric.annotation.GraphicsMode
 import kotlin.math.pow
-import kotlin.math.sqrt
+import kotlin.math.roundToInt
 
 /** 直接核对 142 气泡的固定色与 WCAG 对比度，纯 JVM。 */
 class FloatingMessageBubbleTokenTest {
@@ -93,6 +95,7 @@ class FloatingMessageBubbleTest {
     private val context = RoundContext(RoundId("r1"), person.id)
     private val outgoing = CapturedMessage("out", MessageRole.SELF, "我方消息")
     private val incoming = CapturedMessage("in", MessageRole.OTHER, "对方消息")
+    private lateinit var rootView: View
 
     private fun state(messages: List<CapturedMessage> = listOf(outgoing, incoming)) = FloatingUiState(
         activePerson = person,
@@ -105,6 +108,7 @@ class FloatingMessageBubbleTest {
         var state by mutableStateOf(state(messages))
         rule.setContent {
             Box(Modifier.size(320.dp, 420.dp)) {
+                LocalView.current.also { rootView = it }
                 LoveBrainTheme {
                     FloatingMessagesScreen(state, PanelInputEvents({}, { _, _ -> }), {}, {})
                 }
@@ -113,29 +117,35 @@ class FloatingMessageBubbleTest {
         rule.waitForIdle()
     }
 
-    private fun assertBubblePixels(text: String, expected: Color) {
-        val image = rule.onNodeWithText(text, useUnmergedTree = true).captureToImage()
-        val pixels = image.toPixelMap()
-        fun argb(x: Int, y: Int) = pixels[x, y].toArgb()
+    private fun assertBubblePixels(message: CapturedMessage, expected: Color) {
+        val image = Bitmap.createBitmap(rootView.width, rootView.height, Bitmap.Config.ARGB_8888)
+        rootView.draw(Canvas(image))
+        val bounds = rule.onNodeWithTag(MESSAGE_BUBBLE_TAG_PREFIX + message.id, useUnmergedTree = true)
+            .fetchSemanticsNode().boundsInRoot
+        val left = bounds.left.roundToInt()
+        val top = bounds.top.roundToInt()
+        val width = bounds.width.roundToInt()
+        val height = bounds.height.roundToInt()
+        fun argb(x: Int, y: Int) = image.getPixel(left + x, top + y)
         val radius = with(rule.density) { FloatingTokens142.RadiusMd.roundToPx() }
-        val outer = radius + sqrt(2f * radius).toInt() + 2
         val expectedArgb = expected.toArgb()
+        val outsideArgb = FloatingTokens142.SurfaceInset.toArgb()
 
         // 四边中点必须是纯气泡色：若还残留 1dp border，这里会读到边框色。
         for (edge in listOf(
-            argb(0, image.height / 2), argb(image.width - 1, image.height / 2),
-            argb(image.width / 2, 0), argb(image.width / 2, image.height - 1)
+            argb(0, height / 2), argb(width - 1, height / 2),
+            argb(width / 2, 0), argb(width / 2, height - 1)
         )) {
             assertEquals("气泡四边无描边", expectedArgb, edge)
         }
         // 沿顶边从圆内跨到圆外，圆心的实际像素位置必须是 10dp，而不是 11/5dp 尾巴角。
         assertEquals("10dp 圆内", expectedArgb, argb(radius - 2, 1))
-        assertEquals("10dp 圆外", 0, argb(outer, 1))
-        // 四角外侧透明、内侧落在圆内，四角同形。
+        assertEquals("10dp 圆外必须透出消息区底色", outsideArgb, argb(radius / 2, 1))
+        // 四角外侧透出容器底、内侧落在圆内，四角同形。
         for ((sx, sy) in listOf(
-            1 to 1, image.width - 2 to 1, 1 to image.height - 2, image.width - 2 to image.height - 2
+            1 to 1, width - 2 to 1, 1 to height - 2, width - 2 to height - 2
         )) {
-            assertEquals("圆角外必须透明", 0, argb(sx, sy))
+            assertEquals("圆角外必须透出消息区底色", outsideArgb, argb(sx, sy))
             assertEquals(
                 "圆角内必须是气泡色", expectedArgb,
                 argb(sx + if (sx == 1) radius / 2 else -radius / 2, sy + if (sy == 1) radius / 2 else -radius / 2)
@@ -146,13 +156,13 @@ class FloatingMessageBubbleTest {
     @Test
     fun `outgoing bubble renders 142 green with uniform ten dp corners and no border`() {
         setContent()
-        assertBubblePixels(outgoing.text, FloatingTokens142.ChatOutgoingBg)
+        assertBubblePixels(outgoing, FloatingTokens142.ChatOutgoingBg)
     }
 
     @Test
     fun `incoming bubble renders 142 white with uniform ten dp corners and no border`() {
         setContent()
-        assertBubblePixels(incoming.text, FloatingTokens142.SurfaceCard)
+        assertBubblePixels(incoming, FloatingTokens142.SurfaceCard)
     }
 
     @Test
@@ -171,7 +181,8 @@ class FloatingMessageBubbleTest {
         val longMessage = CapturedMessage("long", MessageRole.OTHER, "这是一条需要换行的长消息。".repeat(20))
         setContent(listOf(longMessage))
         val list = rule.onNodeWithTag(FloatingTags.MESSAGE_LIST).fetchSemanticsNode().boundsInRoot
-        val bubble = rule.onNodeWithText(longMessage.text, useUnmergedTree = true).fetchSemanticsNode().boundsInRoot
+        val bubble = rule.onNodeWithTag(MESSAGE_BUBBLE_TAG_PREFIX + longMessage.id, useUnmergedTree = true)
+            .fetchSemanticsNode().boundsInRoot
 
         assertTrue("气泡宽度不得超过列表行宽的 80%", bubble.width <= list.width * 0.8f + 0.5f)
         rule.onNodeWithTag(FloatingTags.MESSAGE + longMessage.id, useUnmergedTree = true).assertIsDisplayed()

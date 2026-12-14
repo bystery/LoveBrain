@@ -6,7 +6,10 @@ import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.requiredWidth
 import androidx.compose.foundation.layout.width
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.geometry.Rect
 import androidx.compose.ui.semantics.SemanticsNode
+import androidx.compose.ui.semantics.SemanticsProperties
+import androidx.compose.ui.test.SemanticsMatcher
 import androidx.compose.ui.test.assertIsDisplayed
 import androidx.compose.ui.test.junit4.createComposeRule
 import androidx.compose.ui.test.onAllNodesWithTag
@@ -324,20 +327,36 @@ class UsageStatBarGeometryTest {
 
     /** 走几帧：让量到的自然宽回灌进换组方案并收敛（远不到 4s） */
     private fun settle(frames: Int = 12) {
-        repeat(frames) { rule.mainClock.advanceTimeBy(16L) }
-        rule.waitForIdle()
+        repeat(frames) {
+            rule.mainClock.advanceTimeByFrame()
+            rule.waitForIdle()
+        }
+        rule.runOnIdle { }
     }
 
-    private fun pages(): List<SemanticsNode> =
-        rule.onAllNodesWithTag(UsageStatTags.PAGE_PREFIX, useUnmergedTree = true).fetchSemanticsNodes()
+    private fun pages(): List<SemanticsNode> {
+        rule.waitForIdle()
+        val pagePrefix = SemanticsMatcher.keyIsDefined(SemanticsProperties.TestTag) and
+            SemanticsMatcher("usage page tag prefix") {
+                it.config[SemanticsProperties.TestTag].startsWith(UsageStatTags.PAGE_PREFIX)
+            }
+        return rule.onAllNodes(pagePrefix, useUnmergedTree = true).fetchSemanticsNodes()
+    }
 
-    /** 整组停在行外时，`clipToBounds()` 把它里面每一格压成 0×0 ⇒ 「画得出来的格子」才是在行里的 */
-    private fun SemanticsNode.hasVisibleCell(): Boolean =
-        children.any { it.size.width > 0 && it.size.height > 0 }
+    /** 真正画进视口的格子：语义 size 是未裁切尺寸，必须再看与条矩形的交集。 */
+    private fun SemanticsNode.hasVisibleCell(viewport: Rect): Boolean =
+        children.any { child ->
+            val left = maxOf(child.boundsInRoot.left, viewport.left)
+            val top = maxOf(child.boundsInRoot.top, viewport.top)
+            val right = minOf(child.boundsInRoot.right, viewport.right)
+            val bottom = minOf(child.boundsInRoot.bottom, viewport.bottom)
+            right > left && bottom > top
+        }
 
     private fun shownPageIndexes(): List<Int> {
-        val shown = pages().withIndex().filter { it.value.hasVisibleCell() }.map { it.index }
-        return shown
+        val viewport = rule.onNodeWithTag(UsageStatTags.BAR, useUnmergedTree = true)
+            .fetchSemanticsNode().boundsInRoot
+        return pages().withIndex().filter { it.value.hasVisibleCell(viewport) }.map { it.index }
     }
 
     private fun stripSignature(): String =
@@ -358,12 +377,11 @@ class UsageStatBarGeometryTest {
         }
         settle()
         val bar = rule.onNodeWithTag(UsageStatTags.BAR, useUnmergedTree = true).fetchSemanticsNode()
-        // 外层只有 4dp，条自己按一行高溢出绘制：高必须 > 槽位，且只容得下一行 labelSmall
-        assertTrue("条高 ${bar.size.height} 必须超过 4dp 槽位", bar.size.height > 8)
+        // 外层只占 4dp；文字按自然行高向下溢出绘制，布局槽位不能跟着变高。
+        assertEquals("条槽仍必须是 4dp", with(rule.density) { 4.dp.toPx() }, bar.size.height.toFloat(), 0f)
         val cells = pages().flatMap { it.children }.filter { it.size.height > 0 }
-        val heights = cells.map { it.size.height }.distinct()
-        // 所有可见格子同一行高 ⇒ 没有格子被挤到第二行、也没有被 4dp 压薄
-        assertEquals("每一格都是同一行高", 1, heights.size)
+        assertTrue("一行文字必须溢出 4dp 槽位", cells.isNotEmpty() && cells.all { it.size.height > bar.size.height })
+        assertEquals("每一格都是同一行高", 1, cells.map { it.size.height }.distinct().size)
     }
 
     @Test
@@ -381,7 +399,11 @@ class UsageStatBarGeometryTest {
             Box(Modifier.requiredWidth(900.dp)) { FloatingUsageStatBar142(wideFields, Modifier.fillMaxWidth()) }
         }
         settle()
-        val shown = pages().filter { it.hasVisibleCell() }
+        val shown = pages().filter { page ->
+            val viewport = rule.onNodeWithTag(UsageStatTags.BAR, useUnmergedTree = true)
+                .fetchSemanticsNode().boundsInRoot
+            page.hasVisibleCell(viewport)
+        }
         assertEquals(1, shown.size)
         assertEquals(5, shown.single().children.count { it.size.width > 0 })
         rule.onNodeWithTag(UsageStatTags.FADE_LEADING, useUnmergedTree = true).assertDoesNotExist()
@@ -417,7 +439,7 @@ class UsageStatBarGeometryTest {
         settle()
         val start = shownPageIndexes().single()
         rule.onNodeWithTag(UsageStatTags.BAR, useUnmergedTree = true).performTouchInput { swipeLeft() }
-        rule.waitForIdle()
+        advance(USAGE_STAT_CROSSFADE_MS.toLong())
         val after = shownPageIndexes().single()
         assertTrue("一记甩动恰好换一组：$start → $after", after != start)
         // 松手后半个间隔内不许再跳（定时器必须重新计满）
@@ -431,7 +453,7 @@ class UsageStatBarGeometryTest {
     fun `an unloaded ledger renders an empty bar`() {
         rule.setContent {
             Box(Modifier.width(260.dp)) {
-                FloatingUsageStatBar142((null as FloatingUsageStat?).toUsageStatFields(), Modifier.fillMaxWidth())
+                FloatingUsageStatBar142((null as FloatingUsageStat?).toUsageStatFields(), Modifier.fillMaxWidth().height(4.dp))
             }
         }
         settle()

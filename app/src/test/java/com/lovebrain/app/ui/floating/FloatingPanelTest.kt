@@ -9,14 +9,17 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.geometry.Rect
 import androidx.compose.ui.semantics.SemanticsActions
+import androidx.compose.ui.test.assertCountEquals
 import androidx.compose.ui.test.assertIsDisplayed
 import androidx.compose.ui.test.click
 import androidx.compose.ui.test.junit4.createComposeRule
 import androidx.compose.ui.test.onNodeWithContentDescription
 import androidx.compose.ui.test.onNodeWithTag
 import androidx.compose.ui.test.onNodeWithText
+import androidx.compose.ui.test.onAllNodesWithTag
 import androidx.compose.ui.test.performClick
 import androidx.compose.ui.test.performScrollTo
+import androidx.compose.ui.test.performScrollToIndex
 import androidx.compose.ui.test.performSemanticsAction
 import androidx.compose.ui.test.performTouchInput
 import androidx.compose.ui.test.swipe
@@ -313,7 +316,8 @@ class FloatingPanelTest {
             round = RoundState.Results(context, emptyList(), candidates),
             settings = FloatingSettings(replyCardLayout = ReplyCardLayout.VERTICAL)))
 
-        candidates.forEach { candidate ->
+        candidates.forEachIndexed { index, candidate ->
+            rule.onNodeWithTag(ResultsTags.LIST).performScrollToIndex(index)
             rule.onNodeWithTag(FloatingTags.TONE + candidate.id.value, useUnmergedTree = true).assertIsDisplayed()
         }
         rule.onNodeWithText("下一轮").assertIsDisplayed()
@@ -333,8 +337,8 @@ class FloatingPanelTest {
             archivedRoundCount = 12,
             settings = FloatingSettings(persistentIntention = PersistentIntention("周末见面", false))
         ))
-        rule.onNodeWithContentDescription("启用持续意图").performClick()
-        rule.onNodeWithText("清空意图").performClick()
+        rule.onNodeWithContentDescription("启用持续意图").performScrollTo().performClick()
+        rule.onNodeWithText("清空意图").performScrollTo().performClick()
         rule.onNodeWithTag(FloatingTags.OPACITY).performScrollTo()
             .performSemanticsAction(SemanticsActions.SetProgress) { it(35f) }
         rule.onNodeWithText("大").performScrollTo().performClick()
@@ -404,10 +408,11 @@ class FloatingPanelTest {
     }
 
     @Test
-    fun `before the usage ledger has loaded the bar is absent and no counts are invented`() {
+    fun `before the usage ledger has loaded the bar is empty and no counts are invented`() {
         mount(FloatingUiState(activePerson = person, usageStat = null))
 
-        rule.onNodeWithTag(UsageStatTags.BAR).assertDoesNotExist()
+        rule.onNodeWithTag(UsageStatTags.BAR).assertIsDisplayed()
+        rule.onAllNodesWithTag(UsageStatTags.PAGE_PREFIX, useUnmergedTree = true).assertCountEquals(0)
         rule.onNodeWithText("¥0.00").assertDoesNotExist()
         // 账本还没到就不能把「未知」谎报成「零」
         rule.onNodeWithText("累计 0次").assertDoesNotExist()

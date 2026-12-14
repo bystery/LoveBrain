@@ -3,8 +3,8 @@ package com.lovebrain.app.ui.floating
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.size
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.semantics.Role
-import androidx.compose.ui.semantics.SemanticsActions
 import androidx.compose.ui.semantics.SemanticsProperties
 import androidx.compose.ui.test.assert
 import androidx.compose.ui.test.assertCountEquals
@@ -26,10 +26,8 @@ import androidx.compose.ui.test.onNodeWithTag
 import androidx.compose.ui.test.onNodeWithText
 import androidx.compose.ui.test.performClick
 import androidx.compose.ui.test.performScrollTo
-import androidx.compose.ui.test.performSemanticsAction
 import androidx.compose.ui.test.performTextReplacement
 import androidx.compose.ui.test.performTouchInput
-import androidx.compose.ui.test.swipeLeft
 import androidx.compose.ui.unit.dp
 import com.lovebrain.app.BubbleSizeTier
 import com.lovebrain.app.ReplyCardLayout
@@ -198,9 +196,11 @@ class FloatingSettingsScreenTest {
         groups.forEach { (text, titleTag, cardTag) ->
             rule.onNodeWithTag(titleTag).performScrollTo().assertTextEquals(text).assertIsDisplayed()
             rule.onNodeWithTag(cardTag).assertExists()
-            val titleBounds = rule.onNodeWithTag(titleTag).fetchSemanticsNode().boundsInRoot
-            val cardBounds = rule.onNodeWithTag(cardTag).fetchSemanticsNode().boundsInRoot
-            assertTrue("组名必须完整画在卡片上方", titleBounds.bottom <= cardBounds.top)
+            val title = rule.onNodeWithTag(titleTag).fetchSemanticsNode()
+            val card = rule.onNodeWithTag(cardTag).fetchSemanticsNode()
+            val titleBottom = title.positionInRoot.y + title.size.height
+            val cardTop = card.positionInRoot.y
+            assertTrue("组名必须完整画在卡片上方：$titleBottom > $cardTop", titleBottom <= cardTop)
         }
         listOf(GROUP_DISPLAY, GROUP_CONTENT, GROUP_ASSISTANT, CARD_DISPLAY, CARD_CONTENT, CARD_ASSISTANT)
             .forEach { rule.onAllNodesWithTag(it).assertCountEquals(1) }
@@ -284,22 +284,32 @@ class FloatingSettingsScreenTest {
 
     @Test
     fun `the opacity slider previews without writes and commits one mirrored opacity on release`() {
-        mount(FloatingUiState(people = listOf(first)))
-
-        // 屏上走的是真透明度轴（0% = 完全不透明）；预览 35% 镜像回不透明度 65%，只按 5% 吸附
+        // 屏上走的是真透明度轴（0% = 完全不透明）；拖动只预览，松手才镜像回不透明度并按 5% 吸附
+        mount(FloatingUiState(people = listOf(first), settings = FloatingSettings(backdropOpacityPercent = 100)))
         rule.onNodeWithText("0%").performScrollTo().assertIsDisplayed()
         val slider = rule.onNodeWithTag(FloatingTags.OPACITY).performScrollTo()
-        slider.performSemanticsAction(SemanticsActions.SetProgress) { it(35f) }
-        rule.onNodeWithText("65%").performScrollTo().assertIsDisplayed()
-        // SetProgress 只走预览：拖动途中一次持久化 Intent 都不发
+        val sliderBounds = slider.fetchSemanticsNode().boundsInRoot
+        slider.performTouchInput {
+            down(Offset(sliderBounds.width * 0.1f, centerY))
+            moveTo(Offset(sliderBounds.width * 0.55f, centerY))
+        }
+        rule.waitForIdle()
+        val preview = slider.fetchSemanticsNode().config[SemanticsProperties.StateDescription]
+        assertTrue("拖动必须即时预览透明度：$preview", preview != "0%")
+        // 拖动途中一次持久化 Intent 都不发
         rule.runOnIdle { assertTrue(intents.isEmpty()) }
-        // 真实拖动手势会触发 onValueChangeFinished：松手只提交一次，读数回到宿主尚未回写的盘上值
-        slider.performTouchInput { swipeLeft() }
+        // 松手只提交一次，读数回到宿主尚未回写的盘上值
+        slider.performTouchInput { up() }
         rule.runOnIdle {
             assertEquals("松手只能提交一次", 1, intents.size)
             val committed = intents.single() as FloatingIntent.UpdateBackdropOpacity
             assertTrue("提交不透明度必须落在合法区间", committed.percent in 0..100)
             assertEquals("提交值必须按 5% 吸附", 0, committed.percent % 5)
+            assertEquals(
+                "提交值必须与屏幕透明度互为镜像",
+                com.lovebrain.app.PanelBackdropOpacity.transparencyOf(committed.percent),
+                preview.removeSuffix("%").toInt()
+            )
         }
         rule.onNodeWithText("0%").performScrollTo().assertIsDisplayed()
     }

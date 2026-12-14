@@ -18,9 +18,9 @@ import androidx.compose.ui.test.assertWidthIsEqualTo
 import androidx.compose.ui.test.click
 import androidx.compose.ui.test.junit4.createComposeRule
 import androidx.compose.ui.test.onNodeWithContentDescription
-import androidx.compose.ui.test.onRoot
 import androidx.compose.ui.test.onNodeWithTag
 import androidx.compose.ui.test.onNodeWithText
+import androidx.compose.ui.test.onRoot
 import androidx.compose.ui.test.performClick
 import androidx.compose.ui.test.performScrollToIndex
 import androidx.compose.ui.test.performTouchInput
@@ -292,6 +292,7 @@ class FloatingResultsScreenTest {
         // 对勾自己收回、不需要用户点掉；超过 COPY_TICK_MS 后状态名回到「复制回复」
         rule.mainClock.autoAdvance = false
         rule.mainClock.advanceTimeBy(COPY_TICK_MS + 1)
+        rule.mainClock.advanceTimeByFrame()
         rule.onNodeWithContentDescription("复制回复").assertIsDisplayed()
         rule.onNodeWithContentDescription("已复制").assertDoesNotExist()
     }

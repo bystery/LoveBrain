@@ -96,9 +96,9 @@ class PanelTouchTargetTest {
 
     @Test
     fun `the layout toggle and bubble size pills reach the touch floor`() {
-        mount { results(ReplyCardLayout.VERTICAL) }
-        rule.onNodeWithText("上下").assertHeightIsAtLeast(min)
-        rule.onNodeWithText("左右").assertHeightIsAtLeast(min)
+        mount { FloatingUiState(activePerson = person, screen = PanelScreen.SETTINGS) }
+        rule.onNodeWithText("上下").performScrollTo().assertHeightIsAtLeast(min)
+        rule.onNodeWithText("左右").performScrollTo().assertHeightIsAtLeast(min)
         // 紧挨着的两颗热区各自独立，不互相重叠
         val vertical = rule.onNodeWithText("上下").fetchSemanticsNode().boundsInRoot
         val horizontal = rule.onNodeWithText("左右").fetchSemanticsNode().boundsInRoot

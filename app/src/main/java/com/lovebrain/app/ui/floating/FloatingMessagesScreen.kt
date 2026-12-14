@@ -26,6 +26,7 @@ import androidx.compose.material3.Icon
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
+import androidx.compose.runtime.derivedStateOf
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableFloatStateOf
 import androidx.compose.runtime.mutableIntStateOf
@@ -69,6 +70,7 @@ import com.lovebrain.app.ui.knowledge.PersonPortrait
 import kotlinx.coroutines.delay
 
 internal const val MESSAGE_LIST_CONTAINER_TAG = "floating_message_list_container"
+internal const val MESSAGE_BUBBLE_TAG_PREFIX = "floating_message_bubble_"
 
 /** 输入与动作区按内容测量，消息列表使用窗口剩余高度。 */
 @OptIn(ExperimentalFoundationApi::class)
@@ -96,23 +98,38 @@ internal fun FloatingMessagesScreen(
     val followSlackPx = with(LocalDensity.current) { 8.dp.toPx() }
     var atLatest by remember(state.activePerson?.id) { mutableStateOf(true) }
     var programmaticFollow by remember(state.activePerson?.id) { mutableStateOf(false) }
+    var lastObservedCount by remember(list, state.activePerson?.id) { mutableIntStateOf(0) }
     LaunchedEffect(list, state.activePerson?.id) {
         snapshotFlow {
             val info = list.layoutInfo
             // 空态占位项不算消息：只看带 String key 的真消息条目
             val lastMessage = info.visibleItemsInfo.lastOrNull { it.key is String }
-            shouldFollowNewMessage(
+            info.totalItemsCount to shouldFollowNewMessage(
                 lastVisibleOffset = lastMessage?.offset,
                 lastVisibleSize = lastMessage?.size,
                 lastVisibleIsFinal = lastMessage?.index == info.totalItemsCount - 1,
                 viewportEnd = info.viewportEndOffset,
                 slackPx = followSlackPx
             )
-        }.collect { if (!programmaticFollow) atLatest = it }
+        }.collect { (count, follow) ->
+            // 条目数刚变的那一拍是「数据已到、列表还没完成跟随」：保留原阅读位置，
+            // 由下面的 effect 决定跟不跟；不能把「旧末条暂时不是新末条」误判成用户上翻。
+            if (count != lastObservedCount) {
+                lastObservedCount = count
+            } else if (!programmaticFollow) {
+                atLatest = follow
+            }
+        }
     }
     // 首帧（含换人物）直接钉在底部；之后只在本来就贴底时才跟到最新，且用瞬时滚动不播动画
     var settled by remember(state.activePerson?.id) { mutableStateOf(false) }
-    LaunchedEffect(messages.size, state.activePerson?.id) {
+    val laidOutItemCount by remember(list, state.activePerson?.id) {
+        derivedStateOf { list.layoutInfo.totalItemsCount }
+    }
+    LaunchedEffect(messages.size, laidOutItemCount, state.activePerson?.id) {
+        val expectedItems = if (messages.isEmpty()) 1 else messages.size
+        // LazyColumn 的新条目数要等一次测量才进来；早了 scrollToItem 会被旧总数夹住，随后不再重跑。
+        if (list.layoutInfo.totalItemsCount != expectedItems) return@LaunchedEffect
         val follow = !settled
         settled = true
         if (follow || atLatest) {
@@ -236,8 +253,8 @@ internal fun FloatingMessagesScreen(
                     FloatingTokens142.SurfaceInset.copy(alpha = messageListAlpha(state)),
                     RoundedCornerShape(FloatingTokens142.RadiusLg)
                 )
-                .padding(8.dp)
                 .testTag(MESSAGE_LIST_CONTAINER_TAG)
+                .padding(8.dp)
         ) {
             // 142 气泡最大宽为行宽的 80%；头像保留后仍按完整行宽计算，长句不顶满整行。
             val bubbleMaxWidth = maxWidth * 0.8f
@@ -524,18 +541,22 @@ private fun MessageBubble(
                 onClick = { onSettle(SwipeAction.SwitchRole, 1f) }
             )
         }
-        Text(
-            message.text,
+        Box(
             Modifier.weight(1f, fill = false)
                 .widthIn(max = bubbleMaxWidth)
+                .testTag(MESSAGE_BUBBLE_TAG_PREFIX + message.id)
                 .background(
                     if (mine) FloatingTokens142.ChatOutgoingBg else FloatingTokens142.SurfaceCard,
                     shape
                 )
-                .padding(horizontal = 12.dp, vertical = 6.dp),
-            style = FloatingTokens142.BodyMedium,
-            color = FloatingTokens142.TextPrimary
-        )
+                .padding(horizontal = 12.dp, vertical = 6.dp)
+        ) {
+            Text(
+                message.text,
+                style = FloatingTokens142.BodyMedium,
+                color = FloatingTokens142.TextPrimary
+            )
+        }
     }
 }
 
