@@ -1457,8 +1457,8 @@ class FloatingWindowViewModelPhase2Test {
         assertEquals(listOf("第二句", "第一句"), after.capturedMessages.map { it.text })
         val moved = after
 
-        // 删除：候选保留
-        h.vm.dispatch(FloatingIntent.RemoveMessage(before.capturedMessages[1].id))
+        // 删除重排后位于下标 1 的原第一句：候选保留
+        h.vm.dispatch(FloatingIntent.RemoveMessage(before.capturedMessages[0].id))
         after = h.vm.uiState.value.round as RoundState.Results
         assertEquals(1, after.capturedMessages.size)
         assertEquals("第二句", after.capturedMessages.single().text)
@@ -1497,7 +1497,7 @@ class FloatingWindowViewModelPhase2Test {
         results = h.vm.uiState.value.round as RoundState.Results
         assertEquals("", results.advisorNote)
         assertEquals("", results.roundAdvisorNote)
-        assertTrue(results.isStale)
+        assertFalse("清空后回到生成时的输入指纹，候选恢复未过期", results.isStale)
         assertEquals(15, results.candidates.size)
 
         h.close()

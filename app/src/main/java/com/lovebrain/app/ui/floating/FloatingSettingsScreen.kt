@@ -835,8 +835,11 @@ private fun SettingsIntentionEntry(
     val currentSaving by rememberUpdatedState(saving)
     val currentOnAutoSave by rememberUpdatedState(onAutoSave)
 
+    var lastFlushedDraft by remember(draft) { mutableStateOf<String?>(null) }
     val flushIfDirty: () -> Unit = {
-        if (currentEnabled && currentDraft != currentSavedText && !currentSaving) {
+        val draftToFlush = currentDraft
+        if (currentEnabled && draftToFlush != currentSavedText && !currentSaving && lastFlushedDraft != draftToFlush) {
+            lastFlushedDraft = draftToFlush
             currentOnAutoSave()
         }
     }

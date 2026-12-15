@@ -382,10 +382,10 @@ class OverlayPanelWindowAdaptiveHeightTest {
             initialWidth = 300,
             initialHeight = 0,
             screenH = 1920,
-            bubbleOrigin = { 300 to 1500 }
+            bubbleOrigin = { 300 to 1560 }
         )
         // 该测试只验证窗口几何；直接注入实测尺寸，避免未挂窗的 ComposeView 创建 composition。
-        // 实测高 320 < 上限 960：用 320 算底部留白 → 1920 - 320 - 60 = 1540
+        // 实测高 320 < 上限 960：球顶对齐位 1548 已触底，钳到 1920 - 320 - 60 = 1540
         setMeasuredHeight(cv, 320)
         cv.layout(0, 0, 300, 320)
         assertTrue(panel.present(restorePosition = false))

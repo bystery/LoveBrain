@@ -169,8 +169,7 @@ fun LbFieldInput(
                 } else {
                     Modifier
                 }
-            )
-            .overlayInputIntent(if (enabled) onInputIntent else null),
+            ),
         contentAlignment = Alignment.CenterStart,
         propagateMinConstraints = true
     ) {        Box(
@@ -265,6 +264,7 @@ fun LbFieldInput(
                         }
                         .focusRequester(editFocusRequester)
                         .then(trailingSlot)
+                        .overlayInputIntent(if (enabled) onInputIntent else null)
                         .semantics { contentDescription = placeholder }
                         .then(
                             if (enabled) Modifier
