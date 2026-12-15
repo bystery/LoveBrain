@@ -3,7 +3,6 @@ package com.lovebrain.app.service
 import android.content.Context
 import android.content.Intent
 import android.provider.Settings
-import androidx.core.content.ContextCompat
 import com.lovebrain.app.domain.port.AssistantServicePort
 import com.lovebrain.app.domain.port.CaptureRuntimePort
 import com.lovebrain.app.model.AssistantWindowState
@@ -41,7 +40,7 @@ class AndroidAssistantServicePort(
         refreshPermissions()
         if (!_permissions.value.overlayGranted) return false
         return runCatching {
-            ContextCompat.startForegroundService(context, Intent(context, FloatingService::class.java))
+            context.startService(Intent(context, FloatingService::class.java))
             true
         }.getOrDefault(false)
     }

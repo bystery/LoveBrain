@@ -1,15 +1,11 @@
 package com.lovebrain.app.service
 
-import android.app.NotificationChannel
-import android.app.NotificationManager
-import android.app.PendingIntent
 import android.app.Service
 import android.content.ClipDescription
 import android.content.ClipData
 import android.content.ClipboardManager
 import android.content.Context
 import android.content.Intent
-import android.content.pm.ServiceInfo
 import android.os.Build
 import android.os.IBinder
 import android.os.PersistableBundle
@@ -17,8 +13,6 @@ import android.os.SystemClock
 import android.widget.Toast
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.DisposableEffect
-import androidx.core.app.NotificationCompat
-import androidx.core.app.ServiceCompat
 import androidx.lifecycle.Lifecycle
 import androidx.lifecycle.LifecycleOwner
 import androidx.lifecycle.LifecycleRegistry
@@ -28,7 +22,6 @@ import androidx.savedstate.SavedStateRegistry
 import androidx.savedstate.SavedStateRegistryController
 import androidx.savedstate.SavedStateRegistryOwner
 import com.lovebrain.app.AppConfig
-import com.lovebrain.app.R
 import com.lovebrain.app.core.designsystem.OverlayTextToolbarHost
 import com.lovebrain.app.core.designsystem.rememberOverlayTextToolbar
 import com.lovebrain.app.domain.port.CaptureMessageBusPort
@@ -96,8 +89,6 @@ class FloatingService : Service(), LifecycleOwner, ViewModelStoreOwner, SavedSta
     }
 
     companion object {
-        private const val OVERLAY_CHANNEL_ID = "lovebrain_overlay"
-        private const val OVERLAY_NOTIFICATION_ID = 1001
         const val ACTION_STOP = "com.lovebrain.app.action.STOP_FLOATING"
         const val ACTION_TEMP_HIDE = "com.lovebrain.app.action.TEMP_HIDE"
         const val ACTION_RESTORE = "com.lovebrain.app.action.RESTORE"
@@ -192,14 +183,6 @@ class FloatingService : Service(), LifecycleOwner, ViewModelStoreOwner, SavedSta
         L.init(this)
         L.w("=== FloatingService onCreate ===")
 
-        ensureNotificationChannel()
-        ServiceCompat.startForeground(
-            this,
-            OVERLAY_NOTIFICATION_ID,
-            buildOverlayNotification(),
-            ServiceInfo.FOREGROUND_SERVICE_TYPE_SPECIAL_USE
-        )
-
         savedStateController.performRestore(null)
         lifecycleRegistry.currentState = Lifecycle.State.CREATED
 
@@ -268,7 +251,6 @@ class FloatingService : Service(), LifecycleOwner, ViewModelStoreOwner, SavedSta
         lifecycleRegistry.currentState = Lifecycle.State.CREATED
         lifecycleRegistry.currentState = Lifecycle.State.DESTROYED
         store.clear()
-        stopForeground(STOP_FOREGROUND_REMOVE)
         super.onDestroy()
     }
 
@@ -304,20 +286,17 @@ class FloatingService : Service(), LifecycleOwner, ViewModelStoreOwner, SavedSta
         panel.hideInstantly()
         bubble.hideForTempHidden()
         idleJob?.cancel()
-        updateNotification()
     }
 
     private fun restoreFromTempHidden() {
         if (windowState != WindowState.TEMP_HIDDEN) return
         if (preHiddenState == WindowState.VISIBLE_PANEL) {
             showPanel(restorePosition = true)
-            updateNotification()
             return
         }
         bubble.restoreAfterTempHidden()
         resetIdleTimer()
         setWindowState(WindowState.VISIBLE_BUBBLE)
-        updateNotification()
     }
 
     private fun showPanel(restorePosition: Boolean = false) {
@@ -405,66 +384,5 @@ class FloatingService : Service(), LifecycleOwner, ViewModelStoreOwner, SavedSta
             delay(AppConfig.BUBBLE_IDLE_DIM_MS)
             bubble.onIdleElapsed()
         }
-    }
-
-    private fun ensureNotificationChannel() {
-        val channel = NotificationChannel(
-            OVERLAY_CHANNEL_ID,
-            "LoveBrain 悬浮助手",
-            NotificationManager.IMPORTANCE_LOW
-        ).apply {
-            description = "悬浮助手运行状态通知"
-            setShowBadge(false)
-            enableVibration(false)
-            setSound(null, null)
-        }
-        val nm = getSystemService(NotificationManager::class.java)
-        nm.createNotificationChannel(channel)
-    }
-
-    private fun buildOverlayNotification(statusText: String? = null): android.app.Notification {
-        val contentIntent = PendingIntent.getActivity(
-            this,
-            0,
-            renderer.mainActivityIntent(this)
-                .addFlags(Intent.FLAG_ACTIVITY_NEW_TASK or Intent.FLAG_ACTIVITY_CLEAR_TOP),
-            PendingIntent.FLAG_IMMUTABLE or PendingIntent.FLAG_UPDATE_CURRENT
-        )
-        val stopIntent = PendingIntent.getService(
-            this,
-            1,
-            Intent(this, FloatingService::class.java).setAction(ACTION_STOP),
-            PendingIntent.FLAG_IMMUTABLE or PendingIntent.FLAG_UPDATE_CURRENT
-        )
-        val builder = NotificationCompat.Builder(this, OVERLAY_CHANNEL_ID)
-            .setSmallIcon(R.drawable.ic_bubble)
-            .setColor(0xFF12434C.toInt())
-            .setContentTitle("LoveBrain 悬浮助手正在运行")
-            .setContentText(statusText ?: "悬浮球已开启，点此返回设置")
-            .setContentIntent(contentIntent)
-            .addAction(0, "停止", stopIntent)
-            .setOngoing(true)
-            .setSilent(true)
-        if (windowState == WindowState.TEMP_HIDDEN) {
-            val restoreIntent = PendingIntent.getService(
-                this,
-                2,
-                Intent(this, FloatingService::class.java).setAction(ACTION_RESTORE),
-                PendingIntent.FLAG_IMMUTABLE or PendingIntent.FLAG_UPDATE_CURRENT
-            )
-            builder.addAction(0, "恢复", restoreIntent)
-        }
-        return builder.build()
-    }
-
-    private fun updateNotification() {
-        val text = when (windowState) {
-            WindowState.TEMP_HIDDEN -> getString(R.string.status_hidden_desc)
-            WindowState.VISIBLE_BUBBLE -> "悬浮球已开启，点此返回设置"
-            WindowState.VISIBLE_PANEL -> "军师面板已打开，点此返回设置"
-            WindowState.STOPPED -> "军师已停止"
-        }
-        val mgr = getSystemService(NOTIFICATION_SERVICE) as NotificationManager
-        mgr.notify(OVERLAY_NOTIFICATION_ID, buildOverlayNotification(text))
     }
 }

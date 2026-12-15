@@ -18,8 +18,6 @@
     <string name="capture_apps_search">搜索应用</string>
     <string name="capture_apps_no_results">没有匹配的应用</string>
 
-    <!-- 同一件事首页与前台通知共用一句，旧代码是两处各写一遍（"点击恢复" / "点此恢复"） -->
-    <string name="status_hidden_desc">军师已暂时隐藏，点击恢复</string>
     <string name="a11y_action_cancel">取消</string>
 
     <!-- 无障碍披露长文（与供应商页同源的那一族组件，含 AccessibilityDisclosureDialog）。

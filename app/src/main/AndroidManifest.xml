@@ -3,9 +3,6 @@
 
     <uses-permission android:name="android.permission.INTERNET" />
     <uses-permission android:name="android.permission.SYSTEM_ALERT_WINDOW" />
-    <uses-permission android:name="android.permission.FOREGROUND_SERVICE" />
-    <uses-permission android:name="android.permission.FOREGROUND_SERVICE_SPECIAL_USE" />
-    <uses-permission android:name="android.permission.POST_NOTIFICATIONS" />
 
     <queries>
         <intent>
@@ -24,16 +21,11 @@
         android:supportsRtl="true"
         android:theme="@style/Theme.LoveBrain">
 
-        <!-- 悬浮窗前台服务：START_NOT_STICKY / onTaskRemoved stopSelf / 无保活 -->
+        <!-- 悬浮窗服务：START_NOT_STICKY / onTaskRemoved stopSelf / 无保活 -->
         <service
             android:name=".service.FloatingService"
             android:exported="false"
-            android:foregroundServiceType="specialUse"
-            android:theme="@android:style/Theme.Translucent.NoTitleBar">
-            <property
-                android:name="android.app.PROPERTY_SPECIAL_USE_FGS_SUBTYPE"
-                android:value="User-visible floating assistant overlay that remains active while the user switches to chat apps" />
-        </service>
+            android:theme="@android:style/Theme.Translucent.NoTitleBar" />
 
         <!-- 无障碍消息捕获服务（默认 fail-closed，白名单受控） -->
         <service
