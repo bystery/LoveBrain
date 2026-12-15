@@ -1,6 +1,7 @@
 package com.lovebrain.app.ui.knowledge
 
 import androidx.compose.animation.animateColorAsState
+import androidx.compose.animation.core.animateDpAsState
 import androidx.compose.animation.core.tween
 import androidx.compose.foundation.ScrollState
 import androidx.compose.foundation.background
@@ -8,12 +9,16 @@ import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.interaction.MutableInteractionSource
 import androidx.compose.foundation.layout.Arrangement
+import androidx.compose.foundation.layout.Box
+import androidx.compose.foundation.layout.BoxWithConstraints
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
+import androidx.compose.foundation.layout.offset
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
+import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.layout.widthIn
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material3.Text
@@ -23,6 +28,7 @@ import androidx.compose.runtime.remember
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
+import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.vector.ImageVector
 import androidx.compose.ui.layout.layout
 import androidx.compose.ui.layout.onPlaced
@@ -31,6 +37,7 @@ import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.text.style.TextOverflow
+import androidx.compose.ui.unit.IntOffset
 import androidx.compose.ui.zIndex
 import com.lovebrain.app.core.designsystem.LbIcons
 import com.lovebrain.app.core.designsystem.LoveBrainMotion
@@ -119,8 +126,8 @@ internal val DETAIL_TABS = listOf(
 )
 
 /**
- * Tab 轨道：纸色实底、下沿 1dp 分割线，三颗等宽胶囊。
- * 未选中是柔色底 + 描边 + 强调色字；选中是强调色实底 + 白字。
+ * Tab 轨道：纸色实底，三枚等宽胶囊共享底部弹簧滑块。
+ * 未选中槽位是柔色底 + 描边；选中药丸以弹簧平滑滑到目标槽位，图标与文字色柔和渐变。
  *
  * 吸顶效果由两部分组成：
  * [stickyWithin] 负责把滚过顶部的轨道平移回来；[Modifier.zIndex] 负责层级——它必须挂在轨道对父容器暴露的
@@ -138,6 +145,8 @@ internal fun DetailTabRail(
 ) {
     val palette = LoveBrainTheme.colors
     val stickyTop = rememberStickyTop()
+    val selectedIndex = DETAIL_TABS.indexOfFirst { it.tab == selected }.coerceAtLeast(0)
+    val shape = RoundedCornerShape(KnowledgeSpec.TAB_HEIGHT / 2)
     Column(
         modifier = modifier
             .zIndex(1f)
@@ -149,7 +158,7 @@ internal fun DetailTabRail(
             .testTag(KnowledgeTags.TAB_RAIL)
             .padding(top = KnowledgeSpec.TAB_RAIL_TOP)
     ) {
-        Row(
+        BoxWithConstraints(
             modifier = Modifier
                 .fillMaxWidth()
                 .padding(
@@ -157,11 +166,53 @@ internal fun DetailTabRail(
                     end = KnowledgeSpec.TAB_RAIL_HORIZONTAL,
                     top = KnowledgeSpec.TAB_RAIL_PADDING_TOP,
                     bottom = KnowledgeSpec.TAB_RAIL_BOTTOM
-                ),
-            horizontalArrangement = Arrangement.spacedBy(KnowledgeSpec.TAB_GAP)
+                )
         ) {
-            DETAIL_TABS.forEach { chip ->
-                TabPill(chip = chip, selected = chip.tab == selected, onClick = { onSelect(chip.tab) }, modifier = Modifier.weight(1f))
+            val gapCount = (DETAIL_TABS.size - 1).coerceAtLeast(0)
+            val tabWidth = (maxWidth - KnowledgeSpec.TAB_GAP * gapCount) / DETAIL_TABS.size
+            val indicatorOffset by animateDpAsState(
+                targetValue = tabWidth * selectedIndex,
+                animationSpec = LoveBrainMotion.snappySpring(),
+                label = "detailTabIndicator"
+            )
+            // 底层未选中槽位
+            Row(
+                modifier = Modifier.fillMaxWidth(),
+                horizontalArrangement = Arrangement.spacedBy(KnowledgeSpec.TAB_GAP)
+            ) {
+                DETAIL_TABS.forEach { _ ->
+                    Box(
+                        modifier = Modifier
+                            .weight(1f)
+                            .height(KnowledgeSpec.TAB_HEIGHT)
+                            .clip(shape)
+                            .background(palette.soft)
+                            .border(KnowledgeSpec.CARD_BORDER_WIDTH, palette.line, shape)
+                    )
+                }
+            }
+            // 共享选中药丸滑块
+            Box(
+                modifier = Modifier
+                    .offset { IntOffset(indicatorOffset.roundToPx(), 0) }
+                    .width(tabWidth)
+                    .height(KnowledgeSpec.TAB_HEIGHT)
+                    .clip(shape)
+                    .background(palette.accent)
+            )
+            // 顶层交互与图标文案
+            Row(
+                modifier = Modifier.fillMaxWidth(),
+                horizontalArrangement = Arrangement.spacedBy(KnowledgeSpec.TAB_GAP)
+            ) {
+                DETAIL_TABS.forEach { chip ->
+                    TabPill(
+                        chip = chip,
+                        selected = chip.tab == selected,
+                        onClick = { onSelect(chip.tab) },
+                        modifier = Modifier.weight(1f)
+                    )
+                }
             }
         }
     }
@@ -171,19 +222,12 @@ internal fun DetailTabRail(
 private fun TabPill(chip: DetailTabChip, selected: Boolean, onClick: () -> Unit, modifier: Modifier = Modifier) {
     val palette = LoveBrainTheme.colors
     val shape = RoundedCornerShape(KnowledgeSpec.TAB_HEIGHT / 2)
-    val bgColor by animateColorAsState(
-        if (selected) palette.accent else palette.soft,
-        tween(LoveBrainMotion.SELECTION_MS),
-        label = "tab bg"
-    )
-    val borderColor by animateColorAsState(
-        if (selected) palette.accent else palette.line,
-        tween(LoveBrainMotion.SELECTION_MS),
-        label = "tab border"
-    )
     val inkColor by animateColorAsState(
-        if (selected) KnowledgeSpec.TAB_ACTIVE_INK else palette.accent,
-        tween(LoveBrainMotion.SELECTION_MS),
+        targetValue = if (selected) KnowledgeSpec.TAB_ACTIVE_INK else palette.accent,
+        animationSpec = tween(
+            durationMillis = LoveBrainMotion.SELECTION_MS,
+            easing = LoveBrainMotion.StandardEasing
+        ),
         label = "tab ink"
     )
     PressScaleBox(
@@ -192,8 +236,6 @@ private fun TabPill(chip: DetailTabChip, selected: Boolean, onClick: () -> Unit,
         modifier = modifier
             .height(KnowledgeSpec.TAB_HEIGHT)
             .clip(shape)
-            .background(bgColor)
-            .border(KnowledgeSpec.CARD_BORDER_WIDTH, borderColor, shape)
             .testTag("${KnowledgeTags.TAB_CHIP}${chip.tab.name}")
     ) {
         Row(

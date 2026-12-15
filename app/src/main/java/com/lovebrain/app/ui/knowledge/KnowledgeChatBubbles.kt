@@ -25,27 +25,13 @@ import androidx.compose.ui.unit.dp
 import com.lovebrain.app.core.designsystem.LbIcons
 import com.lovebrain.app.core.designsystem.LoveBrainTheme
 import com.lovebrain.app.core.designsystem.PersonPalette
-import com.lovebrain.app.model.ChatGroup
 import com.lovebrain.app.model.ChatRecord
 import com.lovebrain.app.model.PersonSummary
 import com.lovebrain.app.model.UserProfile
 
-/** 一天的聊天：居中日期头，下面是这一天的气泡，间隔 8。 */
-@Composable
-internal fun ChatDayGroup(group: ChatGroup, summary: PersonSummary, self: UserProfile?, tone: PersonPalette) {
-    Column(modifier = Modifier.fillMaxWidth()) {
-        ChatDayHeader(day = group.dayKey)
-        Column(verticalArrangement = Arrangement.spacedBy(KnowledgeSpec.CHAT_LIST_GAP)) {
-            group.messages.forEach { message ->
-                ChatBubble(message = message, summary = summary, self = self, tone = tone)
-            }
-        }
-    }
-}
-
 /** 日期头：两侧各一段 22% 宽的细线，文字居中夹在中间。 */
 @Composable
-private fun ChatDayHeader(day: String) {
+internal fun ChatDayHeader(day: String) {
     val rule = Modifier
         .height(KnowledgeSpec.CHAT_DAY_RULE_HEIGHT)
         .background(KnowledgeSpec.CHAT_DAY_RULE)
@@ -104,14 +90,17 @@ internal fun ChatBubble(message: ChatRecord, summary: PersonSummary, self: UserP
             ) {
                 val radius = KnowledgeSpec.CHAT_BUBBLE_RADIUS
                 val shape = if (mine) RoundedCornerShape(radius, 0.dp, radius, radius) else RoundedCornerShape(0.dp, radius, radius, radius)
+                val bubbleBg = if (mine) palette.chatOutgoingBg else palette.card
+                val bubbleBorder = if (mine) palette.chatOutgoingBorder else palette.line
+                val bubbleInk = if (mine) palette.chatOutgoingInk else palette.dark
                 Text(
                     text = message.text,
                     style = KnowledgeText.ChatBubble,
-                    color = palette.dark,
+                    color = bubbleInk,
                     modifier = Modifier
                         .clip(shape)
-                        .background(if (mine) tone.bg2 else palette.card)
-                        .border(KnowledgeSpec.CARD_BORDER_WIDTH, if (mine) tone.bg else palette.line, shape)
+                        .background(bubbleBg)
+                        .border(KnowledgeSpec.CARD_BORDER_WIDTH, bubbleBorder, shape)
                         .padding(horizontal = KnowledgeSpec.CHAT_BUBBLE_PADDING_H, vertical = KnowledgeSpec.CHAT_BUBBLE_PADDING_V)
                 )
                 Text(

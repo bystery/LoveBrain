@@ -49,43 +49,97 @@ fun sortedSupplements(items: List<SupplementItem>): List<SupplementItem> =
 /** 消息是否由「我」发出（右气泡）。 */
 fun ChatRecord.isMine(): Boolean = role == MessageRole.SELF
 
-/** 统一时间线里的一天：聊天气泡与补充互动小字条按原始顺序共存。 */
+/** 时间线里的一个可渲染条目：一条聊天，或一条补充互动小字条。 */
+sealed interface TimelineEntry {
+    data class Chat(val record: ChatRecord) : TimelineEntry
+    data class Supplement(val item: SupplementItem) : TimelineEntry
+}
+
+/**
+ * 统一时间线里的一天。
+ * [entries] 是聊天与补充互动穿插后的最终渲染顺序；[messages] / [supplements] 是它按类型拆出的两个只读投影。
+ */
 data class TimelineDay(
     val dayKey: String,
-    val messages: List<ChatRecord>,
-    val supplements: List<SupplementItem>
+    val entries: List<TimelineEntry>
 ) {
-    val isEmpty: Boolean get() = messages.isEmpty() && supplements.isEmpty()
+    val messages: List<ChatRecord> get() = entries.filterIsInstance<TimelineEntry.Chat>().map { it.record }
+    val supplements: List<SupplementItem> get() = entries.filterIsInstance<TimelineEntry.Supplement>().map { it.item }
+
+    val isEmpty: Boolean get() = entries.isEmpty()
 }
 
 /**
- * 把聊天记录与补充互动按 YYYY-MM-DD 融合为统一的按天时间线：
+ * 把聊天记录与补充互动按 YYYY-MM-DD 融合为统一的按天时间线，并在每天内部按时间精确穿插：
+ * - **同日创建**的补充互动（`createdAtMillis` 落在 `date` 当天）：按创建时间升序夹进时间相邻的两条聊天之间，
+ *   时间戳相同时聊天在前，再按 id 稳排；
+ * - **跨天补录**（`date` 与创建日期不同，或没有创建时间）：排在该日聊天记录末尾，多条按创建时间升序、再按 id 稳排；
  * - 只有补充互动、没有聊天的日期也正常建组；
- * - 组内聊天保持原顺序，补充互动按「同日创建倒序」排在当天聊天之后；
  * - 输出按日期降序（最近的在前）。
+ *
+ * 两边的输入顺序都不可信：聊天在仓库里按 rowid（插入顺序）读出，补充互动的两条读取路径一条升序一条降序，
+ * 所以这里一律在函数内重排，结果只取决于数据本身。
+ *
+ * [zoneId] 只用来判断「创建时刻属于哪一天」；[TimelineDay.dayKey] 与 [SupplementItem.date] 本身都是本地日期字符串。
  */
-fun mergeTimelineDays(chats: List<ChatGroup>, supplements: List<SupplementItem>): List<TimelineDay> {
-    val byDay = linkedMapOf<String, TimelineDay>()
+fun mergeTimelineDays(
+    chats: List<ChatGroup>,
+    supplements: List<SupplementItem>,
+    zoneId: ZoneId = ZoneId.systemDefault()
+): List<TimelineDay> {
+    val messagesByDay = linkedMapOf<String, MutableList<ChatRecord>>()
     chats.forEach { group ->
-        byDay[group.dayKey] = TimelineDay(
-            dayKey = group.dayKey,
-            messages = group.messages,
-            supplements = byDay[group.dayKey]?.supplements.orEmpty()
-        )
+        messagesByDay.getOrPut(group.dayKey) { mutableListOf() }.addAll(group.messages)
     }
-    sortedSupplements(supplements).forEach { item ->
-        val existing = byDay[item.date]
-        byDay[item.date] = if (existing == null) {
-            TimelineDay(dayKey = item.date, messages = emptyList(), supplements = listOf(item))
+    val supplementsByDay = linkedMapOf<String, MutableList<SupplementItem>>()
+    supplements.forEach { item ->
+        supplementsByDay.getOrPut(item.date) { mutableListOf() }.add(item)
+    }
+    return (messagesByDay.keys + supplementsByDay.keys).sortedDescending().map { dayKey ->
+        weaveDay(dayKey, messagesByDay[dayKey].orEmpty(), supplementsByDay[dayKey].orEmpty(), zoneId)
+    }
+}
+
+/** 一天内部的穿插：聊天按时间升序过一遍，创建时间严格更早的同日补充互动先落地；跨天补录整体排到末尾。 */
+private fun weaveDay(
+    dayKey: String,
+    messages: List<ChatRecord>,
+    supplements: List<SupplementItem>,
+    zoneId: ZoneId
+): TimelineDay {
+    val inline = mutableListOf<TimelineEntry.Supplement>()
+    val appended = mutableListOf<TimelineEntry.Supplement>()
+    supplements.forEach { item ->
+        val entry = TimelineEntry.Supplement(item)
+        if (item.createdAtMillis > 0L && Instant.ofEpochMilli(item.createdAtMillis).atZone(zoneId).toLocalDate().toString() == item.date) {
+            inline += entry
         } else {
-            existing.copy(supplements = existing.supplements + item)
+            appended += entry
         }
     }
-    return byDay.values.sortedByDescending { it.dayKey }
+    // 同日创建：创建时间升序；同一时刻的补充互动之间按 id 稳排
+    inline.sortWith(compareBy({ it.item.createdAtMillis }, { it.item.id }))
+    val entries = mutableListOf<TimelineEntry>()
+    var cursor = 0
+    // 聊天同样按时间升序（同刻按 id 稳排）：用 `<` 而不是 `<=` 比较，时间戳相同时聊天自然排在前
+    messages.sortedWith(compareBy({ it.epochMillis }, { it.id })).forEach { message ->
+        while (cursor < inline.size && inline[cursor].item.createdAtMillis < message.epochMillis) {
+            entries += inline[cursor++]
+        }
+        entries += TimelineEntry.Chat(message)
+    }
+    // 创建时间不早于当天最后一条聊天的同日补充互动，落在聊天序列末尾、跨天补录之前
+    while (cursor < inline.size) {
+        entries += inline[cursor++]
+    }
+    // 跨天补录：创建时间升序（没有创建时间的 0 排最前），再按 id 稳排
+    appended.sortWith(compareBy({ it.item.createdAtMillis }, { it.item.id }))
+    entries += appended
+    return TimelineDay(dayKey = dayKey, entries = entries)
 }
 
 /**
- * 时间线过滤：关键词与日期同时作用于聊天气泡与补充互动，两者都空的日期整组丢弃。
+ * 时间线过滤：关键词与日期同时作用于 [TimelineEntry]，聊天与补充互动都空的日期整组丢弃，穿插后的相对顺序保持不变。
  * 补充互动按「种类标签 + 正文」匹配；聊天按正文匹配。
  */
 fun filterTimeline(
@@ -98,19 +152,19 @@ fun filterTimeline(
     return days
         .filter { dayKey == null || it.dayKey == dayKey }
         .mapNotNull { day ->
-            val keptMessages = day.messages.filter { needle.isEmpty() || it.text.lowercase().contains(needle) }
-            val keptSupplements = day.supplements.filter {
-                needle.isEmpty() || it.text.lowercase().contains(needle) ||
-                    supplementKindLabel(it).lowercase().contains(needle)
+            val kept = day.entries.filter {
+                when (it) {
+                    is TimelineEntry.Chat -> needle.isEmpty() || it.record.text.lowercase().contains(needle)
+                    is TimelineEntry.Supplement -> needle.isEmpty() || it.item.text.lowercase().contains(needle) ||
+                        supplementKindLabel(it.item).lowercase().contains(needle)
+                }
             }
-            if (keptMessages.isEmpty() && keptSupplements.isEmpty()) null
-            else day.copy(messages = keptMessages, supplements = keptSupplements)
+            if (kept.isEmpty()) null else day.copy(entries = kept)
         }
 }
 
 /** 过滤后时间线的总条目数（聊天气泡 + 补充互动小字条）。 */
-fun countTimelineEntries(days: List<TimelineDay>): Int =
-    days.sumOf { it.messages.size + it.supplements.size }
+fun countTimelineEntries(days: List<TimelineDay>): Int = days.sumOf { it.entries.size }
 
 /** 时间线里可选的日期（聊天与补充互动的并集），按天Key降序（最近的在前）。 */
 fun timelineDayOptions(chats: List<ChatGroup>, supplements: List<SupplementItem>): List<String> =

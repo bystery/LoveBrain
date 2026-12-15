@@ -30,20 +30,17 @@ class DetailEditCallbacks(
     val onEditMemories: () -> Unit,
     val onEditRecent: () -> Unit,
     val onEditInsight: () -> Unit,
-    val onEditSupplement: (SupplementItem) -> Unit,
-    val onOpenSupplement: (SupplementItem) -> Unit
+    val onEditSupplement: (SupplementItem) -> Unit
 )
 
 /**
  * Tab「人物」：人格观察 → 生活切片 → 共同记忆。
- * 三张卡统一空态与编辑入口；共同记忆卡里另挂「补充互动」预览（最多 3 条），点一条跳到纪事并定位到它。
+ * 三张卡统一空态与编辑入口；补充互动统一在「纪事」时间线内维护，不在人物页重复展示。
  */
 @Composable
 fun PersonTab(detail: PersonDetail, tone: PersonPalette, edits: DetailEditCallbacks) {
-    val palette = LoveBrainTheme.colors
-
     DetailCard(
-        background = KnowledgeSpec.personaHero(palette, tone),
+        background = KnowledgeSpec.personaHero(LoveBrainTheme.colors, tone),
         outline = tone.bg
     ) {
         CardHeader(title = "人格观察", icon = KnowledgeIcons.Spark, onEdit = edits.onEditObservation)
@@ -76,22 +73,6 @@ fun PersonTab(detail: PersonDetail, tone: PersonPalette, edits: DetailEditCallba
             EmptyBlock("你们的共同故事，从这里开始。", LbIcons.Clock, "添加记忆", edits.onEditMemories)
         } else {
             MemoryList(detail.memories)
-        }
-        val preview = sortedSupplements(detail.supplements).take(3)
-        if (preview.isNotEmpty()) {
-            GuideTitleRow(title = "补充互动", icon = LbIcons.Notebook, modifier = Modifier.padding(top = KnowledgeSpec.SUPP_SECTION_TOP))
-            Column(
-                modifier = Modifier.padding(top = KnowledgeSpec.SUPP_ITEMS_TOP),
-                verticalArrangement = Arrangement.spacedBy(KnowledgeSpec.SUPP_ITEM_GAP)
-            ) {
-                preview.forEach { item ->
-                    SupplementRow(
-                        item = item,
-                        onEdit = { edits.onEditSupplement(item) },
-                        onOpen = { edits.onOpenSupplement(item) }
-                    )
-                }
-            }
         }
     }
 }

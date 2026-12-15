@@ -1,6 +1,7 @@
 package com.lovebrain.app.ui.knowledge
 
 import androidx.activity.compose.BackHandler
+import androidx.compose.animation.Crossfade
 import androidx.compose.animation.core.tween
 import androidx.compose.animation.fadeIn
 import androidx.compose.animation.fadeOut
@@ -25,10 +26,6 @@ import androidx.compose.foundation.verticalScroll
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
-import androidx.compose.runtime.getValue
-import androidx.compose.runtime.mutableStateOf
-import androidx.compose.runtime.saveable.rememberSaveable
-import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
@@ -88,21 +85,13 @@ fun KnowledgeDetailScreen(
     BackHandler(enabled = backEnabled, onBack = callbacks.onBack)
     val palette = LoveBrainTheme.colors
     val personKey = detail?.summary?.id?.value
-    var focusedSupplementId by rememberSaveable(personKey) { mutableStateOf<String?>(null) }
-    LaunchedEffect(tab) {
-        if (tab != KnowledgeTab.RECORD) focusedSupplementId = null
-    }
     val edits = DetailEditCallbacks(
         onEditObservation = callbacks.onEditObservation,
         onEditLife = callbacks.onEditLife,
         onEditMemories = callbacks.onEditMemories,
         onEditRecent = callbacks.onEditRecent,
         onEditInsight = callbacks.onEditInsight,
-        onEditSupplement = callbacks.onEditSupplement,
-        onOpenSupplement = { item ->
-            focusedSupplementId = item.id
-            callbacks.onSelectTab(KnowledgeTab.RECORD)
-        }
+        onEditSupplement = callbacks.onEditSupplement
     )
 
     val scrollState = rememberScrollState()
@@ -110,9 +99,7 @@ fun KnowledgeDetailScreen(
         scrollState.scrollTo(0)
     }
     LaunchedEffect(tab) {
-        if (focusedSupplementId == null) {
-            scrollState.scrollTo(0)
-        }
+        scrollState.scrollTo(0)
     }
 
     Box(
@@ -153,10 +140,7 @@ fun KnowledgeDetailScreen(
                     DetailCover(detail = detail, callbacks = callbacks)
                     DetailTabRail(
                         selected = tab,
-                        onSelect = { next ->
-                            focusedSupplementId = null
-                            callbacks.onSelectTab(next)
-                        },
+                        onSelect = callbacks.onSelectTab,
                         scrollState = scrollState
                     )
                     if (detail == null) {
@@ -167,28 +151,36 @@ fun KnowledgeDetailScreen(
                             modifier = Modifier.padding(KnowledgeSpec.CONTENT_TOP)
                         )
                     } else {
-                        DetailPanel(
-                            detail = detail,
-                            tab = tab,
-                            chatSearchQuery = chatSearchQuery,
-                            selectedChatDay = selectedChatDay,
-                            archivedCandidates = archivedCandidates,
-                            selfProfile = selfProfile,
-                            focusedSupplementId = focusedSupplementId,
-                            callbacks = callbacks,
-                            edits = edits
-                        )
+                        Crossfade(
+                            targetState = tab,
+                            animationSpec = tween(
+                                durationMillis = LoveBrainMotion.SELECTION_MS,
+                                easing = LoveBrainMotion.StandardEasing
+                            ),
+                            label = "detailTabPanel"
+                        ) { targetTab ->
+                            DetailPanel(
+                                detail = detail,
+                                tab = targetTab,
+                                chatSearchQuery = chatSearchQuery,
+                                selectedChatDay = selectedChatDay,
+                                archivedCandidates = archivedCandidates,
+                                selfProfile = selfProfile,
+                                callbacks = callbacks,
+                                edits = edits
+                            )
+                        }
                     }
                 }
                 androidx.compose.animation.AnimatedVisibility(
                     visible = tab == KnowledgeTab.RECORD && detail != null,
-                    enter = fadeIn(tween(LoveBrainMotion.SELECTION_MS)) + scaleIn(
+                    enter = fadeIn(tween(LoveBrainMotion.SELECTION_MS, easing = LoveBrainMotion.StandardEasing)) + scaleIn(
                         initialScale = 0.9f,
-                        animationSpec = tween(LoveBrainMotion.COMPONENT_MS)
+                        animationSpec = tween(LoveBrainMotion.COMPONENT_MS, easing = LoveBrainMotion.StandardEasing)
                     ),
-                    exit = fadeOut(tween(LoveBrainMotion.EXIT_MS)) + scaleOut(
+                    exit = fadeOut(tween(LoveBrainMotion.EXIT_MS, easing = LoveBrainMotion.StandardEasing)) + scaleOut(
                         targetScale = 0.9f,
-                        animationSpec = tween(LoveBrainMotion.EXIT_MS)
+                        animationSpec = tween(LoveBrainMotion.EXIT_MS, easing = LoveBrainMotion.StandardEasing)
                     ),
                     modifier = Modifier
                         .align(Alignment.BottomEnd)
@@ -205,7 +197,7 @@ fun KnowledgeDetailScreen(
 }
 
 /**
- * 当前 Tab 的面板：三张面板都收同一组编辑回调；纪事另收筛选状态与定位目标。
+ * 当前 Tab 的面板：三张面板都收同一组编辑回调；纪事另收筛选状态。
  */
 @Composable
 private fun DetailPanel(
@@ -215,7 +207,6 @@ private fun DetailPanel(
     selectedChatDay: String?,
     archivedCandidates: List<ReplyCandidate>,
     selfProfile: UserProfile?,
-    focusedSupplementId: String?,
     callbacks: DetailCallbacks,
     edits: DetailEditCallbacks
 ) {
@@ -243,7 +234,6 @@ private fun DetailPanel(
                     query = chatSearchQuery,
                     selectedDay = selectedChatDay,
                     archivedCandidates = archivedCandidates,
-                    focusedSupplementId = focusedSupplementId,
                     callbacks = RecordCallbacks(
                         onSearch = callbacks.onSearch,
                         onSelectDay = callbacks.onSelectDay,
