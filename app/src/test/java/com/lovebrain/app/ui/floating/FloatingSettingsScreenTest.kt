@@ -552,16 +552,14 @@ class FloatingSettingsScreenTest {
             rule.onNodeWithText(label).assertIsDisplayed()
             rule.onNodeWithText(value).assertIsDisplayed()
             textLayouts.clear()
-            rule.onNodeWithText(value).performSemanticsAction(SemanticsActions.GetTextLayoutResult) {
+            rule.onNodeWithText(value, useUnmergedTree = true).performSemanticsAction(SemanticsActions.GetTextLayoutResult) {
                 it(textLayouts)
             }
             val layout = textLayouts.single()
-            // Compose 将文字样式放进 spanStyle；段落 style 本身不承载 fontFeatureSettings。
-            val valueStyle = layout.layoutInput.style.spanStyle
             assertEquals(
                 "费用数值必须启用 TABULAR_NUMS 等宽数字",
                 LoveBrainType.TABULAR_NUMS,
-                valueStyle?.fontFeatureSettings
+                layout.layoutInput.style.fontFeatureSettings
             )
             if (tag == USAGE_TODAY) {
                 assertEquals("今日费用必须高亮显示", expectedPalette.accentDeep, layout.layoutInput.style.color)
