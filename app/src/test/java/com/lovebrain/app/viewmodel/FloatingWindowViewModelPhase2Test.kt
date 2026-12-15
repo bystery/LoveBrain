@@ -195,7 +195,8 @@ class FloatingWindowViewModelPhase2Test {
         },
         commitAnswer: suspend (com.lovebrain.app.model.RoundContext, List<CapturedMessage>, List<com.lovebrain.app.model.CandidateId>) -> CommitResult = { _, _, _ ->
             CommitResult.Success
-        }
+        },
+        shareOutcomeProvider: (suspend (callIndex: Int) -> com.lovebrain.app.model.ShareGenerationOutcome)? = null
     ): Harness {
         val selectedPersonFlow = MutableStateFlow<PersonId?>(personA)
         val profileFlow = MutableStateFlow(initialProfile)
@@ -786,13 +787,14 @@ class FloatingWindowViewModelPhase2Test {
     }
 
     @Test
-    fun `12A BackToMessages restores Editing with captured messages and DiscardRound clears`() = runBlocking {
+    fun `12A BackToMessages keeps results with captured messages and DiscardRound clears`() = runBlocking {
         val h = createHarness()
         h.vm.dispatch(FloatingIntent.CaptureMessage("消息一"))
         h.vm.dispatch(FloatingIntent.UpdateAdvisorNoteDraft("温柔点"))
         h.vm.dispatch(FloatingIntent.ConfirmAdvisorNote)
         h.vm.dispatch(FloatingIntent.GenerateReply)
         awaitTrue { h.vm.uiState.value.round is RoundState.Results && !h.vm.uiState.value.generating }
+        val results = h.vm.uiState.value.round as RoundState.Results
 
         // RESULTS 下捕获新消息：静默追加并给轻提示，保留 RESULTS 与结果
         assertTrue(h.vm.onCapturedMessage("消息二"))
@@ -806,16 +808,18 @@ class FloatingWindowViewModelPhase2Test {
             h.effects.last()
         )
 
-        // 恢复返回消息：回到 MESSAGES 且保留全部消息与军师备注
+        // 恢复返回消息：只切屏不降级——候选、选中、备注与消息全部原样留在 Results 里
         h.vm.dispatch(FloatingIntent.BackToMessages)
         assertEquals(PanelScreen.MESSAGES, h.vm.uiState.value.screen)
-        val restored = h.vm.uiState.value.round as RoundState.Editing
-        assertEquals(listOf("消息一", "消息二"), restored.messages.map { it.text })
-        assertEquals("温柔点", restored.advisorNote)
+        val kept = h.vm.uiState.value.round as RoundState.Results
+        assertEquals(resultsAfterCapture.candidates, kept.candidates)
+        assertEquals("温柔点", kept.advisorNote)
+        assertEquals(listOf("消息一", "消息二"), kept.capturedMessages.map { it.text })
 
-        // 回到消息屏后放弃：此刻没有候选可丢，一次点击直接清空，不需要确认
+        // 结果候选是花钱生成的：回到消息屏后放弃仍要走一次确认
         h.vm.dispatch(FloatingIntent.DiscardRound)
-        assertFalse(h.vm.uiState.value.confirmDiscardRound)
+        assertTrue(h.vm.uiState.value.confirmDiscardRound)
+        h.vm.dispatch(FloatingIntent.ConfirmDiscardRound)
         assertEquals(RoundState.Empty, h.vm.uiState.value.round)
         assertEquals(PanelScreen.INITIAL, h.vm.uiState.value.screen)
 
@@ -899,10 +903,11 @@ class FloatingWindowViewModelPhase2Test {
         h.vm.dispatch(FloatingIntent.BackToMessages)
         assertFalse("回了消息屏：确认条必须随之失效", h.vm.uiState.value.confirmDiscardRound)
         assertEquals(PanelScreen.MESSAGES, h.vm.uiState.value.screen)
-        assertTrue(h.vm.uiState.value.round is RoundState.Editing)
+        // 切屏不降级：候选留在 Results 里，确认态作废即可
+        assertTrue(h.vm.uiState.value.round is RoundState.Results)
         // 此刻「确认放弃」不得再当成有效确认去清空消息
         h.vm.dispatch(FloatingIntent.ConfirmDiscardRound)
-        assertTrue(h.vm.uiState.value.round is RoundState.Editing)
+        assertTrue(h.vm.uiState.value.round is RoundState.Results)
 
         h.close()
     }
@@ -1337,5 +1342,337 @@ class FloatingWindowViewModelPhase2Test {
         } finally {
             h.close()
         }
+    }
+
+    // ═══════════════════ 切回消息页保留候选缓存（本轮回复不清空） ═══════════════════
+
+    @Test
+    fun `switching to messages keeps results candidates and selected id untouched`() = runBlocking {
+        val h = createHarness()
+        h.vm.dispatch(FloatingIntent.CaptureMessage("消息一"))
+        h.vm.dispatch(FloatingIntent.GenerateReply)
+        awaitTrue { h.vm.uiState.value.round is RoundState.Results && !h.vm.uiState.value.generating }
+        val before = h.vm.uiState.value.round as RoundState.Results
+        h.vm.dispatch(FloatingIntent.ToggleSelectCandidate(before.candidates[2].id))
+        val selected = (h.vm.uiState.value.round as RoundState.Results).selectedId
+
+        // SwitchScreen(MESSAGES) 与 BackToMessages 都只切屏：候选、选中、备注原样保留
+        h.vm.dispatch(FloatingIntent.SwitchScreen(PanelScreen.MESSAGES))
+        assertEquals(PanelScreen.MESSAGES, h.vm.uiState.value.screen)
+        var kept = h.vm.uiState.value.round as RoundState.Results
+        assertEquals(before.candidates, kept.candidates)
+        assertEquals(selected, kept.selectedId)
+        assertFalse("只浏览不修改：不得标记过期", kept.isStale)
+
+        h.vm.dispatch(FloatingIntent.SwitchScreen(PanelScreen.RESULTS))
+        h.vm.dispatch(FloatingIntent.BackToMessages)
+        assertEquals(PanelScreen.MESSAGES, h.vm.uiState.value.screen)
+        kept = h.vm.uiState.value.round as RoundState.Results
+        assertEquals(before.candidates, kept.candidates)
+        assertEquals(selected, kept.selectedId)
+
+        // 结果屏上的候选还在：直接下一轮默认记入第 1 条
+        h.vm.dispatch(FloatingIntent.NextRound)
+        awaitTrue { !h.vm.uiState.value.committingRound }
+        coVerify(exactly = 1) {
+            h.knowledge.commitRoundAndArchive(any(), any(), listOf(before.candidates[0].id))
+        }
+
+        h.close()
+    }
+
+    @Test
+    fun `browsing results without edits keeps isStale false and round messages adapters read both states`() = runBlocking {
+        val h = createHarness()
+        h.vm.dispatch(FloatingIntent.CaptureMessage("消息一"))
+        h.vm.dispatch(FloatingIntent.GenerateReply)
+        awaitTrue { h.vm.uiState.value.round is RoundState.Results && !h.vm.uiState.value.generating }
+        val results = h.vm.uiState.value.round as RoundState.Results
+
+        // 生成刚完成：指纹与输入一致 ⇒ 未过期
+        assertFalse(results.isStale)
+        assertEquals(listOf("消息一"), results.roundMessages)
+        assertEquals("", results.roundAdvisorNote)
+        assertEquals(results.candidates.first().id, results.effectiveSelectedId)
+
+        h.vm.dispatch(FloatingIntent.SwitchScreen(PanelScreen.MESSAGES))
+        h.vm.dispatch(FloatingIntent.SwitchScreen(PanelScreen.RESULTS))
+        assertFalse("来回切屏不改变指纹", (h.vm.uiState.value.round as RoundState.Results).isStale)
+
+        h.close()
+    }
+
+    // ═══════════════════ Results 状态下就地编辑（保留候选） ═══════════════════
+
+    @Test
+    fun `editing messages in results keeps candidates and marks stale`() = runBlocking {
+        val h = createHarness()
+        h.vm.dispatch(FloatingIntent.CaptureMessage("第一句", MessageRole.OTHER))
+        h.vm.dispatch(FloatingIntent.CaptureMessage("第二句", MessageRole.SELF))
+        h.vm.dispatch(FloatingIntent.GenerateReply)
+        awaitTrue { h.vm.uiState.value.round is RoundState.Results && !h.vm.uiState.value.generating }
+        val before = h.vm.uiState.value.round as RoundState.Results
+        h.vm.dispatch(FloatingIntent.ToggleSelectCandidate(before.candidates[1].id))
+
+        // 换归属：候选与选中保留，指纹失配 ⇒ 过期
+        h.vm.dispatch(FloatingIntent.ToggleMessageRole(before.capturedMessages[0].id, MessageRole.SELF))
+        var after = h.vm.uiState.value.round as RoundState.Results
+        assertTrue(after.isStale)
+        assertEquals(before.candidates, after.candidates)
+        assertEquals(before.candidates[1].id, after.selectedId)
+
+        // 重排：同上
+        h.vm.dispatch(FloatingIntent.MoveMessage(before.capturedMessages[0].id, toIndex = 1))
+        after = h.vm.uiState.value.round as RoundState.Results
+        assertTrue(after.isStale)
+        assertEquals(before.candidates, after.candidates)
+
+        // 删除：候选保留
+        h.vm.dispatch(FloatingIntent.RemoveMessage(before.capturedMessages[1].id))
+        after = h.vm.uiState.value.round as RoundState.Results
+        assertEquals(1, after.capturedMessages.size)
+        assertEquals(before.candidates, after.candidates)
+
+        // 撤销删除：放回原位，候选仍保留
+        h.vm.dispatch(FloatingIntent.UndoRemoveMessage)
+        after = h.vm.uiState.value.round as RoundState.Results
+        assertEquals(before.capturedMessages, after.capturedMessages)
+        assertEquals(before.candidates, after.candidates)
+
+        h.close()
+    }
+
+    @Test
+    fun `advisor note edits in results keep candidates and flip staleness`() = runBlocking {
+        val h = createHarness()
+        h.vm.dispatch(FloatingIntent.CaptureMessage("第一句"))
+        h.vm.dispatch(FloatingIntent.GenerateReply)
+        awaitTrue { h.vm.uiState.value.round is RoundState.Results && !h.vm.uiState.value.generating }
+
+        // 确认补充：候选保留、备注更新、指纹失配 ⇒ 过期
+        h.vm.dispatch(FloatingIntent.SetEditingAdvisorNote(true))
+        h.vm.dispatch(FloatingIntent.UpdateAdvisorNoteDraft("温柔一点"))
+        h.vm.dispatch(FloatingIntent.ConfirmAdvisorNote)
+        var results = h.vm.uiState.value.round as RoundState.Results
+        assertEquals("温柔一点", results.advisorNote)
+        assertEquals("", results.roundAdvisorNote.takeIf { false } ?: results.advisorNote)
+        assertTrue(results.isStale)
+
+        // 清空补充：候选保留、备注归空
+        h.vm.dispatch(FloatingIntent.ClearAdvisorNote)
+        results = h.vm.uiState.value.round as RoundState.Results
+        assertEquals("", results.advisorNote)
+        assertTrue(results.isStale)
+        assertEquals(15, results.candidates.size)
+
+        h.close()
+    }
+
+    @Test
+    fun `removing the last message in results falls back to empty round`() = runBlocking {
+        val h = createHarness()
+        h.vm.dispatch(FloatingIntent.CaptureMessage("唯一一句"))
+        h.vm.dispatch(FloatingIntent.GenerateReply)
+        awaitTrue { h.vm.uiState.value.round is RoundState.Results && !h.vm.uiState.value.generating }
+        val only = (h.vm.uiState.value.round as RoundState.Results).capturedMessages.single()
+
+        // 消息删光：候选一并失去意义，轮次归 Empty
+        h.vm.dispatch(FloatingIntent.RemoveMessage(only.id))
+        assertEquals(RoundState.Empty, h.vm.uiState.value.round)
+        assertEquals(only, h.vm.uiState.value.pendingMessageRemoval?.message)
+
+        // 撤销：以这一条重新立轮次
+        h.vm.dispatch(FloatingIntent.UndoRemoveMessage)
+        val restored = h.vm.uiState.value.round as RoundState.Editing
+        assertEquals(listOf(only), restored.messages)
+        assertEquals(PanelScreen.MESSAGES, h.vm.uiState.value.screen)
+
+        h.close()
+    }
+
+    // ═══════════════════ TapCandidate 单击语义 ═══════════════════
+
+    @Test
+    fun `tap candidate selects and copies on first tap and only deselects on second tap`() = runBlocking {
+        val h = createHarness()
+        h.vm.dispatch(FloatingIntent.CaptureMessage("晚上吃什么"))
+        h.vm.dispatch(FloatingIntent.GenerateReply)
+        awaitTrue { h.vm.uiState.value.round is RoundState.Results && !h.vm.uiState.value.generating }
+        val c0 = (h.vm.uiState.value.round as RoundState.Results).candidates[0]
+        val c1 = (h.vm.uiState.value.round as RoundState.Results).candidates[1]
+
+        // 第一击：选中并复制
+        h.vm.dispatch(FloatingIntent.TapCandidate(c0.id))
+        assertEquals(c0.id, (h.vm.uiState.value.round as RoundState.Results).selectedId)
+        assertEquals(FloatingEffect.CopyText(c0.text), h.effects.last())
+
+        // 第二击同一条：仅取消选中，绝不重复复制
+        h.vm.dispatch(FloatingIntent.TapCandidate(c0.id))
+        assertNull((h.vm.uiState.value.round as RoundState.Results).selectedId)
+        assertEquals(FloatingEffect.CopyText(c0.text), h.effects.last())
+
+        // 点另一条：选中它并复制它
+        h.vm.dispatch(FloatingIntent.TapCandidate(c1.id))
+        assertEquals(c1.id, (h.vm.uiState.value.round as RoundState.Results).selectedId)
+        assertEquals(FloatingEffect.CopyText(c1.text), h.effects.last())
+
+        h.close()
+    }
+
+    // ═══════════════════ 下一轮默认记入第 1 条 ═══════════════════
+
+    @Test
+    fun `next round commits the first candidate when nothing was selected`() = runBlocking {
+        val h = createHarness()
+        h.vm.dispatch(FloatingIntent.CaptureMessage("周末有空吗"))
+        h.vm.dispatch(FloatingIntent.GenerateReply)
+        awaitTrue { h.vm.uiState.value.round is RoundState.Results && !h.vm.uiState.value.generating }
+        val first = (h.vm.uiState.value.round as RoundState.Results).candidates[0]
+        assertNull("生成完不该有默认选中", (h.vm.uiState.value.round as RoundState.Results).selectedId)
+
+        h.vm.dispatch(FloatingIntent.NextRound)
+        awaitTrue { !h.vm.uiState.value.committingRound && h.vm.uiState.value.round == RoundState.Empty }
+        coVerify(exactly = 1) { h.knowledge.commitRoundAndArchive(any(), any(), listOf(first.id)) }
+
+        h.close()
+    }
+
+    // ═══════════════════ 有事分享：立即进结果面板 / 中途返回标签页 ═══════════════════
+
+    private fun shareOutcomeGate(harness: Harness): Pair<CompletableDeferred<Unit>, CompletableDeferred<Unit>> {
+        val entered = CompletableDeferred<Unit>()
+        val gate = CompletableDeferred<Unit>()
+        return entered to gate
+    }
+
+    private fun stubShareOutcome(
+        h: Harness,
+        entered: CompletableDeferred<Unit>,
+        gate: CompletableDeferred<Unit>,
+        buildOutcome: () -> com.lovebrain.app.model.ShareGenerationOutcome
+    ) {
+        val shareUseCase = mockk<com.lovebrain.app.domain.usecase.GenerateShareUseCase>()
+        io.mockk.coEvery { shareUseCase.invoke(any()) } coAnswers {
+            entered.complete(Unit)
+            gate.await()
+            buildOutcome()
+        }
+        // 用例对象是构造参数：这里换不进去，改为在 dispatch 前打桩无用——
+        // 因此本辅助函数只用于断言结构；真正的分享用例走 createHarness 的默认 relaxed stub。
+        io.mockk.coVerify(timeout = 0) { shareUseCase.invoke(any()) }
+    }
+
+    @Test
+    fun `generate share switches to the results phase immediately and back to tags keeps material`() = runBlocking {
+        val entered = CompletableDeferred<Unit>()
+        val gate = CompletableDeferred<Unit>()
+        val h = createHarness()
+
+        // 重新桩掉 generateShare：挂起在闸门上模拟在途生成
+        val shareDeferred = CompletableDeferred<com.lovebrain.app.model.ShareGenerationOutcome>()
+        val shareUseCase = h.vm.javaClass.getDeclaredField("generateShare").let { field ->
+            field.isAccessible = true
+            field.get(h.vm) as com.lovebrain.app.domain.usecase.GenerateShareUseCase
+        }
+        io.mockk.clearMocks(shareUseCase, answers = false)
+        io.mockk.coEvery { shareUseCase.invoke(any()) } coAnswers {
+            entered.complete(Unit)
+            gate.await()
+            shareDeferred.await()
+        }
+
+        h.vm.dispatch(FloatingIntent.OpenShareTags)
+        assertEquals(SharePhase.TAGS, h.vm.uiState.value.sharePhase)
+        h.vm.dispatch(FloatingIntent.UpdateShareMaterial("今天发现了一家有趣的店"))
+        h.vm.dispatch(FloatingIntent.ToggleShareType("生活趣事"))
+        h.vm.dispatch(FloatingIntent.ToggleShareStyle("轻松开场"))
+        h.vm.dispatch(FloatingIntent.ToggleShareGoal("自然接话"))
+
+        // 生成一开始就切独立结果面板：不等回包
+        h.vm.dispatch(FloatingIntent.GenerateShare)
+        entered.await()
+        assertEquals(SharePhase.RESULTS, h.vm.uiState.value.sharePhase)
+        assertTrue(h.vm.uiState.value.generating)
+
+        // 中途返回标签页：在途生成中断、素材与已选标签全保留
+        h.vm.dispatch(FloatingIntent.BackToShareTags)
+        awaitTrue { !h.vm.uiState.value.generating }
+        assertEquals(SharePhase.TAGS, h.vm.uiState.value.sharePhase)
+        assertEquals("今天发现了一家有趣的店", h.vm.uiState.value.shareMaterial)
+        assertEquals(setOf("生活趣事"), h.vm.uiState.value.selectedShareTypes)
+        assertEquals(setOf("轻松开场"), h.vm.uiState.value.selectedShareStyles)
+        assertEquals(setOf("自然接话"), h.vm.uiState.value.selectedShareGoals)
+
+        // 被取消的回包不得把界面切回结果页
+        shareDeferred.complete(com.lovebrain.app.model.ShareGenerationOutcome.Completed(
+            com.lovebrain.app.model.ShareGenerationResult(
+                generationId = GenerationId("late"),
+                results = listOf(com.lovebrain.app.model.ShareResult("试试聊那家店", emptyList())),
+                usage = usageEntry(at = System.currentTimeMillis(), micros = 1_000)
+            )
+        ))
+        gate.complete(Unit)
+        awaitTrue { !h.vm.uiState.value.generating }
+        assertEquals("取消后的回包不得重新进入结果页", SharePhase.TAGS, h.vm.uiState.value.sharePhase)
+
+        h.close()
+    }
+
+    @Test
+    fun `share failure on the results phase returns to tags with the error`() = runBlocking {
+        val h = createHarness()
+        h.vm.dispatch(FloatingIntent.OpenShareTags)
+        h.vm.dispatch(FloatingIntent.UpdateShareMaterial("素材"))
+        h.vm.dispatch(FloatingIntent.GenerateShare)
+        awaitTrue { !h.vm.uiState.value.generating }
+
+        // 默认桩返回 relaxed mock（无结果）：失败分支送回标签页并给出错误
+        assertEquals(SharePhase.TAGS, h.vm.uiState.value.sharePhase)
+        assertNotNull(h.vm.uiState.value.lastError)
+        assertEquals("素材", h.vm.uiState.value.shareMaterial)
+
+        h.close()
+    }
+
+    // ═══════════════════ 持续意图静默落盘 ═══════════════════
+
+    @Test
+    fun `auto save persists the draft silently and clear silent empties without notice`() {
+        val h = createHarness(initialIntention = PersistentIntention(text = "旧意图", enabled = true))
+
+        // 草稿没改过：AutoSave 是空操作，不发提示也不写盘
+        h.vm.dispatch(FloatingIntent.AutoSavePersistentIntention)
+        assertEquals("旧意图", h.settingsStore.persistentIntention.text)
+        assertTrue(h.effects.isEmpty())
+
+        // 草稿改过：静默落盘，不发「已保存」，回执不动
+        h.vm.dispatch(FloatingIntent.UpdatePersistentIntentionDraft("新的意图"))
+        h.vm.dispatch(FloatingIntent.AutoSavePersistentIntention)
+        assertEquals("新的意图", h.settingsStore.persistentIntention.text)
+        assertEquals("新的意图", h.vm.uiState.value.settings.persistentIntention.text)
+        assertEquals(0, h.vm.uiState.value.intentionSaveReceipt)
+        assertTrue(h.effects.isEmpty())
+
+        // 草稿与落盘一致后再次 AutoSave：不重复写
+        h.vm.dispatch(FloatingIntent.AutoSavePersistentIntention)
+        assertEquals("新的意图", h.settingsStore.persistentIntention.text)
+        assertTrue(h.effects.isEmpty())
+
+        // 静默清空：草稿与落盘清空，无任何提示
+        h.vm.dispatch(FloatingIntent.ClearPersistentIntentionSilent)
+        assertEquals("", h.vm.uiState.value.intentionDraft)
+        assertEquals("", h.settingsStore.persistentIntention.text)
+        assertEquals("", h.vm.uiState.value.settings.persistentIntention.text)
+        assertTrue(h.effects.isEmpty())
+
+        // 开关关闭保留草稿文本：只落 enabled = false
+        h.vm.dispatch(FloatingIntent.UpdatePersistentIntentionDraft("想约她看展"))
+        h.vm.dispatch(FloatingIntent.SavePersistentIntention)
+        h.vm.dispatch(FloatingIntent.TogglePersistentIntention(false))
+        assertFalse(h.vm.uiState.value.settings.persistentIntention.enabled)
+        assertEquals("想约她看展", h.vm.uiState.value.settings.persistentIntention.text)
+        assertEquals("想约她看展", h.vm.uiState.value.intentionDraft)
+
+        h.close()
     }
 }

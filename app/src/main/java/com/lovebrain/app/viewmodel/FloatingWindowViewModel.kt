@@ -25,6 +25,7 @@ import com.lovebrain.app.feature.floating.FloatingUsageStat
 import com.lovebrain.app.feature.floating.FloatingWindowSettings
 import com.lovebrain.app.feature.floating.PendingMessageRemoval
 import com.lovebrain.app.feature.floating.readFloatingWindowSettings
+import com.lovebrain.app.feature.floating.roundFingerprint
 import com.lovebrain.app.feature.floating.PanelScreen
 import com.lovebrain.app.feature.floating.ReplyGenerationProgress
 import com.lovebrain.app.feature.floating.RoundState
@@ -307,7 +308,7 @@ class FloatingWindowViewModel(
                 if (_uiState.value.committingRound || coordinator.isBusy(ForegroundOperationCoordinator.OperationType.REPLY)) {
                     return
                 }
-                updateEditingMessages { list ->
+                updateRoundMessages { list ->
                     list.map { if (it.id == intent.messageId) it.copy(role = intent.role) else it }
                 }
             }
@@ -315,13 +316,14 @@ class FloatingWindowViewModel(
                 if (_uiState.value.committingRound || coordinator.isBusy(ForegroundOperationCoordinator.OperationType.REPLY)) {
                     return
                 }
-                val round = _uiState.value.round as? RoundState.Editing ?: return
-                val index = round.messages.indexOfFirst { it.id == intent.messageId }
+                // Editing 与 Results 都支持删除；Results 删除保留候选，指纹失配 ⇒ isStale 自动置真
+                val messages = _uiState.value.roundMessages
+                val index = messages.indexOfFirst { it.id == intent.messageId }
                 if (index < 0) return
                 // 先记下这一条与它的位置，撤销时原样放回；删掉最后一条会让轮次归 Empty，
                 // 所以待撤销记录放在 UiState 而不是轮次里
-                scheduleRemovalExpiry(round.messages[index], index)
-                updateEditingMessages { list ->
+                scheduleRemovalExpiry(messages[index], index)
+                updateRoundMessages { list ->
                     list.filterNot { it.id == intent.messageId }
                 }
             }
@@ -345,8 +347,12 @@ class FloatingWindowViewModel(
                                 add(pending.originalIndex.coerceIn(0, r.messages.size), pending.message)
                             }
                         )
-                        // 期间已经生成过回复：旧轮次已被结果取代，撤销不再适用，只清记录
-                        is RoundState.Results -> r
+                        // 结果轮次里的删除同样可撤销：候选与选中原样保留，只把消息放回原位
+                        is RoundState.Results -> r.copy(
+                            capturedMessages = r.capturedMessages.toMutableList().apply {
+                                add(pending.originalIndex.coerceIn(0, r.capturedMessages.size), pending.message)
+                            }
+                        )
                     }
                     state.copy(
                         round = restored,
@@ -359,7 +365,7 @@ class FloatingWindowViewModel(
                 if (_uiState.value.committingRound || coordinator.isBusy(ForegroundOperationCoordinator.OperationType.REPLY)) {
                     return
                 }
-                updateEditingMessages { list ->
+                updateRoundMessages { list ->
                     val from = list.indexOfFirst { it.id == intent.messageId }
                     if (from == intent.toIndex || from < 0 || intent.toIndex !in list.indices) {
                         list
@@ -439,6 +445,21 @@ class FloatingWindowViewModel(
                 }
                 _effects.tryEmit(FloatingEffect.CopyText(candidate.text))
             }
+            is FloatingIntent.TapCandidate -> {
+                if (_uiState.value.committingRound) return
+                _uiState.update { state ->
+                    val r = state.round as? RoundState.Results ?: return@update state
+                    if (r.candidates.none { it.id == intent.id }) return@update state
+                    if (r.selectedId == intent.id) {
+                        // 已选中同一条：仅取消选中，绝不重复复制
+                        state.copy(round = r.copy(selectedId = null))
+                    } else {
+                        // 未选中或选中的是别的条：选中它并复制
+                        _effects.tryEmit(FloatingEffect.CopyText(r.candidates.first { it.id == intent.id }.text))
+                        state.copy(round = r.copy(selectedId = intent.id))
+                    }
+                }
+            }
             FloatingIntent.NextRound -> commitNextRound()
             FloatingIntent.DiscardRound -> {
                 if (_uiState.value.committingRound) return
@@ -487,6 +508,11 @@ class FloatingWindowViewModel(
                 it.copy(selectedShareGoals = toggleSet(it.selectedShareGoals, intent.tag))
             }
             FloatingIntent.GenerateShare -> launchShareGeneration()
+            FloatingIntent.BackToShareTags -> {
+                // 从分享生成中退回标签页：在途生成一并中断，素材与已选标签全保留，回来接着改接着发
+                coordinator.stopCurrent(ForegroundOperationCoordinator.OperationType.SHARE)
+                _uiState.update { it.copy(sharePhase = SharePhase.TAGS) }
+            }
             is FloatingIntent.SelectTopic -> _uiState.update {
                 it.copy(selectedTopicId = if (it.selectedTopicId == intent.topicId) null else intent.topicId)
             }
@@ -521,12 +547,9 @@ class FloatingWindowViewModel(
         }
         _uiState.update { state ->
             when (val r = state.round) {
+                // 切回消息页只切屏：候选与选中原样留在 Results 里，用户浏览/编辑后还能回结果屏继续选。
+                // 生成在途时上面已停掉并按预览回滚——此刻要么还是 Editing，要么已是上一代旧结果
                 is RoundState.Results -> state.copy(
-                    round = RoundState.Editing(
-                        context = r.context,
-                        messages = r.capturedMessages,
-                        advisorNote = r.advisorNote
-                    ),
                     screen = PanelScreen.MESSAGES,
                     advisorNoteDraft = "",
                     editingAdvisorNote = false,
@@ -554,7 +577,7 @@ class FloatingWindowViewModel(
         stopReplyGeneration()
         val msg = newCapturedMessage(text, role)
         _uiState.update { state ->
-            val nextRound = appendIntoEditing(state.round, person.id, msg)
+            val nextRound = appendIntoRound(state.round, person.id, msg)
             state.copy(
                 round = nextRound,
                 screen = PanelScreen.MESSAGES,
@@ -597,11 +620,11 @@ class FloatingWindowViewModel(
                             newEditingRound(person.id, msg)
                         }
                     }
-                    is RoundState.Editing -> appendIntoEditing(r, person.id, msg)
+                    is RoundState.Editing -> appendIntoRound(r, person.id, msg)
                     RoundState.Empty -> newEditingRound(person.id, msg)
                 }
             } else {
-                appendIntoEditing(state.round, person.id, msg)
+                appendIntoRound(state.round, person.id, msg)
             }
             state.copy(
                 round = nextRound,
@@ -629,25 +652,25 @@ class FloatingWindowViewModel(
         return true
     }
 
-    private fun appendIntoEditing(round: RoundState, personId: PersonId, msg: CapturedMessage): RoundState.Editing =
+    /**
+     * 往轮次里追加一条消息：Editing 与 Results 都**就地追加**（Results 改 `capturedMessages`，
+     * 候选与选中原样保留，指纹失配 ⇒ isStale 自动置真）；只有跨人物或空轮次才另立新轮。
+     */
+    private fun appendIntoRound(round: RoundState, personId: PersonId, msg: CapturedMessage): RoundState =
         when (round) {
             RoundState.Empty -> newEditingRound(personId, msg)
             is RoundState.Editing -> {
-                if (!ResolveContext.roundCanAccept(round.context, personId)) {
-                    newEditingRound(personId, msg)
-                } else {
+                if (ResolveContext.roundCanAccept(round.context, personId)) {
                     round.copy(messages = round.messages + msg)
+                } else {
+                    newEditingRound(personId, msg)
                 }
             }
             is RoundState.Results -> {
-                if (!ResolveContext.roundCanAccept(round.context, personId)) {
-                    newEditingRound(personId, msg)
+                if (ResolveContext.roundCanAccept(round.context, personId)) {
+                    round.copy(capturedMessages = round.capturedMessages + msg)
                 } else {
-                    RoundState.Editing(
-                        context = round.context,
-                        messages = round.capturedMessages + msg,
-                        advisorNote = round.advisorNote
-                    )
+                    newEditingRound(personId, msg)
                 }
             }
         }
@@ -662,22 +685,46 @@ class FloatingWindowViewModel(
     private fun newCapturedMessage(text: String, role: MessageRole): CapturedMessage =
         CapturedMessage(id = "msg_${UUID.randomUUID().toString().take(8)}", role = role, text = text)
 
-    private fun updateEditingMessages(transform: (List<CapturedMessage>) -> List<CapturedMessage>) {
+    /**
+     * 就地改轮次的消息列表：Editing 改 `messages`，Results 改 `capturedMessages` 且**保留候选与选中**
+     * （指纹失配 ⇒ isStale 自动置真，浏览不修改则原样保持 not stale）。删光时轮次归 Empty。
+     */
+    private fun updateRoundMessages(transform: (List<CapturedMessage>) -> List<CapturedMessage>) {
         _uiState.update { state ->
-            val r = state.round as? RoundState.Editing ?: return@update state
-            val updated = transform(r.messages)
-            if (updated.isEmpty()) {
-                if (state.screen == PanelScreen.SETTINGS) {
-                    screenBeforeSettings = PanelScreen.INITIAL
+            when (val r = state.round) {
+                is RoundState.Editing -> {
+                    val updated = transform(r.messages)
+                    if (updated.isEmpty()) {
+                        if (state.screen == PanelScreen.SETTINGS) {
+                            screenBeforeSettings = PanelScreen.INITIAL
+                        }
+                        state.copy(
+                            round = RoundState.Empty,
+                            screen = if (state.screen == PanelScreen.SETTINGS) PanelScreen.SETTINGS else PanelScreen.INITIAL,
+                            advisorNoteDraft = "",
+                            editingAdvisorNote = false
+                        )
+                    } else {
+                        state.copy(round = r.copy(messages = updated))
+                    }
                 }
-                state.copy(
-                    round = RoundState.Empty,
-                    screen = if (state.screen == PanelScreen.SETTINGS) PanelScreen.SETTINGS else PanelScreen.INITIAL,
-                    advisorNoteDraft = "",
-                    editingAdvisorNote = false
-                )
-            } else {
-                state.copy(round = r.copy(messages = updated))
+                is RoundState.Results -> {
+                    val updated = transform(r.capturedMessages)
+                    if (updated.isEmpty()) {
+                        if (state.screen == PanelScreen.SETTINGS) {
+                            screenBeforeSettings = PanelScreen.INITIAL
+                        }
+                        state.copy(
+                            round = RoundState.Empty,
+                            screen = if (state.screen == PanelScreen.SETTINGS) PanelScreen.SETTINGS else PanelScreen.INITIAL,
+                            advisorNoteDraft = "",
+                            editingAdvisorNote = false
+                        )
+                    } else {
+                        state.copy(round = r.copy(capturedMessages = updated))
+                    }
+                }
+                RoundState.Empty -> state
             }
         }
     }
@@ -910,20 +957,23 @@ class FloatingWindowViewModel(
             }
             val preservedSelectedId = current?.selectedId?.takeIf { sel -> candidates.any { it.id == sel } }
             val generatedMessageIds = request.messages.map { it.id }.toSet()
+            val fingerprint = roundFingerprint(latestMessages, latestAdvisorNote)
             state.copy(
                 round = current?.copy(
                     capturedMessages = latestMessages,
                     candidates = candidates,
                     selectedId = preservedSelectedId,
                     advisorNote = latestAdvisorNote,
-                    generatedMessageIds = generatedMessageIds
+                    generatedMessageIds = generatedMessageIds,
+                    generatedFingerprint = fingerprint
                 ) ?: RoundState.Results(
                     context = request.round,
                     capturedMessages = latestMessages,
                     candidates = candidates,
                     selectedId = preservedSelectedId,
                     advisorNote = latestAdvisorNote,
-                    generatedMessageIds = generatedMessageIds
+                    generatedMessageIds = generatedMessageIds,
+                    generatedFingerprint = fingerprint
                 ),
                 screen = if (state.screen == PanelScreen.SETTINGS) state.screen else PanelScreen.RESULTS,
                 lastError = null
@@ -971,6 +1021,8 @@ class FloatingWindowViewModel(
             return
         }
         val personId = state.activePerson?.id
+        // 前置校验一过就立刻切独立结果面板：用户不该停在标签页干等，生成中/结果/失败都在 RESULTS 上展示
+        _uiState.update { it.copy(sharePhase = SharePhase.RESULTS, lastError = null) }
         val requestId = "share_${UUID.randomUUID()}"
         coordinator.start(
             type = ForegroundOperationCoordinator.OperationType.SHARE,
@@ -1008,14 +1060,15 @@ class FloatingWindowViewModel(
                         }
                     }
                     is ShareGenerationOutcome.Failure -> {
-                        _uiState.update { it.copy(lastError = outcome.message) }
+                        // 结果面板上没有可改的标签：失败时送回标签页，让用户改素材重发
+                        _uiState.update { it.copy(sharePhase = SharePhase.TAGS, lastError = outcome.message) }
                     }
                 }
             } catch (e: CancellationException) {
                 throw e
             } catch (e: Exception) {
                 if (coordinator.isCurrent(lease) && _uiState.value.activePerson?.id == personId) {
-                    _uiState.update { it.copy(lastError = e.message ?: "生成分享建议失败") }
+                    _uiState.update { it.copy(sharePhase = SharePhase.TAGS, lastError = e.message ?: "生成分享建议失败") }
                 }
             }
         }
@@ -1027,7 +1080,8 @@ class FloatingWindowViewModel(
         if (coordinator.isBusy(ForegroundOperationCoordinator.OperationType.REPLY)) return
         val r = stateSnapshot.round as? RoundState.Results ?: return
         if (r.isStale) return
-        val selected = r.selectedId ?: return
+        // 没显式选中时默认记入第 1 条：下一轮不该因为没有点选就什么都没落库
+        val selected = r.effectiveSelectedId ?: return
         _uiState.update { it.copy(committingRound = true, lastError = null) }
         scope.launch {
             try {
