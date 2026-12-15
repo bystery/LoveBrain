@@ -60,6 +60,11 @@ data class LoveBrainPalette(
 
     /** 底栏所在条的顶色（paper 91% 与 wall 9% 混色）。 */
     val navStripTop: Color get() = lerp(paper, wall, 0.09f)
+
+    /** 聊天发出气泡派生色：全主题保持柔和鼠尾草绿基调并轻度融合当前主题色。 */
+    val chatOutgoingBg: Color get() = lerp(Color(0xFFE3ECDA), lerp(paper, accent, 0.12f), 0.14f)
+    val chatOutgoingBorder: Color get() = lerp(Color(0xFFCEDEC2), line, 0.25f)
+    val chatOutgoingInk: Color get() = lerp(Color(0xFF2E4328), dark, 0.25f)
 }
 
 /** 6 套人物独立配色 */
@@ -157,7 +162,7 @@ object MotionTokens {
     val RadiusLg = 18.dp
     const val MOTION_PRESS_MS = 110
     const val MOTION_SELECTION_MS = 150
-    const val SCALE_PRESS = 0.975f
+    const val SCALE_PRESS = 0.96f
 }
 
 object Spacing {

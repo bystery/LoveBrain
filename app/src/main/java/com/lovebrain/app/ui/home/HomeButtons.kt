@@ -29,6 +29,7 @@ import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.Shape
 import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.graphics.vector.ImageVector
+import androidx.compose.ui.platform.LocalView
 import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.semantics.contentDescription
 import androidx.compose.ui.semantics.semantics
@@ -38,20 +39,21 @@ import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import com.lovebrain.app.core.designsystem.LoveBrainGlass
+import com.lovebrain.app.core.designsystem.LoveBrainHaptics
 import com.lovebrain.app.core.designsystem.LoveBrainMotion
 import com.lovebrain.app.core.designsystem.LoveBrainTheme
 import com.lovebrain.app.core.designsystem.LoveBrainType
-import com.lovebrain.app.core.designsystem.MotionTokens
 import com.lovebrain.app.ui.home.HomeSpec as Spec
 
-/** 轻按微缩反馈：`scale(0.975)` 110ms，不叠涟漪；禁用时整体降透明且不吃点击。 */
+/** 轻按微缩反馈：`scale(0.96)` 物理弹簧，离散点击补齐轻触感反馈，不叠涟漪；禁用时整体降透明且不吃点击。 */
 @Composable
 private fun Modifier.pressScale(enabled: Boolean, role: Role?, onClick: () -> Unit): Modifier {
     val interaction = remember { MutableInteractionSource() }
     val pressed by interaction.collectIsPressedAsState()
+    val view = LocalView.current
     val scale by animateFloatAsState(
-        targetValue = if (pressed) MotionTokens.SCALE_PRESS else 1f,
-        // 阶段2 动效：按下不回弹、抬起用 bounce 回弹，与悬浮窗/知识库同一套手感
+        targetValue = if (pressed) LoveBrainMotion.SCALE_PRESS else 1f,
+        // 按下无回弹弹簧、抬起微阻尼弹簧，与全局物理动效同一套手感
         animationSpec = LoveBrainMotion.press(pressed),
         label = "pressScale"
     )
@@ -61,7 +63,16 @@ private fun Modifier.pressScale(enabled: Boolean, role: Role?, onClick: () -> Un
             scaleY = scale
             alpha = if (enabled) 1f else 0.45f
         }
-        .clickable(interactionSource = interaction, indication = null, enabled = enabled, role = role, onClick = onClick)
+        .clickable(
+            interactionSource = interaction,
+            indication = null,
+            enabled = enabled,
+            role = role,
+            onClick = {
+                LoveBrainHaptics.threshold(view)
+                onClick()
+            }
+        )
 }
 
 @Composable

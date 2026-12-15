@@ -3,6 +3,8 @@ package com.lovebrain.app.core.designsystem
 import androidx.compose.animation.EnterTransition
 import androidx.compose.animation.ExitTransition
 import androidx.compose.animation.core.Animatable
+import androidx.compose.animation.core.Easing
+import androidx.compose.animation.core.FastOutSlowInEasing
 import androidx.compose.animation.core.FiniteAnimationSpec
 import androidx.compose.animation.core.Spring
 import androidx.compose.animation.core.animateFloatAsState
@@ -45,11 +47,14 @@ import kotlin.math.sin
 
 /** Compose 通过宿主的动画时钟应用系统比例。原生窗口与一次性特效共用同一平台设置。 */
 object LoveBrainMotion {
-    const val PRESS_MS = 110
-    const val SELECTION_MS = 150
+    val StandardEasing: Easing = FastOutSlowInEasing
+
+    const val PRESS_MS = 120
+    const val SELECTION_MS = 200
+    const val TRANSITION_MS = 220
     const val COMPONENT_MS = 240
     const val EXIT_MS = 180
-    const val SCALE_PRESS = 0.975f
+    const val SCALE_PRESS = 0.96f
     const val DEFAULT_DURATION_SCALE = 1f
 
     fun durationScale(context: android.content.Context): Float {
@@ -61,18 +66,25 @@ object LoveBrainMotion {
         return if (raw > 0f && raw.isFinite()) raw else 0f
     }
 
+    fun <T> snappySpring(): FiniteAnimationSpec<T> =
+        spring(dampingRatio = Spring.DampingRatioNoBouncy, stiffness = Spring.StiffnessMedium)
+
+    fun <T> pressReleaseSpring(): FiniteAnimationSpec<T> =
+        spring(dampingRatio = 0.82f, stiffness = Spring.StiffnessMedium)
+
     fun <T> press(pressed: Boolean): FiniteAnimationSpec<T> =
-        if (pressed) spring(dampingRatio = Spring.DampingRatioNoBouncy, stiffness = Spring.StiffnessMedium)
-        else bounce()
+        if (pressed) snappySpring() else pressReleaseSpring()
 
     fun <T> bounce(): FiniteAnimationSpec<T> =
         spring(dampingRatio = Spring.DampingRatioMediumBouncy, stiffness = Spring.StiffnessMediumLow)
 
     val drawerIn: EnterTransition
-        get() = fadeIn(tween(COMPONENT_MS)) + slideInVertically(tween(COMPONENT_MS)) { -it / 4 }
+        get() = fadeIn(tween(COMPONENT_MS, easing = StandardEasing)) +
+            slideInVertically(tween(COMPONENT_MS, easing = StandardEasing)) { -it / 4 }
 
     val drawerOut: ExitTransition
-        get() = fadeOut(tween(EXIT_MS)) + slideOutVertically(tween(EXIT_MS)) { -it / 4 }
+        get() = fadeOut(tween(EXIT_MS, easing = StandardEasing)) +
+            slideOutVertically(tween(EXIT_MS, easing = StandardEasing)) { -it / 4 }
 }
 
 /** 仅观察手势，点击、键盘激活和焦点仍由调用方的组件处理。 */
@@ -107,7 +119,9 @@ fun Modifier.loveBrainHover(tint: Color, enabled: Boolean = true): Modifier =
         val source = remember { MutableInteractionSource() }
         val hovered by source.collectIsHoveredAsState()
         val highlight by animateFloatAsState(
-            if (hovered) 0.12f else 0f, tween(LoveBrainMotion.PRESS_MS), label = "hover"
+            if (hovered) 0.12f else 0f,
+            tween(LoveBrainMotion.PRESS_MS, easing = LoveBrainMotion.StandardEasing),
+            label = "hover"
         )
         hoverable(source).drawWithContent {
             drawContent()
@@ -118,7 +132,9 @@ fun Modifier.loveBrainHover(tint: Color, enabled: Boolean = true): Modifier =
 fun Modifier.loveBrainTabIndicator(selectedIndex: Int, tabCount: Int, color: Color): Modifier = composed {
     require(selectedIndex in 0 until tabCount)
     val position by animateFloatAsState(
-        selectedIndex.toFloat(), tween(LoveBrainMotion.SELECTION_MS), label = "tab indicator"
+        selectedIndex.toFloat(),
+        tween(LoveBrainMotion.SELECTION_MS, easing = LoveBrainMotion.StandardEasing),
+        label = "tab indicator"
     )
     drawWithContent {
         drawContent()
@@ -136,7 +152,9 @@ fun Modifier.loveBrainTabIndicator(selectedIndex: Int, tabCount: Int, color: Col
 @Composable
 fun LoveBrainCopyMark(copied: Boolean, tint: Color, modifier: Modifier = Modifier) {
     val morph by animateFloatAsState(
-        if (copied) 1f else 0f, tween(LoveBrainMotion.SELECTION_MS), label = "copy mark"
+        if (copied) 1f else 0f,
+        tween(LoveBrainMotion.SELECTION_MS, easing = LoveBrainMotion.StandardEasing),
+        label = "copy mark"
     )
     val scale by animateFloatAsState(
         if (copied) 1.08f else 1f, LoveBrainMotion.bounce(), label = "copy bounce"
@@ -172,7 +190,7 @@ fun LoveBrainCelebration(trigger: Int, color: Color, modifier: Modifier = Modifi
     LaunchedEffect(trigger) {
         if (trigger != 0 && LoveBrainMotion.durationScale(context) > 0f) {
             progress.snapTo(0f)
-            progress.animateTo(1f, tween(460))
+            progress.animateTo(1f, tween(460, easing = LoveBrainMotion.StandardEasing))
         } else {
             progress.snapTo(1f)
         }
