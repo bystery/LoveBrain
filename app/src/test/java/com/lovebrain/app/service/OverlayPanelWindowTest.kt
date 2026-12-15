@@ -384,17 +384,16 @@ class OverlayPanelWindowAdaptiveHeightTest {
             screenH = 1920,
             bubbleOrigin = { 300 to 1500 }
         )
-        val wSpec = View.MeasureSpec.makeMeasureSpec(300, View.MeasureSpec.EXACTLY)
-
+        // 该测试只验证窗口几何；直接注入实测尺寸，避免未挂窗的 ComposeView 创建 composition。
         // 实测高 320 < 上限 960：用 320 算底部留白 → 1920 - 320 - 60 = 1540
-        cv.measure(wSpec, View.MeasureSpec.makeMeasureSpec(320, View.MeasureSpec.EXACTLY))
+        setMeasuredHeight(cv, 320)
         cv.layout(0, 0, 300, 320)
         assertTrue(panel.present(restorePosition = false))
         assertEquals(1540, params.y)
         assertEquals(WindowManager.LayoutParams.WRAP_CONTENT, params.height)
 
         // 实测高 1200 > 上限 960：封顶用 960 算底部留白 → 1920 - 960 - 60 = 900
-        cv.measure(wSpec, View.MeasureSpec.makeMeasureSpec(1200, View.MeasureSpec.EXACTLY))
+        setMeasuredHeight(cv, 1200)
         cv.layout(0, 0, 300, 1200)
         assertTrue(panel.present(restorePosition = false))
         assertEquals(900, params.y)
