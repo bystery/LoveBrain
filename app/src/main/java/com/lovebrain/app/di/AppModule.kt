@@ -210,7 +210,8 @@ val appModule = module {
                         onOpenAppPage = callbacks.onOpenAppPage,
                         onCollapse = callbacks.onCollapse,
                         onTemporarilyHide = callbacks.onTemporarilyHide,
-                        onCloseWindow = callbacks.onCloseWindow
+                        onCloseWindow = callbacks.onCloseWindow,
+                        maxHeightCapPx = callbacks.maxHeightCapPx
                     )
                 }
             }
