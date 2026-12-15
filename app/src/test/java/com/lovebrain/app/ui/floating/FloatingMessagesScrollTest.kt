@@ -10,6 +10,7 @@ import androidx.compose.ui.semantics.SemanticsProperties
 import androidx.compose.ui.test.assertIsDisplayed
 import androidx.compose.ui.test.junit4.createComposeRule
 import androidx.compose.ui.test.onNodeWithTag
+import androidx.compose.ui.test.onNodeWithText
 import androidx.compose.ui.test.performScrollToIndex
 import androidx.compose.ui.unit.dp
 import com.lovebrain.app.core.designsystem.LoveBrainTheme
@@ -17,10 +18,13 @@ import com.lovebrain.app.core.testing.UiProbeApplication
 import com.lovebrain.app.feature.floating.FloatingUiState
 import com.lovebrain.app.feature.floating.PanelScreen
 import com.lovebrain.app.feature.floating.RoundState
+import com.lovebrain.app.model.CandidateId
 import com.lovebrain.app.model.CapturedMessage
+import com.lovebrain.app.model.GenerationId
 import com.lovebrain.app.model.MessageRole
 import com.lovebrain.app.model.PersonId
 import com.lovebrain.app.model.PersonSummary
+import com.lovebrain.app.model.ReplyCandidate
 import com.lovebrain.app.model.RoundContext
 import com.lovebrain.app.model.RoundId
 import org.junit.Assert.assertEquals
@@ -190,5 +194,35 @@ class FloatingMessagesScrollTest {
         rule.waitForIdle()
         // 换人后首帧就该停在底部：新人物最后一条直接可见
         rule.onNodeWithTag(tagOf(other.last()), useUnmergedTree = true).assertIsDisplayed()
+    }
+
+    @Test
+    fun `results round displays roundMessages and roundAdvisorNote on messages screen`() {
+        val cached = listOf(
+            CapturedMessage("r-1", MessageRole.OTHER, "刚加完班准备回家"),
+            CapturedMessage("r-2", MessageRole.SELF, "辛苦啦，路上注意安全")
+        )
+        val candidates = listOf(
+            ReplyCandidate(CandidateId("c-1"), GenerationId("g-1"), personA.id, "warm", "温暖", "到家告诉我一声")
+        )
+        val state = FloatingUiState(
+            activePerson = personA,
+            screen = PanelScreen.MESSAGES,
+            providerReady = true,
+            round = RoundState.Results(
+                context = contextA,
+                capturedMessages = cached,
+                candidates = candidates,
+                advisorNote = "语气自然轻松一点"
+            )
+        )
+        rule.setContent {
+            Box(Modifier.size(300.dp, 420.dp)) {
+                LoveBrainTheme { FloatingMessagesScreen(state, PanelInputEvents({}, { _, _ -> }), {}, {}) }
+            }
+        }
+        rule.waitForIdle()
+        rule.onNodeWithTag(tagOf(cached.last()), useUnmergedTree = true).assertIsDisplayed()
+        rule.onNodeWithText("补充：语气自然轻松一点").assertIsDisplayed()
     }
 }
