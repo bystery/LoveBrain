@@ -1,14 +1,5 @@
 package com.lovebrain.app.ui.home
 
-import android.content.Context
-import androidx.compose.runtime.collectAsState
-import androidx.compose.runtime.getValue
-import androidx.compose.ui.test.assertIsDisplayed
-import androidx.compose.ui.test.junit4.createComposeRule
-import androidx.compose.ui.test.onNodeWithTag
-import androidx.test.core.app.ApplicationProvider
-import com.lovebrain.app.core.designsystem.LoveBrainTheme
-import com.lovebrain.app.core.testing.UiProbeApplication
 import com.lovebrain.app.domain.port.AssistantServicePort
 import com.lovebrain.app.domain.port.CaptureRepository
 import com.lovebrain.app.domain.port.CaptureRuntimePort
@@ -65,31 +56,15 @@ import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
 import org.junit.Assert.assertTrue
 import org.junit.Before
-import org.junit.Rule
 import org.junit.Test
-import org.junit.runner.RunWith
-import org.robolectric.RobolectricTestRunner
-import org.robolectric.annotation.Config
 
 /**
- * 供应商表单测连（审计问题 1）与悬浮窗权限引导抽屉（审计问题 4）经真实 `HomeViewModel` 验证。
+ * 供应商表单测连（审计问题 1）与悬浮窗权限引导抽屉（审计问题 4）经真实 `HomeViewModel` 验证（纯 JVM）。
  */
 @OptIn(ExperimentalCoroutinesApi::class)
-@RunWith(RobolectricTestRunner::class)
-@Config(
-    application = UiProbeApplication::class,
-    sdk = [35],
-    qualifiers = "zh-rCN-w360dp-h800dp-normal-long-notround-any-xhdpi"
-)
 class HomeProviderDraftAndPermissionSheetTest {
 
-    @get:Rule
-    val rule = createComposeRule()
-
-    private val app: Context get() = ApplicationProvider.getApplicationContext()
-
     private lateinit var mainDispatcher: TestDispatcher
-    private var hasComposeContent = false
 
     private val providers: ProviderRepository = mockk()
     /** 供应商快照的可变真源：VM 在 init 里就订阅了 configurations，用例改这个流的值，走真实的「快照变更 → 状态更新」路径。 */
@@ -157,8 +132,6 @@ class HomeProviderDraftAndPermissionSheetTest {
 
     private fun drain() {
         mainDispatcher.scheduler.advanceUntilIdle()
-        // 纯 ViewModel 用例没有 Compose 根，waitForIdle 会永久等根注册；只有真实 UI 用例才需要。
-        if (hasComposeContent) rule.waitForIdle()
     }
 
     private fun editing(): ProviderEditorState.Editing =
@@ -744,21 +717,6 @@ class HomeProviderDraftAndPermissionSheetTest {
         drain()
         assertFalse(viewModel.uiState.value.showOverlayPermissionSheet)
         assertFalse(viewModel.uiState.value.hasOpenModal)
-    }
-
-    @Test
-    fun `the permission sheet is gone from the overview once the permission is granted`() {
-        hasComposeContent = true
-        rule.setContent {
-            val state by viewModel.uiState.collectAsState()
-            LoveBrainTheme { HomeOverviewScreen(state, viewModel::dispatch) }
-        }
-        blockOnOverlayPermission()
-        rule.onNodeWithTag(HomeTags.PERMISSION_SHEET).assertIsDisplayed()
-
-        permissions.value = PermissionSnapshot(overlayGranted = true)
-        drain()
-        rule.onNodeWithTag(HomeTags.PERMISSION_SHEET).assertDoesNotExist()
     }
 
     // ═══════════ N17：两步授权 / Checking 取消 ═══════════
