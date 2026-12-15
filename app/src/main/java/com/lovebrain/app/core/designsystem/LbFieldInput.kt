@@ -13,6 +13,7 @@ import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.text.BasicTextField
+import androidx.compose.foundation.text.KeyboardActions
 import androidx.compose.foundation.text.KeyboardOptions
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
@@ -116,7 +117,8 @@ fun LbFieldInput(
     onInputIntent: (() -> Unit)? = null,
     onFocusChange: ((Boolean) -> Unit)? = null,
     focusRequester: FocusRequester? = null,
-    minTouchHeight: Dp = AppDimens.TOUCH_TARGET_MIN_DP.dp
+    minTouchHeight: Dp = AppDimens.TOUCH_TARGET_MIN_DP.dp,
+    onImeDone: (() -> Unit)? = null
 ) {
     val palette = LoveBrainTheme.colors
     val isRow = maxLines == 1
@@ -232,6 +234,9 @@ fun LbFieldInput(
                     keyboardOptions = KeyboardOptions(
                         imeAction = if (isRow) ImeAction.Done else ImeAction.Default
                     ),
+                    keyboardActions = KeyboardActions(
+                        onDone = { onImeDone?.invoke() }
+                    ),
                     enabled = enabled,
                     textStyle = fieldTextStyle.copy(color = visual.textColor),
                     visualTransformation = if (passwordVisible) VisualTransformation.None
@@ -241,8 +246,14 @@ fun LbFieldInput(
                         .fillMaxWidth()
                         .then(
                             if (isRow) Modifier.onPreviewKeyEvent { e ->
-                                e.type == KeyEventType.KeyDown &&
+                                if (e.type == KeyEventType.KeyDown &&
                                     (e.key == Key.Enter || e.key == Key.NumPadEnter)
+                                ) {
+                                    onImeDone?.invoke()
+                                    true
+                                } else {
+                                    false
+                                }
                             } else Modifier
                         )
                         .onFocusEvent { event ->
