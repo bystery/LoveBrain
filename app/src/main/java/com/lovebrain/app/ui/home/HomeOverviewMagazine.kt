@@ -149,10 +149,10 @@ private fun GridCard(
                 .fillMaxWidth()
                 .padding(Spec.CARD_PADDING)
         ) {
-            Row(modifier = Modifier.height(Spec.CARD_HEAD_HEIGHT), verticalAlignment = Alignment.CenterVertically) {
+            Row(modifier = Modifier.heightIn(min = Spec.CARD_HEAD_HEIGHT), verticalAlignment = Alignment.CenterVertically) {
                 HomeIcon(icon, tint = palette.accent, modifier = Modifier.size(Spec.CARD_HEAD_ICON))
                 Spacer(Modifier.width(Spec.CARD_HEAD_GAP))
-                Text(title, style = HomeText.CardTitle, color = palette.dark, maxLines = 1)
+                Text(title, style = HomeText.CardTitle, color = palette.dark, maxLines = 1, overflow = TextOverflow.Ellipsis)
                 Spacer(Modifier.weight(1f))
                 HomeIcon(
                     LbIcons.ChevronRight,

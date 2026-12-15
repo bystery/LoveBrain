@@ -24,6 +24,7 @@ import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.semantics.SemanticsProperties
+import androidx.compose.ui.semantics.contentDescription
 import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
@@ -74,11 +75,14 @@ fun HomeThemePage(state: HomeUiState, onIntent: (HomeIntent) -> Unit) {
 @Composable
 private fun ThemeOption(theme: ThemeId, isCurrent: Boolean, onIntent: (HomeIntent) -> Unit) {
     val palette = LoveBrainTheme.colors
+    val currentLabel = stringResource(R.string.home7_theme_current)
     val shape = RoundedCornerShape(Spec.THEME_OPTION_RADIUS)
     val swatchShape = RoundedCornerShape(Spec.THEME_SWATCH_RADIUS)
     PressScaleBox(
         onClick = { onIntent(HomeIntent.SelectTheme(theme)) },
         role = Role.RadioButton,
+        // 切换到新主题时触发确认档轻震，重复点击当前主题不震动
+        haptic = !isCurrent,
         modifier = Modifier
             .fillMaxWidth()
             .clip(shape)
@@ -86,7 +90,10 @@ private fun ThemeOption(theme: ThemeId, isCurrent: Boolean, onIntent: (HomeInten
             .background(palette.card.copy(alpha = if (isCurrent) 0.73f else 0.64f))
             .border(1.dp, if (isCurrent) palette.accentDeep else LoveBrainGlass.BorderGlass, shape)
             .testTag(HomeTags.THEME_OPTION)
-            .semantics { this[SemanticsProperties.Selected] = isCurrent }
+            .semantics {
+                this[SemanticsProperties.Selected] = isCurrent
+                if (isCurrent) this.contentDescription = "${theme.displayName}，$currentLabel"
+            }
     ) {
         Row(
             modifier = Modifier
@@ -124,7 +131,7 @@ private fun ThemeOption(theme: ThemeId, isCurrent: Boolean, onIntent: (HomeInten
                 )
             }
             if (isCurrent) {
-                Pill(text = stringResource(R.string.home7_theme_current), tone = TagTone.ACTIVE)
+                Pill(text = currentLabel, tone = TagTone.ACTIVE, modifier = Modifier.align(Alignment.CenterVertically))
             }
         }
     }

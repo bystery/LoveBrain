@@ -33,6 +33,7 @@ import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextAlign
+import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import com.lovebrain.app.R
 import com.lovebrain.app.core.designsystem.LoveBrainGlass
@@ -102,19 +103,19 @@ private fun WeekSummaryTab(summary: WeeklySummary, themeId: ThemeId) {
         artPath = themeArtPath(themeId, ThemeArtSlot.CHESS),
         modifier = Modifier.padding(bottom = Spec.HERO_BOTTOM)
     )
-    Row(modifier = Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(Spec.METRIC_GRID_GAP)) {
+    Row(modifier = Modifier.fillMaxWidth().height(IntrinsicSize.Min), horizontalArrangement = Arrangement.spacedBy(Spec.METRIC_GRID_GAP)) {
         MetricCard(
             eyebrow = stringResource(R.string.home7_week_replies_en),
             value = summary.replyCount,
             label = stringResource(R.string.home7_stat_replies),
-            modifier = Modifier.weight(1f)
+            modifier = Modifier.weight(1f).fillMaxHeight()
         )
         MetricCard(
             eyebrow = stringResource(R.string.home7_week_memory_en),
             value = summary.profileUpdateCount,
             // profileUpdateCount 数的是 UsageKind.MEMORY；用与用量页同一句「记忆更新」，不再叫「画像更新」
             label = stringResource(R.string.home7_usage_kind_memory),
-            modifier = Modifier.weight(1f)
+            modifier = Modifier.weight(1f).fillMaxHeight()
         )
     }
     SectionTitle(title = stringResource(R.string.home7_week_rhythm))
@@ -134,9 +135,9 @@ private fun MetricCard(eyebrow: String, value: Int, label: String, modifier: Mod
             .padding(Spec.METRIC_PADDING),
         verticalArrangement = Arrangement.spacedBy(Spec.METRIC_GAP)
     ) {
-        Text(eyebrow, style = HomeText.Eyebrow, color = palette.accent, maxLines = 1)
-        Text(value.toString(), style = HomeText.MetricNumber, color = Spec.stateText(palette))
-        Text(label, style = Spec.METRIC_LABEL, color = Spec.subText(palette), maxLines = 1)
+        Text(eyebrow, style = HomeText.Eyebrow, color = palette.accent, maxLines = 1, overflow = TextOverflow.Ellipsis)
+        Text(value.toString(), style = HomeText.MetricNumber, color = Spec.stateText(palette), maxLines = 1)
+        Text(label, style = Spec.METRIC_LABEL, color = Spec.subText(palette), maxLines = 1, overflow = TextOverflow.Ellipsis)
     }
 }
 
@@ -161,13 +162,15 @@ private fun RhythmCard(points: List<WeeklyDayPoint>) {
                 WeekChartTicks(max = chartMax, modifier = Modifier.height(132.dp))
                 WeekLineChart(values = values, max = chartMax, modifier = Modifier.weight(1f))
             }
-            Row(modifier = Modifier.fillMaxWidth()) {
+            Row(modifier = Modifier.fillMaxWidth().padding(top = 4.dp)) {
+                Spacer(Modifier.width(Spec.TIMELINE_TRACK + 5.dp))
                 points.forEach { point ->
                     Text(
                         text = point.label,
                         style = HomeText.Tiny,
                         color = Spec.subText(palette),
                         textAlign = TextAlign.Center,
+                        maxLines = 1,
                         modifier = Modifier.weight(1f)
                     )
                 }
@@ -316,14 +319,14 @@ private fun ActivityEvent(title: String, date: String, subtitle: String, modifie
             )
         }
         Column(modifier = Modifier.weight(1f).padding(start = Spec.TIMELINE_PADDING_LEFT)) {
-            Text(title, style = HomeText.Small.copy(fontWeight = FontWeight.Medium), color = Spec.stateText(palette))
+            Text(title, style = HomeText.Body.copy(fontWeight = FontWeight.Medium), color = Spec.stateText(palette))
             Text(
                 date,
                 style = HomeText.Tiny,
                 color = palette.accent,
-                modifier = Modifier.padding(top = 2.dp).testTag(HomeTags.WEEK_TIMELINE_DATE)
+                modifier = Modifier.padding(top = 3.dp).testTag(HomeTags.WEEK_TIMELINE_DATE)
             )
-            Text(subtitle, style = HomeText.Tiny, color = Spec.subText(palette))
+            Text(subtitle, style = HomeText.Tiny, color = Spec.subText(palette), modifier = Modifier.padding(top = 2.dp))
         }
     }
 }

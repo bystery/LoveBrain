@@ -30,7 +30,6 @@ import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.vector.ImageVector
-import androidx.compose.ui.platform.LocalHapticFeedback
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.semantics.Role
@@ -42,7 +41,6 @@ import androidx.compose.ui.unit.dp
 import com.lovebrain.app.R
 import com.lovebrain.app.core.designsystem.LbIcons
 import com.lovebrain.app.core.designsystem.LoveBrainCelebration
-import com.lovebrain.app.core.designsystem.LoveBrainHaptics
 import com.lovebrain.app.core.designsystem.LoveBrainGlass
 import com.lovebrain.app.core.designsystem.LoveBrainTheme
 import com.lovebrain.app.domain.usecase.ResolveContext
@@ -83,17 +81,17 @@ internal fun LaunchCard(state: HomeUiState, onIntent: (HomeIntent) -> Unit) {
     val face = launchFace(state)
     val idle = state.assistant == AssistantState.Idle
     val shape = RoundedCornerShape(Spec.LAUNCH_RADIUS)
-    val haptics = LocalHapticFeedback.current
     var celebration by remember { mutableIntStateOf(0) }
     val needsProvider = ResolveContext.model(state.providers) == null
     PressScaleBoxScope(
         onClick = {
-            // 阶段2：确认档震动一次 + 波纹粒子只响应主动点击，不在组合期触发
-            LoveBrainHaptics.confirm(haptics)
-            celebration++
+            // 方案 B：启动/停止助手属关键确认，走 PressScaleBoxScope 单次 confirm 轻震（不叠双震）；
+            // 庆祝粒子仅在 Idle 启动时触发，取消或停止时不放庆祝动效。
+            if (state.assistant == AssistantState.Idle) celebration++
             onIntent(HomeIntent.ToggleAssistant)
         },
         role = Role.Button,
+        haptic = true,
         modifier = Modifier
             .testTag(HomeTags.LAUNCH_CARD)
             .fillMaxWidth()

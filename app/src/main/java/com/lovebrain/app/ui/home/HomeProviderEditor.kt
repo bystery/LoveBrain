@@ -1,18 +1,21 @@
 package com.lovebrain.app.ui.home
 
+import androidx.compose.animation.animateColorAsState
+import androidx.compose.animation.core.tween
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
-import androidx.compose.foundation.interaction.MutableInteractionSource
-import androidx.compose.foundation.selection.selectable
 import androidx.compose.foundation.layout.Arrangement
+import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
+import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.rememberScrollState
+import androidx.compose.foundation.selection.selectableGroup
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
@@ -26,15 +29,20 @@ import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.platform.LocalHapticFeedback
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.semantics.Role
+import androidx.compose.ui.semantics.SemanticsProperties
+import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import com.lovebrain.app.GenerationTimeoutTier
 import com.lovebrain.app.R
 import com.lovebrain.app.core.designsystem.LbFieldInput
 import com.lovebrain.app.core.designsystem.LbIcons
+import com.lovebrain.app.core.designsystem.LoveBrainHaptics
+import com.lovebrain.app.core.designsystem.LoveBrainMotion
 import com.lovebrain.app.core.designsystem.LoveBrainTheme
 import com.lovebrain.app.core.designsystem.Spacing
 import com.lovebrain.app.feature.home.HomeIntent
@@ -83,6 +91,7 @@ internal fun ProviderFormContent(state: HomeUiState, editor: ProviderEditorState
                     ),
                     onClick = { onIntent(HomeIntent.SaveProvider) },
                     enabled = !saving,
+                    haptic = true,
                     modifier = Modifier.weight(2f).testTag(HomeTags.SAVE_PROVIDER)
                 )
             }
@@ -232,37 +241,49 @@ private fun RequestGroup(draft: ProviderConfig, enabled: Boolean, onIntent: (Hom
         Row(
             modifier = Modifier
                 .fillMaxWidth()
+                .selectableGroup()
                 .testTag(HomeTags.TIMEOUT_OPTIONS),
             horizontalArrangement = Arrangement.spacedBy(Spec.FIELD_GAP)
         ) {
             GenerationTimeoutTier.options.forEach { tier ->
                 val selected = draft.timeoutSeconds == tier.seconds
-                // 语义挂在含文字的整块上（文字自身可点、可选中）；单选钮只画状态，不另起可点节点
-                Row(
+                val bg by animateColorAsState(
+                    targetValue = if (selected) palette.card else Color.Transparent,
+                    animationSpec = tween(LoveBrainMotion.SELECTION_MS, easing = LoveBrainMotion.StandardEasing),
+                    label = "timeoutBg"
+                )
+                // 语义挂在含文字的整块上（文字自身可点、可选中）；padding 落在内层 Box 上以免命中链被 clickable 截断
+                PressScaleBox(
+                    onClick = { onIntent(HomeIntent.UpdateProviderDraft(draft.copy(timeoutSeconds = tier.seconds))) },
+                    enabled = enabled,
+                    role = Role.RadioButton,
+                    haptic = !selected,
                     modifier = Modifier
                         .weight(1f)
+                        .heightIn(min = 36.dp)
                         .clip(RoundedCornerShape(Spec.BUTTON_RADIUS))
-                        .background(if (selected) palette.card else Color.Transparent)
-                        .selectable(
-                            interactionSource = remember { MutableInteractionSource() },
-                            indication = null,
-                            selected = selected,
-                            role = Role.RadioButton,
-                            enabled = enabled,
-                            onClick = { onIntent(HomeIntent.UpdateProviderDraft(draft.copy(timeoutSeconds = tier.seconds))) }
-                        )
-                        .padding(Spec.SMALL_BUTTON_PADDING_H, Spec.SMALL_BUTTON_PADDING_V),
-                    verticalAlignment = Alignment.CenterVertically
+                        .background(bg)
+                        .semantics { this[SemanticsProperties.Selected] = selected }
                 ) {
-                    HomeRadio(selected = selected)
-                    Spacer(Modifier.width(Spec.FIELD_GAP))
-                    Text(
-                        stringResource(R.string.home7_form_timeout_option, tier.seconds),
-                        style = HomeText.Small,
-                        color = Spec.stateText(palette),
-                        maxLines = 1,
-                        overflow = TextOverflow.Ellipsis
-                    )
+                    Box(
+                        modifier = Modifier.padding(
+                            horizontal = Spec.SMALL_BUTTON_PADDING_H,
+                            vertical = Spec.SMALL_BUTTON_PADDING_V + 2.dp
+                        ),
+                        contentAlignment = Alignment.CenterStart
+                    ) {
+                        Row(verticalAlignment = Alignment.CenterVertically) {
+                            HomeRadio(selected = selected)
+                            Spacer(Modifier.width(Spec.FIELD_GAP))
+                            Text(
+                                stringResource(R.string.home7_form_timeout_option, tier.seconds),
+                                style = HomeText.Small,
+                                color = Spec.stateText(palette),
+                                maxLines = 1,
+                                overflow = TextOverflow.Ellipsis
+                            )
+                        }
+                    }
                 }
             }
         }
@@ -273,6 +294,7 @@ private fun RequestGroup(draft: ProviderConfig, enabled: Boolean, onIntent: (Hom
 @Composable
 private fun DeleteProviderConfirm(providerName: String, onCancel: () -> Unit, onConfirm: () -> Unit) {
     val palette = LoveBrainTheme.colors
+    val haptics = LocalHapticFeedback.current
     val shape = RoundedCornerShape(Spec.FORM_GROUP_RADIUS)
     Column(
         modifier = Modifier
@@ -299,7 +321,10 @@ private fun DeleteProviderConfirm(providerName: String, onCancel: () -> Unit, on
             )
             PrimaryButton(
                 text = stringResource(R.string.home7_form_delete_confirm),
-                onClick = onConfirm,
+                onClick = {
+                    LoveBrainHaptics.confirm(haptics)
+                    onConfirm()
+                },
                 modifier = Modifier.weight(2f)
             )
         }

@@ -17,7 +17,6 @@ import androidx.compose.animation.slideOutVertically
 import androidx.compose.foundation.Canvas
 import androidx.compose.foundation.gestures.awaitEachGesture
 import androidx.compose.foundation.gestures.awaitFirstDown
-import androidx.compose.foundation.gestures.waitForUpOrCancellation
 import androidx.compose.foundation.hoverable
 import androidx.compose.foundation.interaction.MutableInteractionSource
 import androidx.compose.foundation.interaction.collectIsHoveredAsState
@@ -26,6 +25,7 @@ import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
+import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.composed
@@ -37,10 +37,19 @@ import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.StrokeCap
 import androidx.compose.ui.graphics.drawscope.Stroke
 import androidx.compose.ui.graphics.graphicsLayer
+import androidx.compose.ui.input.key.Key
+import androidx.compose.ui.input.key.KeyEventType
+import androidx.compose.ui.input.key.key
+import androidx.compose.ui.input.key.onPreviewKeyEvent
+import androidx.compose.ui.input.key.type
 import androidx.compose.ui.input.pointer.pointerInput
 import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.platform.LocalViewConfiguration
 import androidx.compose.ui.unit.LayoutDirection
 import androidx.compose.ui.unit.dp
+import kotlinx.coroutines.Job
+import kotlinx.coroutines.delay
+import kotlinx.coroutines.launch
 import kotlin.math.PI
 import kotlin.math.cos
 import kotlin.math.sin
@@ -85,32 +94,95 @@ object LoveBrainMotion {
     val drawerOut: ExitTransition
         get() = fadeOut(tween(EXIT_MS, easing = StandardEasing)) +
             slideOutVertically(tween(EXIT_MS, easing = StandardEasing)) { -it / 4 }
+
+    /** 底部升起圆角面板入场：自下而上微滑入（1/8 高度）+ 淡入，遵守 COMPONENT_MS 且可随时中断。 */
+    val sheetIn: EnterTransition
+        get() = fadeIn(tween(COMPONENT_MS, easing = StandardEasing)) +
+            slideInVertically(tween(COMPONENT_MS, easing = StandardEasing)) { it / 8 }
+
+    /** 底部升起圆角面板退场：自上而下微滑出（1/8 高度）+ 淡出，与入场方向对称。 */
+    val sheetOut: ExitTransition
+        get() = fadeOut(tween(EXIT_MS, easing = StandardEasing)) +
+            slideOutVertically(tween(EXIT_MS, easing = StandardEasing)) { it / 8 }
 }
 
-/** 仅观察手势，点击、键盘激活和焦点仍由调用方的组件处理。 */
+/**
+ * 统一按压微缩反馈：按下缩至 [LoveBrainMotion.SCALE_PRESS] 并以物理弹簧回弹，不叠波纹。
+ *
+ * - 手指移出边界、滑动超过 `touchSlop`（不误触滚动）、手势取消或 `enabled` 切为 `false` 时，
+ *   可靠恢复 `scale = 1f`；
+ * - 不消费指针事件，点击、滚动、焦点与无障碍语义完全由调用方组件承载；
+ * - 支持键盘 Enter / NumPadEnter / Spacebar 按压脉冲反馈。
+ */
 fun Modifier.loveBrainPress(enabled: Boolean = true): Modifier =
-    if (!enabled) this
-    else composed {
-        var pressed by remember { mutableStateOf(false) }
+    composed {
+        var pulseActive by remember { mutableStateOf(false) }
+        val scope = rememberCoroutineScope()
+        var pulseJob by remember { mutableStateOf<Job?>(null) }
+        val pressed = enabled && pulseActive
         val pressScale by animateFloatAsState(
             targetValue = if (pressed) LoveBrainMotion.SCALE_PRESS else 1f,
             animationSpec = LoveBrainMotion.press(pressed),
             label = "press"
         )
-        pointerInput(Unit) {
-            awaitEachGesture {
-                awaitFirstDown(requireUnconsumed = false)
-                pressed = true
-                try {
-                    waitForUpOrCancellation()
-                } finally {
-                    pressed = false
-                }
+        LaunchedEffect(enabled) {
+            if (!enabled) {
+                pulseActive = false
             }
-        }.graphicsLayer {
-            scaleX = pressScale
-            scaleY = pressScale
         }
+        val touchSlop = LocalViewConfiguration.current.touchSlop
+        val gestureModifier = if (!enabled) {
+            Modifier
+        } else {
+            Modifier
+                .pointerInput(touchSlop) {
+                    awaitEachGesture {
+                        val down = awaitFirstDown(requireUnconsumed = false)
+                        val width = size.width.toFloat()
+                        val height = size.height.toFloat()
+                        try {
+                            while (true) {
+                                val event = awaitPointerEvent()
+                                val change = event.changes.firstOrNull { it.id == down.id }
+                                if (change == null || !change.pressed) break
+                                val pos = change.position
+                                val inBounds = pos.x >= 0f && pos.x <= width && pos.y >= 0f && pos.y <= height
+                                if (change.isConsumed ||
+                                    (pos - down.position).getDistance() > touchSlop ||
+                                    !inBounds
+                                ) {
+                                    break
+                                }
+                                pulseActive = true
+                            }
+                        } finally {
+                            pulseActive = false
+                        }
+                    }
+                }
+                .onPreviewKeyEvent { event ->
+                    if (event.key == Key.Enter || event.key == Key.NumPadEnter || event.key == Key.Spacebar) {
+                        if (event.type == KeyEventType.KeyDown) {
+                            pulseJob?.cancel()
+                            pulseActive = true
+                            pulseJob = scope.launch {
+                                delay(LoveBrainMotion.PRESS_MS.toLong())
+                                pulseActive = false
+                            }
+                        } else if (event.type == KeyEventType.KeyUp) {
+                            pulseJob?.cancel()
+                            pulseActive = false
+                        }
+                    }
+                    false
+                }
+        }
+        this
+            .then(gestureModifier)
+            .graphicsLayer {
+                scaleX = pressScale
+                scaleY = pressScale
+            }
     }
 
 fun Modifier.loveBrainHover(tint: Color, enabled: Boolean = true): Modifier =

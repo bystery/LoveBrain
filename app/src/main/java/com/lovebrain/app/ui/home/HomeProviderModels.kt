@@ -1,23 +1,26 @@
 package com.lovebrain.app.ui.home
 
+import androidx.compose.animation.animateColorAsState
+import androidx.compose.animation.core.tween
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
-import androidx.compose.foundation.interaction.MutableInteractionSource
-import androidx.compose.foundation.selection.selectable
 import androidx.compose.foundation.layout.Arrangement
+import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
+import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
+import androidx.compose.foundation.selection.selectableGroup
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.getValue
 import androidx.compose.runtime.key
-import androidx.compose.runtime.remember
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
@@ -26,12 +29,15 @@ import androidx.compose.ui.graphics.vector.ImageVector
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.semantics.Role
+import androidx.compose.ui.semantics.SemanticsProperties
+import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import com.lovebrain.app.R
 import com.lovebrain.app.core.designsystem.LbIcons
 import com.lovebrain.app.core.designsystem.LbFieldInput
 import com.lovebrain.app.core.designsystem.LoveBrainGlass
+import com.lovebrain.app.core.designsystem.LoveBrainMotion
 import com.lovebrain.app.core.designsystem.LoveBrainTheme
 import com.lovebrain.app.feature.home.HomeIntent
 import com.lovebrain.app.feature.home.HomeUiState
@@ -134,13 +140,18 @@ private fun ModelUnit(
     val isActive = model.id == draft.activeModelId
     val submit: (ProviderConfig) -> Unit = { onIntent(HomeIntent.UpdateProviderDraft(it)) }
     val unitShape = RoundedCornerShape(Spec.MODEL_UNIT_RADIUS)
+    val unitBorderColor by animateColorAsState(
+        targetValue = if (isActive) palette.accent.copy(alpha = 0.55f) else palette.line.copy(alpha = 0.37f),
+        animationSpec = tween(LoveBrainMotion.SELECTION_MS, easing = LoveBrainMotion.StandardEasing),
+        label = "modelUnitBorder"
+    )
     Column(
         modifier = Modifier
             .fillMaxWidth()
             .padding(vertical = Spec.MODEL_UNIT_TOP)
             .clip(unitShape)
             .background(palette.card.copy(alpha = 0.30f))
-            .border(1.dp, palette.line.copy(alpha = 0.37f), unitShape)
+            .border(1.dp, unitBorderColor, unitShape)
             .padding(Spec.MODEL_UNIT_PADDING)
     ) {
         Row(modifier = Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
@@ -172,27 +183,33 @@ private fun ModelUnit(
             enabled = enabled
         )
         Row(
-            modifier = Modifier.fillMaxWidth().padding(top = Spec.MODEL_OPTS_TOP, bottom = 2.dp),
+            modifier = Modifier
+                .fillMaxWidth()
+                .selectableGroup()
+                .padding(top = Spec.MODEL_OPTS_TOP, bottom = 2.dp),
             horizontalArrangement = Arrangement.spacedBy(Spec.MODEL_OPTS_GAP)
         ) {
-            // 语义挂在整段文字上（文字自身可点、可选中）；单选钮只画状态，不另起一个可点节点
-            Row(
+            // 语义挂在整段文字上（文字自身可点、可选中）；padding 落在内层 Box 上以免命中链被 clickable 截断
+            PressScaleBox(
+                onClick = { submit(draft.copy(activeModelId = model.id)) },
+                enabled = enabled,
+                role = Role.RadioButton,
+                haptic = !isActive,
                 modifier = Modifier
+                    .heightIn(min = 36.dp)
                     .clip(RoundedCornerShape(Spec.BUTTON_RADIUS))
-                    .selectable(
-                        interactionSource = remember { MutableInteractionSource() },
-                        indication = null,
-                        selected = isActive,
-                        role = Role.RadioButton,
-                        enabled = enabled,
-                        onClick = { submit(draft.copy(activeModelId = model.id)) }
-                    )
-                    .padding(vertical = 4.dp),
-                verticalAlignment = Alignment.CenterVertically
+                    .semantics { this[SemanticsProperties.Selected] = isActive }
             ) {
-                HomeRadio(selected = isActive)
-                Spacer(Modifier.width(Spec.FIELD_GAP))
-                Text(stringResource(R.string.home7_form_model_set_active), style = HomeText.Small, color = Spec.stateText(palette))
+                Box(
+                    modifier = Modifier.padding(horizontal = 6.dp, vertical = 7.dp),
+                    contentAlignment = Alignment.CenterStart
+                ) {
+                    Row(verticalAlignment = Alignment.CenterVertically) {
+                        HomeRadio(selected = isActive)
+                        Spacer(Modifier.width(Spec.FIELD_GAP))
+                        Text(stringResource(R.string.home7_form_model_set_active), style = HomeText.Small, color = Spec.stateText(palette))
+                    }
+                }
             }
         }
         Row(verticalAlignment = Alignment.CenterVertically) {
