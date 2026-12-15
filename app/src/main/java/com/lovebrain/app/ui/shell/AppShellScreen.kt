@@ -3,6 +3,7 @@ package com.lovebrain.app.ui.shell
 import androidx.activity.compose.BackHandler
 import androidx.annotation.StringRes
 import androidx.compose.animation.Crossfade
+import androidx.compose.animation.animateColorAsState
 import androidx.compose.animation.core.animateFloatAsState
 import androidx.compose.animation.core.tween
 import androidx.compose.foundation.background
@@ -25,32 +26,38 @@ import androidx.compose.foundation.layout.navigationBars
 import androidx.compose.foundation.layout.offset
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
-import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.layout.widthIn
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material3.Icon
 import androidx.compose.material3.Scaffold
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.CompositionLocalProvider
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.collectAsState
 import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
+import androidx.compose.runtime.saveable.rememberSaveableStateHolder
+import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
+import androidx.compose.ui.draw.shadow
 import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.graphicsLayer
+import androidx.compose.ui.graphics.lerp
 import androidx.compose.ui.graphics.vector.ImageVector
 import androidx.compose.ui.platform.LocalHapticFeedback
 import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.semantics.Role
+import androidx.compose.ui.semantics.disabled
 import androidx.compose.ui.semantics.selected
 import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.text.style.TextOverflow
-import androidx.compose.ui.unit.dp
 import com.lovebrain.app.R
 import com.lovebrain.app.core.designsystem.LbIcons
+import com.lovebrain.app.core.designsystem.LoveBrainElevation
 import com.lovebrain.app.core.designsystem.LoveBrainHaptics
 import com.lovebrain.app.core.designsystem.LoveBrainMotion
 import com.lovebrain.app.core.designsystem.LoveBrainTheme
@@ -74,7 +81,9 @@ import kotlinx.coroutines.flow.map
 
 /**
  * 统一三 Tab 主壳：
- * 抽屉/弹窗打开时保留底栏，暂时禁用导航；人物详情不是模态，底栏保持可切。
+ * - 三大主 Tab 通过 [rememberSaveableStateHolder] 在切换时保留滚动位置与非瞬时状态；
+ * - 抽屉/弹窗打开时保留底栏，暂时禁用导航并平滑变淡；人物详情不是模态，底栏保持可切；
+ * - 根层提供 [LocalLoveBrainNotice] 并挂载杂志纸感轻提示浮条。
  */
 @Composable
 fun AppShellScreen(
@@ -84,12 +93,32 @@ fun AppShellScreen(
     knowledgeVm: KnowledgeViewModel,
     profileVm: ProfileViewModel,
     onHomeStatusBarDarkIconsChange: (Boolean) -> Unit = {},
-    onProfileStatusBarDarkIconsChange: (Boolean) -> Unit = {}
+    onProfileStatusBarDarkIconsChange: (Boolean) -> Unit = {},
+    notice: LoveBrainNoticeItem? = null,
+    onShowNotice: ((String) -> Unit)? = null,
+    onDismissNotice: (Long) -> Unit = {}
 ) {
     val palette = LoveBrainTheme.colors
     val homeState by homeVm.uiState.collectAsState()
     val knowledgeState by knowledgeVm.uiState.collectAsState()
     val profileState by profileVm.uiState.collectAsState()
+    // 在 Crossfade 外创建 SaveableStateHolder，确保切 Tab 时各目的地的 rememberScrollState 等可保存状态不丢失。
+    val tabStateHolder = rememberSaveableStateHolder()
+
+    // 外部未注入宿主回调时（如预览或独立调用），仍提供本地轻提示闭环。
+    val localNoticeState = remember { LoveBrainNoticeState() }
+    var localNotice by remember { mutableStateOf<LoveBrainNoticeItem?>(null) }
+    val effectiveNotice = if (onShowNotice != null) notice else localNotice
+    val effectiveShowNotice = onShowNotice ?: remember<(String) -> Unit>(localNoticeState) {
+        { message: String -> localNotice = localNoticeState.next(localNotice, message) }
+    }
+    val effectiveDismissNotice: (Long) -> Unit = if (onShowNotice != null) {
+        onDismissNotice
+    } else {
+        remember<(Long) -> Unit>(localNoticeState) {
+            { id: Long -> localNotice = localNoticeState.dismissIfMatches(localNotice, id) }
+        }
+    }
 
     // 人物详情是二级页但不是模态：底栏保持可点，切 Tab 时由下方 onSelect 先退回列表。
     // Why 抽屉仍算子页：抽屉是模态层，底下内容不应被切走。
@@ -100,9 +129,6 @@ fun AppShellScreen(
     }
     LaunchedEffect(childOpen, shellState.route) {
         onShellIntent(AppIntent.SetNavigationBlocked(shellState.route, childOpen))
-    }
-    BackHandler(enabled = shellState.route != AppRoute.Home || childOpen) {
-        if (!childOpen) onShellIntent(AppIntent.Back)
     }
 
     // 首页 → 知识库人物：路由里的 personId 只负责一次性派发；详情已打开时不再重发，
@@ -138,61 +164,77 @@ fun AppShellScreen(
         }
     }
 
-    Scaffold(
-        containerColor = palette.bg,
-        // Why: 沉浸式下由壳层自己分配安全区——内容留出状态栏，底栏留出导航条；
-        //      containerColor 画满整窗，状态栏下方是主题底色而非系统黑边。
-        contentWindowInsets = WindowInsets(0, 0, 0, 0),
-        bottomBar = {
-            BottomNavigationBar(
-                active = shellState.route.destination,
-                enabled = !childOpen && !shellState.navigationBlocked,
-                reselectEnabled = shellState.route is AppRoute.Knowledge &&
-                    knowledgeState.screen is KnowledgeScreenState.Detail,
-                onSelect = { dest ->
-                    val target = when (dest) {
-                        MainDestination.HOME -> AppRoute.Home
-                        MainDestination.KNOWLEDGE -> AppRoute.Knowledge()
-                        MainDestination.PROFILE -> AppRoute.Profile
+    CompositionLocalProvider(LocalLoveBrainNotice provides effectiveShowNotice) {
+        Scaffold(
+            containerColor = palette.bg,
+            // Why: 沉浸式下由壳层自己分配安全区——内容留出状态栏，底栏留出导航条；
+            //      containerColor 画满整窗，状态栏下方是主题底色而非系统黑边。
+            contentWindowInsets = WindowInsets(0, 0, 0, 0),
+            bottomBar = {
+                BottomNavigationBar(
+                    active = shellState.route.destination,
+                    enabled = !childOpen && !shellState.navigationBlocked,
+                    reselectEnabled = shellState.route is AppRoute.Knowledge &&
+                        knowledgeState.screen is KnowledgeScreenState.Detail,
+                    onSelect = { dest ->
+                        val target = when (dest) {
+                            MainDestination.HOME -> AppRoute.Home
+                            MainDestination.KNOWLEDGE -> AppRoute.Knowledge()
+                            MainDestination.PROFILE -> AppRoute.Profile
+                        }
+                        // 从人物详情切 Tab：先回列表，让 KnowledgeViewModel 的屏态与路由同时归位，
+                        // 否则下次回到知识库仍停在旧人物详情。
+                        if (knowledgeState.screen is KnowledgeScreenState.Detail) {
+                            knowledgeVm.dispatch(KnowledgeIntent.GoList)
+                        }
+                        onShellIntent(AppIntent.Navigate(target))
                     }
-                    // 从人物详情切 Tab：先回列表，让 KnowledgeViewModel 的屏态与路由同时归位，
-                    // 否则下次回到知识库仍停在旧人物详情。
-                    if (knowledgeState.screen is KnowledgeScreenState.Detail) {
-                        knowledgeVm.dispatch(KnowledgeIntent.GoList)
+                )
+            }
+        ) { innerPadding ->
+            Box(
+                modifier = Modifier
+                    .fillMaxSize()
+                    .padding(innerPadding)
+                    // 消费掉 Scaffold 底栏已占用的底部 insets，避免抽屉内 imePadding() 再次叠加底栏高度
+                    .consumeWindowInsets(innerPadding)
+                    // 状态栏安全区不由壳层垫：首页封面、我的页壁纸、抽屉遮罩都要通顶，各页面自己让位
+            ) {
+                // Why 放在 Scaffold 内容槽内且早于 Crossfade：BackHandler 后注册者优先，
+                // 保证三 Tab 内的抽屉/弹窗/详情返回键永远优先于壳层回退。
+                BackHandler(enabled = shellState.route != AppRoute.Home || childOpen) {
+                    if (!childOpen) onShellIntent(AppIntent.Back)
+                }
+
+                Crossfade(
+                    targetState = shellState.route.destination,
+                    modifier = Modifier.fillMaxSize(),
+                    animationSpec = tween(
+                        durationMillis = LoveBrainMotion.SELECTION_MS,
+                        easing = LoveBrainMotion.StandardEasing
+                    ),
+                    label = "shell tab crossfade"
+                ) { destination ->
+                    tabStateHolder.SaveableStateProvider(key = destination.name) {
+                        when (destination) {
+                            MainDestination.HOME -> HomeRoute(
+                                viewModel = homeVm,
+                                onStatusBarDarkIconsChange = onHomeStatusBarDarkIconsChange
+                            )
+                            MainDestination.KNOWLEDGE -> KnowledgeRoute(viewModel = knowledgeVm)
+                            MainDestination.PROFILE -> ProfileRoute(
+                                viewModel = profileVm,
+                                onStatusBarDarkIconsChange = onProfileStatusBarDarkIconsChange
+                            )
+                        }
                     }
-                    onShellIntent(AppIntent.Navigate(target))
                 }
-            )
-        }
-    ) { innerPadding ->
-        Box(
-            modifier = Modifier
-                .fillMaxSize()
-                .padding(innerPadding)
-                // 消费掉 Scaffold 底栏已占用的底部 insets，避免抽屉内 imePadding() 再次叠加底栏高度
-                .consumeWindowInsets(innerPadding)
-                // 状态栏安全区不由壳层垫：首页封面、我的页壁纸、抽屉遮罩都要通顶，各页面自己让位
-        ) {
-            Crossfade(
-                targetState = shellState.route.destination,
-                modifier = Modifier.fillMaxSize(),
-                animationSpec = tween(
-                    durationMillis = LoveBrainMotion.SELECTION_MS,
-                    easing = LoveBrainMotion.StandardEasing
-                ),
-                label = "shell tab crossfade"
-            ) { destination ->
-                when (destination) {
-                    MainDestination.HOME -> HomeRoute(
-                        viewModel = homeVm,
-                        onStatusBarDarkIconsChange = onHomeStatusBarDarkIconsChange
-                    )
-                    MainDestination.KNOWLEDGE -> KnowledgeRoute(viewModel = knowledgeVm)
-                    MainDestination.PROFILE -> ProfileRoute(
-                        viewModel = profileVm,
-                        onStatusBarDarkIconsChange = onProfileStatusBarDarkIconsChange
-                    )
-                }
+
+                LoveBrainNoticeOverlay(
+                    notice = effectiveNotice,
+                    onDismiss = effectiveDismissNotice,
+                    modifier = Modifier.fillMaxSize()
+                )
             }
         }
     }
@@ -212,8 +254,20 @@ private val NAV_ITEMS = listOf(
 )
 
 /**
+ * 判断底栏 Tab 点击是否应触发一次离散轻触感（方案 B 触觉策略）：
+ * 仅在底栏可用，且（切向其他 Tab 或允许重选当前 Tab）时返回 true；
+ * 禁用态或点击当前不可重选 Tab 时不重复震动。
+ */
+internal fun shouldTriggerNavTabHaptic(
+    enabled: Boolean,
+    clicked: MainDestination,
+    active: MainDestination,
+    reselectEnabled: Boolean
+): Boolean = enabled && (clicked != active || reselectEnabled)
+
+/**
  * 悬浮圆角胶囊底栏：
- * 选中滑块和按钮共用等宽分栏。
+ * 选中滑块和按钮共用等宽分栏，弹窗禁用态平滑变淡且绝不改变尺寸或跳动。
  */
 @Composable
 private fun BottomNavigationBar(
@@ -231,10 +285,26 @@ private fun BottomNavigationBar(
         animationSpec = LoveBrainMotion.snappySpring(),
         label = "bottom navigation selection"
     )
+    val chromeAlpha by animateFloatAsState(
+        targetValue = if (enabled) 1f else 0.52f,
+        animationSpec = tween(
+            durationMillis = LoveBrainMotion.EXIT_MS,
+            easing = LoveBrainMotion.StandardEasing
+        ),
+        label = "bottom navigation enabled alpha"
+    )
     // Why: 底部占位取 max(系统导航栏 inset, 13dp 保底)——手势/三键机型用系统 inset、不与保底高度叠加；
     //      无导航栏或预览环境下以 13dp 保底。外层不再用 navigationBarsPadding()，避免双重留白。
     val bottomInset = WindowInsets.navigationBars.asPaddingValues().calculateBottomPadding()
     val bottomSpace = if (bottomInset > ShellNavTokens.INDICATOR_AREA_HEIGHT) bottomInset else ShellNavTokens.INDICATOR_AREA_HEIGHT
+    val barShape = RoundedCornerShape(ShellNavTokens.BAR_RADIUS)
+    val barBorderColor = lerp(
+        palette.line.copy(alpha = 0.72f),
+        palette.accent.copy(alpha = 0.24f),
+        chromeAlpha
+    )
+    val pillColor = palette.accent.copy(alpha = ShellNavTokens.SELECTED_OVERLAY_ALPHA * chromeAlpha)
+
     Column(
         modifier = Modifier
             .fillMaxWidth()
@@ -254,12 +324,18 @@ private fun BottomNavigationBar(
                 .fillMaxWidth()
                 .padding(top = ShellNavTokens.STRIP_TOP_GAP)
                 .height(ShellNavTokens.BAR_HEIGHT)
-                .clip(RoundedCornerShape(ShellNavTokens.BAR_RADIUS))
+                .shadow(
+                    elevation = LoveBrainElevation.Nav * chromeAlpha,
+                    shape = barShape,
+                    ambientColor = palette.dark,
+                    spotColor = palette.dark
+                )
+                .clip(barShape)
                 .background(palette.navBarSurface)
                 .border(
                     width = ShellNavTokens.BAR_BORDER_WIDTH,
-                    color = palette.accent.copy(alpha = 0.22f),
-                    shape = RoundedCornerShape(ShellNavTokens.BAR_RADIUS)
+                    color = barBorderColor,
+                    shape = barShape
                 )
                 .padding(horizontal = ShellNavTokens.BAR_PADDING_HORIZONTAL),
             contentAlignment = Alignment.CenterStart
@@ -271,8 +347,8 @@ private fun BottomNavigationBar(
                     .width(slotWidth)
                     .height(ShellNavTokens.BUTTON_HEIGHT)
                     .background(
-                        palette.accent.copy(alpha = ShellNavTokens.SELECTED_OVERLAY_ALPHA),
-                        RoundedCornerShape(ShellNavTokens.BUTTON_RADIUS)
+                        color = pillColor,
+                        shape = RoundedCornerShape(ShellNavTokens.BUTTON_RADIUS)
                     )
             )
             Row(
@@ -284,14 +360,10 @@ private fun BottomNavigationBar(
                         item = item,
                         selected = item.destination == active,
                         enabled = enabled,
-                        reselectEnabled = reselectEnabled,
+                        chromeAlpha = chromeAlpha,
                         modifier = Modifier.weight(1f),
                         onClick = {
-                            if (item.destination != active) {
-                                LoveBrainHaptics.threshold(haptics)
-                                onSelect(item.destination)
-                            } else if (reselectEnabled) {
-                                // 点当前 Tab 只有一种响应：停在人物详情时点「知识库」回列表。
+                            if (shouldTriggerNavTabHaptic(enabled, item.destination, active, reselectEnabled)) {
                                 LoveBrainHaptics.threshold(haptics)
                                 onSelect(item.destination)
                             }
@@ -314,28 +386,41 @@ private fun NavButton(
     item: NavItem,
     selected: Boolean,
     enabled: Boolean,
-    reselectEnabled: Boolean,
+    chromeAlpha: Float,
     modifier: Modifier = Modifier,
     onClick: () -> Unit
 ) {
     val palette = LoveBrainTheme.colors
-    val contentColor = if (selected) palette.accent else palette.navBarLabel
+    val activeColor = palette.accent.copy(alpha = chromeAlpha)
+    val inactiveColor = palette.navBarLabel.copy(alpha = 0.44f + 0.56f * chromeAlpha)
+    val contentColor by animateColorAsState(
+        targetValue = if (selected) activeColor else inactiveColor,
+        animationSpec = tween(
+            durationMillis = LoveBrainMotion.SELECTION_MS,
+            easing = LoveBrainMotion.StandardEasing
+        ),
+        label = "navButtonContentColor"
+    )
     val interaction = remember { MutableInteractionSource() }
     val pressed by interaction.collectIsPressedAsState()
+    val interactivePressed = pressed && enabled
     val scale by animateFloatAsState(
-        targetValue = if (pressed && enabled) LoveBrainMotion.SCALE_PRESS else 1f,
-        animationSpec = LoveBrainMotion.press(pressed && enabled),
+        targetValue = if (interactivePressed) LoveBrainMotion.SCALE_PRESS else 1f,
+        animationSpec = LoveBrainMotion.press(interactivePressed),
         label = "navButtonPressScale"
     )
     Box(
         modifier = modifier
-            .height(48.dp)
+            .height(ShellNavTokens.BUTTON_HEIGHT)
             .graphicsLayer {
                 scaleX = scale
                 scaleY = scale
             }
             .clip(RoundedCornerShape(ShellNavTokens.BUTTON_RADIUS))
-            .semantics { this.selected = selected }
+            .semantics {
+                this.selected = selected
+                if (!enabled) disabled()
+            }
             .clickable(
                 interactionSource = interaction,
                 indication = null,

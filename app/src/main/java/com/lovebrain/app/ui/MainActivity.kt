@@ -5,14 +5,13 @@ import android.content.Intent
 import android.net.Uri
 import android.os.Bundle
 import android.provider.Settings
-import android.widget.Toast
 import androidx.activity.ComponentActivity
 import androidx.activity.SystemBarStyle
 import androidx.activity.compose.setContent
 import androidx.activity.enableEdgeToEdge
+import androidx.compose.runtime.CompositionLocalProvider
 import androidx.compose.runtime.DisposableEffect
 import androidx.compose.runtime.LaunchedEffect
-import androidx.compose.runtime.CompositionLocalProvider
 import androidx.compose.runtime.collectAsState
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
@@ -30,16 +29,19 @@ import com.lovebrain.app.feature.shell.AppEffect
 import com.lovebrain.app.feature.shell.AppIntent
 import com.lovebrain.app.feature.shell.AppRoute
 import com.lovebrain.app.model.HomePage
+import com.lovebrain.app.ui.media.LocalPrivateMediaStore
 import com.lovebrain.app.ui.shell.AppShellScreen
 import com.lovebrain.app.ui.shell.AppShellTheme
-import com.lovebrain.app.ui.media.LocalPrivateMediaStore
+import com.lovebrain.app.ui.shell.LoveBrainNoticeItem
+import com.lovebrain.app.ui.shell.LoveBrainNoticeState
+import com.lovebrain.app.ui.shell.LoveBrainNoticeTone
 import com.lovebrain.app.viewmodel.AppShellViewModel
 import com.lovebrain.app.viewmodel.HomeViewModel
 import com.lovebrain.app.viewmodel.KnowledgeViewModel
 import com.lovebrain.app.viewmodel.ProfileViewModel
-import org.koin.androidx.viewmodel.ext.android.viewModel
-import org.koin.android.ext.android.inject
 import kotlinx.coroutines.flow.MutableStateFlow
+import org.koin.android.ext.android.inject
+import org.koin.androidx.viewmodel.ext.android.viewModel
 
 /**
  * LoveBrain 单主入口 Activity。
@@ -52,6 +54,7 @@ class MainActivity : ComponentActivity() {
     private val profileVm: ProfileViewModel by viewModel()
     private val privateMedia: PrivateMediaStorePort by inject()
     private val openProviders = MutableStateFlow(false)
+    private val pendingNoticeRes = MutableStateFlow<Int?>(null)
 
     override fun onCreate(savedInstanceState: Bundle?) {
         // 首帧显示首页封面。页面接管后按状态栏下方的实际内容更新图标。
@@ -69,6 +72,21 @@ class MainActivity : ComponentActivity() {
             val providersRequested by openProviders.collectAsState()
             var homeDarkIcons by remember { mutableStateOf(false) }
             var profileDarkIcons by remember { mutableStateOf(false) }
+            val noticeState = remember { LoveBrainNoticeState() }
+            val noticeHolder = remember { mutableStateOf<LoveBrainNoticeItem?>(null) }
+            val showNotice = remember<(String, LoveBrainNoticeTone) -> Unit>(noticeState, noticeHolder) {
+                { message: String, tone: LoveBrainNoticeTone ->
+                    noticeHolder.value = noticeState.next(noticeHolder.value, message, tone)
+                }
+            }
+            val showNeutralNotice = remember<(String) -> Unit>(showNotice) {
+                { message: String -> showNotice(message, LoveBrainNoticeTone.Neutral) }
+            }
+            val dismissNotice = remember<(Long) -> Unit>(noticeState, noticeHolder) {
+                { id: Long ->
+                    noticeHolder.value = noticeState.dismissIfMatches(noticeHolder.value, id)
+                }
+            }
             val view = LocalView.current
             val iconsDark = systemBarIconsDark(
                 route = shellState.route,
@@ -93,15 +111,14 @@ class MainActivity : ComponentActivity() {
                 }
             }
 
-            LaunchedEffect(Unit) {
+            LaunchedEffect(noticeState, noticeHolder) {
                 shellVm.effects.collect { effect ->
                     when (effect) {
-                        is AppEffect.ShowError ->
-                            Toast.makeText(this@MainActivity, effect.message, Toast.LENGTH_SHORT).show()
+                        is AppEffect.ShowError -> showNotice(effect.message, LoveBrainNoticeTone.Error)
                     }
                 }
             }
-            LaunchedEffect(Unit) {
+            LaunchedEffect(noticeState, noticeHolder) {
                 homeVm.effects.collect { effect ->
                     when (effect) {
                         HomeEffect.RequestOverlayPermission -> openOverlaySettings()
@@ -110,8 +127,15 @@ class MainActivity : ComponentActivity() {
                             shellVm.dispatch(AppIntent.OpenKnowledgeFromHome(effect.personId))
                         HomeEffect.NavigateToKnowledgeList ->
                             shellVm.dispatch(AppIntent.OpenKnowledgeFromHome(null))
-                        is HomeEffect.ShowMessage ->
-                            Toast.makeText(this@MainActivity, effect.message, Toast.LENGTH_SHORT).show()
+                        is HomeEffect.ShowMessage -> showNotice(effect.message, LoveBrainNoticeTone.Neutral)
+                    }
+                }
+            }
+            LaunchedEffect(pendingNoticeRes) {
+                pendingNoticeRes.collect { resId ->
+                    if (resId != null) {
+                        showNotice(getString(resId), LoveBrainNoticeTone.Neutral)
+                        pendingNoticeRes.value = null
                     }
                 }
             }
@@ -125,7 +149,10 @@ class MainActivity : ComponentActivity() {
                         knowledgeVm = knowledgeVm,
                         profileVm = profileVm,
                         onHomeStatusBarDarkIconsChange = { homeDarkIcons = it },
-                        onProfileStatusBarDarkIconsChange = { profileDarkIcons = it }
+                        onProfileStatusBarDarkIconsChange = { profileDarkIcons = it },
+                        notice = noticeHolder.value,
+                        onShowNotice = showNeutralNotice,
+                        onDismissNotice = dismissNotice
                     )
                 }
             }
@@ -160,7 +187,7 @@ class MainActivity : ComponentActivity() {
         try {
             startActivity(settings)
         } catch (_: ActivityNotFoundException) {
-            Toast.makeText(this, R.string.shell_settings_unavailable, Toast.LENGTH_SHORT).show()
+            pendingNoticeRes.value = R.string.shell_settings_unavailable
         }
     }
 
