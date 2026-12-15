@@ -442,7 +442,10 @@ internal class OverlayPanelWindow(
     private fun clampToMeasuredBounds() {
         val cv = composeView ?: return
         val p = cv.layoutParams as? WindowManager.LayoutParams ?: return
-        val actualHeight = cv.measuredHeight.takeIf { it > 0 } ?: maxHeightCapPx
+        // 与 present 保持同一把尺：内容重测完成前允许短暂超出上限，
+        // 但定位不能反过来被这次超界测量顶出安全区。
+        val actualHeight = (cv.measuredHeight.takeIf { it > 0 } ?: maxHeightCapPx)
+            .coerceAtMost(maxHeightCapPx)
         val (x, y) = panelMovedOrigin(
             p.x, p.y, 0f, 0f, p.width, actualHeight, host.screenWidth(), host.screenHeight()
         )
@@ -473,7 +476,7 @@ internal class OverlayPanelWindow(
         p.width = width
         p.height = WindowManager.LayoutParams.WRAP_CONTENT
         maxHeightCapPx = newCap
-        val actualHeight = cv.measuredHeight.takeIf { it > 0 } ?: newCap
+        val actualHeight = (cv.measuredHeight.takeIf { it > 0 } ?: newCap).coerceAtMost(newCap)
         val (clampedX, clampedY) = panelMovedOrigin(
             p.x, p.y, 0f, 0f, width, actualHeight, screenW, screenH
         )
