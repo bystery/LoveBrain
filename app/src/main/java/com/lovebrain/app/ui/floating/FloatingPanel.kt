@@ -1,5 +1,8 @@
 package com.lovebrain.app.ui.floating
 
+import androidx.compose.animation.Crossfade
+import androidx.compose.animation.animateContentSize
+import androidx.compose.animation.core.tween
 import androidx.compose.foundation.Canvas
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
@@ -28,6 +31,7 @@ import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
+import androidx.compose.ui.draw.clipToBounds
 import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.graphics.StrokeCap
 import androidx.compose.ui.input.pointer.pointerInput
@@ -48,6 +52,7 @@ import com.lovebrain.app.PanelBackdropOpacity
 import com.lovebrain.app.core.designsystem.LbIcons
 import com.lovebrain.app.core.designsystem.LoveBrainCelebration
 import com.lovebrain.app.core.designsystem.LoveBrainHaptics
+import com.lovebrain.app.core.designsystem.LoveBrainMotion
 import com.lovebrain.app.core.designsystem.LoveBrainTheme
 import com.lovebrain.app.core.designsystem.MotionTokens
 import com.lovebrain.app.feature.floating.FloatingEffect
@@ -282,8 +287,15 @@ private fun PanelBody(
             PanelNotice(it, isError = true, onDismiss = { onIntent(FloatingIntent.DismissError) })
         }
         notice?.let { PanelNotice(it) }
-        // 自适应主内容容器：weight(1f, fill = false) 在上限内紧贴内容高度，超出封顶时由子屏内部滚动。
-        Box(Modifier.fillMaxWidth().weight(1f, fill = false).padding(top = 2.dp)) {
+        // 自适应主内容容器：weight(1f, fill = false) 在上限内紧贴内容高度，超出封顶时由子屏内部滚动；
+        // 内层配合 clipToBounds + animateContentSize + Crossfade，切屏平滑交叉淡入淡出且高度柔和过渡。
+        Box(
+            Modifier
+                .fillMaxWidth()
+                .weight(1f, fill = false)
+                .padding(top = 2.dp)
+                .clipToBounds()
+        ) {
             val resizeHandleSlot: @Composable () -> Unit = {
                 PanelResizeHandle(
                     panelSize = panelSize,
@@ -294,27 +306,48 @@ private fun PanelBody(
                     onGestureEnd = onGeometryGestureEnd
                 )
             }
-            when (state.screen) {
-                PanelScreen.SETTINGS ->
-                    FloatingSettingsScreen(
-                        state, inputEvents, onIntent, onOpenAppPage, onTemporarilyHide, onCloseWindow,
-                        resizeHandle = resizeHandleSlot
+            Box(
+                Modifier
+                    .fillMaxWidth()
+                    .animateContentSize(
+                        animationSpec = tween(
+                            durationMillis = LoveBrainMotion.SELECTION_MS,
+                            easing = LoveBrainMotion.StandardEasing
+                        ),
+                        label = "floatingScreenContentSize"
                     )
-                PanelScreen.INITIAL ->
-                    FloatingInitialScreen(
-                        state, inputEvents, onIntent, onCopy, onOpenAppPage,
-                        resizeHandle = resizeHandleSlot
-                    )
-                PanelScreen.MESSAGES ->
-                    FloatingMessagesScreen(
-                        state, inputEvents, onIntent, onOpenAppPage,
-                        resizeHandle = resizeHandleSlot
-                    )
-                PanelScreen.RESULTS ->
-                    FloatingResultsScreen(
-                        state, onIntent, onOpenAppPage,
-                        resizeHandle = resizeHandleSlot
-                    )
+            ) {
+                Crossfade(
+                    targetState = state.screen,
+                    animationSpec = tween(
+                        durationMillis = LoveBrainMotion.SELECTION_MS,
+                        easing = LoveBrainMotion.StandardEasing
+                    ),
+                    label = "floatingScreenCrossfade"
+                ) { screen ->
+                    when (screen) {
+                        PanelScreen.SETTINGS ->
+                            FloatingSettingsScreen(
+                                state, inputEvents, onIntent, onOpenAppPage, onTemporarilyHide, onCloseWindow,
+                                resizeHandle = resizeHandleSlot
+                            )
+                        PanelScreen.INITIAL ->
+                            FloatingInitialScreen(
+                                state, inputEvents, onIntent, onCopy, onOpenAppPage,
+                                resizeHandle = resizeHandleSlot
+                            )
+                        PanelScreen.MESSAGES ->
+                            FloatingMessagesScreen(
+                                state, inputEvents, onIntent, onOpenAppPage,
+                                resizeHandle = resizeHandleSlot
+                            )
+                        PanelScreen.RESULTS ->
+                            FloatingResultsScreen(
+                                state, onIntent, onOpenAppPage,
+                                resizeHandle = resizeHandleSlot
+                            )
+                    }
+                }
             }
         }
     }
