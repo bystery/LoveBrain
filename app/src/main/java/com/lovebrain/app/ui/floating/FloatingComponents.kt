@@ -111,17 +111,12 @@ internal fun PanelField(
     modifier: Modifier = Modifier,
     enabled: Boolean = true,
     maxLines: Int = 1,
-    supplement: Boolean = false,
+    @Suppress("UNUSED_PARAMETER") supplement: Boolean = false,
     trailingAction: (@Composable () -> Unit)? = null,
     onImeDone: (() -> Unit)? = null
 ) {
     val palette = LoveBrainTheme.colors
-    val fieldPalette = when {
-        supplement -> palette.copy(card = palette.soft, line = palette.accent)
-        maxLines == 1 -> palette.copy(soft = palette.card)
-        else -> palette
-    }
-    CompositionLocalProvider(LocalLoveBrainPalette provides panelFieldPalette(fieldPalette)) {
+    CompositionLocalProvider(LocalLoveBrainPalette provides panelFieldPalette(palette)) {
         key(inputId) {
             LbFieldInput(
                 value = value,
@@ -134,10 +129,11 @@ internal fun PanelField(
                 trailingAction = trailingAction,
                 onInputIntent = { inputEvents.request(inputId) },
                 onFocusChange = { inputEvents.focusChanged(inputId, it) },
-                // 与并排的 34dp 动作按钮同高（单行框内外同为 34，文字与光标垂直居中）；
-                // 主应用的 48dp 触控下限不适用于这块紧凑悬浮面板
+                // 与并排的 34dp 动作按钮同高（空框/单行内外同为 34，文字与光标垂直居中起步，
+                // 多行超一行向下平滑撑高）；主应用的 48dp 触控下限不适用于这块紧凑悬浮面板
                 minTouchHeight = PANEL_FIELD_HEIGHT,
-                onImeDone = onImeDone
+                onImeDone = onImeDone,
+                useCardSurface = true
             )
         }
     }
@@ -160,13 +156,15 @@ internal fun PanelComposer(
     supplement: Boolean = false,
     actionIcon: ImageVector = LbIcons.FloatingPlus,
     actionPrimary: Boolean = true,
-    onImeDone: (() -> Unit)? = null
+    onImeDone: (() -> Unit)? = null,
+    maxLines: Int = 3
 ) {
-    Row(horizontalArrangement = Arrangement.spacedBy(7.dp), verticalAlignment = Alignment.CenterVertically) {
+    Row(horizontalArrangement = Arrangement.spacedBy(7.dp), verticalAlignment = Alignment.Bottom) {
         PanelField(
             inputId, value, placeholder, inputEvents, onChange,
             modifier = Modifier.weight(1f),
             enabled = enabled,
+            maxLines = maxLines,
             supplement = supplement,
             onImeDone = onImeDone
         )
@@ -207,7 +205,7 @@ private fun TouchFloor(
         modifier
             .then(if (fillWidth) Modifier.fillMaxWidth() else Modifier)
             .heightIn(min = minHeight)
-            .panelClick(enabled, selected, onClick),
+            .panelClick(enabled, selected) { if (enabled) onClick() },
         contentAlignment = Alignment.Center
     ) {
         content()
@@ -226,10 +224,12 @@ internal fun PanelAction(
     shape: Shape = RoundedCornerShape(11.dp),
     outlined: Boolean = false,
     horizontalPadding: Dp = 10.dp,
-    fillWidth: Boolean = false
+    fillWidth: Boolean = false,
+    content: (@Composable (Color) -> Unit)? = null
 ) {
     val palette = LoveBrainTheme.colors
     val alpha = LocalPanelSurfaceAlpha.current
+    val view = LocalView.current
     val filled = primary || selected == true
     val fill = when {
         !enabled -> palette.disabledBg
@@ -237,13 +237,22 @@ internal fun PanelAction(
         outlined -> palette.card
         else -> palette.soft
     }
+    val textColor = when {
+        !enabled -> palette.textHint
+        filled -> Color.White
+        outlined -> palette.accentDeep
+        else -> palette.textPrimary
+    }
     TouchFloor(
         modifier = modifier,
         enabled = enabled,
         selected = selected,
         minHeight = maxOf(height, 34.dp),
         fillWidth = fillWidth,
-        onClick = onClick
+        onClick = {
+            LoveBrainHaptics.threshold(view)
+            onClick()
+        }
     ) {
         Box(
             Modifier
@@ -257,22 +266,21 @@ internal fun PanelAction(
                 .padding(horizontal = horizontalPadding, vertical = 2.dp),
             contentAlignment = Alignment.Center
         ) {
-            Text(
-                label,
-                style = when {
-                    height >= 36.dp -> PanelButton
-                    outlined -> PanelLabel.copy(fontWeight = FontWeight(650))
-                    else -> PanelLabel
-                },
-                color = when {
-                    !enabled -> palette.textHint
-                    filled -> Color.White
-                    outlined -> palette.accentDeep
-                    else -> palette.textPrimary
-                },
-                maxLines = 1,
-                overflow = TextOverflow.Ellipsis
-            )
+            if (content != null) {
+                content(textColor)
+            } else {
+                Text(
+                    label,
+                    style = when {
+                        height >= 36.dp -> PanelButton
+                        outlined -> PanelLabel.copy(fontWeight = FontWeight(650))
+                        else -> PanelLabel
+                    },
+                    color = textColor,
+                    maxLines = 1,
+                    overflow = TextOverflow.Ellipsis
+                )
+            }
         }
     }
 }
@@ -296,6 +304,7 @@ internal fun PanelIconButton(
 ) {
     val palette = LoveBrainTheme.colors
     val alpha = LocalPanelSurfaceAlpha.current
+    val view = LocalView.current
     val shape = RoundedCornerShape(radius)
     val fill = when {
         !enabled -> palette.disabledBg
@@ -310,7 +319,12 @@ internal fun PanelIconButton(
     Box(
         modifier.sizeIn(minWidth = PanelTouch.MIN, minHeight = maxOf(size, 34.dp))
             .then(if (copyState != null) Modifier.semantics { contentDescription = label } else Modifier)
-            .panelClick(enabled, selected, onClick),
+            .panelClick(enabled, selected) {
+                if (enabled) {
+                    LoveBrainHaptics.threshold(view)
+                    onClick()
+                }
+            },
         contentAlignment = Alignment.Center
     ) {
         Box(

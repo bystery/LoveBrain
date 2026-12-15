@@ -1,6 +1,16 @@
 package com.lovebrain.app.ui.floating
 
 import androidx.compose.animation.AnimatedVisibility
+import androidx.compose.animation.animateColorAsState
+import androidx.compose.animation.core.animateDpAsState
+import androidx.compose.animation.core.animateFloatAsState
+import androidx.compose.animation.core.tween
+import androidx.compose.animation.expandVertically
+import androidx.compose.animation.fadeIn
+import androidx.compose.animation.fadeOut
+import androidx.compose.animation.scaleIn
+import androidx.compose.animation.scaleOut
+import androidx.compose.animation.shrinkVertically
 import androidx.compose.foundation.Canvas
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
@@ -53,6 +63,7 @@ import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.StrokeCap
 import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.input.pointer.pointerInput
+import androidx.compose.ui.platform.LocalView
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.semantics.ProgressBarRangeInfo
 import androidx.compose.ui.semantics.Role
@@ -73,6 +84,8 @@ import com.lovebrain.app.BubbleSizeTier
 import com.lovebrain.app.PanelBackdropOpacity
 import com.lovebrain.app.ReplyCardLayout
 import com.lovebrain.app.core.designsystem.LbIcons
+import com.lovebrain.app.core.designsystem.LoveBrainHaptics
+import com.lovebrain.app.core.designsystem.LoveBrainMotion
 import com.lovebrain.app.core.designsystem.LoveBrainPalette
 import com.lovebrain.app.core.designsystem.LoveBrainTheme
 import com.lovebrain.app.core.designsystem.LoveBrainType
@@ -378,7 +391,22 @@ private fun SettingsSwitch(
 ) {
     val palette = LoveBrainTheme.colors
     val surfaceAlpha = LocalPanelSurfaceAlpha.current
+    val view = LocalView.current
     val interaction = remember { MutableInteractionSource() }
+    val trackColor by animateColorAsState(
+        targetValue = (if (checked) palette.action else palette.line).copy(alpha = surfaceAlpha),
+        animationSpec = tween(LoveBrainMotion.SELECTION_MS, easing = LoveBrainMotion.StandardEasing),
+        label = "settingsSwitchTrack"
+    )
+    val thumbOffset by animateDpAsState(
+        targetValue = if (checked) {
+            Dimens.SwitchTrackWidth - Dimens.SwitchThumb - Dimens.SwitchThumbInset
+        } else {
+            Dimens.SwitchThumbInset
+        },
+        animationSpec = LoveBrainMotion.snappySpring(),
+        label = "settingsSwitchThumb"
+    )
     Box(
         modifier = Modifier
             .heightIn(min = Dimens.RowMin)
@@ -388,7 +416,10 @@ private fun SettingsSwitch(
                 role = Role.Switch,
                 interactionSource = interaction,
                 indication = null,
-                onValueChange = onCheckedChange
+                onValueChange = { next ->
+                    LoveBrainHaptics.threshold(view)
+                    onCheckedChange(next)
+                }
             )
             .semantics { contentDescription = label },
         contentAlignment = Alignment.Center
@@ -398,12 +429,12 @@ private fun SettingsSwitch(
                 .size(Dimens.SwitchTrackWidth, Dimens.SwitchTrackHeight)
                 .testTag(SettingsTags.SWITCH_TRACK)
                 .clip(CircleShape)
-                .background((if (checked) palette.action else palette.line).copy(alpha = surfaceAlpha))
+                .background(trackColor)
         ) {
             Box(
                 Modifier
-                    .align(if (checked) Alignment.CenterEnd else Alignment.CenterStart)
-                    .padding(Dimens.SwitchThumbInset)
+                    .align(Alignment.CenterStart)
+                    .offset(x = thumbOffset)
                     .size(Dimens.SwitchThumb)
                     .testTag(SettingsTags.SWITCH_THUMB)
                     .clip(CircleShape)
@@ -604,10 +635,20 @@ private fun SettingsSegmentCell(
 ) {
     val palette = LoveBrainTheme.colors
     val surfaceAlpha = LocalPanelSurfaceAlpha.current
+    val view = LocalView.current
     val colors = settingsSegmentColors(isSelected, palette, surfaceAlpha)
+    val animatedBg by animateColorAsState(
+        targetValue = colors.background,
+        animationSpec = tween(LoveBrainMotion.SELECTION_MS, easing = LoveBrainMotion.StandardEasing),
+        label = "segmentCellBg"
+    )
     val interaction = remember { MutableInteractionSource() }
     val pressed by interaction.collectIsPressedAsState()
-    val scale = if (pressed) 0.94f else 1f
+    val scale by animateFloatAsState(
+        targetValue = if (pressed) LoveBrainMotion.SCALE_PRESS else 1f,
+        animationSpec = LoveBrainMotion.press(pressed),
+        label = "segmentCellPress"
+    )
     Box(
         Modifier
             .heightIn(min = Dimens.RowMin)
@@ -615,7 +656,10 @@ private fun SettingsSegmentCell(
                 interactionSource = interaction,
                 indication = null,
                 role = Role.Tab,
-                onClick = onClick
+                onClick = {
+                    LoveBrainHaptics.threshold(view)
+                    onClick()
+                }
             )
             .semantics { selected = isSelected },
         contentAlignment = Alignment.Center
@@ -629,7 +673,7 @@ private fun SettingsSegmentCell(
                     scaleY = scale
                 }
                 .clip(SegmentCell.Shape)
-                .background(colors.background, SegmentCell.Shape)
+                .background(animatedBg, SegmentCell.Shape)
                 .padding(horizontal = Gap.md),
             contentAlignment = Alignment.Center
         ) {
@@ -761,12 +805,25 @@ private fun SettingsPersonCapsule(
 ) {
     val palette = LoveBrainTheme.colors
     val surfaceAlpha = LocalPanelSurfaceAlpha.current
+    val view = LocalView.current
     val interaction = remember { MutableInteractionSource() }
     val pressed by interaction.collectIsPressedAsState()
-    val scale = if (pressed) 0.96f else 1f
+    val scale by animateFloatAsState(
+        targetValue = if (pressed) LoveBrainMotion.SCALE_PRESS else 1f,
+        animationSpec = LoveBrainMotion.press(pressed),
+        label = "personCapsulePress"
+    )
     val shape = RoundedCornerShape(Radius.Full)
-    val bgColor = if (isSelected) palette.action.copy(alpha = surfaceAlpha) else palette.soft.copy(alpha = surfaceAlpha)
-    val borderColor = if (isSelected) palette.action else palette.line
+    val bgColor by animateColorAsState(
+        targetValue = if (isSelected) palette.action.copy(alpha = surfaceAlpha) else palette.soft.copy(alpha = surfaceAlpha),
+        animationSpec = tween(LoveBrainMotion.SELECTION_MS, easing = LoveBrainMotion.StandardEasing),
+        label = "personCapsuleBg"
+    )
+    val borderColor by animateColorAsState(
+        targetValue = if (isSelected) palette.action else palette.line,
+        animationSpec = tween(LoveBrainMotion.SELECTION_MS, easing = LoveBrainMotion.StandardEasing),
+        label = "personCapsuleBorder"
+    )
 
     Box(
         modifier = Modifier
@@ -775,7 +832,10 @@ private fun SettingsPersonCapsule(
                 interactionSource = interaction,
                 indication = null,
                 role = Role.Button,
-                onClick = onClick
+                onClick = {
+                    LoveBrainHaptics.threshold(view)
+                    onClick()
+                }
             )
             .semantics { selected = isSelected },
         contentAlignment = Alignment.Center
@@ -872,7 +932,13 @@ private fun SettingsIntentionEntry(
                 onCheckedChange = onToggle
             )
         }
-        AnimatedVisibility(visible = enabled) {
+        AnimatedVisibility(
+            visible = enabled,
+            enter = fadeIn(tween(LoveBrainMotion.SELECTION_MS, easing = LoveBrainMotion.StandardEasing)) +
+                expandVertically(LoveBrainMotion.snappySpring()),
+            exit = fadeOut(tween(LoveBrainMotion.EXIT_MS, easing = LoveBrainMotion.StandardEasing)) +
+                shrinkVertically(LoveBrainMotion.snappySpring())
+        ) {
             PanelField(
                 inputId = "settings_intention",
                 value = draft,
@@ -889,12 +955,22 @@ private fun SettingsIntentionEntry(
                     }
                     .testTag(SettingsTags.INTENTION_INPUT),
                 maxLines = 4,
-                trailingAction = if (draft.isNotEmpty()) {
-                    {
+                trailingAction = {
+                    AnimatedVisibility(
+                        visible = draft.isNotEmpty(),
+                        enter = fadeIn(tween(LoveBrainMotion.SELECTION_MS, easing = LoveBrainMotion.StandardEasing)) +
+                            scaleIn(
+                                animationSpec = tween(LoveBrainMotion.SELECTION_MS, easing = LoveBrainMotion.StandardEasing),
+                                initialScale = 0.8f
+                            ),
+                        exit = fadeOut(tween(LoveBrainMotion.EXIT_MS, easing = LoveBrainMotion.StandardEasing)) +
+                            scaleOut(
+                                animationSpec = tween(LoveBrainMotion.EXIT_MS, easing = LoveBrainMotion.StandardEasing),
+                                targetScale = 0.8f
+                            )
+                    ) {
                         SettingsIntentionClearButton(onClick = onClear)
                     }
-                } else {
-                    null
                 }
             )
         }
@@ -904,6 +980,7 @@ private fun SettingsIntentionEntry(
 @Composable
 private fun SettingsIntentionClearButton(onClick: () -> Unit) {
     val palette = LoveBrainTheme.colors
+    val view = LocalView.current
     val interaction = remember { MutableInteractionSource() }
     Box(
         modifier = Modifier
@@ -914,7 +991,10 @@ private fun SettingsIntentionClearButton(onClick: () -> Unit) {
                 indication = null,
                 role = Role.Button,
                 onClickLabel = "清空持续意图",
-                onClick = onClick
+                onClick = {
+                    LoveBrainHaptics.threshold(view)
+                    onClick()
+                }
             )
             .testTag(SettingsTags.INTENTION_CLEAR)
             .semantics { contentDescription = "清空持续意图" },

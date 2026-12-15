@@ -1,6 +1,7 @@
 package com.lovebrain.app.core.designsystem
 
 import androidx.compose.animation.animateColorAsState
+import androidx.compose.animation.animateContentSize
 import androidx.compose.animation.core.animateDpAsState
 import androidx.compose.animation.core.tween
 import androidx.compose.foundation.background
@@ -8,7 +9,6 @@ import androidx.compose.foundation.border
 import androidx.compose.foundation.gestures.detectTapGestures
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.fillMaxWidth
-import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.shape.RoundedCornerShape
@@ -58,18 +58,35 @@ internal data class LbFieldVisual(
     val background: Color,
     val borderColor: Color?,
     val borderWidth: Dp,
-    val textColor: Color
+    val textColor: Color,
+    val haloAlpha: Float = 0f
 )
 
-internal fun lbFieldVisual(state: LbFieldVisualState, palette: LoveBrainPalette): LbFieldVisual = when (state) {
+internal fun lbFieldVisual(
+    state: LbFieldVisualState,
+    palette: LoveBrainPalette,
+    restingSurface: Color = palette.soft
+): LbFieldVisual = when (state) {
     LbFieldVisualState.Resting ->
-        LbFieldVisual(palette.soft, palette.line, AppDimens.BORDER_WIDTH_DP.dp, palette.textPrimary)
+        LbFieldVisual(restingSurface, palette.line, AppDimens.BORDER_WIDTH_DP.dp, palette.textPrimary)
     LbFieldVisualState.Focused ->
-        LbFieldVisual(palette.card, palette.accent, AppDimens.INPUT_FOCUS_BORDER_WIDTH_DP.dp, palette.textPrimary)
+        LbFieldVisual(
+            palette.card,
+            palette.accent,
+            AppDimens.INPUT_FOCUS_BORDER_WIDTH_DP.dp,
+            palette.textPrimary,
+            haloAlpha = 0.18f
+        )
     LbFieldVisualState.Filled ->
-        LbFieldVisual(palette.card, palette.line, AppDimens.BORDER_WIDTH_DP.dp, palette.textPrimary)
+        LbFieldVisual(restingSurface, palette.line, AppDimens.BORDER_WIDTH_DP.dp, palette.textPrimary)
     LbFieldVisualState.Error ->
-        LbFieldVisual(palette.card, palette.error, AppDimens.BORDER_WIDTH_DP.dp, palette.textPrimary)
+        LbFieldVisual(
+            palette.card,
+            palette.error,
+            AppDimens.BORDER_WIDTH_DP.dp,
+            palette.textPrimary,
+            haloAlpha = 0.18f
+        )
     LbFieldVisualState.Disabled ->
         LbFieldVisual(palette.disabledBg, null, 0.dp, palette.textHint)
 }
@@ -92,14 +109,16 @@ internal fun lbFieldVisualState(
  *
  * - `singleLine` 跟随 `maxLines == 1`：单行框走 Compose 单行分支，节点高恒等于段落高、无纵向滚动，
  *   文字与光标不再随「空 / 中文 / 英文」上下跳，IME 也不会被标成 MULTI_LINE；
- *   多行框保持 `singleLine = false`，IME 会话带 MULTI_LINE，粘贴换行不被拍平，
- *   且文字贴顶：行数变化只向下生长，首行不位移；
+ *   多行框保持 `singleLine = false`、`ImeAction.Default`（回车换行不拦截提交），IME 会话带 MULTI_LINE，
+ *   粘贴换行不被拍平，且文字贴顶向下撑高至 `maxLines` 后内部滚动；
  * - 行盒走 Compose 默认 `Trim.Both`（与 142 同）：光标高恒等于行盒高、行盒不被撑到 lineHeight，不另加 `LineHeightStyle`；
  * - 编辑态（光标/选区/IME 组合）驻留内部 [TextFieldValue]，仅外部 String 真变化时同步，避免输入卡顿丢字；
  * - `maxLines == 1` 时拦截硬件回车，IME 动作键走 Done；
+ * - [useCardSurface] 为 `true` 时静息态底色使用 `palette.card` 而非 `palette.soft`，描边保持 `palette.line`，
+ *   聚焦态保持主题主色 `palette.accent` 描边与外发光 `halo`；默认 `false` 兼容主应用表单；
  * - [minTouchHeight] 是外层触控盒的最小高，默认 [AppDimens.TOUCH_TARGET_MIN_DP]（主应用 48dp）；
- *   悬浮面板把它压到与并排按钮同高（36dp），单行内框随之收到同一高度——文字与光标靠盒内居中保持垂直居中。
- *   主应用不传则几何逐字不变（单行内框 40 / 外层 48）；多行框内框是版式而非触控下限，不受它影响。
+ *   悬浮面板压到 `34dp`（低于 [AppDimens.INPUT_ROW_HEIGHT_DP]）时，多行框同样以 `minTouchHeight` 为下限
+ *   并配对称 `8.dp` 竖向内边距，使空框/单行总高与单行面板框完全一致、首行垂直居中起步，超一行向下平滑撑高；
  * - 悬浮窗在文本框实际获焦后接管输入。已获焦时可以轻点重试平台录入焦点。
  */
 @Composable
@@ -118,10 +137,13 @@ fun LbFieldInput(
     onFocusChange: ((Boolean) -> Unit)? = null,
     focusRequester: FocusRequester? = null,
     minTouchHeight: Dp = AppDimens.TOUCH_TARGET_MIN_DP.dp,
-    onImeDone: (() -> Unit)? = null
+    onImeDone: (() -> Unit)? = null,
+    useCardSurface: Boolean = false
 ) {
     val palette = LoveBrainTheme.colors
     val isRow = maxLines == 1
+    val compactMultiline = !isRow && minTouchHeight < AppDimens.INPUT_ROW_HEIGHT_DP.dp
+    val minBoxHeight = minOf(minTouchHeight, AppDimens.INPUT_ROW_HEIGHT_DP.dp)
     var focused by remember { mutableStateOf(false) }
     val editFocusRequester = focusRequester ?: remember { FocusRequester() }
 
@@ -140,20 +162,35 @@ fun LbFieldInput(
         focused = focused,
         filled = value.isNotEmpty()
     )
-    val visual = lbFieldVisual(state, palette)
+    val visual = lbFieldVisual(
+        state = state,
+        palette = palette,
+        restingSurface = if (useCardSurface) palette.card else palette.soft
+    )
     // 行盒走 Compose 默认（LineHeightStyle.Default = Proportional + Trim.Both），与 142 一致：
     // 单行有字段落裁到字体原生行高，光标（≡ 行盒高，AndroidParagraph.getCursorRect）因此贴着数字。
     // 不许加 Trim.None——那会把行盒和光标撑到整条 lineHeight，比数字高出一截。
     val fieldTextStyle = textStyle
     val shape = RoundedCornerShape(MotionTokens.RadiusMd)
-    val background by animateColorAsState(visual.background, tween(LoveBrainMotion.SELECTION_MS), label = "field background")
-    val borderColor by animateColorAsState(
-        visual.borderColor ?: Color.Transparent, tween(LoveBrainMotion.SELECTION_MS), label = "field border"
+    val background by animateColorAsState(
+        targetValue = visual.background,
+        animationSpec = tween(LoveBrainMotion.SELECTION_MS, easing = LoveBrainMotion.StandardEasing),
+        label = "field background"
     )
-    val borderWidth by animateDpAsState(visual.borderWidth, tween(LoveBrainMotion.SELECTION_MS), label = "field stroke")
+    val borderColor by animateColorAsState(
+        targetValue = visual.borderColor ?: Color.Transparent,
+        animationSpec = tween(LoveBrainMotion.SELECTION_MS, easing = LoveBrainMotion.StandardEasing),
+        label = "field border"
+    )
+    val borderWidth by animateDpAsState(
+        targetValue = visual.borderWidth,
+        animationSpec = tween(LoveBrainMotion.SELECTION_MS, easing = LoveBrainMotion.StandardEasing),
+        label = "field stroke"
+    )
+    val haloColor = if (state == LbFieldVisualState.Error) palette.error else palette.accent
     val halo by animateColorAsState(
-        palette.accent.copy(alpha = if (state == LbFieldVisualState.Focused) 0.18f else 0f),
-        tween(LoveBrainMotion.COMPONENT_MS),
+        targetValue = haloColor.copy(alpha = if (state == LbFieldVisualState.Disabled) 0f else visual.haloAlpha),
+        animationSpec = tween(LoveBrainMotion.SELECTION_MS, easing = LoveBrainMotion.StandardEasing),
         label = "field halo"
     )
 
@@ -172,16 +209,17 @@ fun LbFieldInput(
             ),
         contentAlignment = Alignment.CenterStart,
         propagateMinConstraints = true
-    ) {        Box(
+    ) {
+        Box(
             modifier = Modifier
                 .fillMaxWidth()
-            .then(
-                // 单行框内框高跟随触控下限、但不高于标准行高：默认 48 时取 40（与改动前逐字相同），
-                // 面板压到 36 时内外同为 36——文字与光标靠盒内居中保持垂直居中。
-                // 多行框的内框下限是版式（贴顶 + 对称 10dp 内边距），不是触控下限，不跟随
-                if (isRow) Modifier.height(minOf(minTouchHeight, AppDimens.INPUT_ROW_HEIGHT_DP.dp))
-                else Modifier.heightIn(min = AppDimens.INPUT_ROW_HEIGHT_DP.dp)
-            )
+                .then(
+                    // 单行框与紧凑面板多行框内框下限均跟随触控下限且不高于标准行高：
+                    // 主应用默认 48 时取 40，悬浮面板压到 34 时内外同为 34——空框与单行文字居中起步；
+                    // 超过一行时通过内框外层 animateContentSize 向下平滑撑高至 maxLines 后内部滚动。
+                    if (isRow || compactMultiline) Modifier.heightIn(min = minBoxHeight)
+                    else Modifier.heightIn(min = AppDimens.INPUT_ROW_HEIGHT_DP.dp)
+                )
                 .loveBrainPress(enabled)
                 .drawWithContent {
                     if (halo.alpha > 0f) {
@@ -192,14 +230,26 @@ fun LbFieldInput(
                 .clip(shape)
                 .background(background)
                 .then(if (borderWidth > 0.dp) Modifier.border(borderWidth, borderColor, shape) else Modifier)
-                .padding(horizontal = Spacing.md, vertical = if (isRow) 0.dp else 10.dp)
+                .then(
+                    if (isRow || compactMultiline) {
+                        Modifier.animateContentSize(animationSpec = LoveBrainMotion.snappySpring())
+                    } else {
+                        Modifier
+                    }
+                )
+                .padding(
+                    start = Spacing.md,
+                    end = if (compactMultiline) Spacing.sm else Spacing.md,
+                    top = if (isRow) 0.dp else 8.dp,
+                    bottom = if (isRow) 0.dp else 8.dp
+                )
         ) {
             val trailingSlot = Modifier.padding(end = if (trailingAction != null) AppDimens.INPUT_TRAILING_SLOT_DP.dp else 0.dp)
             // 占位与可编辑节点叠放在同一个盒子里、共用同一行盒样式、由同一个父统一摆放：
             // 两者段落高一致时基线必然重合。不再各自 align(CenterStart)——那样两套独立居中，
             // 节点高度一变文字与光标就整体上下跳。
             // 单行框整行居中；多行框贴顶：多行框的高度随行数变，若仍垂直居中，首行会悬在
-            // 被撑高的框（如 62dp 的 textarea）中部，且每敲一个换行文字块就整体上移一次。
+            // 被撑高的框中部，且每敲一个换行文字块就整体上移一次。
             val textAlignment = if (isRow) Alignment.CenterStart else Alignment.TopStart
             Box(
                 modifier = Modifier.align(textAlignment).fillMaxWidth(),
@@ -228,6 +278,7 @@ fun LbFieldInput(
                         }
                     },
                     // 单行框走 Compose 单行分支：节点高恒等于段落高、无纵向滚动，IME 不被标成 MULTI_LINE。
+                    // 多行框保持 singleLine = false、ImeAction.Default，回车直接换行不拦截提交。
                     singleLine = isRow,
                     maxLines = maxLines,
                     keyboardOptions = KeyboardOptions(
@@ -238,9 +289,9 @@ fun LbFieldInput(
                     ),
                     enabled = enabled,
                     textStyle = fieldTextStyle.copy(color = visual.textColor),
+                    cursorBrush = SolidColor(palette.accent),
                     visualTransformation = if (passwordVisible) VisualTransformation.None
                         else PasswordVisualTransformation(),
-                    cursorBrush = SolidColor(palette.accent),
                     modifier = Modifier
                         .fillMaxWidth()
                         .then(
@@ -273,7 +324,19 @@ fun LbFieldInput(
                 )
             }
             trailingAction?.let {
-                Box(modifier = Modifier.align(Alignment.CenterEnd)) { it() }
+                // matchParentSize 避免 trailingAction 反向撑胖空框或单行高度；多行时贴底对齐末行不压文字
+                Box(
+                    modifier = if (isRow) {
+                        Modifier.align(Alignment.CenterEnd)
+                    } else {
+                        Modifier
+                            .matchParentSize()
+                            .align(Alignment.BottomEnd)
+                    },
+                    contentAlignment = if (isRow) Alignment.CenterEnd else Alignment.BottomEnd
+                ) {
+                    it()
+                }
             }
         }
     }

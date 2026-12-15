@@ -141,12 +141,7 @@ internal fun FloatingInitialScreen(
                     enabled = true,
                     actionEnabled = state.generating || state.providerReady,
                     actionIcon = if (state.generating) LbIcons.Stop else LbIcons.Send,
-                    actionPrimary = true,
-                    onImeDone = if (!state.generating && state.providerReady) {
-                        { onIntent(FloatingIntent.GenerateShare) }
-                    } else {
-                        null
-                    }
+                    actionPrimary = true
                 )
             } else {
                 PanelComposer(
@@ -414,12 +409,7 @@ private fun ShareComposerRow(
         enabled = true,
         actionEnabled = state.generating || state.providerReady,
         actionIcon = if (state.generating) LbIcons.Stop else LbIcons.Send,
-        actionPrimary = true,
-        onImeDone = if (!state.generating && state.providerReady) {
-            { onIntent(FloatingIntent.GenerateShare) }
-        } else {
-            null
-        }
+        actionPrimary = true
     )
 }
 
