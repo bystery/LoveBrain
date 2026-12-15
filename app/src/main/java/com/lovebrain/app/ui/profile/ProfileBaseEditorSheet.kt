@@ -1,6 +1,8 @@
 package com.lovebrain.app.ui.profile
 
 import androidx.compose.animation.AnimatedContent
+import androidx.compose.animation.AnimatedVisibilityScope
+import androidx.compose.animation.ExperimentalAnimationApi
 import androidx.compose.animation.core.tween
 import androidx.compose.animation.fadeIn
 import androidx.compose.animation.fadeOut
@@ -29,8 +31,10 @@ import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material3.Icon
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.CompositionLocalProvider
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.remember
 import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
@@ -42,7 +46,9 @@ import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.layout.ContentScale
 import androidx.compose.ui.platform.LocalFocusManager
+import androidx.compose.ui.platform.LocalHapticFeedback
 import androidx.compose.ui.platform.testTag
+import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.semantics.contentDescription
 import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.text.style.TextOverflow
@@ -63,6 +69,7 @@ import com.lovebrain.app.model.ProfileDraft
 import com.lovebrain.app.ui.knowledge.KnowledgeAssetImage
 import com.lovebrain.app.ui.knowledge.RoleAvatar
 
+@OptIn(ExperimentalAnimationApi::class)
 @Composable
 internal fun ProfileBaseEditorSheet(
     editor: ProfileSheetMode.BaseEditor,
@@ -76,9 +83,11 @@ internal fun ProfileBaseEditorSheet(
     // 滚动状态留在子页切换之外：从内嵌 MBTI/星座选择器返回时停留在原位，不回顶。
     val baseScroll = rememberScrollState()
     val focusManager = LocalFocusManager.current
+    val sheetModifier = LocalProfileSheetMotionScope.current?.profileSheetMotion() ?: Modifier
 
     AnimatedContent(
         targetState = picker,
+        modifier = sheetModifier,
         transitionSpec = {
             val forward = targetState != null
             val enter = fadeIn(
@@ -96,19 +105,21 @@ internal fun ProfileBaseEditorSheet(
         label = "profile base subpage"
     ) { localPicker ->
         if (localPicker != null) {
-            ProfileAssetPickerSheet(
-                picker = localPicker,
-                selected = if (localPicker == ProfilePicker.MBTI) editor.draft.mbti else editor.draft.zodiac,
-                saving = saving,
-                onDismiss = { picker = null },
-                onSelect = { value ->
-                    onChangeDraft {
-                        if (localPicker == ProfilePicker.MBTI) it.copy(mbti = value) else it.copy(zodiac = value)
-                    }
-                    picker = null
-                },
-                dismissLabel = "返回资料"
-            )
+            CompositionLocalProvider(LocalProfileSheetMotionScope provides this) {
+                ProfileAssetPickerSheet(
+                    picker = localPicker,
+                    selected = if (localPicker == ProfilePicker.MBTI) editor.draft.mbti else editor.draft.zodiac,
+                    saving = saving,
+                    onDismiss = { picker = null },
+                    onSelect = { value ->
+                        onChangeDraft {
+                            if (localPicker == ProfilePicker.MBTI) it.copy(mbti = value) else it.copy(zodiac = value)
+                        }
+                        picker = null
+                    },
+                    dismissLabel = "返回资料"
+                )
+            }
         } else {
             // 只发关闭意图：有未保存修改时 VM 会先弹「放弃修改？」确认层，此刻不能提前作废在途的选图请求；
             // 暂存头像的清理由 ProfilePhotoPicker 按草稿引用关系结算，不靠这里。
@@ -119,6 +130,7 @@ internal fun ProfileBaseEditorSheet(
                 tag = "profile_base_sheet",
                 enabled = !saving,
                 onDismiss = dismiss,
+                modifier = Modifier,
                 scrollState = baseScroll,
                 footer = {
                     ProfileSaveActions(saving, !saving && !photos.busy, error, dismiss) {

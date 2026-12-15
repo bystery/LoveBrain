@@ -167,7 +167,7 @@ internal fun resolvePanelErrorPresentation(
 ): PanelErrorPresentation {
     val msg = rawMessage.trim()
     val lower = msg.lowercase()
-    val likelyProviderConfig = !providerReady ||
+    val likelyProviderConfig =
         msg.contains("供应商") || msg.contains("API Key") || msg.contains("接口地址") ||
         msg.contains("余额") || msg.contains("模型不支持") || msg.contains("模型参数") ||
         lower.contains("401") || lower.contains("403") || lower.contains("invalid_api_key") ||
@@ -180,7 +180,7 @@ internal fun resolvePanelErrorPresentation(
         lower.contains("429") || lower.contains("rate limit")
     val likelyContent = msg.contains("安全过滤") || msg.contains("超过模型上限") ||
         msg.contains("内容太长") || msg.contains("解析")
-    val expandable = msg.length > 42 || msg.contains('\n')
+    val expandable = msg.length > 36 || msg.contains('\n')
     return when {
         likelyProviderConfig -> PanelErrorPresentation(
             title = "供应商或配置异常",
@@ -234,7 +234,7 @@ internal fun panelActionFillColor(
         outlined -> palette.card
         else -> palette.soft
     }
-    return base.copy(alpha = surfaceAlpha.coerceIn(0f, 1f))
+    return panelSurfaceColor(base, surfaceAlpha)
 }
 
 /** 按钮文字/图标色（纯函数：正文与核心图标永远满不透明，禁用态仅适度降对比而不随透明度变淡）。 */
@@ -274,14 +274,13 @@ internal val PanelButton = LoveBrainType.Button.copy(fontWeight = FontWeight(650
 
 /**
  * 面板里的输入框底色：[LbFieldInput] 的五态底取自调色板的 `soft` / `card` / `disabledBg`，
- * 这里把这三格统一乘上 [surfaceAlpha]——输入框的大面积底（含禁用态）跟外框一起淡，
- * 文字与焦点描边仍保持满不透明，主应用那边照旧完全不透明。
+ * 这里把 `soft` 与 `card` 统一乘上 [surfaceAlpha]（`disabledBg` 为 `soft.copy(alpha = 0.55f)` 派生色，随之等比变淡）——
+ * 输入框的大面积底（含禁用态）跟外框一起淡，文字与焦点描边仍保持满不透明，主应用那边照旧完全不透明。
  */
 internal fun panelFieldPalette(base: LoveBrainPalette, surfaceAlpha: Float): LoveBrainPalette =
     base.copy(
         soft = base.soft.copy(alpha = surfaceAlpha),
-        card = base.card.copy(alpha = surfaceAlpha),
-        disabledBg = base.disabledBg.copy(alpha = surfaceAlpha)
+        card = base.card.copy(alpha = surfaceAlpha)
     )
 
 @Composable

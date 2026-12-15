@@ -207,7 +207,7 @@ fun KnowledgeDetailScreen(
                         }
                     }
                 }
-                AnimatedVisibility(
+                androidx.compose.animation.AnimatedVisibility(
                     visible = tab == KnowledgeTab.RECORD && detail != null,
                     enter = fadeIn(tween(LoveBrainMotion.SELECTION_MS, easing = LoveBrainMotion.StandardEasing)) + scaleIn(
                         initialScale = 0.9f,

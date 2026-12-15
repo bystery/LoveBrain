@@ -1,5 +1,7 @@
 package com.lovebrain.app.ui.profile
 
+import androidx.compose.animation.AnimatedVisibilityScope
+import androidx.compose.animation.ExperimentalAnimationApi
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
 import androidx.compose.foundation.horizontalScroll
@@ -51,6 +53,7 @@ import com.lovebrain.app.feature.profile.ProfileIntent
 import com.lovebrain.app.feature.profile.ProfileSheetMode
 import com.lovebrain.app.model.ProfileCategory
 
+@OptIn(ExperimentalAnimationApi::class)
 @Composable
 internal fun ProfileCategorySheet(
     editor: ProfileSheetMode.CategoryEditor,
@@ -65,6 +68,7 @@ internal fun ProfileCategorySheet(
         tag = "profile_category_sheet",
         enabled = !saving,
         onDismiss = close,
+        modifier = LocalProfileSheetMotionScope.current?.profileSheetMotion() ?: Modifier,
         footer = {
             ProfileSaveActions(saving, !saving, error, close) { onIntent(ProfileIntent.SaveCategoryDraft) }
         }

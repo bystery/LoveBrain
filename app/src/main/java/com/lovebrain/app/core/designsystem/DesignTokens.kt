@@ -41,7 +41,7 @@ data class LoveBrainPalette(
     val error: Color get() = Color(0xFFB94A48)
     val success: Color get() = Color(0xFF3E7A55)
     val warning: Color get() = Color(0xFFC08435)
-    val disabledBg: Color get() = soft.copy(alpha = 0.55f)
+    val disabledBg: Color get() = soft.copy(alpha = soft.alpha * 0.55f)
 
     /** 悬浮窗派生色（随主题计算）。 */
     val accentDeep: Color get() = lerp(accent, dark, 0.22f)

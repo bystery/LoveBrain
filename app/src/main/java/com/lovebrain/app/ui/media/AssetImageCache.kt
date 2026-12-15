@@ -112,12 +112,16 @@ internal class AssetEvictionStore<V : Any>(private val maxKib: Int, private val 
         val retained: Boolean get() = retainCount > 0
     }
 
-    // accessOrder = true：get 命中即把键移到末尾，淘汰只从头遍历
-    private val entries = LinkedHashMap<String, Entry<V>>(16, 0.75f, true)
+    // 插入序 LinkedHashMap：peek O(1) 只读不刷新序；get 命中时 O(1) 移到末尾更新 LRU 序
+    private val entries = LinkedHashMap<String, Entry<V>>(16, 0.75f, false)
     private var lruKib = 0
 
     /** 命中返回并刷新 LRU 访问序。 */
-    fun get(key: String): V? = entries[key]?.value
+    fun get(key: String): V? {
+        val entry = entries.remove(key) ?: return null
+        entries[key] = entry
+        return entry.value
+    }
 
     /** 只读查询，不刷新 LRU 访问序（用于 load 路径避免把已有键误提成最近使用）。 */
     fun peek(key: String): V? = entries[key]?.value

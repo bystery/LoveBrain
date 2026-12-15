@@ -41,6 +41,7 @@ import androidx.compose.ui.draw.drawBehind
 import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.input.pointer.pointerInput
+import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.text.style.TextAlign
@@ -52,13 +53,35 @@ import com.lovebrain.app.core.designsystem.LoveBrainMotion
 import com.lovebrain.app.core.designsystem.LoveBrainTheme
 import com.lovebrain.app.core.designsystem.LoveBrainType
 
+/**
+ * 在外层 [androidx.compose.animation.AnimatedContent] 的 [AnimatedVisibilityScope] 内为抽屉根节点挂接进出场动效：
+ * 遮罩淡入淡出与抽屉轻滑淡入淡出各自独立，避免双重缩放裁切或嵌套 [androidx.compose.animation.AnimatedVisibility]。
+ */
 @OptIn(ExperimentalAnimationApi::class)
+@Composable
+internal fun AnimatedVisibilityScope.profileSheetMotion(): Modifier {
+    val animationsEnabled = LoveBrainMotion.durationScale(LocalContext.current) > 0f
+    if (!animationsEnabled) return Modifier
+    return Modifier
+        .animateEnterExit(
+            enter = fadeIn(tween(LoveBrainMotion.SELECTION_MS, easing = LoveBrainMotion.StandardEasing)),
+            exit = fadeOut(tween(LoveBrainMotion.EXIT_MS, easing = LoveBrainMotion.StandardEasing))
+        )
+        .animateEnterExit(
+            enter = fadeIn(tween(LoveBrainMotion.COMPONENT_MS, easing = LoveBrainMotion.StandardEasing)) +
+                slideInVertically(tween(LoveBrainMotion.COMPONENT_MS, easing = LoveBrainMotion.StandardEasing)) { it / 8 },
+            exit = fadeOut(tween(LoveBrainMotion.EXIT_MS, easing = LoveBrainMotion.StandardEasing)) +
+                slideOutVertically(tween(LoveBrainMotion.EXIT_MS, easing = LoveBrainMotion.StandardEasing)) { it / 8 }
+        )
+}
+
 @Composable
 internal fun ProfileSheet(
     title: String,
     tag: String,
     enabled: Boolean,
     onDismiss: () -> Unit,
+    modifier: Modifier = Modifier,
     dismissLabel: String = "关闭",
     subtitle: String? = null,
     scrollState: ScrollState = rememberScrollState(),
@@ -70,13 +93,9 @@ internal fun ProfileSheet(
     val inset = profileTopInset()
     BackHandler { if (enabled) onDismiss() }
 
-    Box(Modifier.fillMaxSize()) {
+    Box(modifier.fillMaxSize()) {
         Box(
             Modifier.matchParentSize()
-                .animateEnterExit(
-                    enter = fadeIn(tween(LoveBrainMotion.SELECTION_MS, easing = LoveBrainMotion.StandardEasing)),
-                    exit = fadeOut(tween(LoveBrainMotion.EXIT_MS, easing = LoveBrainMotion.StandardEasing))
-                )
                 .background(palette.dusk.copy(alpha = 0.54f))
                 .clickable(
                     interactionSource = remember { MutableInteractionSource() },
@@ -88,12 +107,6 @@ internal fun ProfileSheet(
             val sheetHeight = minOf(maxHeight * 0.94f, (maxHeight - inset).coerceAtLeast(0.dp))
             Column(
                 Modifier.align(Alignment.BottomCenter).widthIn(max = 560.dp).fillMaxWidth().heightIn(max = sheetHeight)
-                    .animateEnterExit(
-                        enter = fadeIn(tween(LoveBrainMotion.COMPONENT_MS, easing = LoveBrainMotion.StandardEasing)) +
-                            slideInVertically(tween(LoveBrainMotion.COMPONENT_MS, easing = LoveBrainMotion.StandardEasing)) { it / 8 },
-                        exit = fadeOut(tween(LoveBrainMotion.EXIT_MS, easing = LoveBrainMotion.StandardEasing)) +
-                            slideOutVertically(tween(LoveBrainMotion.EXIT_MS, easing = LoveBrainMotion.StandardEasing)) { it / 8 }
-                    )
                     .clip(shape).background(palette.paper).border(1.dp, palette.line.copy(alpha = 0.7f), shape).testTag(tag)
                     .pointerInput(Unit) { detectTapGestures(onTap = {}) }
             ) {

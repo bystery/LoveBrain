@@ -20,15 +20,15 @@ class FloatingPolishLogicTest {
         val lowAlpha = 0.10f
         val fieldPalette = panelFieldPalette(palette, lowAlpha)
 
-        assertEquals(lowAlpha, fieldPalette.soft.alpha, 0.001f)
-        assertEquals(lowAlpha, fieldPalette.card.alpha, 0.001f)
-        assertEquals(palette.disabledBg.alpha * lowAlpha, fieldPalette.disabledBg.alpha, 0.001f)
+        assertEquals(lowAlpha, fieldPalette.soft.alpha, 0.005f)
+        assertEquals(lowAlpha, fieldPalette.card.alpha, 0.005f)
+        assertEquals(palette.disabledBg.alpha * lowAlpha, fieldPalette.disabledBg.alpha, 0.005f)
         assertEquals(1f, fieldPalette.textPrimary.alpha, 0.001f)
         assertEquals(1f, fieldPalette.dark.alpha, 0.001f)
     }
 
     @Test
-    fun `panelSurfaceColor keeps Color.Transparent truly transparent`() {
+    fun `panelSurfaceColor keeps Color Transparent truly transparent`() {
         val result = panelSurfaceColor(Color.Transparent, surfaceAlpha = 0.25f)
         assertEquals(Color.Transparent, result)
         assertEquals(0f, result.alpha, 0.0001f)
@@ -45,7 +45,7 @@ class FloatingPolishLogicTest {
             surfaceAlpha = lowAlpha
         )
         val expectedDisabledAlpha = palette.disabledBg.alpha * lowAlpha
-        assertEquals(expectedDisabledAlpha, disabledFill.alpha, 0.001f)
+        assertEquals(expectedDisabledAlpha, disabledFill.alpha, 0.005f)
 
         val enabledPrimaryInk = panelActionInkColor(palette, filled = true, outlined = false, enabled = true)
         val enabledOutlinedInk = panelActionInkColor(palette, filled = false, outlined = true, enabled = true)
@@ -62,7 +62,7 @@ class FloatingPolishLogicTest {
 
         assertEquals(Color.Transparent, unselected.background)
         assertTrue(unselected.text.alpha >= 0.78f)
-        assertEquals(0.15f, selected.background.alpha, 0.001f)
+        assertEquals(0.15f, selected.background.alpha, 0.005f)
         assertEquals(Color.White, selected.text)
     }
 

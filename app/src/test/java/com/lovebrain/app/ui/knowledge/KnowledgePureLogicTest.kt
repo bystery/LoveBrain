@@ -626,13 +626,13 @@ class KnowledgePureLogicTest {
         val pad = 20f
         val step = 50f
         val height = 138f
-        val hitRadius = 28f
-        // 点 0 在 x=20，偏右 30px (=0.6*step) 仍直接命中
-        assertEquals(0, TrendLayout.nearestPointIndex(points, tapX = 50f, tapY = 10f, scrollPx = 0f, padPx = pad, stepPx = step, canvasHeightPx = height, hitRadiusPx = hitRadius))
-        // 点 1 在 x=70、score=80 (y≈35.7)，横向偏移 36px (0.72*step) 且纵向接近 → 2D 半径命中
-        assertEquals(1, TrendLayout.nearestPointIndex(points, tapX = 106f, tapY = 38f, scrollPx = 0f, padPx = pad, stepPx = step, canvasHeightPx = height, hitRadiusPx = hitRadius))
-        // 同样的横向偏移 36px 但纵向偏离过大 → 不误触相邻高低点
-        assertNull(TrendLayout.nearestPointIndex(points, tapX = 106f, tapY = 110f, scrollPx = 0f, padPx = pad, stepPx = step, canvasHeightPx = height, hitRadiusPx = hitRadius))
+        val hitRadius = 40f
+        // 点 0 在 x=20，边缘向左偏移 30px (=0.6*step <= 0.65*step) 仍直接命中
+        assertEquals(0, TrendLayout.nearestPointIndex(points, tapX = -10f, tapY = 10f, scrollPx = 0f, padPx = pad, stepPx = step, canvasHeightPx = height, hitRadiusPx = hitRadius))
+        // 点 2 在 x=120、score=50 (y=66.5)，边缘向右偏移 36px (0.72*step) 且纵向接近 → 2D 半径命中
+        assertEquals(2, TrendLayout.nearestPointIndex(points, tapX = 156f, tapY = 69f, scrollPx = 0f, padPx = pad, stepPx = step, canvasHeightPx = height, hitRadiusPx = hitRadius))
+        // 同样的横向偏移 36px 但纵向偏离过大 → 超过 2D 半径不误触
+        assertNull(TrendLayout.nearestPointIndex(points, tapX = 156f, tapY = 115f, scrollPx = 0f, padPx = pad, stepPx = step, canvasHeightPx = height, hitRadiusPx = hitRadius))
         // 空列表安全返回 null
         assertNull(TrendLayout.nearestPointIndex(emptyList(), tapX = 20f, tapY = 20f, scrollPx = 0f, padPx = pad, stepPx = step, canvasHeightPx = height, hitRadiusPx = hitRadius))
     }

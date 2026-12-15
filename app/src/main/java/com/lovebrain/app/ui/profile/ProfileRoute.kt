@@ -1,6 +1,9 @@
 package com.lovebrain.app.ui.profile
 
 import androidx.compose.animation.AnimatedContent
+import androidx.compose.animation.AnimatedVisibilityScope
+import androidx.compose.animation.EnterTransition
+import androidx.compose.animation.ExitTransition
 import androidx.compose.animation.core.tween
 import androidx.compose.animation.fadeIn
 import androidx.compose.animation.fadeOut
@@ -32,6 +35,7 @@ import androidx.compose.material3.SnackbarHostState
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.CompositionLocalProvider
 import androidx.compose.runtime.DisposableEffect
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.collectAsState
@@ -43,6 +47,7 @@ import androidx.compose.runtime.remember
 import androidx.compose.runtime.rememberUpdatedState
 import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.setValue
+import androidx.compose.runtime.staticCompositionLocalOf
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clipToBounds
@@ -50,6 +55,7 @@ import androidx.compose.ui.graphics.lerp
 import androidx.compose.ui.graphics.luminance
 import androidx.compose.ui.input.nestedscroll.nestedScroll
 import androidx.compose.ui.layout.onSizeChanged
+import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.platform.LocalHapticFeedback
 import androidx.compose.ui.platform.testTag
@@ -73,6 +79,9 @@ import com.lovebrain.app.viewmodel.ProfileViewModel
 private const val PROFILE_SHEET_SLIDE_DIVISOR = 12
 private val PROFILE_SHEET_MAX_SLIDE = 72.dp
 
+/** 把 [AnimatedContent] 提供的 [AnimatedVisibilityScope] 透传给内部抽屉与子页，使遮罩与面板各自按独立节奏进出场。 */
+internal val LocalProfileSheetMotionScope = staticCompositionLocalOf<AnimatedVisibilityScope?> { null }
+
 /** Reports the icon contrast for the visible profile top surface. True requests dark icons. */
 @Composable
 fun ProfileRoute(
@@ -84,6 +93,7 @@ fun ProfileRoute(
     val photos = rememberProfilePhotoPicker(viewModel, state)
     val haptics = LocalHapticFeedback.current
     val density = LocalDensity.current
+    val animationsEnabled = LoveBrainMotion.durationScale(LocalContext.current) > 0f
     val maxSlidePx = with(density) { PROFILE_SHEET_MAX_SLIDE.roundToPx() }
 
     // 方案 B：仅在编辑器保存成功并收起抽屉时给 1 次成功触感；失败留页不误震，选择器由选中事件单独给 1 次轻触感。
@@ -118,56 +128,62 @@ fun ProfileRoute(
             contentKey = { it::class },
             modifier = if (state.confirmDiscard) Modifier.clearAndSetSemantics { } else Modifier,
             transitionSpec = {
-                val slideOffset: (Int) -> Int = { height ->
-                    (height / PROFILE_SHEET_SLIDE_DIVISOR).coerceAtMost(maxSlidePx)
+                if (!animationsEnabled) {
+                    (EnterTransition.None togetherWith ExitTransition.None).using(null)
+                } else {
+                    val slideOffset: (Int) -> Int = { height ->
+                        (height / PROFILE_SHEET_SLIDE_DIVISOR).coerceAtMost(maxSlidePx)
+                    }
+                    val enter = fadeIn(
+                        tween(LoveBrainMotion.COMPONENT_MS, easing = LoveBrainMotion.StandardEasing)
+                    ) + slideInVertically(
+                        tween(LoveBrainMotion.COMPONENT_MS, easing = LoveBrainMotion.StandardEasing),
+                        initialOffsetY = slideOffset
+                    )
+                    val exit = fadeOut(
+                        tween(LoveBrainMotion.EXIT_MS, easing = LoveBrainMotion.StandardEasing)
+                    ) + slideOutVertically(
+                        tween(LoveBrainMotion.EXIT_MS, easing = LoveBrainMotion.StandardEasing),
+                        targetOffsetY = slideOffset
+                    )
+                    (enter togetherWith exit).using(null)
                 }
-                val enter = fadeIn(
-                    tween(LoveBrainMotion.COMPONENT_MS, easing = LoveBrainMotion.StandardEasing)
-                ) + slideInVertically(
-                    tween(LoveBrainMotion.COMPONENT_MS, easing = LoveBrainMotion.StandardEasing),
-                    initialOffsetY = slideOffset
-                )
-                val exit = fadeOut(
-                    tween(LoveBrainMotion.EXIT_MS, easing = LoveBrainMotion.StandardEasing)
-                ) + slideOutVertically(
-                    tween(LoveBrainMotion.EXIT_MS, easing = LoveBrainMotion.StandardEasing),
-                    targetOffsetY = slideOffset
-                )
-                (enter togetherWith exit).using(null)
             },
             label = "profile sheet"
         ) { sheet ->
             val disabled = state.saving || sheet::class != state.sheet::class
-            when (sheet) {
-                ProfileSheetMode.Closed -> Unit
-                is ProfileSheetMode.BaseEditor -> ProfileBaseEditorSheet(
-                    editor = sheet,
-                    saving = disabled,
-                    error = state.error,
-                    photos = photos,
-                    onChangeDraft = { transform -> viewModel.updateDraft(transform) },
-                    onIntent = viewModel::dispatch
-                )
-                is ProfileSheetMode.CategoryEditor -> ProfileCategorySheet(
-                    editor = sheet,
-                    saving = disabled,
-                    error = state.error,
-                    onIntent = viewModel::dispatch
-                )
-                ProfileSheetMode.MbtiPicker -> ProfileAssetPickerSheet(
-                    picker = ProfilePicker.MBTI,
-                    selected = state.profile.mbti,
-                    saving = disabled,
-                    onDismiss = { viewModel.dispatch(ProfileIntent.CloseSheet) },
-                    onSelect = { viewModel.dispatch(ProfileIntent.SelectMbti(it)) }
-                )
-                ProfileSheetMode.ZodiacPicker -> ProfileAssetPickerSheet(
-                    picker = ProfilePicker.ZODIAC,
-                    selected = state.profile.zodiac,
-                    saving = disabled,
-                    onDismiss = { viewModel.dispatch(ProfileIntent.CloseSheet) },
-                    onSelect = { viewModel.dispatch(ProfileIntent.SelectZodiac(it)) }
-                )
+            CompositionLocalProvider(LocalProfileSheetMotionScope provides this) {
+                when (sheet) {
+                    ProfileSheetMode.Closed -> Unit
+                    is ProfileSheetMode.BaseEditor -> ProfileBaseEditorSheet(
+                        editor = sheet,
+                        saving = disabled,
+                        error = state.error,
+                        photos = photos,
+                        onChangeDraft = { transform -> viewModel.updateDraft(transform) },
+                        onIntent = viewModel::dispatch
+                    )
+                    is ProfileSheetMode.CategoryEditor -> ProfileCategorySheet(
+                        editor = sheet,
+                        saving = disabled,
+                        error = state.error,
+                        onIntent = viewModel::dispatch
+                    )
+                    ProfileSheetMode.MbtiPicker -> ProfileAssetPickerSheet(
+                        picker = ProfilePicker.MBTI,
+                        selected = state.profile.mbti,
+                        saving = disabled,
+                        onDismiss = { viewModel.dispatch(ProfileIntent.CloseSheet) },
+                        onSelect = { viewModel.dispatch(ProfileIntent.SelectMbti(it)) }
+                    )
+                    ProfileSheetMode.ZodiacPicker -> ProfileAssetPickerSheet(
+                        picker = ProfilePicker.ZODIAC,
+                        selected = state.profile.zodiac,
+                        saving = disabled,
+                        onDismiss = { viewModel.dispatch(ProfileIntent.CloseSheet) },
+                        onSelect = { viewModel.dispatch(ProfileIntent.SelectZodiac(it)) }
+                    )
+                }
             }
         }
         SnackbarHost(

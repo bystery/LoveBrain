@@ -1,5 +1,7 @@
 package com.lovebrain.app.ui.profile
 
+import androidx.compose.animation.AnimatedVisibilityScope
+import androidx.compose.animation.ExperimentalAnimationApi
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
 import androidx.compose.foundation.layout.Arrangement
@@ -53,6 +55,7 @@ private val mbtiGroups = listOf(
     "探险家" to listOf("ISTP", "ISFP", "ESTP", "ESFP")
 )
 
+@OptIn(ExperimentalAnimationApi::class)
 @Composable
 internal fun ProfileAssetPickerSheet(
     picker: ProfilePicker,
@@ -63,11 +66,13 @@ internal fun ProfileAssetPickerSheet(
     dismissLabel: String = "关闭"
 ) {
     val haptics = rememberProfileHaptics()
+    val sheetModifier = LocalProfileSheetMotionScope.current?.profileSheetMotion() ?: Modifier
     ProfileSheet(
         title = "选择${picker.label}",
         tag = "profile_asset_sheet",
         enabled = !saving,
         onDismiss = onDismiss,
+        modifier = sheetModifier,
         dismissLabel = dismissLabel,
         footer = {
             ProfileSheetAction(
