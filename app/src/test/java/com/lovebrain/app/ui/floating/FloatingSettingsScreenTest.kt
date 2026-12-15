@@ -11,7 +11,6 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.focus.FocusManager
 import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.graphics.Color
-import androidx.compose.ui.graphics.isOpaque
 import androidx.compose.ui.platform.LocalFocusManager
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.semantics.Role
@@ -151,7 +150,7 @@ class FloatingSettingsScreenTest {
             val palette = LoveBrainDesignTokens.palette(theme)
             val unselected = settingsSegmentColors(isSelected = false, palette = palette, surfaceAlpha = 0.5f)
             assertEquals("未选中分段格底色必须直接是纯透明", Color.Transparent, unselected.background)
-            assertFalse("未选中分段格严禁变成不透明纯黑底", unselected.background.isOpaque)
+            assertFalse("未选中分段格严禁变成不透明纯黑底", unselected.background.alpha > 0f)
             assertEquals("透明底不得被覆写 alpha", 0f, unselected.background.alpha, 0.0001f)
             assertEquals("未选中文字必须使用清晰可读的 textSecondary", palette.textSecondary, unselected.text)
 
@@ -234,8 +233,8 @@ class FloatingSettingsScreenTest {
                 people = listOf(first),
                 intentionDraft = "周末见面",
                 settings = FloatingSettings(persistentIntention = PersistentIntention("周末见面", false))
-            )
-        ) { current, intent ->
+            ),
+            onStateIntent = { current, intent ->
             when (intent) {
                 is FloatingIntent.TogglePersistentIntention ->
                     current.copy(
@@ -252,7 +251,8 @@ class FloatingSettingsScreenTest {
                     )
                 else -> current
             }
-        }
+            }
+        )
 
         // 开关关闭：输入区收起，不画旧「保存」「清空意图」按钮
         rule.onNodeWithContentDescription("启用持续意图").performScrollTo().assertIsOff()
@@ -313,8 +313,8 @@ class FloatingSettingsScreenTest {
                 people = listOf(first),
                 intentionDraft = "旧意图",
                 settings = FloatingSettings(persistentIntention = PersistentIntention("旧意图", true))
-            )
-        ) { current, intent ->
+            ),
+            onStateIntent = { current, intent ->
             if (intent == FloatingIntent.AutoSavePersistentIntention) {
                 current.copy(
                     settings = current.settings.copy(
@@ -324,7 +324,8 @@ class FloatingSettingsScreenTest {
             } else {
                 current
             }
-        }
+            }
+        )
 
         rule.onNodeWithTag(INTENTION_INPUT).performScrollTo().assertIsDisplayed()
         rule.runOnIdle { assertTrue("初始无变更不应派发自动保存", intents.isEmpty()) }
@@ -398,8 +399,8 @@ class FloatingSettingsScreenTest {
                 people = listOf(first),
                 intentionDraft = "旧意图",
                 settings = FloatingSettings(persistentIntention = PersistentIntention("旧意图", true))
-            )
-        ) { current, intent ->
+            ),
+            onStateIntent = { current, intent ->
             if (intent == FloatingIntent.AutoSavePersistentIntention) {
                 current.copy(
                     settings = current.settings.copy(
@@ -409,7 +410,8 @@ class FloatingSettingsScreenTest {
             } else {
                 current
             }
-        }
+            }
+        )
 
         rule.onNode(hasSetTextAction()).performScrollTo().performClick()
         rule.waitForIdle()

@@ -26,6 +26,7 @@ import com.lovebrain.app.feature.floating.FloatingWindowSettings
 import com.lovebrain.app.feature.floating.PendingMessageRemoval
 import com.lovebrain.app.feature.floating.readFloatingWindowSettings
 import com.lovebrain.app.feature.floating.roundFingerprint
+import com.lovebrain.app.feature.floating.roundMessages
 import com.lovebrain.app.feature.floating.PanelScreen
 import com.lovebrain.app.feature.floating.ReplyGenerationProgress
 import com.lovebrain.app.feature.floating.RoundState
@@ -317,7 +318,7 @@ class FloatingWindowViewModel(
                     return
                 }
                 // Editing 与 Results 都支持删除；Results 删除保留候选，指纹失配 ⇒ isStale 自动置真
-                val messages = _uiState.value.roundMessages
+                val messages = _uiState.value.round.roundMessages
                 val index = messages.indexOfFirst { it.id == intent.messageId }
                 if (index < 0) return
                 // 先记下这一条与它的位置，撤销时原样放回；删掉最后一条会让轮次归 Empty，

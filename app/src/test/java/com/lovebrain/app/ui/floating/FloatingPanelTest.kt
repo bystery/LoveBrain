@@ -547,13 +547,9 @@ class FloatingPanelTest {
         rule.onNodeWithText("下一轮").assertIsDisplayed()
         rule.onNodeWithText(texts[1]).performTouchInput { click() }
         rule.runOnIdle {
-            assertEquals(listOf(FloatingIntent.ToggleSelectCandidate(candidates[1].id)), intents)
+            assertEquals(listOf(FloatingIntent.TapCandidate(candidates[1].id)), intents)
         }
-        intents.clear()
-        rule.onNodeWithTag(ResultsTags.COPY + candidates[1].id.value).performClick()
-        rule.runOnIdle {
-            assertEquals(listOf(FloatingIntent.CopyCandidate(candidates[1].id)), intents)
-        }
+        rule.onNodeWithTag("floating_copy_" + candidates[1].id.value).assertDoesNotExist()
     }
 
     @Test

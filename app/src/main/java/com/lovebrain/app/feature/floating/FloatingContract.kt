@@ -241,7 +241,7 @@ sealed interface FloatingIntent {
     data class UpdateShareMaterial(val text: String) : FloatingIntent
     data class ToggleShareType(val tag: String) : FloatingIntent
     data class ToggleShareStyle(val tag: String) : FloatingIntent
-    data object ToggleShareGoal(val tag: String) : FloatingIntent
+    data class ToggleShareGoal(val tag: String) : FloatingIntent
     data object GenerateShare : FloatingIntent
     /** 从分享生成中返回标签页：中断在途生成，仅切 phase，素材与已选标签全保留 */
     data object BackToShareTags : FloatingIntent

@@ -589,8 +589,8 @@ private fun ShareTags(state: FloatingUiState, onIntent: (FloatingIntent) -> Unit
     val groups = listOf(
         ShareGroup("类型", (state.guideCache?.shareTypes.orEmpty() + ShareTypes).distinct(),
             state.selectedShareTypes) { FloatingIntent.ToggleShareType(it) },
-        ShareGroup("风格", ShareStyles, state.selectedShareStyles) { FloatingIntent.ToggleShareStyle(it) },
-        ShareGroup("目的", ShareGoals, state.selectedShareGoals) { FloatingIntent.ToggleShareGoal(it) }
+        ShareGroup("风格", ShareStyles, state.selectedShareStyles) { tag -> FloatingIntent.ToggleShareStyle(tag) },
+        ShareGroup("目的", ShareGoals, state.selectedShareGoals) { tag -> FloatingIntent.ToggleShareGoal(tag) }
     )
     Column(Modifier.fillMaxWidth(), verticalArrangement = Arrangement.spacedBy(3.dp)) {
         groups.forEachIndexed { index, group ->

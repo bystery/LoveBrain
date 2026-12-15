@@ -6,6 +6,7 @@ import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.test.assertIsDisplayed
 import androidx.compose.ui.test.assertIsEnabled
 import androidx.compose.ui.test.assertIsNotEnabled
@@ -124,13 +125,13 @@ class FloatingInitialScreenTest {
 
     @Test
     fun `panel 1 shows provider missing in share tags when provider is not ready`() {
-        mount(
+        mount {
             FloatingUiState(
                 activePerson = person,
                 providerReady = false,
                 sharePhase = SharePhase.TAGS
             )
-        )
+        }
 
         rule.onNodeWithText("尚未配置可用的模型供应商").assertIsDisplayed()
         rule.onNodeWithContentDescription("生成分享建议").assertIsNotEnabled()
@@ -140,13 +141,13 @@ class FloatingInitialScreenTest {
 
     @Test
     fun `panel 1 wraps short content tightly without bottom blank gap`() {
-        mount(
+        mount {
             FloatingUiState(
                 activePerson = person,
                 providerReady = true,
                 sharePhase = SharePhase.IDLE
             )
-        )
+        }
 
         val rootBottom = with(rule.density) { 420.dp.toPx() }
         val resizeBottom = rule.onNodeWithTag(TEST_RESIZE_HANDLE).fetchSemanticsNode().boundsInRoot.bottom
@@ -158,7 +159,7 @@ class FloatingInitialScreenTest {
 
     @Test
     fun `panel 2 hides relation ring and tag bar with no standalone stop button or copy box`() {
-        mount(
+        mount {
             FloatingUiState(
                 activePerson = person,
                 providerReady = true,
@@ -166,7 +167,7 @@ class FloatingInitialScreenTest {
                 shareMaterial = "发现一家不错的店",
                 shareResults = sampleResults
             )
-        )
+        }
 
         // 隐藏左侧关系圆圈、建议盒与底部 #标签栏
         rule.onNodeWithContentDescription("当前阶段 ${person.phase.wireValue}").assertDoesNotExist()
@@ -236,7 +237,7 @@ class FloatingInitialScreenTest {
 
     @Test
     fun `panel 2 shows breathing placeholder while generating with empty results`() {
-        mount(
+        mount {
             FloatingUiState(
                 activePerson = person,
                 providerReady = true,
@@ -244,7 +245,7 @@ class FloatingInitialScreenTest {
                 generating = true,
                 shareResults = emptyList()
             )
-        )
+        }
 
         rule.onNodeWithTag(InitialShareTags.THINKING).assertIsDisplayed()
         rule.onNodeWithText("正在构思开场白…").assertIsDisplayed()
@@ -254,14 +255,14 @@ class FloatingInitialScreenTest {
 
     @Test
     fun `panel 2 tapping whole result row triggers copy and shows temporary check feedback`() {
-        mount(
+        mount {
             FloatingUiState(
                 activePerson = person,
                 providerReady = true,
                 sharePhase = SharePhase.RESULTS,
                 shareResults = sampleResults
             )
-        )
+        }
 
         val firstRow = rule.onNodeWithTag(InitialShareTags.RESULT_ITEM + 0)
         val listBounds = rule.onNodeWithTag(InitialShareTags.LIST).fetchSemanticsNode().boundsInRoot

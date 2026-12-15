@@ -20,6 +20,7 @@ import androidx.compose.ui.test.junit4.createComposeRule
 import androidx.compose.ui.test.onNodeWithContentDescription
 import androidx.compose.ui.test.onNodeWithTag
 import androidx.compose.ui.test.onNodeWithText
+import androidx.compose.ui.test.onRoot
 import androidx.compose.ui.test.performClick
 import androidx.compose.ui.test.performScrollToIndex
 import androidx.compose.ui.unit.dp
@@ -182,7 +183,7 @@ class FloatingResultsScreenTest {
         // 操作栏贴底
         assertTrue(
             "操作栏应贴近窗口底部：next=$next root=$root",
-            with(rule.density) { root.bottom - next.bottom < 40.dp.toPx() }
+            root.bottom - next.bottom < with(rule.density) { 40.dp.toPx() }
         )
     }
 
@@ -190,7 +191,7 @@ class FloatingResultsScreenTest {
     fun `tapping row dispatches TapCandidate, selected row shows bar and check, next round works without selection`() {
         val items = candidates(3)
         var state by mutableStateOf(results(items))
-        mount { state }
+        mount({ state })
 
         val next = rule.onNodeWithTag(ResultsTags.NEXT_ROUND)
         // 未手动选中任何条目时「下一轮」保持可用（默认记入第 1 条）
@@ -339,7 +340,7 @@ class FloatingResultsScreenTest {
     fun `regenerate and stop generation work with live incremental progress`() {
         val items = candidates(3)
         var state by mutableStateOf(results(items))
-        mount { state }
+        mount({ state })
 
         rule.onNodeWithTag(ResultsTags.REGENERATE).performClick()
         rule.runOnIdle {
@@ -411,7 +412,7 @@ class FloatingResultsScreenTest {
     @Test
     fun `thinking card is replaced in place by streaming card and gives way to real card when closed`() {
         var state by mutableStateOf(results(emptyList(), generating = true))
-        mount { state }
+        mount({ state })
 
         rule.onNodeWithTag(ResultsTags.THINKING).assertIsDisplayed()
         val thinkingTop = rule.onNodeWithTag(ResultsTags.THINKING).fetchSemanticsNode().boundsInRoot.top

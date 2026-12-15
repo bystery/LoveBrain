@@ -28,11 +28,15 @@ import com.lovebrain.app.feature.floating.FloatingWindowSettings
 import com.lovebrain.app.feature.floating.PanelScreen
 import com.lovebrain.app.feature.floating.ReplyGenerationProgress
 import com.lovebrain.app.feature.floating.RoundState
+import com.lovebrain.app.feature.floating.SharePhase
 import com.lovebrain.app.feature.floating.StreamingCandidate
+import com.lovebrain.app.feature.floating.roundAdvisorNote
+import com.lovebrain.app.feature.floating.roundMessages
 import com.lovebrain.app.model.CapturedMessage
 import com.lovebrain.app.model.CaptureSettings
 import com.lovebrain.app.model.CommitResult
 import com.lovebrain.app.model.CredentialRef
+import com.lovebrain.app.model.GenerationId
 import com.lovebrain.app.model.KnowledgeSnapshot
 import com.lovebrain.app.model.MessageRole
 import com.lovebrain.app.model.ModelConfig
@@ -1391,7 +1395,7 @@ class FloatingWindowViewModelPhase2Test {
 
         // 生成刚完成：指纹与输入一致 ⇒ 未过期
         assertFalse(results.isStale)
-        assertEquals(listOf("消息一"), results.roundMessages)
+        assertEquals(listOf("消息一"), results.roundMessages.map { it.text })
         assertEquals("", results.roundAdvisorNote)
         assertEquals(results.candidates.first().id, results.effectiveSelectedId)
 
