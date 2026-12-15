@@ -1,12 +1,14 @@
 package com.lovebrain.app.ui.profile
 
 import androidx.compose.animation.AnimatedContent
-import androidx.compose.animation.EnterTransition
 import androidx.compose.animation.core.tween
+import androidx.compose.animation.fadeIn
 import androidx.compose.animation.fadeOut
+import androidx.compose.animation.slideInVertically
+import androidx.compose.animation.slideOutVertically
 import androidx.compose.animation.togetherWith
+import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.background
-import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.BoxWithConstraints
 import androidx.compose.foundation.layout.Column
@@ -17,13 +19,18 @@ import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.heightIn
+import androidx.compose.foundation.layout.imePadding
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.statusBars
 import androidx.compose.foundation.layout.widthIn
 import androidx.compose.foundation.rememberScrollState
+import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.verticalScroll
+import androidx.compose.material3.SnackbarData
 import androidx.compose.material3.SnackbarHost
 import androidx.compose.material3.SnackbarHostState
+import androidx.compose.material3.Surface
+import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.DisposableEffect
 import androidx.compose.runtime.LaunchedEffect
@@ -31,8 +38,10 @@ import androidx.compose.runtime.collectAsState
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.key
 import androidx.compose.runtime.mutableIntStateOf
+import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.rememberUpdatedState
+import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
@@ -42,13 +51,17 @@ import androidx.compose.ui.graphics.luminance
 import androidx.compose.ui.input.nestedscroll.nestedScroll
 import androidx.compose.ui.layout.onSizeChanged
 import androidx.compose.ui.platform.LocalDensity
+import androidx.compose.ui.platform.LocalHapticFeedback
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.semantics.clearAndSetSemantics
+import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.dp
 import com.lovebrain.app.core.designsystem.LoveBrainMotion
 import com.lovebrain.app.core.designsystem.LoveBrainTheme
+import com.lovebrain.app.core.designsystem.LoveBrainType
 import com.lovebrain.app.core.designsystem.Spacing
 import com.lovebrain.app.feature.profile.ProfileEffect
 import com.lovebrain.app.feature.profile.ProfileIntent
@@ -56,6 +69,9 @@ import com.lovebrain.app.feature.profile.ProfileSheetMode
 import com.lovebrain.app.feature.profile.ProfileUiState
 import com.lovebrain.app.model.ProfileDraft
 import com.lovebrain.app.viewmodel.ProfileViewModel
+
+private const val PROFILE_SHEET_SLIDE_DIVISOR = 12
+private val PROFILE_SHEET_MAX_SLIDE = 72.dp
 
 /** Reports the icon contrast for the visible profile top surface. True requests dark icons. */
 @Composable
@@ -66,6 +82,24 @@ fun ProfileRoute(
     val state by viewModel.uiState.collectAsState()
     val messages = remember { SnackbarHostState() }
     val photos = rememberProfilePhotoPicker(viewModel, state)
+    val haptics = LocalHapticFeedback.current
+    val density = LocalDensity.current
+    val maxSlidePx = with(density) { PROFILE_SHEET_MAX_SLIDE.roundToPx() }
+
+    // 方案 B：仅在编辑器保存成功并收起抽屉时给 1 次成功触感；失败留页不误震，选择器由选中事件单独给 1 次轻触感。
+    val isEditorSheet = state.sheet is ProfileSheetMode.BaseEditor || state.sheet is ProfileSheetMode.CategoryEditor
+    var wasSavingEditor by rememberSaveable { mutableStateOf(false) }
+    LaunchedEffect(state.saving, isEditorSheet, state.sheet) {
+        if (state.saving && isEditorSheet) {
+            wasSavingEditor = true
+        } else if (wasSavingEditor && !state.saving) {
+            wasSavingEditor = false
+            if (state.sheet == ProfileSheetMode.Closed) {
+                profileSuccessHaptic(haptics)
+            }
+        }
+    }
+
     LaunchedEffect(viewModel) {
         viewModel.effects.collect { effect ->
             when (effect) {
@@ -84,7 +118,22 @@ fun ProfileRoute(
             contentKey = { it::class },
             modifier = if (state.confirmDiscard) Modifier.clearAndSetSemantics { } else Modifier,
             transitionSpec = {
-                (EnterTransition.None togetherWith fadeOut(tween(LoveBrainMotion.EXIT_MS))).using(null)
+                val slideOffset: (Int) -> Int = { height ->
+                    (height / PROFILE_SHEET_SLIDE_DIVISOR).coerceAtMost(maxSlidePx)
+                }
+                val enter = fadeIn(
+                    tween(LoveBrainMotion.COMPONENT_MS, easing = LoveBrainMotion.StandardEasing)
+                ) + slideInVertically(
+                    tween(LoveBrainMotion.COMPONENT_MS, easing = LoveBrainMotion.StandardEasing),
+                    initialOffsetY = slideOffset
+                )
+                val exit = fadeOut(
+                    tween(LoveBrainMotion.EXIT_MS, easing = LoveBrainMotion.StandardEasing)
+                ) + slideOutVertically(
+                    tween(LoveBrainMotion.EXIT_MS, easing = LoveBrainMotion.StandardEasing),
+                    targetOffsetY = slideOffset
+                )
+                (enter togetherWith exit).using(null)
             },
             label = "profile sheet"
         ) { sheet ->
@@ -121,7 +170,13 @@ fun ProfileRoute(
                 )
             }
         }
-        SnackbarHost(messages, Modifier.align(Alignment.BottomCenter).padding(Spacing.md))
+        SnackbarHost(
+            hostState = messages,
+            modifier = Modifier
+                .align(Alignment.BottomCenter)
+                .imePadding(),
+            snackbar = { data -> ProfileSnackbarCard(data) }
+        )
         if (state.confirmDiscard) {
             ProfileDiscardConfirm(
                 title = if (state.sheet is ProfileSheetMode.CategoryEditor) "放弃未保存的选择？" else "放弃未保存的修改？",
@@ -134,6 +189,32 @@ fun ProfileRoute(
                 }
             )
         }
+    }
+}
+
+/** 融合五套杂志纸感主题的自定义提示条：暖白卡底、细边框与高对比主墨色文字。 */
+@Composable
+private fun ProfileSnackbarCard(data: SnackbarData) {
+    val palette = LoveBrainTheme.colors
+    val shape = RoundedCornerShape(14.dp)
+    Surface(
+        modifier = Modifier
+            .widthIn(max = 480.dp)
+            .padding(horizontal = Spacing.lg, vertical = Spacing.sm),
+        shape = shape,
+        color = palette.card,
+        contentColor = palette.textPrimary,
+        border = BorderStroke(1.dp, palette.line.copy(alpha = 0.85f)),
+        shadowElevation = 4.dp
+    ) {
+        Text(
+            text = data.visuals.message,
+            modifier = Modifier.padding(horizontal = 16.dp, vertical = 12.dp),
+            style = LoveBrainType.Body13.copy(fontWeight = FontWeight.Medium),
+            color = palette.textPrimary,
+            maxLines = 3,
+            overflow = TextOverflow.Ellipsis
+        )
     }
 }
 
@@ -171,7 +252,8 @@ internal fun ProfileScreen(
             .coerceAtLeast(minOf(compact, full))
         val coverHeight = if (canReveal) rest + (full - rest) * cover.fraction else compact
         val coverAction = if (canReveal && full > rest && !state.hasOpenModal) {
-            Modifier.clickable(
+            Modifier.profileClickable(
+                enabled = true,
                 role = Role.Button,
                 onClickLabel = if (state.coverExpanded) "收起封面" else "展开封面"
             ) { onIntent(ProfileIntent.SetCoverExpanded(!state.coverExpanded)) }

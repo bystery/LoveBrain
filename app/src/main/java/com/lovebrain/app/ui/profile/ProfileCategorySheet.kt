@@ -2,29 +2,31 @@ package com.lovebrain.app.ui.profile
 
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
-import androidx.compose.foundation.clickable
 import androidx.compose.foundation.horizontalScroll
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.fillMaxWidth
-import androidx.compose.foundation.layout.sizeIn
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
+import androidx.compose.foundation.layout.sizeIn
 import androidx.compose.foundation.rememberScrollState
-import androidx.compose.foundation.selection.selectable
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.material3.Icon
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.remember
 import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.draw.drawWithCache
+import androidx.compose.ui.focus.FocusRequester
+import androidx.compose.ui.focus.focusRequester
 import androidx.compose.ui.geometry.CornerRadius
 import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.geometry.Size
@@ -32,8 +34,11 @@ import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.PathEffect
 import androidx.compose.ui.graphics.drawscope.Stroke
 import androidx.compose.ui.graphics.vector.ImageVector
+import androidx.compose.ui.platform.LocalFocusManager
+import androidx.compose.ui.platform.LocalHapticFeedback
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.semantics.Role
+import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import com.lovebrain.app.core.designsystem.LbFieldInput
@@ -90,6 +95,11 @@ internal fun ProfileChoiceGroupEditor(
     var showCustom by rememberSaveable(category, group.id) { mutableStateOf(false) }
     var input by rememberSaveable(category, group.id) { mutableStateOf("") }
     var error by rememberSaveable(category, group.id) { mutableStateOf<String?>(null) }
+    val customFocusRequester = remember { FocusRequester() }
+    val focusManager = LocalFocusManager.current
+    LaunchedEffect(showCustom) {
+        if (showCustom) customFocusRequester.requestFocus()
+    }
     val options = (custom + group.options + selected).distinct()
     Column(verticalArrangement = Arrangement.spacedBy(7.dp)) {
         ProfileFieldTitle(group.label, if (group.single) "单选" else "多选 · 已选 ${selected.size}")
@@ -127,13 +137,16 @@ internal fun ProfileChoiceGroupEditor(
                     placeholder = "输入自定义选项",
                     modifier = Modifier.weight(1f).testTag("profile_custom_input_${group.id}"),
                     hasError = error != null,
-                    enabled = enabled
+                    enabled = enabled,
+                    focusRequester = customFocusRequester,
+                    useCardSurface = true
                 )
                 ProfileSheetAction("添加", enabled) {
                     val clean = input.trim()
                     error = customOptionError(clean, options)
                     if (error == null) {
                         onIntent(ProfileIntent.AddCustomOption(category, group.id, clean))
+                        focusManager.clearFocus()
                         input = ""
                         showCustom = false
                     }
@@ -153,10 +166,17 @@ private fun ProfileChoiceOption(
     enabled: Boolean,
     onIntent: (ProfileIntent) -> Unit
 ) {
+    val haptics = LocalHapticFeedback.current
     ProfileOptionPill(
         option, enabled, selected = selected, icon = LbIcons.Check.takeIf { selected },
         role = if (group.single) Role.RadioButton else Role.Checkbox
-    ) { onIntent(ProfileIntent.ToggleChoice(category, group.id, option)) }
+    ) {
+        // 方案 B：切换选中项给 1 次轻触感；取消已选多项不重复震动。
+        if (group.single || !selected) {
+            profileSelectionHaptic(haptics)
+        }
+        onIntent(ProfileIntent.ToggleChoice(category, group.id, option))
+    }
 }
 
 @Composable
@@ -202,9 +222,9 @@ internal fun ProfileOptionPill(
         Modifier.border(1.dp, if (active && enabled) fill else palette.line, CircleShape)
     }
     val action = if (selected == null) {
-        Modifier.clickable(enabled = enabled, role = role, onClick = onClick)
+        Modifier.profileClickable(enabled = enabled, role = role, onClick = onClick)
     } else {
-        Modifier.selectable(selected, enabled = enabled, role = role, onClick = onClick)
+        Modifier.profileSelectable(selected = selected, enabled = enabled, role = role, onClick = onClick)
     }
     Row(
         modifier.clip(CircleShape).background(fill).then(border).then(action)
@@ -213,18 +233,40 @@ internal fun ProfileOptionPill(
         verticalAlignment = Alignment.CenterVertically
     ) {
         icon?.let { Icon(it, contentDescription = null, modifier = Modifier.size(12.dp), tint = ink) }
-        Text(label, color = ink, style = LoveBrainType.Button)
+        Text(
+            label,
+            color = ink,
+            style = LoveBrainType.Button,
+            maxLines = 2,
+            overflow = TextOverflow.Ellipsis
+        )
     }
 }
 
 @Composable
 internal fun ProfileFieldTitle(title: String, hint: String? = null) {
     Row(
-        Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceBetween,
+        Modifier.fillMaxWidth(),
+        horizontalArrangement = Arrangement.spacedBy(8.dp),
         verticalAlignment = Alignment.CenterVertically
     ) {
-        Text(title, style = LoveBrainType.Button, color = LoveBrainTheme.colors.dark)
-        hint?.let { Text(it, style = LoveBrainType.NavLabel, color = LoveBrainTheme.colors.textSecondary) }
+        Text(
+            title,
+            modifier = Modifier.weight(1f),
+            style = LoveBrainType.Button,
+            color = LoveBrainTheme.colors.dark,
+            maxLines = 2,
+            overflow = TextOverflow.Ellipsis
+        )
+        hint?.let {
+            Text(
+                it,
+                style = LoveBrainType.NavLabel,
+                color = LoveBrainTheme.colors.textSecondary,
+                maxLines = 1,
+                overflow = TextOverflow.Ellipsis
+            )
+        }
     }
 }
 

@@ -10,7 +10,6 @@ import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.padding
-import androidx.compose.foundation.selection.selectable
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
@@ -22,7 +21,6 @@ import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
-import androidx.compose.ui.unit.sp
 import com.lovebrain.app.core.designsystem.LoveBrainTheme
 import com.lovebrain.app.core.designsystem.LoveBrainType
 import com.lovebrain.app.feature.knowledge.CatalogKind
@@ -64,6 +62,7 @@ internal fun ProfileAssetPickerSheet(
     onSelect: (String?) -> Unit,
     dismissLabel: String = "关闭"
 ) {
+    val haptics = rememberProfileHaptics()
     ProfileSheet(
         title = "选择${picker.label}",
         tag = "profile_asset_sheet",
@@ -75,7 +74,10 @@ internal fun ProfileAssetPickerSheet(
                 label = "清空${picker.label}",
                 enabled = !saving && selected != null,
                 modifier = Modifier.fillMaxWidth().padding(start = 16.dp, end = 16.dp, bottom = 12.dp)
-            ) { onSelect(null) }
+            ) {
+                if (selected != null) profileSelectionHaptic(haptics)
+                onSelect(null)
+            }
         }
     ) {
         val groups = when (picker) {
@@ -90,12 +92,16 @@ internal fun ProfileAssetPickerSheet(
                 options.chunked(3).forEach { entries ->
                     Row(horizontalArrangement = Arrangement.spacedBy(7.dp)) {
                         entries.forEach { entry ->
+                            val isSelected = entry.value == selected
                             ProfileAssetOption(
                                 entry = entry,
-                                selected = entry.value == selected,
+                                selected = isSelected,
                                 enabled = !saving,
                                 modifier = Modifier.weight(1f),
-                                onClick = { onSelect(entry.value) }
+                                onClick = {
+                                    if (!isSelected) profileSelectionHaptic(haptics)
+                                    onSelect(entry.value)
+                                }
                             )
                         }
                         repeat(3 - entries.size) { Spacer(Modifier.weight(1f)) }
@@ -119,7 +125,7 @@ private fun ProfileAssetOption(
     Column(
         modifier.clip(shape).background(if (selected) palette.soft else palette.card)
             .border(if (selected) 2.dp else 1.dp, if (selected) palette.action else palette.line, shape)
-            .selectable(selected, enabled = enabled, role = Role.RadioButton, onClick = onClick)
+            .profileSelectable(selected = selected, enabled = enabled, role = Role.RadioButton, onClick = onClick)
             .testTag("profile_asset_${entry.value}").padding(5.dp),
         horizontalAlignment = Alignment.CenterHorizontally,
         verticalArrangement = Arrangement.spacedBy(2.dp)
@@ -130,7 +136,7 @@ private fun ProfileAssetOption(
         Text(entry.value, style = LoveBrainType.NavLabelActive, color = palette.dark, maxLines = 1)
         Text(
             if (entry.title == entry.value) entry.note else entry.title,
-            style = LoveBrainType.NavLabel.copy(fontSize = 9.sp),
+            style = LoveBrainType.NavLabel,
             color = palette.textSecondary,
             maxLines = 1,
             overflow = TextOverflow.Ellipsis

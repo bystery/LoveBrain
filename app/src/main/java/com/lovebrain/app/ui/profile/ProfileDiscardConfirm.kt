@@ -5,10 +5,8 @@ import androidx.compose.animation.core.animateFloatAsState
 import androidx.compose.animation.core.tween
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
-import androidx.compose.foundation.clickable
-import androidx.compose.foundation.interaction.MutableInteractionSource
+import androidx.compose.foundation.gestures.detectTapGestures
 import androidx.compose.foundation.layout.Arrangement
-import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.BoxWithConstraints
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
@@ -28,6 +26,7 @@ import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.graphicsLayer
+import androidx.compose.ui.input.pointer.pointerInput
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.unit.dp
@@ -49,26 +48,44 @@ internal fun ProfileDiscardConfirm(
 ) {
     BackHandler(onBack = onKeepEditing)
     val palette = LoveBrainTheme.colors
+    val haptics = rememberProfileHaptics()
     val shape = RoundedCornerShape(18.dp)
     var entered by remember { mutableStateOf(false) }
-    val alpha by animateFloatAsState(
-        if (entered) 1f else 0f, tween(LoveBrainMotion.SELECTION_MS), label = "profile discard scrim"
+    val scrimAlpha by animateFloatAsState(
+        if (entered) 1f else 0f,
+        tween(LoveBrainMotion.SELECTION_MS, easing = LoveBrainMotion.StandardEasing),
+        label = "profile discard scrim"
+    )
+    val cardAlpha by animateFloatAsState(
+        if (entered) 1f else 0f,
+        tween(LoveBrainMotion.SELECTION_MS, easing = LoveBrainMotion.StandardEasing),
+        label = "profile discard alpha"
+    )
+    val cardScale by animateFloatAsState(
+        if (entered) 1f else 0.94f,
+        tween(LoveBrainMotion.COMPONENT_MS, easing = LoveBrainMotion.StandardEasing),
+        label = "profile discard scale"
     )
     LaunchedEffect(Unit) { entered = true }
 
     BoxWithConstraints(
         Modifier.fillMaxSize().testTag("profile_discard_confirm")
-            .graphicsLayer { this.alpha = alpha }
             .background(palette.dusk.copy(alpha = 0.54f))
-            // 遮罩吃掉点击但不做任何事：误触遮罩正是这一层要挡的事
-            .clickable(interactionSource = remember { MutableInteractionSource() }, indication = null, onClick = {}),
+            .graphicsLayer { alpha = scrimAlpha }
+            // 遮罩吃掉点击但不做任何事：误触遮罩正是这一层要挡的事（不挂 clickable 避免读屏聚焦到空遮罩）
+            .pointerInput(Unit) { detectTapGestures(onTap = {}) },
         contentAlignment = Alignment.Center
     ) {
         Column(
             // 最小宽度不得超过可用宽度：分屏 / 折叠态下 maxWidth 可能比 240dp 还窄
-            Modifier.widthIn(min = minOf(240.dp, maxWidth - 48.dp), max = minOf(maxWidth - 48.dp, 340.dp))
+            Modifier.widthIn(min = minOf(240.dp, (maxWidth - 48.dp).coerceAtLeast(0.dp)), max = minOf((maxWidth - 48.dp).coerceAtLeast(0.dp), 340.dp))
+                .graphicsLayer {
+                    alpha = cardAlpha
+                    scaleX = cardScale
+                    scaleY = cardScale
+                }
                 .clip(shape).background(palette.paper).border(1.dp, palette.line.copy(alpha = 0.7f), shape)
-                .clickable(interactionSource = remember { MutableInteractionSource() }, indication = null, onClick = {})
+                .pointerInput(Unit) { detectTapGestures(onTap = {}) }
                 .padding(horizontal = 20.dp, vertical = 18.dp),
             horizontalAlignment = Alignment.CenterHorizontally
         ) {
@@ -87,7 +104,15 @@ internal fun ProfileDiscardConfirm(
             )
             Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
                 ProfileSheetAction("继续编辑", true, Modifier.weight(1f).testTag("profile_discard_keep"), onClick = onKeepEditing)
-                ProfileSheetAction("放弃修改", true, Modifier.weight(1f).testTag("profile_discard_ok"), onClick = onDiscard)
+                ProfileSheetAction(
+                    "放弃修改",
+                    true,
+                    Modifier.weight(1f).testTag("profile_discard_ok"),
+                    onClick = {
+                        profileConfirmHaptic(haptics)
+                        onDiscard()
+                    }
+                )
             }
         }
     }
