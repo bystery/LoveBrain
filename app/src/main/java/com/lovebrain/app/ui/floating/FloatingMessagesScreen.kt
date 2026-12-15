@@ -60,6 +60,7 @@ import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.input.pointer.pointerInput
 import androidx.compose.ui.platform.LocalDensity
+import androidx.compose.ui.platform.LocalHapticFeedback
 import androidx.compose.ui.platform.LocalView
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.semantics.Role
@@ -115,7 +116,7 @@ internal fun FloatingMessagesScreen(
     val note = state.round.roundAdvisorNote
 
     val hapticView = LocalView.current
-    val haptic = { LoveBrainHaptics.threshold(hapticView) }
+    val haptics = LocalHapticFeedback.current
     val density = LocalDensity.current.density
 
     val list = rememberLazyListState()
@@ -238,7 +239,8 @@ internal fun FloatingMessagesScreen(
                     ?: if (scrollPx != 0) requestedScrollPx else 0f
                 reorderTo?.let { to ->
                     onIntent(FloatingIntent.MoveMessage(id, to))
-                    haptic()
+                    // 方案 B 触觉：仅跨过相邻行交换阈值时给单次最轻离散反馈，绝不逐帧震动
+                    LoveBrainHaptics.threshold(haptics)
                 }
                 scrollPx
             }
@@ -326,7 +328,7 @@ internal fun FloatingMessagesScreen(
                                     edgeSpeedPx = 0f
                                     pendingSwapFrom = -1
                                     dragSession++
-                                    haptic()
+                                    LoveBrainHaptics.confirm(hapticView)
                                 }
                             },
                             onDrag = { change, amount ->
@@ -351,7 +353,7 @@ internal fun FloatingMessagesScreen(
                                 .fillMaxWidth()
                                 .padding(horizontal = 6.dp, vertical = 4.dp),
                             style = PanelLabel,
-                            color = LoveBrainTheme.colors.muted,
+                            color = LoveBrainTheme.colors.textSecondary,
                             maxLines = 1,
                             overflow = TextOverflow.Ellipsis
                         )
@@ -376,7 +378,6 @@ internal fun FloatingMessagesScreen(
                         isDragged = isDragged,
                         draggedOffsetY = { dragOffsetY },
                         playEnter = shouldPlayEnter,
-                        onSwipeCommit = { haptic() },
                         onIntent = onIntent,
                         modifier = if (isDragged) Modifier.zIndex(1f) else Modifier.animateItemPlacement()
                     )
@@ -465,10 +466,10 @@ private fun MessageActionBar(
                 )
             }
         }
-        val (primaryLabel, primaryIntent) = when {
-            state.generating -> "停止生成" to FloatingIntent.StopGeneration
-            state.editingAdvisorNote -> "确认补充" to FloatingIntent.ConfirmAdvisorNote
-            else -> "生成回复" to FloatingIntent.GenerateReply
+        val (primaryLabel, primaryIntent, primaryVisualEmphasis) = when {
+            state.generating -> Triple("停止生成", FloatingIntent.StopGeneration, true)
+            state.editingAdvisorNote -> Triple("确认补充", FloatingIntent.ConfirmAdvisorNote, true)
+            else -> Triple("生成回复", FloatingIntent.GenerateReply, hasMessages)
         }
         val primaryTag = when {
             state.generating -> MESSAGE_STOP_TAG
@@ -481,7 +482,7 @@ private fun MessageActionBar(
             modifier = Modifier
                 .weight(7.5f)
                 .testTag(primaryTag),
-            primary = true,
+            primary = primaryVisualEmphasis,
             fillWidth = true,
             enabled = when {
                 state.generating -> true
@@ -543,14 +544,15 @@ private fun RemovalUndoRow(onIntent: (FloatingIntent) -> Unit) {
     val surfaceAlpha = LocalPanelSurfaceAlpha.current
     Row(
         Modifier.fillMaxWidth()
-            .background(palette.soft.copy(alpha = surfaceAlpha), RoundedCornerShape(MotionTokens.RadiusSm))
+            .background(panelSurfaceColor(palette.soft, surfaceAlpha), RoundedCornerShape(MotionTokens.RadiusSm))
+            .border(1.dp, panelBorderColor(palette.line, surfaceAlpha), RoundedCornerShape(MotionTokens.RadiusSm))
             .padding(start = 9.dp),
         verticalAlignment = Alignment.CenterVertically
     ) {
         Text(
             "已删除一条消息",
             Modifier.weight(1f),
-            style = PanelLabel, color = palette.textSecondary,
+            style = PanelLabel, color = palette.textPrimary.copy(alpha = 0.86f),
             maxLines = 1, overflow = TextOverflow.Ellipsis
         )
         PanelAction(
@@ -585,6 +587,7 @@ private fun MessageInputRow(
         supplement = false,
         actionIcon = LbIcons.FloatingPlus,
         actionPrimary = true,
+        actionEmphasized = !state.generating && state.inputDraft.isNotBlank(),
         onImeDone = null,
         maxLines = 3
     )
@@ -601,8 +604,8 @@ private fun AdvisorNoteComposer(
     onIntent: (FloatingIntent) -> Unit
 ) {
     val palette = LoveBrainTheme.colors
-    val hapticView = LocalView.current
     val clearInteraction = remember { MutableInteractionSource() }
+    val clearScale by panelPressScale(clearInteraction)
     PanelField(
         inputId = "advisor_note",
         value = state.advisorNoteDraft,
@@ -637,11 +640,9 @@ private fun AdvisorNoteComposer(
                             interactionSource = clearInteraction,
                             indication = null,
                             role = Role.Button,
-                            onClickLabel = "清空补充"
-                        ) {
-                            LoveBrainHaptics.threshold(hapticView)
-                            onIntent(FloatingIntent.UpdateAdvisorNoteDraft(""))
-                        }
+                            onClickLabel = "清空补充",
+                            onClick = { onIntent(FloatingIntent.UpdateAdvisorNoteDraft("")) }
+                        )
                         .testTag(MESSAGE_CLEAR_NOTE_TAG)
                         .semantics { contentDescription = "清空补充" },
                     contentAlignment = Alignment.Center
@@ -649,7 +650,12 @@ private fun AdvisorNoteComposer(
                     Icon(
                         imageVector = LbIcons.Close,
                         contentDescription = null,
-                        modifier = Modifier.size(14.dp),
+                        modifier = Modifier
+                            .size(14.dp)
+                            .graphicsLayer {
+                                scaleX = clearScale
+                                scaleY = clearScale
+                            },
                         tint = palette.textSecondary
                     )
                 }
@@ -672,7 +678,6 @@ private fun MessageBubble(
     isDragged: Boolean,
     draggedOffsetY: () -> Float,
     playEnter: Boolean,
-    onSwipeCommit: () -> Unit,
     onIntent: (FloatingIntent) -> Unit,
     modifier: Modifier = Modifier
 ) {
@@ -683,8 +688,8 @@ private fun MessageBubble(
     // 气泡圆角：朝向发言者的一侧是 5dp 短角，其余三角 11dp（other 左上短、mine 右上短）。
     val shape = if (mine) RoundedCornerShape(11.dp, 5.dp, 11.dp, 11.dp)
     else RoundedCornerShape(5.dp, 11.dp, 11.dp, 11.dp)
-    val bubbleColor = (if (mine) FloatingSemantics.Outgoing else palette.card).copy(alpha = surfaceAlpha)
-    val bubbleBorder = if (mine) FloatingSemantics.OutgoingLine else palette.line
+    val bubbleColor = panelSurfaceColor(if (mine) FloatingSemantics.Outgoing else palette.card, surfaceAlpha)
+    val bubbleBorder = panelBorderColor(if (mine) FloatingSemantics.OutgoingLine else palette.line, surfaceAlpha)
     val bubbleInk = if (mine) FloatingSemantics.OutgoingInk else palette.textPrimary
     val lift by animateFloatAsState(if (isDragged) 1.03f else 1f, label = "dragLift")
 
@@ -710,7 +715,6 @@ private fun MessageBubble(
     val latestMessageId by rememberUpdatedState(message.id)
     val latestRole by rememberUpdatedState(message.role)
     val latestOnIntent by rememberUpdatedState(onIntent)
-    val latestOnSwipeCommit by rememberUpdatedState(onSwipeCommit)
 
     var rawSwipeOffsetPx by remember(message.id) { mutableFloatStateOf(0f) }
     val isSwipeDragging = !isDragged && rawSwipeOffsetPx != 0f
@@ -753,16 +757,14 @@ private fun MessageBubble(
                     if (!latestSwipeEnabled) return@draggable
                     when (resolveMessageSwipeAction(latestRole, settledOffset, swipeThresholdPx)) {
                         MessageSwipeAction.TOGGLE_ROLE -> {
-                            latestOnSwipeCommit()
                             latestOnIntent(
                                 FloatingIntent.ToggleMessageRole(
                                     latestMessageId,
-                                    if (latestRole == MessageRole.OTHER) MessageRole.SELF else MessageRole.OTHER
+                                    if (latestRole == MessageRole.SELF) MessageRole.OTHER else MessageRole.SELF
                                 )
                             )
                         }
                         MessageSwipeAction.DELETE -> {
-                            latestOnSwipeCommit()
                             latestOnIntent(FloatingIntent.RemoveMessage(latestMessageId))
                         }
                         MessageSwipeAction.NONE -> Unit
@@ -870,7 +872,7 @@ private fun BoxScope.SwipeRevealUnderlay(
                     modifier = Modifier
                         .padding(horizontal = 6.dp)
                         .clip(RoundedCornerShape(MotionTokens.RadiusSm))
-                        .background(palette.accentSoft.copy(alpha = LocalPanelSurfaceAlpha.current))
+                        .background(panelSurfaceColor(palette.accentSoft, LocalPanelSurfaceAlpha.current))
                         .padding(horizontal = 7.dp, vertical = 4.dp),
                     style = PanelMicro,
                     color = palette.accentDeep,
@@ -882,7 +884,7 @@ private fun BoxScope.SwipeRevealUnderlay(
                     Modifier
                         .padding(horizontal = 6.dp)
                         .clip(RoundedCornerShape(MotionTokens.RadiusSm))
-                        .background(palette.error.copy(alpha = 0.14f * LocalPanelSurfaceAlpha.current))
+                        .background(panelSurfaceColor(palette.error.copy(alpha = 0.14f), LocalPanelSurfaceAlpha.current))
                         .padding(horizontal = 8.dp, vertical = 5.dp),
                     contentAlignment = Alignment.Center
                 ) {
@@ -909,10 +911,25 @@ private fun MessageAvatar(
     modifier: Modifier = Modifier
 ) {
     val palette = LoveBrainTheme.colors
+    val surfaceAlpha = LocalPanelSurfaceAlpha.current
+    val interaction = remember { MutableInteractionSource() }
+    val pressScale by panelPressScale(interaction)
     Box(
-        modifier.size(23.dp).clip(RoundedCornerShape(7.dp))
-            .background(palette.soft.copy(alpha = LocalPanelSurfaceAlpha.current))
-            .clickable(enabled = enabled, role = Role.Button, onClick = onClick)
+        modifier.size(23.dp)
+            .graphicsLayer {
+                scaleX = pressScale
+                scaleY = pressScale
+            }
+            .clip(RoundedCornerShape(7.dp))
+            .background(panelSurfaceColor(palette.soft, surfaceAlpha))
+            .border(1.dp, panelBorderColor(palette.line, surfaceAlpha), RoundedCornerShape(7.dp))
+            .clickable(
+                enabled = enabled,
+                interactionSource = interaction,
+                indication = null,
+                role = Role.Button,
+                onClick = onClick
+            )
             .semantics { contentDescription = if (mine) "我，点击切换消息归属" else "对方，点击切换消息归属" },
         contentAlignment = Alignment.Center
     ) {
@@ -928,15 +945,28 @@ private fun MessageAvatar(
 @Composable
 private fun AdvisorNote(note: String, enabled: Boolean, onIntent: (FloatingIntent) -> Unit) {
     val palette = LoveBrainTheme.colors
+    val surfaceAlpha = LocalPanelSurfaceAlpha.current
+    val interaction = remember { MutableInteractionSource() }
+    val pressScale by panelPressScale(interaction)
+    val shape = RoundedCornerShape(MotionTokens.RadiusSm)
     Row(
         Modifier
             .fillMaxWidth()
             .animateContentSize(animationSpec = LoveBrainMotion.snappySpring())
-            .clip(RoundedCornerShape(MotionTokens.RadiusSm))
-            .background(palette.soft.copy(alpha = 0.5f * LocalPanelSurfaceAlpha.current))
-            .clickable(enabled = enabled, role = Role.Button) {
-                onIntent(FloatingIntent.SetEditingAdvisorNote(true))
+            .graphicsLayer {
+                scaleX = pressScale
+                scaleY = pressScale
             }
+            .clip(shape)
+            .background(panelSurfaceColor(palette.soft, surfaceAlpha * 0.65f))
+            .border(1.dp, panelBorderColor(palette.line, surfaceAlpha * 0.8f), shape)
+            .clickable(
+                enabled = enabled,
+                interactionSource = interaction,
+                indication = null,
+                role = Role.Button,
+                onClick = { onIntent(FloatingIntent.SetEditingAdvisorNote(true)) }
+            )
             .padding(horizontal = 8.dp, vertical = 3.dp),
         verticalAlignment = Alignment.CenterVertically
     ) {

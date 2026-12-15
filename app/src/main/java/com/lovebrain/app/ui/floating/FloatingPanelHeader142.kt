@@ -17,9 +17,9 @@ import androidx.compose.animation.animateColorAsState
 import androidx.compose.animation.core.Animatable
 import androidx.compose.animation.core.AnimationVector2D
 import androidx.compose.animation.core.TwoWayConverter
-import androidx.compose.animation.core.animateFloatAsState
 import androidx.compose.animation.core.tween
 import androidx.compose.foundation.background
+import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.interaction.MutableInteractionSource
 import androidx.compose.foundation.interaction.collectIsPressedAsState
@@ -57,7 +57,6 @@ import androidx.compose.ui.graphics.vector.rememberVectorPainter
 import androidx.compose.ui.layout.onGloballyPositioned
 import androidx.compose.ui.layout.positionInParent
 import androidx.compose.ui.platform.LocalDensity
-import androidx.compose.ui.platform.LocalHapticFeedback
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.res.painterResource
 import androidx.compose.ui.semantics.Role
@@ -77,7 +76,6 @@ import kotlinx.coroutines.coroutineScope
 import kotlinx.coroutines.launch
 import com.lovebrain.app.R
 import com.lovebrain.app.core.designsystem.LbIcons
-import com.lovebrain.app.core.designsystem.LoveBrainHaptics
 import com.lovebrain.app.core.designsystem.LoveBrainMotion
 import com.lovebrain.app.core.designsystem.LoveBrainTheme
 import com.lovebrain.app.core.designsystem.loveBrainHover
@@ -241,6 +239,7 @@ private fun PanelHeaderSegmentedTabs(
             .height(PanelHeaderPillHeight)
             .clip(PanelHeaderPillShape)
             .background(palette.soft.copy(alpha = alpha * 0.7f), PanelHeaderPillShape)
+            .border(1.dp, panelBorderColor(palette.line, alpha), PanelHeaderPillShape)
             .padding(PanelHeaderPillPad)
     ) {
         if (pillOffsetX.value.isSpecified && pillWidth.value.isSpecified) {
@@ -277,7 +276,7 @@ private fun PanelHeaderSegmentedTabs(
                         }
                     },
                     onClick = {
-                        LoveBrainHaptics.threshold(haptics)
+                        // 方案 B 触觉：普通切 Tab 只做视觉按压，不额外震动
                         if (!isTabSelected) {
                             latestOnSelect(tab.screen)
                         }
@@ -299,14 +298,9 @@ private fun PanelHeaderSegment(
 ) {
     val palette = LoveBrainTheme.colors
     val interaction = remember { MutableInteractionSource() }
-    val pressed by interaction.collectIsPressedAsState()
-    val scale by animateFloatAsState(
-        targetValue = if (pressed) LoveBrainMotion.SCALE_PRESS else 1f,
-        animationSpec = LoveBrainMotion.press(pressed),
-        label = "headerTabPress"
-    )
+    val scale by panelPressScale(interaction)
     val labelColor by animateColorAsState(
-        targetValue = if (selected) Color.White else palette.textSecondary,
+        targetValue = if (selected) Color.White else palette.textPrimary.copy(alpha = 0.84f),
         animationSpec = tween(
             durationMillis = LoveBrainMotion.SELECTION_MS,
             easing = LoveBrainMotion.StandardEasing
@@ -367,7 +361,7 @@ private fun PanelHeaderSegment(
 }
 
 /**
- * ⚙ / 返回 / 收起：无底色透明紧凑图标按钮（按压缩放 + 极轻按压反馈），无厚重方块底色。
+ * ⚙ / 返回 / 收起：无底色透明紧凑图标按钮（按压缩放，方案 B 普通展开/收起不震动）。
  */
 @Composable
 private fun PanelHeadButton(
@@ -376,17 +370,12 @@ private fun PanelHeadButton(
     onClick: () -> Unit
 ) {
     val palette = LoveBrainTheme.colors
-    val haptics = LocalHapticFeedback.current
     val interaction = remember { MutableInteractionSource() }
     val pressed by interaction.collectIsPressedAsState()
-    val scale by animateFloatAsState(
-        targetValue = if (pressed) LoveBrainMotion.SCALE_PRESS else 1f,
-        animationSpec = LoveBrainMotion.press(pressed),
-        label = "headBtnPress"
-    )
-    val iconTint = if (pressed) palette.accent else palette.textSecondary
+    val scale by panelPressScale(pressed)
+    val iconTint = if (pressed) palette.accent else palette.textPrimary.copy(alpha = 0.82f)
     val boxModifier = if (pressed) {
-        Modifier.clip(PanelHeadButtonShape).background(palette.action.copy(alpha = 0.10f), PanelHeadButtonShape)
+        Modifier.clip(PanelHeadButtonShape).background(palette.action.copy(alpha = 0.12f), PanelHeadButtonShape)
     } else {
         Modifier.clip(PanelHeadButtonShape)
     }
@@ -398,10 +387,7 @@ private fun PanelHeadButton(
                 interactionSource = interaction,
                 indication = null,
                 role = Role.Button,
-                onClick = {
-                    LoveBrainHaptics.threshold(haptics)
-                    onClick()
-                }
+                onClick = onClick
             ),
         contentAlignment = Alignment.Center
     ) {

@@ -1,5 +1,10 @@
 package com.lovebrain.app.ui.floating
 
+import androidx.compose.animation.core.RepeatMode
+import androidx.compose.animation.core.animateFloat
+import androidx.compose.animation.core.infiniteRepeatable
+import androidx.compose.animation.core.rememberInfiniteTransition
+import androidx.compose.animation.core.tween
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.padding
 import androidx.compose.material3.Text
@@ -12,8 +17,10 @@ import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.text.TextStyle
 import androidx.compose.ui.unit.dp
+import com.lovebrain.app.core.designsystem.LoveBrainMotion
 import com.lovebrain.app.core.designsystem.LoveBrainTheme
 import kotlinx.coroutines.delay
 
@@ -23,16 +30,12 @@ private object TypewriterDimens {
 }
 
 /**
- * 流式逐字显示组件（自 v1.4.2 移植并主题化）：模仿打字机效果，逐字渐显。
+ * 流式逐字显示组件：模仿打字机效果，逐字渐显。
  *
- * 它为什么是一个独立的所有者：变化理由是**逐字渲染的节奏**——追赶步长（长文本快进、
- * 短文本逐字）、帧间隔、光标 500ms 一跳。调"打字机看起来多快"只动这一处，
+ * 变化理由只在于**逐字渲染的节奏**——追赶步长（长文本快进、短文本逐字）、帧间隔与光标呼吸节拍；
  * 与挂它的版面（悬浮窗结果屏的流式候选文本）长什么样无关。
  *
- * 主题化：光标颜色取 [LoveBrainTheme.colors.accent]，随主应用 5 套主题变色；
- * 不引入 FloatingTokens142（那是悬浮窗 142 亮色令牌，打字机不该被它钉死）。
- * [color] 缺省走主题 accent，也可显式覆盖。
- *
+ * 主题化：光标颜色默认跟随当前主题 [LoveBrainTheme.colors.accent]，也可通过 [color] 显式指定正文与光标色。
  * 实现：用 LaunchedEffect 跟踪上一次显示长度，每次新文本到达时逐步增长显示字符数。
  */
 @Composable
@@ -68,7 +71,7 @@ internal fun StreamingTypewriterText(
 
     val displayText = if (displayedLength <= text.length) text.take(displayedLength) else text
 
-    // 带闪烁光标的文本
+    // 带平滑呼吸光标的文本（仅在流式吐字期间显示，追赶完成后自然消失）
     Row(verticalAlignment = Alignment.Top) {
         Text(
             text = displayText,
@@ -76,20 +79,24 @@ internal fun StreamingTypewriterText(
             style = style,
             maxLines = maxLines
         )
-        // 光标闪烁动画：只在还在逐字显示时闪烁，全部显示后光标消失
         if (displayText.length < text.length) {
-            var cursorVisible by remember { mutableStateOf(true) }
-            LaunchedEffect(Unit) {
-                while (true) {
-                    delay(500)
-                    cursorVisible = !cursorVisible
-                }
-            }
+            val cursorTransition = rememberInfiniteTransition(label = "typewriterCursor")
+            val cursorAlpha by cursorTransition.animateFloat(
+                initialValue = 1f,
+                targetValue = 0.2f,
+                animationSpec = infiniteRepeatable(
+                    animation = tween(durationMillis = 480, easing = LoveBrainMotion.StandardEasing),
+                    repeatMode = RepeatMode.Reverse
+                ),
+                label = "typewriterCursorAlpha"
+            )
             Text(
                 text = "▎",
-                color = if (cursorVisible) color else Color.Transparent,
+                color = color,
                 style = style,
-                modifier = Modifier.padding(start = TypewriterDimens.CURSOR_START_PAD_DP.dp)
+                modifier = Modifier
+                    .padding(start = TypewriterDimens.CURSOR_START_PAD_DP.dp)
+                    .graphicsLayer { alpha = cursorAlpha }
             )
         }
     }

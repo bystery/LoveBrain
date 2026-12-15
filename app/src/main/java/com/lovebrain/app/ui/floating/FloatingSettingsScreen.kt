@@ -3,7 +3,6 @@ package com.lovebrain.app.ui.floating
 import androidx.compose.animation.AnimatedVisibility
 import androidx.compose.animation.animateColorAsState
 import androidx.compose.animation.core.animateDpAsState
-import androidx.compose.animation.core.animateFloatAsState
 import androidx.compose.animation.core.tween
 import androidx.compose.animation.expandVertically
 import androidx.compose.animation.fadeIn
@@ -19,7 +18,6 @@ import androidx.compose.foundation.gestures.detectHorizontalDragGestures
 import androidx.compose.foundation.gestures.detectTapGestures
 import androidx.compose.foundation.horizontalScroll
 import androidx.compose.foundation.interaction.MutableInteractionSource
-import androidx.compose.foundation.interaction.collectIsPressedAsState
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
@@ -62,6 +60,7 @@ import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.geometry.Size
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.StrokeCap
+import androidx.compose.ui.graphics.drawscope.Stroke
 import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.input.pointer.pointerInput
 import androidx.compose.ui.platform.LocalView
@@ -338,30 +337,34 @@ private fun SettingsGroupTitle(text: String, modifier: Modifier = Modifier) {
     )
 }
 
-/** 分组卡：1dp line 细描边 + 13dp 圆角 + 纯透明底，无投影。 */
+/** 分组卡：1dp line 细描边（随面板透明度联动）+ 13dp 圆角 + 纯透明底，无投影。 */
 @Composable
 private fun SettingsGroupCard(
     modifier: Modifier = Modifier,
     content: @Composable () -> Unit
 ) {
     val palette = LoveBrainTheme.colors
+    val surfaceAlpha = LocalPanelSurfaceAlpha.current
     val shape = RoundedCornerShape(Radius.Lg)
     Column(
         modifier
             .fillMaxWidth()
             .clip(shape)
             .background(Color.Transparent, shape)
-            .border(1.dp, palette.line, shape)
+            .border(1.dp, panelBorderColor(palette.line, surfaceAlpha), shape)
             .padding(horizontal = Gap.lg, vertical = Gap.xs)
     ) {
         content()
     }
 }
 
-/** 行分隔线：line 再淡一档（`.settings-row` 的 `line 75%`）。 */
+/** 行分隔线：line 随面板透明度联动淡出一档（75%）。 */
 @Composable
 private fun SettingsRowDivider() {
-    HorizontalDivider(thickness = 1.dp, color = LoveBrainTheme.colors.line.copy(alpha = 0.75f))
+    HorizontalDivider(
+        thickness = 1.dp,
+        color = panelBorderColor(LoveBrainTheme.colors.line, LocalPanelSurfaceAlpha.current * 0.75f)
+    )
 }
 
 /** 设置行：铺满宽 + 版式下限；不画外框、不垫横向 padding。 */
@@ -382,7 +385,7 @@ private fun SettingsRowLabel(text: String, modifier: Modifier = Modifier) {
 
 /**
  * 36×20 开关（`ProviderSection.MiniSwitch` 的几何）。外层 ≥48 见方只买热区与语义
- * （`toggleable` + `Role.Switch`），里面那颗 36×20 胶囊才是看得见的样子。开=主题色，关=line。
+ * （`toggleable` + `Role.Switch`），里面那颗 36×20 胶囊才是看得见的样子。开=主题色，关=line + 描边。
  */
 @Composable
 private fun SettingsSwitch(
@@ -394,10 +397,16 @@ private fun SettingsSwitch(
     val surfaceAlpha = LocalPanelSurfaceAlpha.current
     val view = LocalView.current
     val interaction = remember { MutableInteractionSource() }
+    val pressScale by panelPressScale(interaction)
     val trackColor by animateColorAsState(
-        targetValue = (if (checked) palette.action else palette.line).copy(alpha = surfaceAlpha),
+        targetValue = panelSurfaceColor(if (checked) palette.action else palette.line, surfaceAlpha),
         animationSpec = tween(LoveBrainMotion.SELECTION_MS, easing = LoveBrainMotion.StandardEasing),
         label = "settingsSwitchTrack"
+    )
+    val trackBorder by animateColorAsState(
+        targetValue = if (checked) Color.Transparent else panelBorderColor(palette.ringTrack, surfaceAlpha),
+        animationSpec = tween(LoveBrainMotion.SELECTION_MS, easing = LoveBrainMotion.StandardEasing),
+        label = "settingsSwitchBorder"
     )
     val thumbOffset by animateDpAsState(
         targetValue = if (checked) {
@@ -429,8 +438,13 @@ private fun SettingsSwitch(
             Modifier
                 .size(Dimens.SwitchTrackWidth, Dimens.SwitchTrackHeight)
                 .testTag(SettingsTags.SWITCH_TRACK)
+                .graphicsLayer {
+                    scaleX = pressScale
+                    scaleY = pressScale
+                }
                 .clip(CircleShape)
                 .background(trackColor)
+                .border(1.dp, trackBorder, CircleShape)
         ) {
             Box(
                 Modifier
@@ -449,17 +463,20 @@ private fun SettingsSwitch(
  * 透明度滑杆（自绘）：label + 细轨滑杆 + 百分比读数。
  *
  * 屏上是真透明度（0% = 完全不透明），盘上与回调仍是不透明度；换算走 [PanelBackdropOpacity]。
- * 拖动跨格（5% 吸附）实时回调 [onOpacityChange]，所见即所得；连续落在同一格不重发。
+ * 跨过离散 5% 刻度时给单次极轻离散反馈（方案 B），绝不逐像素触发。
  */
 @Composable
 private fun SettingsOpacityEntry(opacityPercent: Int, onOpacityChange: (Int) -> Unit) {
     val palette = LoveBrainTheme.colors
+    val surfaceAlpha = LocalPanelSurfaceAlpha.current
+    val view = LocalView.current
     val transparentEnd = PanelBackdropOpacity.transparencyOf(PanelBackdropOpacity.MIN_PERCENT)
     val opaqueEnd = PanelBackdropOpacity.transparencyOf(PanelBackdropOpacity.MAX_PERCENT)
     val span = transparentEnd - opaqueEnd
     val emitOpacity by rememberUpdatedState(onOpacityChange)
     var draggingTransparency by remember { mutableStateOf<Int?>(null) }
     var lastStepped by remember { mutableStateOf<Int?>(null) }
+    var lastHapticOpacity by remember { mutableStateOf<Int?>(null) }
     val shownTransparency = draggingTransparency ?: PanelBackdropOpacity.transparencyOf(opacityPercent)
     val percentReadout = "$shownTransparency%"
     val sliderName = "透明度 $percentReadout"
@@ -467,6 +484,10 @@ private fun SettingsOpacityEntry(opacityPercent: Int, onOpacityChange: (Int) -> 
         draggingTransparency = PanelBackdropOpacity.transparencyOf(stepped)
         if (lastStepped != stepped) {
             lastStepped = stepped
+            if (lastHapticOpacity != stepped) {
+                lastHapticOpacity = stepped
+                LoveBrainHaptics.threshold(view)
+            }
             emitOpacity(stepped)
         }
     }
@@ -501,6 +522,7 @@ private fun SettingsOpacityEntry(opacityPercent: Int, onOpacityChange: (Int) -> 
                 }
                 .pointerInput(opaqueEnd, transparentEnd) {
                     detectTapGestures(onTap = { offset ->
+                        lastHapticOpacity = null
                         commitStepped(
                             PanelBackdropOpacity.fromTransparencyPercent(
                                 sliderTransparencyAt(
@@ -513,6 +535,7 @@ private fun SettingsOpacityEntry(opacityPercent: Int, onOpacityChange: (Int) -> 
                 .pointerInput(opaqueEnd, transparentEnd) {
                     detectHorizontalDragGestures(
                         onDragStart = { offset ->
+                            lastHapticOpacity = null
                             commitStepped(
                                 PanelBackdropOpacity.fromTransparencyPercent(
                                     sliderTransparencyAt(
@@ -524,10 +547,12 @@ private fun SettingsOpacityEntry(opacityPercent: Int, onOpacityChange: (Int) -> 
                         onDragEnd = {
                             draggingTransparency = null
                             lastStepped = null
+                            lastHapticOpacity = null
                         },
                         onDragCancel = {
                             draggingTransparency = null
                             lastStepped = null
+                            lastHapticOpacity = null
                         }
                     ) { change, _ ->
                         change.consume()
@@ -543,18 +568,21 @@ private fun SettingsOpacityEntry(opacityPercent: Int, onOpacityChange: (Int) -> 
             contentAlignment = Alignment.Center
         ) {
             val fraction = if (span <= 0) 0f else ((shownTransparency - opaqueEnd) / span.toFloat()).coerceIn(0f, 1f)
+            val trackInk = panelBorderColor(palette.line, surfaceAlpha)
+            val thumbOutline = panelBorderColor(palette.ringTrack, surfaceAlpha)
             Canvas(Modifier.fillMaxWidth().height(Dimens.SliderVisible)) {
                 val centerY = size.height / 2f
                 val stroke = Dimens.Track.toPx()
                 val radius = Dimens.Thumb.toPx() / 2f
                 val start = radius
                 val end = (size.width - radius).coerceAtLeast(start + 1f)
-                drawLine(palette.line, Offset(start, centerY), Offset(end, centerY), stroke, StrokeCap.Round)
+                drawLine(trackInk, Offset(start, centerY), Offset(end, centerY), stroke, StrokeCap.Round)
                 val thumbX = start + (end - start) * fraction
                 if (fraction > 0f) {
                     drawLine(palette.action, Offset(start, centerY), Offset(thumbX, centerY), stroke, StrokeCap.Round)
                 }
                 drawCircle(Color.White, radius, Offset(thumbX, centerY))
+                drawCircle(thumbOutline, radius, Offset(thumbX, centerY), style = Stroke(1.dp.toPx()))
                 drawCircle(
                     palette.action,
                     (radius - Dimens.ThumbRing.toPx()).coerceAtLeast(0f),
@@ -582,21 +610,33 @@ private fun sliderTransparencyAt(x: Float, width: Float, radiusPx: Float, opaque
     return opaqueEnd + (span * fraction).roundToInt()
 }
 
-/** 分段轨道（`.reply-layout-switch` 的皮）：soft 浅底 34dp 高，格子直接透明，选中才实心。 */
+/** 分段轨道（`.reply-layout-switch` 的皮）：soft 浅底 + 同高细描边 34dp 高，格子直接透明，选中才实心。 */
 @Composable
 private fun SettingsSegmentedPill(modifier: Modifier = Modifier, content: @Composable RowScope.() -> Unit) {
     val palette = LoveBrainTheme.colors
     val surfaceAlpha = LocalPanelSurfaceAlpha.current
+    val borderColor = panelBorderColor(palette.line, surfaceAlpha)
     Row(
-        modifier.heightIn(min = Dimens.RowMin).drawBehind {
-            val strip = Dimens.TrackVisible.toPx()
-            drawRoundRect(
-                color = palette.soft.copy(alpha = surfaceAlpha),
-                topLeft = Offset(0f, (size.height - strip) / 2f),
-                size = Size(size.width, strip),
-                cornerRadius = CornerRadius(Radius.Md.toPx())
-            )
-        },
+        modifier
+            .heightIn(min = Dimens.RowMin)
+            .drawBehind {
+                val strip = Dimens.TrackVisible.toPx()
+                val top = (size.height - strip) / 2f
+                val corner = CornerRadius(Radius.Md.toPx())
+                drawRoundRect(
+                    color = panelSurfaceColor(palette.soft, surfaceAlpha),
+                    topLeft = Offset(0f, top),
+                    size = Size(size.width, strip),
+                    cornerRadius = corner
+                )
+                drawRoundRect(
+                    color = borderColor,
+                    topLeft = Offset(0f, top),
+                    size = Size(size.width, strip),
+                    cornerRadius = corner,
+                    style = Stroke(width = 1.dp.toPx())
+                )
+            },
         verticalAlignment = Alignment.CenterVertically
     ) {
         Row(
@@ -608,7 +648,7 @@ private fun SettingsSegmentedPill(modifier: Modifier = Modifier, content: @Compo
     }
 }
 
-/** 分段格视觉色解析：未选中恒为纯 [Color.Transparent]（绝不覆写 alpha 变纯黑）配 [LoveBrainPalette.textSecondary]。 */
+/** 分段格视觉色解析：未选中恒为纯 [Color.Transparent]（绝不覆写 alpha 变纯黑）配清晰可读文字。 */
 internal data class SettingsSegmentColors(
     val background: Color,
     val text: Color
@@ -620,12 +660,12 @@ internal fun settingsSegmentColors(
     surfaceAlpha: Float
 ): SettingsSegmentColors = SettingsSegmentColors(
     background = if (isSelected) palette.action.copy(alpha = surfaceAlpha) else Color.Transparent,
-    text = if (isSelected) Color.White else palette.textSecondary
+    text = if (isSelected) Color.White else palette.textPrimary.copy(alpha = 0.80f)
 )
 
 /**
- * 分段的一格：可见 28dp，外盒垫到 48 只买热区；选中主题色实心底白字，
- * 未选中直接使用 [Color.Transparent]（严禁 `.copy(alpha = ...)`）配清晰可读的 [LoveBrainPalette.textSecondary]。
+ * 分段的一格：可见 28dp，外盒垫到 48 只买热区；按压缩放统一走 [panelPressScale]，
+ * 仅切换到新档位时触发一次轻离散触觉（方案 B）。
  */
 @Composable
 private fun SettingsSegmentCell(
@@ -644,12 +684,7 @@ private fun SettingsSegmentCell(
         label = "segmentCellBg"
     )
     val interaction = remember { MutableInteractionSource() }
-    val pressed by interaction.collectIsPressedAsState()
-    val scale by animateFloatAsState(
-        targetValue = if (pressed) LoveBrainMotion.SCALE_PRESS else 1f,
-        animationSpec = LoveBrainMotion.press(pressed),
-        label = "segmentCellPress"
-    )
+    val scale by panelPressScale(interaction)
     Box(
         Modifier
             .heightIn(min = Dimens.RowMin)
@@ -658,8 +693,10 @@ private fun SettingsSegmentCell(
                 indication = null,
                 role = Role.Tab,
                 onClick = {
-                    LoveBrainHaptics.threshold(view)
-                    onClick()
+                    if (!isSelected) {
+                        LoveBrainHaptics.threshold(view)
+                        onClick()
+                    }
                 }
             )
             .semantics { selected = isSelected },
@@ -675,6 +712,13 @@ private fun SettingsSegmentCell(
                 }
                 .clip(SegmentCell.Shape)
                 .background(animatedBg, SegmentCell.Shape)
+                .then(
+                    if (isSelected) {
+                        Modifier.border(1.dp, panelBorderColor(palette.action, surfaceAlpha), SegmentCell.Shape)
+                    } else {
+                        Modifier
+                    }
+                )
                 .padding(horizontal = Gap.md),
             contentAlignment = Alignment.Center
         ) {
@@ -806,17 +850,11 @@ private fun SettingsPersonCapsule(
 ) {
     val palette = LoveBrainTheme.colors
     val surfaceAlpha = LocalPanelSurfaceAlpha.current
-    val view = LocalView.current
     val interaction = remember { MutableInteractionSource() }
-    val pressed by interaction.collectIsPressedAsState()
-    val scale by animateFloatAsState(
-        targetValue = if (pressed) LoveBrainMotion.SCALE_PRESS else 1f,
-        animationSpec = LoveBrainMotion.press(pressed),
-        label = "personCapsulePress"
-    )
+    val scale by panelPressScale(interaction)
     val shape = RoundedCornerShape(Radius.Full)
     val bgColor by animateColorAsState(
-        targetValue = if (isSelected) palette.action.copy(alpha = surfaceAlpha) else palette.soft.copy(alpha = surfaceAlpha),
+        targetValue = panelSurfaceColor(if (isSelected) palette.action else palette.soft, surfaceAlpha),
         animationSpec = tween(LoveBrainMotion.SELECTION_MS, easing = LoveBrainMotion.StandardEasing),
         label = "personCapsuleBg"
     )
@@ -833,10 +871,7 @@ private fun SettingsPersonCapsule(
                 interactionSource = interaction,
                 indication = null,
                 role = Role.Button,
-                onClick = {
-                    LoveBrainHaptics.threshold(view)
-                    onClick()
-                }
+                onClick = onClick
             )
             .semantics { selected = isSelected },
         contentAlignment = Alignment.Center
@@ -850,7 +885,7 @@ private fun SettingsPersonCapsule(
                 }
                 .clip(shape)
                 .background(bgColor, shape)
-                .border(1.dp, borderColor, shape)
+                .border(1.dp, panelBorderColor(borderColor, surfaceAlpha), shape)
                 .padding(horizontal = Dimens.PersonCapsulePadH, vertical = Dimens.PersonCapsulePadV),
             verticalAlignment = Alignment.CenterVertically,
             horizontalArrangement = Arrangement.spacedBy(Gap.xs)
@@ -981,8 +1016,8 @@ private fun SettingsIntentionEntry(
 @Composable
 private fun SettingsIntentionClearButton(onClick: () -> Unit) {
     val palette = LoveBrainTheme.colors
-    val view = LocalView.current
     val interaction = remember { MutableInteractionSource() }
+    val pressScale by panelPressScale(interaction)
     Box(
         modifier = Modifier
             .size(Dimens.ClearTouchSize)
@@ -992,10 +1027,7 @@ private fun SettingsIntentionClearButton(onClick: () -> Unit) {
                 indication = null,
                 role = Role.Button,
                 onClickLabel = "清空持续意图",
-                onClick = {
-                    LoveBrainHaptics.threshold(view)
-                    onClick()
-                }
+                onClick = onClick
             )
             .testTag(SettingsTags.INTENTION_CLEAR)
             .semantics { contentDescription = "清空持续意图" },
@@ -1004,7 +1036,12 @@ private fun SettingsIntentionClearButton(onClick: () -> Unit) {
         Icon(
             imageVector = LbIcons.Close,
             contentDescription = null,
-            modifier = Modifier.size(Dimens.ClearIconSize),
+            modifier = Modifier
+                .size(Dimens.ClearIconSize)
+                .graphicsLayer {
+                    scaleX = pressScale
+                    scaleY = pressScale
+                },
             tint = palette.textSecondary
         )
     }
@@ -1023,6 +1060,7 @@ private fun SettingsUsageCard(
     modifier: Modifier = Modifier
 ) {
     val palette = LoveBrainTheme.colors
+    val surfaceAlpha = LocalPanelSurfaceAlpha.current
     val shape = RoundedCornerShape(Radius.Lg)
 
     Column(
@@ -1030,7 +1068,7 @@ private fun SettingsUsageCard(
             .fillMaxWidth()
             .clip(shape)
             .background(Color.Transparent, shape)
-            .border(1.dp, palette.line, shape)
+            .border(1.dp, panelBorderColor(palette.line, surfaceAlpha), shape)
             .padding(horizontal = 10.dp, vertical = 10.dp)
     ) {
         if (usageStat == null) {
@@ -1111,8 +1149,8 @@ private fun SettingsUsageStatCell(
     Column(
         modifier = modifier
             .clip(cellShape)
-            .background(palette.soft.copy(alpha = surfaceAlpha), cellShape)
-            .border(1.dp, palette.line.copy(alpha = 0.75f), cellShape)
+            .background(panelSurfaceColor(palette.soft, surfaceAlpha), cellShape)
+            .border(1.dp, panelBorderColor(palette.line, surfaceAlpha * 0.8f), cellShape)
             .padding(horizontal = 6.dp, vertical = 6.dp)
             .semantics(mergeDescendants = true) { contentDescription = "$label $value" },
         verticalArrangement = Arrangement.spacedBy(2.dp)

@@ -1,6 +1,8 @@
 package com.lovebrain.app.ui.floating
 
+import android.os.SystemClock
 import androidx.compose.animation.Crossfade
+import androidx.compose.animation.animateColorAsState
 import androidx.compose.animation.animateContentSize
 import androidx.compose.animation.core.tween
 import androidx.compose.foundation.Canvas
@@ -8,6 +10,8 @@ import androidx.compose.foundation.background
 import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.gestures.detectDragGestures
+import androidx.compose.foundation.interaction.MutableInteractionSource
+import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
@@ -17,6 +21,7 @@ import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.material3.Icon
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.CompositionLocalProvider
@@ -34,6 +39,7 @@ import androidx.compose.ui.draw.clip
 import androidx.compose.ui.draw.clipToBounds
 import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.graphics.StrokeCap
+import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.input.pointer.pointerInput
 import androidx.compose.ui.layout.onSizeChanged
 import androidx.compose.ui.platform.LocalDensity
@@ -41,13 +47,16 @@ import androidx.compose.ui.platform.LocalFocusManager
 import androidx.compose.ui.platform.LocalView
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.semantics.LiveRegionMode
+import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.semantics.contentDescription
 import androidx.compose.ui.semantics.liveRegion
 import androidx.compose.ui.semantics.semantics
+import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.IntSize
 import androidx.compose.ui.unit.dp
+import com.lovebrain.app.AppConfig
 import com.lovebrain.app.PanelBackdropOpacity
 import com.lovebrain.app.core.designsystem.LbIcons
 import com.lovebrain.app.core.designsystem.LoveBrainCelebration
@@ -59,10 +68,63 @@ import com.lovebrain.app.feature.floating.FloatingEffect
 import com.lovebrain.app.feature.floating.FloatingIntent
 import com.lovebrain.app.feature.floating.FloatingUiState
 import com.lovebrain.app.feature.floating.PanelScreen
+import com.lovebrain.app.feature.floating.RoundState
+import com.lovebrain.app.feature.floating.SharePhase
+import com.lovebrain.app.feature.floating.roundMessages
 import com.lovebrain.app.viewmodel.FloatingWindowViewModel
 import kotlinx.coroutines.delay
 import kotlin.math.abs
 import kotlin.math.roundToInt
+
+internal enum class PanelResizeEdge {
+    WIDTH_MIN,
+    WIDTH_MAX,
+    HEIGHT_CAP
+}
+
+internal data class PanelResizeBounds(
+    val minWidthPx: Int,
+    val maxWidthPx: Int,
+    val maxHeightCapPx: Int
+)
+
+/** 纯函数：计算本次缩放是否触及宽/高边界，用于在进入边界那一刻触发单次离散轻震。 */
+internal fun panelResizeEdge(
+    rawWidthPx: Int,
+    rawHeightPx: Int,
+    verticalResize: Boolean,
+    bounds: PanelResizeBounds
+): PanelResizeEdge? {
+    if (bounds.minWidthPx <= 0 || bounds.maxWidthPx < bounds.minWidthPx) return null
+    return when {
+        rawWidthPx <= bounds.minWidthPx -> PanelResizeEdge.WIDTH_MIN
+        rawWidthPx >= bounds.maxWidthPx -> PanelResizeEdge.WIDTH_MAX
+        verticalResize && bounds.maxHeightCapPx > 0 && rawHeightPx >= bounds.maxHeightCapPx ->
+            PanelResizeEdge.HEIGHT_CAP
+        else -> null
+    }
+}
+
+internal class PanelResizeBoundaryTracker(
+    private val onEdgeChanged: ((PanelResizeEdge?) -> Unit)? = null
+) {
+    var currentEdge: PanelResizeEdge? = null
+        private set
+
+    fun update(nextEdge: PanelResizeEdge?): Boolean {
+        val entered = nextEdge != null && nextEdge != currentEdge
+        val changed = nextEdge != currentEdge
+        currentEdge = nextEdge
+        if (changed) onEdgeChanged?.invoke(nextEdge)
+        return entered
+    }
+
+    fun reset() {
+        val changed = currentEdge != null
+        currentEdge = null
+        if (changed) onEdgeChanged?.invoke(null)
+    }
+}
 
 @Composable
 fun FloatingPanelRoot(
@@ -88,6 +150,7 @@ fun FloatingPanelRoot(
     val view = LocalView.current
     val copy by rememberUpdatedState(onCopy)
     val releaseInput by rememberUpdatedState(onReleaseInput)
+    val debouncer = remember { FloatingPanelDebouncer() }
     var notice by remember { mutableStateOf<String?>(null) }
     var noticeVersion by remember { mutableIntStateOf(0) }
     var archiveCelebration by remember { mutableIntStateOf(0) }
@@ -107,7 +170,10 @@ fun FloatingPanelRoot(
     LaunchedEffect(viewModel) {
         viewModel.effects.collect { effect ->
             when (effect) {
-                is FloatingEffect.CopyText -> copy(effect.text)
+                is FloatingEffect.CopyText -> {
+                    LoveBrainHaptics.success(view)
+                    copy(effect.text)
+                }
                 FloatingEffect.RoundArchived -> {
                     LoveBrainHaptics.success(view)
                     archiveCelebration++
@@ -125,12 +191,29 @@ fun FloatingPanelRoot(
         notice = notice,
         inputEvents = PanelInputEvents(onInputIntent, onInputFocusChange),
         onIntent = { intent ->
+            val nowMs = SystemClock.uptimeMillis()
+            val shouldDispatch = when (intent) {
+                is FloatingIntent.UpdatePersistentIntentionDraft -> true
+                FloatingIntent.StopGeneration -> {
+                    debouncer.tryAcquire(nowMs, isImmediate = true)
+                    true
+                }
+                FloatingIntent.GenerateReply, FloatingIntent.RegenerateReply,
+                FloatingIntent.GenerateShare, FloatingIntent.NextRound ->
+                    debouncer.tryAcquire(nowMs)
+                FloatingIntent.ConfirmAdvisorNote, FloatingIntent.ClearAdvisorNote,
+                FloatingIntent.CloseSettings,
+                is FloatingIntent.AddManualMessage, is FloatingIntent.SwitchScreen,
+                is FloatingIntent.SetEditingAdvisorNote, is FloatingIntent.Settings -> true
+                else -> true
+            }
+            if (!shouldDispatch) return@FloatingPanel
             when (intent) {
                 is FloatingIntent.UpdatePersistentIntentionDraft -> Unit
                 FloatingIntent.ConfirmAdvisorNote, FloatingIntent.ClearAdvisorNote,
                 FloatingIntent.GenerateReply, FloatingIntent.RegenerateReply,
-                FloatingIntent.GenerateShare, FloatingIntent.NextRound,
-                FloatingIntent.CloseSettings,
+                FloatingIntent.GenerateShare, FloatingIntent.StopGeneration,
+                FloatingIntent.NextRound, FloatingIntent.CloseSettings,
                 is FloatingIntent.AddManualMessage, is FloatingIntent.SwitchScreen,
                 is FloatingIntent.SetEditingAdvisorNote, is FloatingIntent.Settings ->
                     releaseInput()
@@ -245,8 +328,8 @@ private fun PanelBody(
             .fillMaxWidth()
             .onSizeChanged { panelSize = it }
             .clip(shape)
-            .background(palette.paper.copy(alpha = opacity))
-            .border(1.dp, palette.line.copy(alpha = 0.5f), shape)
+            .background(panelSurfaceColor(palette.paper, opacity))
+            .border(1.dp, panelBorderColor(palette.line, opacity), shape)
             .padding(start = 10.dp, end = 10.dp, bottom = 6.dp)
     ) {
         // 顶部极细贴顶拖动手柄（8dp）：整条热区可竖向拖动移动悬浮窗，中央 28×2.5dp 细槽。
@@ -274,7 +357,7 @@ private fun PanelBody(
                     .size(width = PanelDragHandle.slotWidth, height = PanelDragHandle.slotHeight)
             ) {
                 drawLine(
-                    palette.textHint.copy(alpha = 0.55f),
+                    panelBorderColor(palette.textHint, 0.65f),
                     Offset(0f, size.height / 2f),
                     Offset(size.width, size.height / 2f),
                     strokeWidth = PanelDragHandle.slotHeight.toPx(),
@@ -283,8 +366,15 @@ private fun PanelBody(
             }
         }
         FloatingPanelHeader142(state, onIntent, onCollapse)
-        state.lastError?.let {
-            PanelNotice(it, isError = true, onDismiss = { onIntent(FloatingIntent.DismissError) })
+        state.lastError?.let { errorText ->
+            val retryIntent = resolveErrorRetryIntent(state)
+            PanelErrorNotice(
+                text = errorText,
+                providerReady = state.providerReady,
+                onRetry = retryIntent?.let { intent -> { onIntent(intent) } },
+                onOpenAppPage = onOpenAppPage,
+                onDismiss = { onIntent(FloatingIntent.DismissError) }
+            )
         }
         notice?.let { PanelNotice(it) }
         // 自适应主内容容器：weight(1f, fill = false) 在上限内紧贴内容高度，超出封顶时由子屏内部滚动；
@@ -380,21 +470,35 @@ internal fun PanelResizeHandle(
     onGestureStart: () -> Unit = {},
     onGestureEnd: () -> Unit = {}
 ) {
-    val ink = LoveBrainTheme.colors.textHint
+    val palette = LoveBrainTheme.colors
+    val density = LocalDensity.current
+    val view = LocalView.current
     val measuredSize by rememberUpdatedState(panelSize)
     val limit by rememberUpdatedState(heightLimit)
     val resize by rememberUpdatedState(onResize)
     val finish by rememberUpdatedState(onResizeEnd)
+    var atBoundary by remember { mutableStateOf(false) }
+    val boundaryTracker = remember { PanelResizeBoundaryTracker { atBoundary = it != null } }
+    val ink by animateColorAsState(
+        targetValue = if (atBoundary) palette.accentDeep else panelBorderColor(palette.textHint, 0.85f),
+        animationSpec = tween(LoveBrainMotion.PRESS_MS, easing = LoveBrainMotion.StandardEasing),
+        label = "resizeHandleInk"
+    )
     Box(
         Modifier
             .size(width = 22.dp, height = 34.dp)
             .testTag(FloatingTags.RESIZE)
             .semantics { contentDescription = "拖动调整宽度和最大高度" }
-            .pointerInput(Unit) {
+            .pointerInput(density) {
                 var start = IntSize.Zero
                 var startingLimit = 0
                 var displacement = Offset.Zero
                 var verticalResize = false
+                val bounds = PanelResizeBounds(
+                    minWidthPx = AppConfig.PANEL_MIN_W.dp.roundToPx(),
+                    maxWidthPx = AppConfig.PANEL_MAX_W.dp.roundToPx(),
+                    maxHeightCapPx = 0
+                )
                 detectDragGestures(
                     onDragStart = {
                         onGestureStart()
@@ -405,15 +509,35 @@ internal fun PanelResizeHandle(
                         }
                         displacement = Offset.Zero
                         verticalResize = false
+                        boundaryTracker.reset()
                     },
-                    onDragEnd = { onGestureEnd(); finish() },
-                    onDragCancel = { onGestureEnd(); finish() }
+                    onDragEnd = {
+                        boundaryTracker.reset()
+                        onGestureEnd()
+                        finish()
+                    },
+                    onDragCancel = {
+                        boundaryTracker.reset()
+                        onGestureEnd()
+                        finish()
+                    }
                 ) { change, delta ->
                     change.consume()
                     displacement += delta
                     verticalResize = verticalResize || abs(displacement.y) >= viewConfiguration.touchSlop
-                    val height = if (verticalResize) (startingLimit + displacement.y).roundToInt() else startingLimit
-                    resize((start.width + displacement.x).roundToInt(), height)
+                    val rawW = (start.width + displacement.x).roundToInt()
+                    val rawH = if (verticalResize) (startingLimit + displacement.y).roundToInt() else startingLimit
+                    val edge = panelResizeEdge(
+                        rawWidthPx = rawW,
+                        rawHeightPx = rawH,
+                        verticalResize = verticalResize,
+                        bounds = bounds.copy(maxHeightCapPx = limit)
+                    )
+                    // 方案 B 触觉：仅在刚触及宽/高边界那一刻给单次轻震，绝不每像素触发
+                    if (boundaryTracker.update(edge)) {
+                        LoveBrainHaptics.threshold(view)
+                    }
+                    resize(rawW, rawH)
                 }
             },
         contentAlignment = Alignment.BottomEnd
@@ -434,21 +558,38 @@ internal fun PanelResizeHandle(
     }
 }
 
+private fun resolveErrorRetryIntent(state: FloatingUiState): FloatingIntent? {
+    if (state.generating || state.committingRound || !state.providerReady) return null
+    return when (state.screen) {
+        PanelScreen.RESULTS -> {
+            val results = state.round as? RoundState.Results
+            when {
+                results != null && results.candidates.isNotEmpty() -> FloatingIntent.RegenerateReply
+                state.round.roundMessages.isNotEmpty() -> FloatingIntent.GenerateReply
+                state.sharePhase == SharePhase.RESULTS -> FloatingIntent.GenerateShare
+                else -> null
+            }
+        }
+        PanelScreen.INITIAL -> if (state.sharePhase == SharePhase.RESULTS) FloatingIntent.GenerateShare else null
+        PanelScreen.MESSAGES -> if (state.round.roundMessages.isNotEmpty()) FloatingIntent.GenerateReply else null
+        PanelScreen.SETTINGS -> null
+    }
+}
+
 /**
- * 面板顶部的提示条。[isError] 时装的是异常原文（`e.message`），长度完全不可控；
- * 错误条默认折叠到 [NOTICE_COLLAPSED_LINES] 行并省略，点一下展开/收起。
- * 底色跟随 [LocalPanelSurfaceAlpha]：外框多透，提示条就多透，不留一块实心补丁。
+ * 面板顶部的普通提示条：底色与描边随 [LocalPanelSurfaceAlpha] 同步淡出，正文保持满不透明。
  */
 @Composable
-private fun PanelNotice(text: String, isError: Boolean = false, onDismiss: (() -> Unit)? = null) {
+private fun PanelNotice(text: String) {
     val palette = LoveBrainTheme.colors
     val alpha = LocalPanelSurfaceAlpha.current
-    var expanded by remember(text) { mutableStateOf(!isError) }
+    val shape = RoundedCornerShape(MotionTokens.RadiusSm)
     Row(
         Modifier
             .fillMaxWidth()
             .padding(top = 2.dp)
-            .background(palette.soft.copy(alpha = alpha), RoundedCornerShape(MotionTokens.RadiusSm))
+            .background(panelSurfaceColor(palette.soft, alpha), shape)
+            .border(1.dp, panelBorderColor(palette.line, alpha), shape)
             .padding(horizontal = 7.dp)
             .semantics { liveRegion = LiveRegionMode.Polite },
         verticalAlignment = Alignment.CenterVertically
@@ -457,19 +598,129 @@ private fun PanelNotice(text: String, isError: Boolean = false, onDismiss: (() -
             text,
             Modifier
                 .weight(1f)
-                .then(if (isError) Modifier.clickable { expanded = !expanded } else Modifier)
                 .padding(vertical = 4.dp)
-                .testTag(if (isError) FloatingTags.NOTICE_ERROR else FloatingTags.NOTICE),
+                .testTag(FloatingTags.NOTICE),
             style = PanelLabel,
-            color = if (isError) palette.error else palette.textPrimary,
-            maxLines = if (expanded) NOTICE_EXPANDED_LINES else NOTICE_COLLAPSED_LINES,
-            overflow = TextOverflow.Ellipsis
+            color = palette.textPrimary
         )
-        if (onDismiss != null) {
-            PanelIconButton(LbIcons.Close, "关闭提示", onDismiss, size = 25.dp, radius = 8.dp, glyph = 14.dp)
+    }
+}
+
+/**
+ * 错误提示条：区分配置 / 网络 / 限流 / 内容类异常，给出清晰标题、展开详情与一键重试或直达供应商设置引导。
+ */
+@Composable
+private fun PanelErrorNotice(
+    text: String,
+    providerReady: Boolean,
+    onRetry: (() -> Unit)?,
+    onOpenAppPage: () -> Unit,
+    onDismiss: () -> Unit
+) {
+    val palette = LoveBrainTheme.colors
+    val alpha = LocalPanelSurfaceAlpha.current
+    val presentation = remember(text, providerReady) { resolvePanelErrorPresentation(text, providerReady) }
+    var expanded by remember(text) { mutableStateOf(false) }
+    val interaction = remember { MutableInteractionSource() }
+    val pressScale by panelPressScale(interaction)
+    val shape = RoundedCornerShape(MotionTokens.RadiusSm)
+    val borderColor = when (presentation.tone) {
+        PanelErrorTone.CONFIG -> palette.warning
+        else -> palette.error
+    }
+    val showSettingsCta = presentation.offerProviderSettings
+    val showRetryCta = !showSettingsCta && onRetry != null && presentation.tone != PanelErrorTone.RATE_LIMIT
+    Column(
+        Modifier
+            .fillMaxWidth()
+            .padding(top = 2.dp)
+            .background(panelSurfaceColor(palette.soft, alpha), shape)
+            .border(1.dp, panelBorderColor(borderColor.copy(alpha = 0.55f), alpha), shape)
+            .padding(horizontal = 7.dp, vertical = 4.dp)
+            .semantics { liveRegion = LiveRegionMode.Polite }
+    ) {
+        Row(
+            Modifier.fillMaxWidth(),
+            verticalAlignment = Alignment.Top,
+            horizontalArrangement = Arrangement.spacedBy(5.dp)
+        ) {
+            Icon(
+                imageVector = LbIcons.Info,
+                contentDescription = null,
+                modifier = Modifier.padding(top = 2.dp).size(14.dp),
+                tint = borderColor
+            )
+            Column(
+                Modifier
+                    .weight(1f)
+                    .graphicsLayer {
+                        scaleX = pressScale
+                        scaleY = pressScale
+                    }
+                    .clickable(
+                        interactionSource = interaction,
+                        indication = null,
+                        role = Role.Button,
+                        onClickLabel = if (expanded) "收起错误详情" else "展开错误详情",
+                        onClick = { expanded = !expanded }
+                    ),
+                verticalArrangement = Arrangement.spacedBy(1.dp)
+            ) {
+                Text(
+                    text = presentation.title,
+                    style = PanelMicro.copy(fontWeight = FontWeight.SemiBold),
+                    color = borderColor,
+                    maxLines = 1,
+                    overflow = TextOverflow.Ellipsis
+                )
+                Text(
+                    text = text,
+                    Modifier.testTag(FloatingTags.NOTICE_ERROR),
+                    style = PanelLabel,
+                    color = palette.textPrimary,
+                    maxLines = if (expanded) NOTICE_EXPANDED_LINES else NOTICE_COLLAPSED_LINES,
+                    overflow = TextOverflow.Ellipsis
+                )
+                if (!expanded && presentation.hint != null) {
+                    Text(
+                        text = presentation.hint,
+                        style = PanelMicro,
+                        color = palette.textSecondary,
+                        maxLines = 1,
+                        overflow = TextOverflow.Ellipsis
+                    )
+                }
+            }
+            PanelIconButton(LbIcons.Close, "关闭提示", onDismiss, size = 24.dp, radius = 8.dp, glyph = 13.dp)
+        }
+        if (showSettingsCta || showRetryCta) {
+            Row(
+                Modifier.fillMaxWidth().padding(top = 3.dp),
+                horizontalArrangement = Arrangement.End,
+                verticalAlignment = Alignment.CenterVertically
+            ) {
+                if (showSettingsCta) {
+                    PanelAction(
+                        label = "去主应用检查配置",
+                        onClick = onOpenAppPage,
+                        primary = true,
+                        height = 24.dp,
+                        horizontalPadding = 8.dp
+                    )
+                } else if (showRetryCta) {
+                    PanelAction(
+                        label = "重试",
+                        onClick = { onRetry?.invoke() },
+                        modifier = Modifier.testTag(FloatingTags.NOTICE_RETRY),
+                        primary = true,
+                        height = 24.dp,
+                        horizontalPadding = 10.dp
+                    )
+                }
+            }
         }
     }
 }
 
-private const val NOTICE_COLLAPSED_LINES = 3
+private const val NOTICE_COLLAPSED_LINES = 2
 private const val NOTICE_EXPANDED_LINES = 10
