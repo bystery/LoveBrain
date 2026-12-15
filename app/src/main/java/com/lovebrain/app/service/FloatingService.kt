@@ -211,7 +211,7 @@ class FloatingService : Service(), LifecycleOwner, ViewModelStoreOwner, SavedSta
             host = host,
             bubbleOrigin = { bubble.origin() },
             initialWidth = if (savedW > 0) savedW else host.dp(AppConfig.PANEL_DEFAULT_W),
-            initialHeight = if (savedH > 0) savedH else host.dp(AppConfig.PANEL_DEFAULT_H),
+            initialHeight = if (savedH > 0) savedH else 0,
             persistSize = { w, h ->
                 settings.panelWidth = w
                 settings.panelHeight = h
@@ -379,7 +379,8 @@ class FloatingService : Service(), LifecycleOwner, ViewModelStoreOwner, SavedSta
                     onCloseWindow = {
                         panel.releaseInput("close_window")
                         stopSelf()
-                    }
+                    },
+                    maxHeightCapPx = { panel.currentMaxHeightCapPx }
                 )
             )
         }

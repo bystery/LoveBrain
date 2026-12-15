@@ -1,5 +1,6 @@
 package com.lovebrain.app.ui.floating
 
+import com.lovebrain.app.model.MessageRole
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
 import org.junit.Assert.assertNull
@@ -7,13 +8,61 @@ import org.junit.Assert.assertTrue
 import org.junit.Test
 
 /**
- * 悬浮窗手势判据（纯函数，JVM 逐值钉）。
- *
- * 消息行的横滑（切归属 / 滑出删除）已随三态横滑切屏让位删除，判据随之消失；
- * 这里只剩拖拽重排一族：交换要有补偿（跟手不瞬移）、边缘滚动要有安全区、
- * 被拖那格不许飞出视口。
+ * 悬浮窗手势判据（纯函数，JVM 逐值钉）：
+ * - 消息行水平轻滑方向矩阵（对方左删右变我、我左变对方右删、未达阈值返回 NONE）与阻尼上限；
+ * - 长按拖拽重排一族：交换要有补偿（跟手不瞬移）、边缘滚动要有安全区、被拖那格不许飞出视口。
  */
 class FloatingGestureTest {
+
+    // ── 消息行水平轻滑（切归属 / 删除） ────────────────────────────────────
+
+    @Test
+    fun `other message swipes right to toggle role and left to delete`() {
+        val threshold = 56f
+        assertEquals(MessageSwipeAction.TOGGLE_ROLE, resolveMessageSwipeAction(MessageRole.OTHER, threshold, threshold))
+        assertEquals(MessageSwipeAction.TOGGLE_ROLE, resolveMessageSwipeAction(MessageRole.OTHER, 92f, threshold))
+        assertEquals(MessageSwipeAction.DELETE, resolveMessageSwipeAction(MessageRole.OTHER, -threshold, threshold))
+        assertEquals(MessageSwipeAction.DELETE, resolveMessageSwipeAction(MessageRole.OTHER, -88f, threshold))
+    }
+
+    @Test
+    fun `self message swipes left to toggle role and right to delete`() {
+        val threshold = 56f
+        assertEquals(MessageSwipeAction.TOGGLE_ROLE, resolveMessageSwipeAction(MessageRole.SELF, -threshold, threshold))
+        assertEquals(MessageSwipeAction.TOGGLE_ROLE, resolveMessageSwipeAction(MessageRole.SELF, -84f, threshold))
+        assertEquals(MessageSwipeAction.DELETE, resolveMessageSwipeAction(MessageRole.SELF, threshold, threshold))
+        assertEquals(MessageSwipeAction.DELETE, resolveMessageSwipeAction(MessageRole.SELF, 90f, threshold))
+    }
+
+    @Test
+    fun `message swipe below threshold or with non-positive threshold returns NONE`() {
+        val threshold = 56f
+        for (role in MessageRole.entries) {
+            assertEquals(MessageSwipeAction.NONE, resolveMessageSwipeAction(role, 0f, threshold))
+            assertEquals(MessageSwipeAction.NONE, resolveMessageSwipeAction(role, 30f, threshold))
+            assertEquals(MessageSwipeAction.NONE, resolveMessageSwipeAction(role, -30f, threshold))
+            assertEquals(MessageSwipeAction.NONE, resolveMessageSwipeAction(role, 55.9f, threshold))
+            assertEquals(MessageSwipeAction.NONE, resolveMessageSwipeAction(role, -55.9f, threshold))
+            assertEquals(MessageSwipeAction.NONE, resolveMessageSwipeAction(role, 80f, 0f))
+            assertEquals(MessageSwipeAction.NONE, resolveMessageSwipeAction(role, -80f, -10f))
+        }
+        assertEquals(MessageSwipeAction.NONE, resolveMessageSwipeAction(MessageRole.OTHER, Float.NaN, threshold))
+        assertEquals(MessageSwipeAction.NONE, resolveMessageSwipeAction(MessageRole.SELF, 80f, Float.NaN))
+    }
+
+    @Test
+    fun `dampMessageSwipeOffset stays linear inside cap and resists smoothly past cap`() {
+        assertEquals(48f, dampMessageSwipeOffset(48f, 104f), 0.001f)
+        assertEquals(-48f, dampMessageSwipeOffset(-48f, 104f), 0.001f)
+        assertEquals(104f, dampMessageSwipeOffset(104f, 104f), 0.001f)
+        // 越上限后按 0.45 阻尼（阻尼段 124 → 113，尚未触顶）
+        assertEquals(104f + 20f * 0.45f, dampMessageSwipeOffset(124f, 104f), 0.001f)
+        // 深拽触顶：夹持在 1.25 * maxOffsetPx
+        assertEquals(104f * 1.25f, dampMessageSwipeOffset(204f, 104f), 0.001f)
+        assertEquals(-104f * 1.25f, dampMessageSwipeOffset(-1000f, 104f), 0.001f)
+        assertEquals(0f, dampMessageSwipeOffset(Float.NaN, 104f), 0.001f)
+        assertEquals(0f, dampMessageSwipeOffset(50f, 0f), 0.001f)
+    }
 
     // ── 拖拽重排 ────────────────────────────────────────────────────────────
 

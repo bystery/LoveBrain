@@ -71,6 +71,7 @@ internal data class PanelInputEvents(
 internal val LocalPanelSurfaceAlpha = compositionLocalOf { 1f }
 
 internal object FloatingTags {
+    const val PANEL_ROOT = "floating_panel_root"
     const val BADGE = "floating_badge"
     const val GRAB = "floating_grab"
     const val RESIZE = "floating_resize"
@@ -110,7 +111,9 @@ internal fun PanelField(
     modifier: Modifier = Modifier,
     enabled: Boolean = true,
     maxLines: Int = 1,
-    supplement: Boolean = false
+    supplement: Boolean = false,
+    trailingAction: (@Composable () -> Unit)? = null,
+    onImeDone: (() -> Unit)? = null
 ) {
     val palette = LoveBrainTheme.colors
     val fieldPalette = when {
@@ -128,18 +131,20 @@ internal fun PanelField(
                 enabled = enabled,
                 maxLines = maxLines,
                 textStyle = LoveBrainType.Body13,
+                trailingAction = trailingAction,
                 onInputIntent = { inputEvents.request(inputId) },
                 onFocusChange = { inputEvents.focusChanged(inputId, it) },
-                // 与并排的 36dp「+」按钮同高（单行框内外同为 36，文字与光标垂直居中）；
-                // 主应用的 48dp 触控下限不适用于这块最矮 300dp 的面板
-                minTouchHeight = PANEL_FIELD_HEIGHT
+                // 与并排的 34dp 动作按钮同高（单行框内外同为 34，文字与光标垂直居中）；
+                // 主应用的 48dp 触控下限不适用于这块紧凑悬浮面板
+                minTouchHeight = PANEL_FIELD_HEIGHT,
+                onImeDone = onImeDone
             )
         }
     }
 }
 
-/** 面板输入框与并排实心按钮的统一可视高（参考稿 `.panel-input` / `.panel-add`）。 */
-internal val PANEL_FIELD_HEIGHT = 36.dp
+/** 面板输入框与并排实心按钮的统一可视高。 */
+internal val PANEL_FIELD_HEIGHT = 34.dp
 
 @Composable
 internal fun PanelComposer(
@@ -152,18 +157,23 @@ internal fun PanelComposer(
     onAction: () -> Unit,
     enabled: Boolean = true,
     actionEnabled: Boolean = enabled,
-    supplement: Boolean = false
+    supplement: Boolean = false,
+    actionIcon: ImageVector = LbIcons.FloatingPlus,
+    actionPrimary: Boolean = true,
+    onImeDone: (() -> Unit)? = null
 ) {
     Row(horizontalArrangement = Arrangement.spacedBy(7.dp), verticalAlignment = Alignment.CenterVertically) {
         PanelField(
             inputId, value, placeholder, inputEvents, onChange,
             modifier = Modifier.weight(1f),
             enabled = enabled,
-            supplement = supplement
+            supplement = supplement,
+            onImeDone = onImeDone
         )
         PanelIconButton(
-            LbIcons.Plus, actionLabel, onAction,
-            size = 36.dp, radius = 11.dp, glyph = 19.dp, filled = true, enabled = actionEnabled
+            actionIcon, actionLabel, onAction,
+            size = PANEL_FIELD_HEIGHT, radius = 10.dp, glyph = 17.dp,
+            filled = actionPrimary, enabled = actionEnabled
         )
     }
 }
@@ -173,32 +183,30 @@ private fun Modifier.panelClick(enabled: Boolean, selected: Boolean?, onClick: (
     else selectable(selected, enabled = enabled, role = Role.Button, onClick = onClick)
 
 /**
- * 悬浮面板里可点目标的触控下限。
- *
- * 主应用统一走 `AppDimens.TOUCH_TARGET_MIN_DP = 48`，但面板最矮只有 300dp、宽 260dp，
- * 照搬 48 会把内容挤没。40dp ≈ 6.3mm，是「够手指稳稳点中」与「面板塞得下」之间的折中；
- * 视觉高度照旧由各处传入的 `height` 决定，这一格只管热区。
+ * 悬浮面板里可点目标的触控宽度下限；垂直冗余由各组件按实际可视高收紧，避免撑胖底栏。
  */
 internal object PanelTouch {
     val MIN: Dp = 40.dp
 }
 
 /**
- * 触控区与可视区分离：热区至少 [PanelTouch.MIN] 见方，里面那块才是画出来、看得见的样子。
- *
- * 顺序是关键——`clickable` 必须挂在**外层**触控容器上。挂在内层的话，热区就是内层那 25dp，
- * 外面这圈透明区只是个摆设。
+ * 触控区与可视区分离：`clickable` 必须挂在**外层**触控容器上；
+ * `fillWidth = true` 时内外层同步撑满分配宽度，消除等宽底栏按钮缩团。
  */
 @Composable
 private fun TouchFloor(
     modifier: Modifier = Modifier,
     enabled: Boolean,
     selected: Boolean?,
+    minHeight: Dp = PanelTouch.MIN,
+    fillWidth: Boolean = false,
     onClick: () -> Unit,
     content: @Composable () -> Unit
 ) {
     Box(
-        modifier.heightIn(min = PanelTouch.MIN)
+        modifier
+            .then(if (fillWidth) Modifier.fillMaxWidth() else Modifier)
+            .heightIn(min = minHeight)
             .panelClick(enabled, selected, onClick),
         contentAlignment = Alignment.Center
     ) {
@@ -217,7 +225,8 @@ internal fun PanelAction(
     height: Dp = 36.dp,
     shape: Shape = RoundedCornerShape(11.dp),
     outlined: Boolean = false,
-    horizontalPadding: Dp = 10.dp
+    horizontalPadding: Dp = 10.dp,
+    fillWidth: Boolean = false
 ) {
     val palette = LoveBrainTheme.colors
     val alpha = LocalPanelSurfaceAlpha.current
@@ -228,9 +237,21 @@ internal fun PanelAction(
         outlined -> palette.card
         else -> palette.soft
     }
-    TouchFloor(modifier, enabled, selected, onClick) {
+    TouchFloor(
+        modifier = modifier,
+        enabled = enabled,
+        selected = selected,
+        minHeight = maxOf(height, 34.dp),
+        fillWidth = fillWidth,
+        onClick = onClick
+    ) {
         Box(
-            Modifier.heightIn(min = height).loveBrainPress(enabled).clip(shape).background(fill.copy(alpha = alpha))
+            Modifier
+                .then(if (fillWidth) Modifier.fillMaxWidth() else Modifier)
+                .heightIn(min = height)
+                .loveBrainPress(enabled)
+                .clip(shape)
+                .background(fill.copy(alpha = alpha))
                 .border(1.dp, if (filled && enabled) palette.action else if (outlined) palette.ringTrack else palette.line, shape)
                 .loveBrainHover(if (filled) Color.White else palette.accent, enabled)
                 .padding(horizontal = horizontalPadding, vertical = 2.dp),
@@ -246,7 +267,8 @@ internal fun PanelAction(
                 color = when {
                     !enabled -> palette.textHint
                     filled -> Color.White
-                    else -> palette.accentDeep
+                    outlined -> palette.accentDeep
+                    else -> palette.textPrimary
                 },
                 maxLines = 1,
                 overflow = TextOverflow.Ellipsis
@@ -286,7 +308,7 @@ internal fun PanelIconButton(
         else -> tint ?: palette.accentDeep
     }
     Box(
-        modifier.sizeIn(minWidth = PanelTouch.MIN, minHeight = PanelTouch.MIN)
+        modifier.sizeIn(minWidth = PanelTouch.MIN, minHeight = maxOf(size, 34.dp))
             .then(if (copyState != null) Modifier.semantics { contentDescription = label } else Modifier)
             .panelClick(enabled, selected, onClick),
         contentAlignment = Alignment.Center

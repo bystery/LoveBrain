@@ -1,8 +1,14 @@
 package com.lovebrain.app.ui.floating
 
+import androidx.compose.animation.core.RepeatMode
+import androidx.compose.animation.core.animateFloat
+import androidx.compose.animation.core.infiniteRepeatable
+import androidx.compose.animation.core.rememberInfiniteTransition
+import androidx.compose.animation.core.tween
 import androidx.compose.foundation.Canvas
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
+import androidx.compose.foundation.clickable
 import androidx.compose.foundation.horizontalScroll
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
@@ -10,6 +16,7 @@ import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
+import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
@@ -19,27 +26,43 @@ import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material3.HorizontalDivider
+import androidx.compose.material3.Icon
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.LaunchedEffect
+import androidx.compose.runtime.getValue
 import androidx.compose.runtime.key
+import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.remember
+import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.draw.clip
 import androidx.compose.ui.draw.drawBehind
 import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.geometry.Size
 import androidx.compose.ui.graphics.Brush
+import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.StrokeCap
 import androidx.compose.ui.graphics.drawscope.Stroke
+import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.graphics.lerp
+import androidx.compose.ui.platform.LocalView
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.semantics.LiveRegionMode
+import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.semantics.contentDescription
 import androidx.compose.ui.semantics.liveRegion
+import androidx.compose.ui.semantics.role
 import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextAlign
+import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
+import com.lovebrain.app.core.designsystem.FloatingSemantics
+import com.lovebrain.app.core.designsystem.LbIcons
+import com.lovebrain.app.core.designsystem.LoveBrainHaptics
 import com.lovebrain.app.core.designsystem.LoveBrainTheme
 import com.lovebrain.app.core.designsystem.LoveBrainType
 import com.lovebrain.app.core.designsystem.MotionTokens
@@ -50,98 +73,399 @@ import com.lovebrain.app.model.GuideAdvice
 import com.lovebrain.app.model.GuideTopic
 import com.lovebrain.app.model.RelationPhase
 import com.lovebrain.app.model.ShareResult
+import kotlinx.coroutines.delay
 
-/** 输入行固定在窗口顶部，建议、话题与分享内容共用一个竖向滚动区。 */
+/** 初始屏与有事分享独立结果面板的测试锚点。 */
+internal object InitialShareTags {
+    const val LIST = "floating_share_results_list"
+    const val RESULT_ITEM = "floating_share_result_"
+    const val SUMMARY = "floating_share_summary"
+    const val BACK_TO_TAGS = "floating_share_back_tags"
+    const val REGENERATE = "floating_share_regenerate"
+    const val THINKING = "floating_share_thinking"
+}
+
+/** 点击整条复制后浅高亮与行尾小勾停留时长。 */
+internal const val SHARE_COPY_FEEDBACK_MS = 1_200L
+
+/**
+ * 初始屏（默认 `#话题` + `有事分享` 选条件合一）与有事分享独立结果面板（`SharePhase.RESULTS`）。
+ *
+ * 根容器采用 `fillMaxWidth()` + 中间区 `weight(1f, fill = false)`，短内容紧贴收口不留底部大空白，
+ * 长内容在上限内自行滚动；右下角 `resizeHandle` 贴边收纳在末行，不另起空行。
+ */
 @Composable
 internal fun FloatingInitialScreen(
     state: FloatingUiState,
     inputEvents: PanelInputEvents,
     onIntent: (FloatingIntent) -> Unit,
     onCopy: (String) -> Unit,
-    onOpenAppPage: () -> Unit
+    onOpenAppPage: () -> Unit,
+    resizeHandle: (@Composable () -> Unit)? = null
 ) {
+    if (state.sharePhase == SharePhase.RESULTS) {
+        ShareResultsPanel(
+            state = state,
+            inputEvents = inputEvents,
+            onIntent = onIntent,
+            onCopy = onCopy,
+            onOpenAppPage = onOpenAppPage,
+            resizeHandle = resizeHandle
+        )
+        return
+    }
+
     val topics = state.guideCache?.topics.orEmpty().ifEmpty { LocalTopics }
     val selected = topics.firstOrNull { it.id == state.selectedTopicId }
-    val sharing = state.sharePhase != SharePhase.IDLE
-    // 窗口高度固定（v1.4.2 同语义）：这一屏铺满它，不再自带「最大高度」。外层已是父容器给的有界区域，
-    // 内容再多也只在下面的滚动柱里滚，顶不改窗口尺寸。
-    Column(Modifier.fillMaxSize()) {
-        // ➕ 输入行钉住：内容再长、滚动柱再深，添加消息 / 生成分享建议那颗也留在原处。
+    val sharing = state.sharePhase == SharePhase.TAGS
+
+    Column(
+        Modifier.fillMaxWidth(),
+        verticalArrangement = Arrangement.spacedBy(5.dp)
+    ) {
+        // 顶部输入行钉住：#话题 用「+」录入消息，有事分享 用「发送」生成建议（生成中原地变停止）
         Box(Modifier.fillMaxWidth()) {
             if (sharing) {
                 PanelComposer(
-                    "share_material", state.shareMaterial, "输入想分享的事情…", inputEvents,
+                    inputId = "share_material",
+                    value = state.shareMaterial,
+                    placeholder = "输入想分享的事情…",
+                    inputEvents = inputEvents,
                     onChange = { onIntent(FloatingIntent.UpdateShareMaterial(it)) },
-                    actionLabel = "生成分享建议",
-                    onAction = { onIntent(FloatingIntent.GenerateShare) },
-                    enabled = !state.generating,
-                    actionEnabled = state.providerReady && !state.generating
+                    actionLabel = if (state.generating) "停止生成" else "生成分享建议",
+                    onAction = {
+                        onIntent(
+                            if (state.generating) FloatingIntent.StopGeneration else FloatingIntent.GenerateShare
+                        )
+                    },
+                    enabled = true,
+                    actionEnabled = state.generating || state.providerReady,
+                    actionIcon = if (state.generating) LbIcons.Stop else LbIcons.Send,
+                    actionPrimary = true,
+                    onImeDone = if (!state.generating && state.providerReady) {
+                        { onIntent(FloatingIntent.GenerateShare) }
+                    } else {
+                        null
+                    }
                 )
             } else {
-                MessageComposer(state, inputEvents, onIntent)
+                PanelComposer(
+                    inputId = "panel_input",
+                    value = state.inputDraft,
+                    placeholder = "粘贴或输入聊天消息…",
+                    inputEvents = inputEvents,
+                    onChange = { onIntent(FloatingIntent.UpdateInputDraft(it)) },
+                    actionLabel = "添加消息",
+                    onAction = { onIntent(FloatingIntent.AddManualMessage()) },
+                    enabled = !state.generating,
+                    actionEnabled = !state.generating,
+                    actionIcon = LbIcons.FloatingPlus,
+                    actionPrimary = true
+                )
             }
         }
+
+        // 中间建议 / 选条件区：按内容自然高度测量，上限内可滚，短内容紧贴底部标签栏收口
         Column(
-            Modifier.fillMaxWidth().weight(1f).verticalScroll(rememberScrollState()),
-            verticalArrangement = Arrangement.spacedBy(7.dp)
+            Modifier
+                .fillMaxWidth()
+                .weight(1f, fill = false)
+                .verticalScroll(rememberScrollState()),
+            verticalArrangement = Arrangement.spacedBy(5.dp)
         ) {
             Row(
                 Modifier.fillMaxWidth(),
                 verticalAlignment = Alignment.CenterVertically,
-                horizontalArrangement = Arrangement.spacedBy(9.dp)
+                horizontalArrangement = Arrangement.spacedBy(8.dp)
             ) {
                 Box(Modifier.width(76.dp), contentAlignment = Alignment.Center) {
-                    RelationRing(state.activePerson?.phase ?: RelationPhase.UNKNOWN, state.activePerson?.scores?.average)
+                    RelationRing(
+                        state.activePerson?.phase ?: RelationPhase.UNKNOWN,
+                        state.activePerson?.scores?.average
+                    )
                 }
-                AdvicePane(state, selected, onIntent, onCopy, Modifier.weight(1f))
+                AdvicePane(state, selected, onIntent, Modifier.weight(1f))
             }
+            if (sharing && !state.providerReady && !state.generating) {
+                ProviderMissing(onOpenAppPage)
+            }
+        }
+
+        // 底部横滑 #标签栏 + 同行最右侧贴角收纳 resizeHandle（不另起空行）
+        Row(
+            Modifier.fillMaxWidth(),
+            verticalAlignment = Alignment.CenterVertically,
+            horizontalArrangement = Arrangement.spacedBy(4.dp)
+        ) {
             Row(
-                Modifier.fillMaxWidth().horizontalScroll(rememberScrollState()),
-                horizontalArrangement = Arrangement.spacedBy(5.dp)
+                Modifier
+                    .weight(1f)
+                    .horizontalScroll(rememberScrollState()),
+                horizontalArrangement = Arrangement.spacedBy(5.dp),
+                verticalAlignment = Alignment.CenterVertically
             ) {
                 PanelAction(
                     "有事分享",
                     onClick = {
-                        onIntent(if (state.sharePhase == SharePhase.TAGS) FloatingIntent.ExitShare else FloatingIntent.OpenShareTags)
+                        onIntent(
+                            if (state.sharePhase == SharePhase.TAGS) FloatingIntent.ExitShare
+                            else FloatingIntent.OpenShareTags
+                        )
                     },
-                    height = 28.dp, shape = CircleShape, outlined = true, selected = sharing, enabled = !state.generating
+                    height = 28.dp,
+                    shape = CircleShape,
+                    outlined = true,
+                    selected = sharing,
+                    enabled = !state.generating
                 )
                 topics.forEach { topic ->
                     PanelAction(
                         if (topic.label.startsWith("#")) topic.label else "#${topic.label}",
                         onClick = {
                             if (sharing) onIntent(FloatingIntent.ExitShare)
-                            if (!sharing || selected?.id != topic.id) onIntent(FloatingIntent.SelectTopic(topic.id))
+                            if (!sharing || selected?.id != topic.id) {
+                                onIntent(FloatingIntent.SelectTopic(topic.id))
+                            }
                         },
-                        height = 28.dp, shape = CircleShape,
-                        selected = !sharing && selected?.id == topic.id, enabled = !state.generating
+                        height = 28.dp,
+                        shape = CircleShape,
+                        selected = !sharing && selected?.id == topic.id,
+                        enabled = !state.generating
                     )
                 }
             }
-            when {
-                sharing && state.generating -> PanelAction(
-                    "停止生成", onClick = { onIntent(FloatingIntent.StopGeneration) },
-                    modifier = Modifier.fillMaxWidth(), primary = true
-                )
-                sharing && !state.providerReady -> ProviderMissing(onOpenAppPage)
+            resizeHandle?.let {
+                Box(
+                    Modifier.padding(start = 2.dp),
+                    contentAlignment = Alignment.CenterEnd
+                ) {
+                    it()
+                }
             }
         }
     }
 }
 
+/**
+ * 面板 2：有事分享独立结果面板（`SharePhase.RESULTS`）。
+ * 隐藏左侧关系圆圈与底部 `#标签栏`，把 100% 宽度留给开场白文案；
+ * 顶部保留可编辑输入与原地停止按钮，底部并排「← 改条件」与「换一批」形成闭环。
+ */
 @Composable
-internal fun MessageComposer(
+private fun ShareResultsPanel(
+    state: FloatingUiState,
+    inputEvents: PanelInputEvents,
+    onIntent: (FloatingIntent) -> Unit,
+    onCopy: (String) -> Unit,
+    onOpenAppPage: () -> Unit,
+    resizeHandle: (@Composable () -> Unit)?
+) {
+    val palette = LoveBrainTheme.colors
+    val summary = remember(
+        state.selectedShareTypes,
+        state.selectedShareStyles,
+        state.selectedShareGoals
+    ) {
+        formatShareConditionSummary(
+            types = state.selectedShareTypes,
+            styles = state.selectedShareStyles,
+            goals = state.selectedShareGoals
+        )
+    }
+
+    Column(
+        Modifier.fillMaxWidth(),
+        verticalArrangement = Arrangement.spacedBy(5.dp)
+    ) {
+        ShareComposerRow(state, inputEvents, onIntent)
+
+        if (summary.isNotEmpty()) {
+            Text(
+                summary,
+                Modifier
+                    .fillMaxWidth()
+                    .padding(horizontal = 2.dp)
+                    .testTag(InitialShareTags.SUMMARY),
+                style = PanelMicro,
+                color = palette.textHint,
+                maxLines = 1,
+                overflow = TextOverflow.Ellipsis
+            )
+        }
+
+        // 结果滚动区：按内容自然高度收口，超限时滚动并在顶/底加极薄渐隐遮罩消除硬截断
+        Box(
+            Modifier
+                .weight(1f, fill = false)
+                .fillMaxWidth()
+        ) {
+            val scrollState = rememberScrollState()
+            val surfaceAlpha = LocalPanelSurfaceAlpha.current
+            Column(
+                Modifier
+                    .fillMaxWidth()
+                    .testTag(InitialShareTags.LIST)
+                    .verticalScroll(scrollState)
+            ) {
+                when {
+                    state.generating && state.shareResults.isEmpty() -> ShareThinkingPlaceholder()
+                    state.shareResults.isNotEmpty() -> ShareResultsList(state.shareResults, onCopy)
+                }
+            }
+            if (scrollState.canScrollBackward) {
+                Box(
+                    Modifier
+                        .align(Alignment.TopCenter)
+                        .fillMaxWidth()
+                        .height(10.dp)
+                        .background(
+                            Brush.verticalGradient(
+                                listOf(
+                                    palette.paper.copy(alpha = surfaceAlpha),
+                                    palette.paper.copy(alpha = 0f)
+                                )
+                            )
+                        )
+                )
+            }
+            if (scrollState.canScrollForward) {
+                Box(
+                    Modifier
+                        .align(Alignment.BottomCenter)
+                        .fillMaxWidth()
+                        .height(10.dp)
+                        .background(
+                            Brush.verticalGradient(
+                                listOf(
+                                    palette.paper.copy(alpha = 0f),
+                                    palette.paper.copy(alpha = surfaceAlpha)
+                                )
+                            )
+                        )
+                )
+            }
+        }
+
+        if (!state.providerReady && !state.generating) {
+            ProviderMissing(onOpenAppPage)
+        }
+
+        // 底部紧凑操作栏：← 改条件(4) + 换一批(6) + 贴边 resizeHandle
+        Row(
+            Modifier.fillMaxWidth(),
+            verticalAlignment = Alignment.CenterVertically,
+            horizontalArrangement = Arrangement.spacedBy(5.dp)
+        ) {
+            PanelAction(
+                "← 改条件",
+                onClick = { onIntent(FloatingIntent.BackToShareTags) },
+                modifier = Modifier
+                    .weight(4f)
+                    .testTag(InitialShareTags.BACK_TO_TAGS),
+                primary = false,
+                enabled = true,
+                height = 34.dp,
+                horizontalPadding = 6.dp,
+                fillWidth = true
+            )
+            PanelAction(
+                "换一批",
+                onClick = { onIntent(FloatingIntent.GenerateShare) },
+                modifier = Modifier
+                    .weight(6f)
+                    .testTag(InitialShareTags.REGENERATE),
+                primary = true,
+                enabled = state.providerReady && !state.generating,
+                height = 34.dp,
+                horizontalPadding = 6.dp,
+                fillWidth = true
+            )
+            resizeHandle?.let {
+                Box(
+                    Modifier.padding(start = 1.dp),
+                    contentAlignment = Alignment.CenterEnd
+                ) {
+                    it()
+                }
+            }
+        }
+    }
+}
+
+/** 结果面板顶部可编辑输入框 + 右侧生成 / 原地停止按钮。 */
+@Composable
+private fun ShareComposerRow(
     state: FloatingUiState,
     inputEvents: PanelInputEvents,
     onIntent: (FloatingIntent) -> Unit
 ) {
     PanelComposer(
-        "panel_input", state.inputDraft, "粘贴或输入聊天消息…", inputEvents,
-        onChange = { onIntent(FloatingIntent.UpdateInputDraft(it)) },
-        actionLabel = "添加消息",
-        onAction = { onIntent(FloatingIntent.AddManualMessage()) },
-        enabled = !state.generating
+        inputId = "share_material",
+        value = state.shareMaterial,
+        placeholder = "输入想分享的事情…",
+        inputEvents = inputEvents,
+        onChange = { onIntent(FloatingIntent.UpdateShareMaterial(it)) },
+        actionLabel = if (state.generating) "停止生成" else "生成分享建议",
+        onAction = {
+            onIntent(
+                if (state.generating) FloatingIntent.StopGeneration else FloatingIntent.GenerateShare
+            )
+        },
+        enabled = true,
+        actionEnabled = state.generating || state.providerReady,
+        actionIcon = if (state.generating) LbIcons.Stop else LbIcons.Send,
+        actionPrimary = true,
+        onImeDone = if (!state.generating && state.providerReady) {
+            { onIntent(FloatingIntent.GenerateShare) }
+        } else {
+            null
+        }
     )
+}
+
+internal fun formatShareConditionSummary(
+    types: Set<String>,
+    styles: Set<String>,
+    goals: Set<String>
+): String {
+    val selected = types + styles + goals
+    return if (selected.isEmpty()) "" else "已选：${selected.joinToString(" · ")}"
+}
+
+/** 生成中、结果尚未到达时的紧凑呼吸圆点占位。 */
+@Composable
+private fun ShareThinkingPlaceholder() {
+    val palette = LoveBrainTheme.colors
+    val pulse = rememberInfiniteTransition(label = "shareThinkingDot")
+    val dotAlpha by pulse.animateFloat(
+        initialValue = 1f,
+        targetValue = 0.3f,
+        animationSpec = infiniteRepeatable(tween(600), RepeatMode.Reverse),
+        label = "shareThinkingDotAlpha"
+    )
+    Row(
+        Modifier
+            .fillMaxWidth()
+            .testTag(InitialShareTags.THINKING)
+            .padding(horizontal = 10.dp, vertical = 10.dp),
+        verticalAlignment = Alignment.CenterVertically,
+        horizontalArrangement = Arrangement.spacedBy(7.dp)
+    ) {
+        Box(
+            Modifier
+                .size(7.dp)
+                .graphicsLayer { alpha = dotAlpha }
+                .background(palette.accent, CircleShape)
+        )
+        Text(
+            "正在构思开场白…",
+            Modifier.weight(1f),
+            style = LoveBrainType.Body13.copy(fontSize = 12.sp, lineHeight = 17.sp),
+            color = palette.accentDeep,
+            maxLines = 1,
+            overflow = TextOverflow.Ellipsis
+        )
+    }
 }
 
 @Composable
@@ -200,7 +524,6 @@ private fun AdvicePane(
     state: FloatingUiState,
     topic: GuideTopic?,
     onIntent: (FloatingIntent) -> Unit,
-    onCopy: (String) -> Unit,
     modifier: Modifier
 ) {
     val palette = LoveBrainTheme.colors
@@ -218,7 +541,7 @@ private fun AdvicePane(
         when (state.sharePhase) {
             SharePhase.IDLE -> key(topic?.id) { Advice(state.activeAdvice, topic) }
             SharePhase.TAGS -> ShareTags(state, onIntent)
-            SharePhase.RESULTS -> ShareResults(state.shareResults, onCopy)
+            SharePhase.RESULTS -> Unit
         }
     }
 }
@@ -266,15 +589,15 @@ private fun ShareTags(state: FloatingUiState, onIntent: (FloatingIntent) -> Unit
     val groups = listOf(
         ShareGroup("类型", (state.guideCache?.shareTypes.orEmpty() + ShareTypes).distinct(),
             state.selectedShareTypes) { FloatingIntent.ToggleShareType(it) },
-        ShareGroup("风格", ShareStyles, state.selectedShareStyles) { FloatingIntent.ToggleShareStyle(it) },
-        ShareGroup("目的", ShareGoals, state.selectedShareGoals) { FloatingIntent.ToggleShareGoal(it) }
+        ShareGroup("风格", ShareStyles, state.selectedShareStyles) { tag -> FloatingIntent.ToggleShareStyle(tag) },
+        ShareGroup("目的", ShareGoals, state.selectedShareGoals) { tag -> FloatingIntent.ToggleShareGoal(tag) }
     )
     Column(Modifier.fillMaxWidth(), verticalArrangement = Arrangement.spacedBy(3.dp)) {
         groups.forEachIndexed { index, group ->
             val start = lerp(palette.paper, palette.soft, index / 2f)
             val end = lerp(start, palette.accentSoft, 0.22f)
             Row(
-                Modifier.fillMaxWidth().heightIn(min = 28.dp)
+                Modifier.fillMaxWidth().heightIn(min = 26.dp)
                     .background(
                         Brush.horizontalGradient(
                             // 行底跟面板统一透明度一起淡：把整条渐变的 alpha 乘上同一颗读数
@@ -307,29 +630,108 @@ private fun ShareTags(state: FloatingUiState, onIntent: (FloatingIntent) -> Unit
     }
 }
 
+/**
+ * 单容器浅底 + `0.5dp` 极细分割线结果列表。
+ * 无右侧复制方块，100% 宽度留给开场白文案；点击整条直接复制并给 1.2s 浅高亮 + 行尾小勾。
+ */
 @Composable
-private fun ShareResults(results: List<ShareResult>, onCopy: (String) -> Unit) {
+private fun ShareResultsList(results: List<ShareResult>, onCopy: (String) -> Unit) {
     val palette = LoveBrainTheme.colors
-    // 不再用 LazyColumn(fillMaxSize)：那会与外层竖柱形成同向嵌套；条数有限，直接摊在同一根柱里。
-    Column(Modifier.fillMaxWidth()) {
+    val surfaceAlpha = LocalPanelSurfaceAlpha.current
+    val view = LocalView.current
+    val containerShape = RoundedCornerShape(MotionTokens.RadiusMd)
+    Column(
+        Modifier
+            .fillMaxWidth()
+            .clip(containerShape)
+            .background(palette.card.copy(alpha = surfaceAlpha))
+            .border(1.dp, palette.line, containerShape)
+    ) {
         results.forEachIndexed { index, result ->
-            Column(Modifier.fillMaxWidth().padding(horizontal = 2.dp, vertical = 5.dp)) {
-                Row(horizontalArrangement = Arrangement.spacedBy(5.dp)) {
-                    Text(
-                        result.text, Modifier.weight(1f),
-                        style = PanelLabel.copy(fontSize = 12.sp, lineHeight = 18.sp), color = palette.dark
-                    )
-                    PanelCopy(result.text, onCopy, "复制第 ${index + 1} 条分享建议", size = 25.dp)
+            key(index, result.text, result.path) {
+                var copied by remember { mutableStateOf(false) }
+                LaunchedEffect(copied) {
+                    if (copied) {
+                        delay(SHARE_COPY_FEEDBACK_MS)
+                        copied = false
+                    }
                 }
-                Text(
-                    result.path.joinToString(" → "),
-                    Modifier.padding(top = 5.dp).drawBehind {
-                        drawLine(palette.ringTrack, Offset(1.dp.toPx(), 0f), Offset(1.dp.toPx(), size.height), 2.dp.toPx())
-                    }.padding(start = 7.dp),
-                    style = PanelMicro, color = palette.muted
-                )
+                Column(
+                    Modifier
+                        .fillMaxWidth()
+                        .testTag(InitialShareTags.RESULT_ITEM + index)
+                        .background(if (copied) palette.selected.copy(alpha = surfaceAlpha) else Color.Transparent)
+                        .clickable(role = Role.Button) {
+                            onCopy(result.text)
+                            LoveBrainHaptics.threshold(view)
+                            copied = true
+                        }
+                        .padding(horizontal = 10.dp, vertical = 8.dp)
+                ) {
+                    Row(
+                        Modifier.fillMaxWidth(),
+                        verticalAlignment = Alignment.Top,
+                        horizontalArrangement = Arrangement.spacedBy(6.dp)
+                    ) {
+                        Text(
+                            result.text,
+                            Modifier.weight(1f),
+                            style = LoveBrainType.Body13.copy(fontSize = 13.sp, lineHeight = 19.sp),
+                            color = palette.textPrimary
+                        )
+                        if (copied) {
+                            Icon(
+                                LbIcons.Check,
+                                contentDescription = "已复制",
+                                modifier = Modifier.padding(top = 2.dp).size(15.dp),
+                                tint = FloatingSemantics.SuccessInk
+                            )
+                        }
+                    }
+                    if (result.path.isNotEmpty()) {
+                        val barColor = palette.accent.copy(alpha = 0.45f)
+                        Row(
+                            Modifier
+                                .fillMaxWidth()
+                                .padding(top = 6.dp)
+                                .drawBehind {
+                                    val strokeWidth = 2.dp.toPx()
+                                    val x = strokeWidth / 2f
+                                    drawLine(
+                                        color = barColor,
+                                        start = Offset(x, 1.dp.toPx()),
+                                        end = Offset(x, size.height - 1.dp.toPx()),
+                                        strokeWidth = strokeWidth,
+                                        cap = StrokeCap.Round
+                                    )
+                                }
+                                .padding(start = 8.dp),
+                            verticalAlignment = Alignment.CenterVertically,
+                            horizontalArrangement = Arrangement.spacedBy(4.dp)
+                        ) {
+                            Text(
+                                "延展路径",
+                                style = PanelLabel.copy(
+                                    fontSize = 11.sp,
+                                    lineHeight = 15.sp,
+                                    fontWeight = FontWeight.Medium
+                                ),
+                                color = palette.accentDeep.copy(alpha = 0.8f),
+                                maxLines = 1
+                            )
+                            Text(
+                                result.path.joinToString(" → "),
+                                Modifier.weight(1f),
+                                style = PanelLabel.copy(fontSize = 11.sp, lineHeight = 15.sp),
+                                color = palette.muted
+                            )
+                        }
+                    }
+                }
             }
-            if (index < results.lastIndex) HorizontalDivider(color = palette.line)
+            if (index < results.lastIndex) {
+                HorizontalDivider(thickness = 0.5.dp, color = palette.line)
+            }
         }
     }
 }

@@ -2,20 +2,25 @@ package com.lovebrain.app.ui.floating
 
 import androidx.compose.animation.AnimatedVisibility
 import androidx.compose.animation.core.animateFloatAsState
+import androidx.compose.animation.core.tween
 import androidx.compose.foundation.ExperimentalFoundationApi
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
+import androidx.compose.foundation.gestures.Orientation
 import androidx.compose.foundation.gestures.detectDragGesturesAfterLongPress
+import androidx.compose.foundation.gestures.draggable
+import androidx.compose.foundation.gestures.rememberDraggableState
 import androidx.compose.foundation.gestures.scrollBy
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
+import androidx.compose.foundation.layout.BoxScope
 import androidx.compose.foundation.layout.BoxWithConstraints
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
-import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.heightIn
+import androidx.compose.foundation.layout.offset
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.widthIn
@@ -27,6 +32,7 @@ import androidx.compose.material3.Icon
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
+import androidx.compose.runtime.Stable
 import androidx.compose.runtime.derivedStateOf
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableFloatStateOf
@@ -49,6 +55,7 @@ import androidx.compose.ui.semantics.contentDescription
 import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.Dp
+import androidx.compose.ui.unit.IntOffset
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import androidx.compose.ui.zIndex
@@ -60,13 +67,16 @@ import com.lovebrain.app.core.designsystem.LoveBrainTheme
 import com.lovebrain.app.core.designsystem.MotionTokens
 import com.lovebrain.app.feature.floating.FloatingIntent
 import com.lovebrain.app.feature.floating.FloatingUiState
-import com.lovebrain.app.feature.floating.RoundState
+import com.lovebrain.app.feature.floating.roundAdvisorNote
+import com.lovebrain.app.feature.floating.roundMessages
 import com.lovebrain.app.model.CapturedMessage
 import com.lovebrain.app.model.MessageRole
 import com.lovebrain.app.model.PersonSummary
 import com.lovebrain.app.model.UserProfile
 import com.lovebrain.app.ui.knowledge.PersonPortrait
 import kotlinx.coroutines.delay
+import kotlin.math.abs
+import kotlin.math.roundToInt
 
 internal const val MESSAGE_LIST_CONTAINER_TAG = "floating_message_list_container"
 internal const val MESSAGE_BUBBLE_TAG_PREFIX = "floating_message_bubble_"
@@ -78,18 +88,19 @@ internal const val MESSAGE_STOP_TAG = "floating_stop_generation"
 internal const val MESSAGE_CONFIRM_NOTE_TAG = "floating_confirm_note"
 internal const val MESSAGE_CLEAR_NOTE_TAG = "floating_clear_note"
 
-/** 输入与动作区按内容测量，消息列表使用窗口剩余高度。 */
+/** 顶部输入与底部动作区按内容测量，消息列表按内容撑开，超出窗口上限才内部滚动。 */
 @OptIn(ExperimentalFoundationApi::class)
 @Composable
 internal fun FloatingMessagesScreen(
     state: FloatingUiState,
     inputEvents: PanelInputEvents,
     onIntent: (FloatingIntent) -> Unit,
-    onOpenAppPage: () -> Unit
+    onOpenAppPage: () -> Unit,
+    resizeHandle: (@Composable () -> Unit)? = null
 ) {
-    val round = state.round as? RoundState.Editing
-    val messages = round?.messages.orEmpty()
-    val note = round?.advisorNote.orEmpty()
+    // 使用共享契约扩展属性兼容 Editing 与 Results（从回复页滑回消息页时完整保留列表与补充）
+    val messages = state.round.roundMessages
+    val note = state.round.roundAdvisorNote
 
     val hapticView = LocalView.current
     val haptic = { LoveBrainHaptics.threshold(hapticView) }
@@ -234,7 +245,7 @@ internal fun FloatingMessagesScreen(
         }
     }
 
-    Column(Modifier.fillMaxWidth(), verticalArrangement = Arrangement.spacedBy(6.dp)) {
+    Column(Modifier.fillMaxWidth(), verticalArrangement = Arrangement.spacedBy(5.dp)) {
         if (state.editingAdvisorNote) {
             AdvisorNoteComposer(state, inputEvents, onIntent)
         } else {
@@ -250,55 +261,62 @@ internal fun FloatingMessagesScreen(
             RemovalUndoRow(onIntent)
         }
 
-        // Phase 7 `message-list`：透明底 + 一根极细描边，不再有整块圆角浅灰底。
-        // 面板浓度只压底色，这里没有底色可压——正文与气泡照常满不透明。
+        // 自适应高度消息列表：不撑满大空白，有多少条消息撑开多高，超出窗口上限才内部滚动；
+        // 空态仅占一行紧凑提示，不画撑满大框。
         BoxWithConstraints(
             Modifier
-                .weight(1f)
+                .weight(1f, fill = false)
                 .fillMaxWidth()
-                .border(1.dp, LoveBrainTheme.colors.line, RoundedCornerShape(MotionTokens.RadiusMd))
                 .testTag(MESSAGE_LIST_CONTAINER_TAG)
-                .padding(3.dp)
         ) {
-            // 142 气泡最大宽为行宽的 80%；头像保留后仍按完整行宽计算，长句不顶满整行。
+            // 气泡最大宽为行宽的 80%；头像保留后仍按完整行宽计算，长句不顶满整行。
             val bubbleMaxWidth = maxWidth * 0.8f
             LazyColumn(
                 Modifier
-                    .fillMaxSize()
+                    .fillMaxWidth()
                     .testTag(FloatingTags.MESSAGE_LIST)
-                .pointerInput(Unit) {
-                    detectDragGesturesAfterLongPress(
-                        onDragStart = { offset ->
-                            val hit = list.layoutInfo.visibleItemsInfo.firstOrNull { item ->
-                                offset.y >= item.offset && offset.y < item.offset + item.size
-                            }
-                            val hitId = hit?.key as? String
-                            if (canReorder && hitId != null && hitId.let { id -> currentMessages.any { it.id == id } }) {
-                                draggedId = hitId
-                                dragOffsetY = 0f
-                                edgeSpeedPx = 0f
-                                pendingSwapFrom = -1
-                                dragSession++
-                                haptic()
-                            }
-                        },
-                        onDrag = { change, amount ->
-                            change.consume()
-                            if (draggedId == null) return@detectDragGesturesAfterLongPress
-                            // 先按手指走：位移原样累加，不等交换
-                            dragOffsetY += amount.y
-                            dragFrame(change.position.y, 0f)
-                        },
-                        onDragEnd = { endDrag() },
-                        onDragCancel = { endDrag() }
-                    )
-                },
+                    .pointerInput(Unit) {
+                        detectDragGesturesAfterLongPress(
+                            onDragStart = { offset ->
+                                val hit = list.layoutInfo.visibleItemsInfo.firstOrNull { item ->
+                                    offset.y >= item.offset && offset.y < item.offset + item.size
+                                }
+                                val hitId = hit?.key as? String
+                                if (canReorder && hitId != null && hitId.let { id -> currentMessages.any { it.id == id } }) {
+                                    draggedId = hitId
+                                    dragOffsetY = 0f
+                                    edgeSpeedPx = 0f
+                                    pendingSwapFrom = -1
+                                    dragSession++
+                                    haptic()
+                                }
+                            },
+                            onDrag = { change, amount ->
+                                change.consume()
+                                if (draggedId == null) return@detectDragGesturesAfterLongPress
+                                // 先按手指走：位移原样累加，不等交换
+                                dragOffsetY += amount.y
+                                dragFrame(change.position.y, 0f)
+                            },
+                            onDragEnd = { endDrag() },
+                            onDragCancel = { endDrag() }
+                        )
+                    },
                 state = list,
                 verticalArrangement = Arrangement.spacedBy(4.dp)
             ) {
                 if (messages.isEmpty()) {
                     item {
-                        Text("这里会显示手动添加或已捕获的消息。", style = PanelLabel, color = LoveBrainTheme.colors.muted)
+                        Text(
+                            "暂无消息，在上方输入添加",
+                            Modifier
+                                .fillMaxWidth()
+                                .padding(horizontal = 6.dp, vertical = 4.dp),
+                            style = PanelLabel,
+                            color = LoveBrainTheme.colors.muted,
+                            maxLines = 1,
+                            overflow = TextOverflow.Ellipsis
+                        )
                     }
                 }
                 items(messages, key = { it.id }) { message ->
@@ -311,6 +329,7 @@ internal fun FloatingMessagesScreen(
                         enabled = !state.generating && draggedId == null,
                         isDragged = isDragged,
                         draggedOffsetY = { dragOffsetY },
+                        onSwipeCommit = { haptic() },
                         onIntent = onIntent,
                         modifier = if (isDragged) Modifier.zIndex(1f) else Modifier.animateItemPlacement()
                     )
@@ -318,21 +337,20 @@ internal fun FloatingMessagesScreen(
             }
         }
 
-        // 独立、带可见标签的补充入口已并入底部单行操作栏（[MessageActionBar]）。
+        // 补充小字：仅在非空且非编辑态时紧贴在底部操作栏正上方，未填时零占位
         if (note.isNotBlank() && !state.editingAdvisorNote) {
             AdvisorNote(note, !state.generating, onIntent)
         }
 
-        MessageActionBar(state, messages.isNotEmpty(), note.isNotBlank(), onIntent, onOpenAppPage)
+        MessageActionBar(state, messages.isNotEmpty(), note.isNotBlank(), onIntent, onOpenAppPage, resizeHandle)
     }
 }
 
 /**
- * 底部单行操作栏（Phase 7 `panel-actions`）：左侧次级「补充」，右侧主按钮。
+ * 底部 2.5 : 7.5 紧凑贴底操作栏 + 最右侧贴边收纳 `//` 缩放手柄。
  *
- * 「生成回复 / 停止生成 / 确认补充」挤在同一颗主按钮位上互斥复用；
- * 供应商未就绪时整个主位换成 [ProviderMissing]——继续画一颗点了没反应的「生成回复」
- * 是假入口，测试也靠「生成回复」不存在来钉住这一点。
+ * 左侧次级按钮为「补充 / 退出补充 / 改补充」，右侧主按钮互斥复用「生成回复 / 停止生成 / 确认补充」；
+ * 供应商未就绪时主操作区显示 [ProviderMissing]，避免画点了没反应的假入口，同时保留右下角缩放手柄。
  */
 @Composable
 private fun MessageActionBar(
@@ -340,29 +358,44 @@ private fun MessageActionBar(
     hasMessages: Boolean,
     hasNote: Boolean,
     onIntent: (FloatingIntent) -> Unit,
-    onOpenAppPage: () -> Unit
+    onOpenAppPage: () -> Unit,
+    resizeHandle: (@Composable () -> Unit)? = null
 ) {
     if (!state.providerReady && !state.generating && !state.editingAdvisorNote) {
-        ProviderMissing(onOpenAppPage)
+        Row(
+            Modifier.fillMaxWidth(),
+            verticalAlignment = Alignment.Bottom,
+            horizontalArrangement = Arrangement.spacedBy(4.dp)
+        ) {
+            Box(Modifier.weight(1f)) {
+                ProviderMissing(onOpenAppPage)
+            }
+            resizeHandle?.invoke()
+        }
         return
     }
     Row(
         Modifier.fillMaxWidth(),
         verticalAlignment = Alignment.CenterVertically,
-        horizontalArrangement = Arrangement.spacedBy(6.dp)
+        horizontalArrangement = Arrangement.spacedBy(4.dp)
     ) {
         val supplementLabel = when {
             state.editingAdvisorNote -> "退出补充"
-            hasNote -> "修改补充"
+            hasNote -> "改补充"
             else -> "补充"
         }
         PanelAction(
             supplementLabel,
             onClick = { onIntent(FloatingIntent.SetEditingAdvisorNote(!state.editingAdvisorNote)) },
-            modifier = Modifier.testTag(MESSAGE_SUPPLEMENT_TAG),
+            modifier = Modifier
+                .weight(2.5f)
+                .testTag(MESSAGE_SUPPLEMENT_TAG),
+            primary = false,
+            fillWidth = true,
             enabled = !state.generating,
             selected = state.editingAdvisorNote,
-            height = 34.dp
+            height = 34.dp,
+            horizontalPadding = 6.dp
         )
         val (primaryLabel, primaryIntent) = when {
             state.generating -> "停止生成" to FloatingIntent.StopGeneration
@@ -377,8 +410,11 @@ private fun MessageActionBar(
         PanelAction(
             primaryLabel,
             onClick = { onIntent(primaryIntent) },
-            modifier = Modifier.weight(1f).testTag(primaryTag),
+            modifier = Modifier
+                .weight(7.5f)
+                .testTag(primaryTag),
             primary = true,
+            fillWidth = true,
             enabled = when {
                 state.generating -> true
                 state.editingAdvisorNote -> true
@@ -386,6 +422,7 @@ private fun MessageActionBar(
             },
             height = 34.dp
         )
+        resizeHandle?.invoke()
     }
 }
 
@@ -440,51 +477,103 @@ private fun RemovalUndoRow(onIntent: (FloatingIntent) -> Unit) {
     }
 }
 
-/** 消息输入：两行 + heightIn，长文本黏贴与系统大字号都不再被固定单行高度裁掉。 */
+/**
+ * 顶部消息输入行（与 [AdvisorNoteComposer] 复用同一位置，由调用侧按模式互斥组合）。
+ * 紧凑 2 行（配合 `PANEL_FIELD_HEIGHT = 34.dp`），内嵌 `+` 按钮；IME 回车触发添加消息。
+ */
+@Stable
 @Composable
-private fun MessageInputRow(    state: FloatingUiState,
+private fun MessageInputRow(
+    state: FloatingUiState,
     inputEvents: PanelInputEvents,
     onIntent: (FloatingIntent) -> Unit
 ) {
-    Row(horizontalArrangement = Arrangement.spacedBy(7.dp), verticalAlignment = Alignment.CenterVertically) {
+    Row(
+        Modifier.fillMaxWidth(),
+        horizontalArrangement = Arrangement.spacedBy(6.dp),
+        verticalAlignment = Alignment.CenterVertically
+    ) {
         PanelField(
-            "panel_input", state.inputDraft, "粘贴或输入聊天消息…", inputEvents,
+            inputId = "panel_input",
+            value = state.inputDraft,
+            placeholder = "粘贴或输入聊天消息…",
+            inputEvents = inputEvents,
             onChange = { onIntent(FloatingIntent.UpdateInputDraft(it)) },
-            modifier = Modifier.weight(1f).heightIn(min = PANEL_FIELD_HEIGHT, max = 72.dp),
+            modifier = Modifier
+                .weight(1f)
+                .heightIn(min = PANEL_FIELD_HEIGHT, max = 56.dp),
             enabled = !state.generating,
-            maxLines = 2
-        )
-        PanelIconButton(
-            LbIcons.FloatingPlus, "添加消息", { onIntent(FloatingIntent.AddManualMessage()) },
-            size = 36.dp, radius = 11.dp, glyph = 19.dp, filled = true, enabled = !state.generating
+            maxLines = 2,
+            supplement = false,
+            onImeDone = { onIntent(FloatingIntent.AddManualMessage()) },
+            trailingAction = {
+                PanelIconButton(
+                    icon = LbIcons.FloatingPlus,
+                    label = "添加消息",
+                    onClick = { onIntent(FloatingIntent.AddManualMessage()) },
+                    size = PANEL_FIELD_HEIGHT - 8.dp,
+                    radius = 7.dp,
+                    glyph = 15.dp,
+                    filled = true,
+                    enabled = !state.generating
+                )
+            }
         )
     }
 }
 
-/** 军师补充输入：多行 + heightIn(min)，长句不被单行固定高度裁掉。 */
+/**
+ * 军师补充输入行（复用顶部输入框位置）：右侧为清空草稿垃圾桶，IME 回车触发确认补充。
+ * 与 [MessageInputRow] 共享同一调用槽位，切换模式自然重建输入节点，不复用旧焦点与文本状态。
+ */
+@Stable
 @Composable
 private fun AdvisorNoteComposer(
     state: FloatingUiState,
     inputEvents: PanelInputEvents,
     onIntent: (FloatingIntent) -> Unit
 ) {
-    Row(horizontalArrangement = Arrangement.spacedBy(7.dp), verticalAlignment = Alignment.CenterVertically) {
+    val palette = LoveBrainTheme.colors
+    Row(
+        Modifier.fillMaxWidth(),
+        horizontalArrangement = Arrangement.spacedBy(6.dp),
+        verticalAlignment = Alignment.CenterVertically
+    ) {
         PanelField(
-            "advisor_note", state.advisorNoteDraft, "补充背景或告诉军师你的要求…", inputEvents,
+            inputId = "advisor_note",
+            value = state.advisorNoteDraft,
+            placeholder = "输入给助手的补充说明…",
+            inputEvents = inputEvents,
             onChange = { onIntent(FloatingIntent.UpdateAdvisorNoteDraft(it)) },
-            modifier = Modifier.weight(1f).heightIn(min = 56.dp, max = 120.dp),
+            modifier = Modifier
+                .weight(1f)
+                .heightIn(min = PANEL_FIELD_HEIGHT, max = 56.dp),
             enabled = !state.generating,
-            maxLines = 4,
-            supplement = true
-        )
-        PanelIconButton(
-            LbIcons.FloatingPlus, "确认补充", { onIntent(FloatingIntent.ConfirmAdvisorNote) },
-            size = 36.dp, radius = 11.dp, glyph = 19.dp, filled = true, enabled = !state.generating
+            maxLines = 2,
+            supplement = true,
+            onImeDone = { onIntent(FloatingIntent.ConfirmAdvisorNote) },
+            trailingAction = {
+                PanelIconButton(
+                    icon = LbIcons.Trash,
+                    label = "清空补充",
+                    onClick = { onIntent(FloatingIntent.UpdateAdvisorNoteDraft("")) },
+                    modifier = Modifier.testTag(MESSAGE_CLEAR_NOTE_TAG),
+                    size = PANEL_FIELD_HEIGHT - 8.dp,
+                    radius = 7.dp,
+                    glyph = 15.dp,
+                    filled = false,
+                    tint = palette.error,
+                    enabled = !state.generating
+                )
+            }
         )
     }
 }
 
-@OptIn(ExperimentalFoundationApi::class)
+/**
+ * 单条消息气泡：支持点击头像切换归属、水平轻滑（切归属 / 删除）与长按竖向拖拽重排。
+ * 长按重排进行中（`isDragged` 或 `!enabled`）禁用水平轻滑，两套手势互不干扰。
+ */
 @Composable
 private fun MessageBubble(
     message: CapturedMessage,
@@ -494,6 +583,7 @@ private fun MessageBubble(
     enabled: Boolean,
     isDragged: Boolean,
     draggedOffsetY: () -> Float,
+    onSwipeCommit: () -> Unit,
     onIntent: (FloatingIntent) -> Unit,
     modifier: Modifier = Modifier
 ) {
@@ -501,7 +591,7 @@ private fun MessageBubble(
     // 气泡底是面板里最大的一块卡底：必须跟着面板统一透明度一起淡，否则 90% 透明时消息区一排实心块
     val surfaceAlpha = LocalPanelSurfaceAlpha.current
     val mine = message.role == MessageRole.SELF
-    // Phase 7 气泡圆角：朝向发言者的一侧是 5dp 短角，其余三角 11dp（other 左上短、mine 右上短）。
+    // 气泡圆角：朝向发言者的一侧是 5dp 短角，其余三角 11dp（other 左上短、mine 右上短）。
     val shape = if (mine) RoundedCornerShape(11.dp, 5.dp, 11.dp, 11.dp)
     else RoundedCornerShape(5.dp, 11.dp, 11.dp, 11.dp)
     val bubbleColor = (if (mine) FloatingSemantics.Outgoing else palette.card).copy(alpha = surfaceAlpha)
@@ -509,64 +599,160 @@ private fun MessageBubble(
     val bubbleInk = if (mine) FloatingSemantics.OutgoingInk else palette.textPrimary
     val lift by animateFloatAsState(if (isDragged) 1.03f else 1f, label = "dragLift")
 
-    // Phase 7 `message-row`：对方的行是 [头像][气泡]，我方的行是 [气泡][我的头像]。
-    // 头像点击切归属；行尾小删除钮替代旧的横滑删除。横滑让位给三态横滑切屏。
-    Row(
-        modifier.fillMaxWidth().heightIn(min = 26.dp).testTag(FloatingTags.MESSAGE + message.id)
-            .graphicsLayer {
-                translationY = if (isDragged) draggedOffsetY() else 0f
-                scaleX = lift
-                scaleY = lift
-            },
-        verticalAlignment = Alignment.CenterVertically,
-        horizontalArrangement = Arrangement.spacedBy(5.dp, if (mine) Alignment.End else Alignment.Start)
+    val swipeEnabled = enabled && !isDragged
+    val swipeThresholdPx = with(LocalDensity.current) { MessageSwipe.THRESHOLD_DP.dp.toPx() }
+    val swipeMaxOffsetPx = with(LocalDensity.current) { MessageSwipe.MAX_DRAG_DP.dp.toPx() }
+    val latestSwipeEnabled by rememberUpdatedState(swipeEnabled)
+    val latestMessageId by rememberUpdatedState(message.id)
+    val latestRole by rememberUpdatedState(message.role)
+    val latestOnIntent by rememberUpdatedState(onIntent)
+    val latestOnSwipeCommit by rememberUpdatedState(onSwipeCommit)
+
+    var rawSwipeOffsetPx by remember(message.id) { mutableFloatStateOf(0f) }
+    val isSwipeDragging = !isDragged && rawSwipeOffsetPx != 0f
+    val animatedSwipeOffsetPx by animateFloatAsState(
+        targetValue = if (isDragged) 0f else dampMessageSwipeOffset(rawSwipeOffsetPx, swipeMaxOffsetPx),
+        animationSpec = if (isSwipeDragging) tween(durationMillis = 0) else tween(durationMillis = 160),
+        label = "messageSwipeOffset"
+    )
+    val draggableState = rememberDraggableState { delta ->
+        if (latestSwipeEnabled) rawSwipeOffsetPx += delta
+    }
+
+    Box(
+        modifier
+            .fillMaxWidth()
+            .heightIn(min = 26.dp)
+            .testTag(FloatingTags.MESSAGE + message.id)
+            .draggable(
+                state = draggableState,
+                orientation = Orientation.Horizontal,
+                enabled = swipeEnabled,
+                onDragStarted = { rawSwipeOffsetPx = 0f },
+                onDragStopped = {
+                    val settledOffset = dampMessageSwipeOffset(rawSwipeOffsetPx, swipeMaxOffsetPx)
+                    rawSwipeOffsetPx = 0f
+                    if (!latestSwipeEnabled) return@draggable
+                    when (resolveMessageSwipeAction(latestRole, settledOffset, swipeThresholdPx)) {
+                        MessageSwipeAction.TOGGLE_ROLE -> {
+                            latestOnSwipeCommit()
+                            latestOnIntent(
+                                FloatingIntent.ToggleMessageRole(
+                                    latestMessageId,
+                                    if (latestRole == MessageRole.OTHER) MessageRole.SELF else MessageRole.OTHER
+                                )
+                            )
+                        }
+                        MessageSwipeAction.DELETE -> {
+                            latestOnSwipeCommit()
+                            latestOnIntent(FloatingIntent.RemoveMessage(latestMessageId))
+                        }
+                        MessageSwipeAction.NONE -> Unit
+                    }
+                }
+            )
     ) {
-        if (!mine) {
-            MessageAvatar(
-                avatarIndex = person?.avatarIndex,
-                photoPath = person?.photoPath,
-                mine = false,
-                enabled = enabled,
-                onClick = { onIntent(FloatingIntent.ToggleMessageRole(message.id, MessageRole.SELF)) },
-                modifier = Modifier.testTag(MESSAGE_AVATAR_TAG_PREFIX + message.id)
+        if (animatedSwipeOffsetPx != 0f) {
+            SwipeRevealUnderlay(
+                action = resolveMessageSwipeAction(message.role, animatedSwipeOffsetPx, swipeThresholdPx),
+                offsetPx = animatedSwipeOffsetPx
             )
         }
+
+        // 对方的行是 [头像][气泡]，我方的行是 [气泡][我的头像]；无裸露删除图标，靠左右滑或点头像操作。
         Row(
-            Modifier.weight(1f, fill = false).widthIn(max = bubbleMaxWidth),
+            Modifier
+                .fillMaxWidth()
+                .offset { IntOffset(animatedSwipeOffsetPx.roundToInt(), 0) }
+                .graphicsLayer {
+                    translationY = if (isDragged) draggedOffsetY() else 0f
+                    scaleX = lift
+                    scaleY = lift
+                },
             verticalAlignment = Alignment.CenterVertically,
-            horizontalArrangement = Arrangement.spacedBy(3.dp)
+            horizontalArrangement = Arrangement.spacedBy(5.dp, if (mine) Alignment.End else Alignment.Start)
         ) {
+            if (!mine) {
+                MessageAvatar(
+                    avatarIndex = person?.avatarIndex,
+                    photoPath = person?.photoPath,
+                    mine = false,
+                    enabled = enabled,
+                    onClick = { onIntent(FloatingIntent.ToggleMessageRole(message.id, MessageRole.SELF)) },
+                    modifier = Modifier.testTag(MESSAGE_AVATAR_TAG_PREFIX + message.id)
+                )
+            }
             Box(
-                Modifier.testTag(MESSAGE_BUBBLE_TAG_PREFIX + message.id)
+                Modifier
+                    .widthIn(max = bubbleMaxWidth)
+                    .testTag(MESSAGE_BUBBLE_TAG_PREFIX + message.id)
                     .background(bubbleColor, shape)
                     .border(1.dp, bubbleBorder, shape)
                     .padding(horizontal = 8.dp, vertical = 5.dp)
             ) {
                 Text(message.text, style = PanelLabel.copy(fontSize = 13.sp, lineHeight = 20.sp), color = bubbleInk)
             }
-            if (enabled) {
+            if (mine) {
+                MessageAvatar(
+                    avatarIndex = selfProfile?.avatarIndex,
+                    photoPath = selfProfile?.photoPath,
+                    mine = true,
+                    enabled = enabled,
+                    onClick = { onIntent(FloatingIntent.ToggleMessageRole(message.id, MessageRole.OTHER)) },
+                    modifier = Modifier.testTag(MESSAGE_AVATAR_TAG_PREFIX + message.id)
+                )
+            }
+        }
+    }
+}
+
+/** 气泡水平滑动时露出的底层轻提示：切换归属提示文字，或红色删除图标。 */
+@Composable
+private fun BoxScope.SwipeRevealUnderlay(
+    action: MessageSwipeAction,
+    offsetPx: Float
+) {
+    if (action == MessageSwipeAction.NONE) return
+    val palette = LoveBrainTheme.colors
+    val progress = (abs(offsetPx) / 44f).coerceIn(0f, 1f)
+    Box(
+        Modifier
+            .matchParentSize()
+            .graphicsLayer { alpha = progress },
+        contentAlignment = if (offsetPx > 0f) Alignment.CenterStart else Alignment.CenterEnd
+    ) {
+        when (action) {
+            MessageSwipeAction.TOGGLE_ROLE -> {
+                Text(
+                    text = "切换归属",
+                    modifier = Modifier
+                        .padding(horizontal = 6.dp)
+                        .clip(RoundedCornerShape(MotionTokens.RadiusSm))
+                        .background(palette.accentSoft.copy(alpha = LocalPanelSurfaceAlpha.current))
+                        .padding(horizontal = 7.dp, vertical = 4.dp),
+                    style = PanelMicro,
+                    color = palette.accentDeep,
+                    maxLines = 1
+                )
+            }
+            MessageSwipeAction.DELETE -> {
                 Box(
-                    Modifier.size(24.dp)
-                        .testTag(MESSAGE_DELETE_TAG_PREFIX + message.id)
-                        .clickable(role = Role.Button) { onIntent(FloatingIntent.RemoveMessage(message.id)) },
+                    Modifier
+                        .padding(horizontal = 6.dp)
+                        .clip(RoundedCornerShape(MotionTokens.RadiusSm))
+                        .background(palette.error.copy(alpha = 0.14f * LocalPanelSurfaceAlpha.current))
+                        .padding(horizontal = 8.dp, vertical = 5.dp),
                     contentAlignment = Alignment.Center
                 ) {
                     Icon(
-                        LbIcons.Trash, "删除消息",
-                        Modifier.size(13.dp), tint = palette.textHint
+                        LbIcons.Trash,
+                        contentDescription = "删除消息",
+                        modifier = Modifier.size(14.dp),
+                        tint = palette.error
                     )
                 }
             }
-        }
-        if (mine) {
-            MessageAvatar(
-                avatarIndex = selfProfile?.avatarIndex,
-                photoPath = selfProfile?.photoPath,
-                mine = true,
-                enabled = enabled,
-                onClick = { onIntent(FloatingIntent.ToggleMessageRole(message.id, MessageRole.OTHER)) },
-                modifier = Modifier.testTag(MESSAGE_AVATAR_TAG_PREFIX + message.id)
-            )
+            MessageSwipeAction.NONE -> Unit
         }
     }
 }
@@ -596,32 +782,27 @@ private fun MessageAvatar(
     }
 }
 
-/** 军师补充的一行展示：点击重新打开补充输入；「清空」走行尾小图标，不再用横滑。 */
+/** 军师补充的一行极紧凑小字：未填时零占位，点击重新进入补充编辑态。 */
 @Composable
 private fun AdvisorNote(note: String, enabled: Boolean, onIntent: (FloatingIntent) -> Unit) {
     val palette = LoveBrainTheme.colors
     Row(
-        Modifier.fillMaxWidth()
+        Modifier
+            .fillMaxWidth()
             .clip(RoundedCornerShape(MotionTokens.RadiusSm))
-            .clickable(enabled = enabled) { onIntent(FloatingIntent.SetEditingAdvisorNote(true)) }
-            .background(palette.soft.copy(alpha = LocalPanelSurfaceAlpha.current))
-            .padding(start = 8.dp, end = 2.dp),
-        verticalAlignment = Alignment.CenterVertically,
-        horizontalArrangement = Arrangement.spacedBy(4.dp)
+            .background(palette.soft.copy(alpha = 0.5f * LocalPanelSurfaceAlpha.current))
+            .clickable(enabled = enabled, role = Role.Button) {
+                onIntent(FloatingIntent.SetEditingAdvisorNote(true))
+            }
+            .padding(horizontal = 8.dp, vertical = 3.dp),
+        verticalAlignment = Alignment.CenterVertically
     ) {
         Text(
-            "我让军师注意 ${note}",
-            Modifier.weight(1f).padding(vertical = 4.dp),
-            style = PanelLabel, color = palette.accentDeep,
-            maxLines = 1, overflow = TextOverflow.Ellipsis
+            text = "补充：$note",
+            style = PanelMicro,
+            color = palette.accentDeep,
+            maxLines = 1,
+            overflow = TextOverflow.Ellipsis
         )
-        Box(
-            Modifier.size(24.dp)
-                .testTag(MESSAGE_CLEAR_NOTE_TAG)
-                .clickable(enabled = enabled, role = Role.Button) { onIntent(FloatingIntent.ClearAdvisorNote) },
-            contentAlignment = Alignment.Center
-        ) {
-            Icon(LbIcons.Close, "清空补充", Modifier.size(13.dp), tint = palette.textHint)
-        }
     }
 }

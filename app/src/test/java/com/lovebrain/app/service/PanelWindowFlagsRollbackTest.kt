@@ -142,7 +142,8 @@ class PanelWindowFlagsRollbackTest {
         val (panel, cv, params) = setupPanel { true }
         assertTrue(panel.present())
         assertTrue(panel.isOnScreen)
-        assertEquals(420, params.height)
+        assertEquals(WindowManager.LayoutParams.WRAP_CONTENT, params.height)
+        assertEquals(420, panel.currentMaxHeightCapPx)
 
         var clearCalled = false
         panel.registerClearFocusCallback { clearCalled = true }
@@ -169,7 +170,7 @@ class PanelWindowFlagsRollbackTest {
     }
 
     @Test
-    fun `temporary hide preserves the panel position and fixed height`() {
+    fun `temporary hide preserves the panel position and adaptive height cap`() {
         val (panel, _, params) = setupPanel { true }
         assertTrue(panel.present())
         panel.move(110f, 150f)
@@ -178,7 +179,8 @@ class PanelWindowFlagsRollbackTest {
         assertTrue(panel.present(restorePosition = true))
 
         assertEquals(moved, params.x to params.y)
-        assertEquals(420, params.height)
+        assertEquals(WindowManager.LayoutParams.WRAP_CONTENT, params.height)
+        assertEquals(420, panel.currentMaxHeightCapPx)
     }
 
     @Test
@@ -189,7 +191,8 @@ class PanelWindowFlagsRollbackTest {
 
         panel.resize(AppConfig.PANEL_MAX_W, AppConfig.PANEL_MAX_H)
         assertEquals(AppConfig.PANEL_MAX_W, params.width)
-        assertEquals(AppConfig.PANEL_MAX_H, params.height)
+        assertEquals(WindowManager.LayoutParams.WRAP_CONTENT, params.height)
+        assertEquals(AppConfig.PANEL_MAX_H, panel.currentMaxHeightCapPx)
         assertEquals(null, saved)
 
         panel.commitSize()

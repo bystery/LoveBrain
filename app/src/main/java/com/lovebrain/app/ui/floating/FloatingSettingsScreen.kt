@@ -1,5 +1,6 @@
 package com.lovebrain.app.ui.floating
 
+import androidx.compose.animation.AnimatedVisibility
 import androidx.compose.foundation.Canvas
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
@@ -30,9 +31,11 @@ import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material3.HorizontalDivider
+import androidx.compose.material3.Icon
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
-import androidx.compose.runtime.CompositionLocalProvider
+import androidx.compose.runtime.DisposableEffect
+import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
@@ -42,6 +45,7 @@ import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.draw.drawBehind
+import androidx.compose.ui.focus.onFocusChanged
 import androidx.compose.ui.geometry.CornerRadius
 import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.geometry.Size
@@ -68,35 +72,35 @@ import androidx.compose.ui.unit.sp
 import com.lovebrain.app.BubbleSizeTier
 import com.lovebrain.app.PanelBackdropOpacity
 import com.lovebrain.app.ReplyCardLayout
-import com.lovebrain.app.core.designsystem.LbFieldInput
-import com.lovebrain.app.core.designsystem.LocalLoveBrainPalette
+import com.lovebrain.app.core.designsystem.LbIcons
+import com.lovebrain.app.core.designsystem.LoveBrainPalette
 import com.lovebrain.app.core.designsystem.LoveBrainTheme
+import com.lovebrain.app.core.designsystem.LoveBrainType
 import com.lovebrain.app.feature.floating.FloatingIntent
 import com.lovebrain.app.feature.floating.FloatingUiState
+import com.lovebrain.app.feature.floating.FloatingUsageStat
 import com.lovebrain.app.model.PersonId
 import com.lovebrain.app.model.PersonSummary
 import com.lovebrain.app.ui.knowledge.PersonPortrait
+import kotlinx.coroutines.delay
 import kotlin.math.roundToInt
 
+/** 持续意图开启态下内容变更后的静默自动保存防抖时长。 */
+private const val INTENTION_AUTO_SAVE_DEBOUNCE_MS = 400L
+
 /**
- * 悬浮窗整窗设置页：「显示 / 内容」两组（参考 phase7 `styles.css` 的
- * `.settings-page` / `.settings-section` / `.settings-row`）。
+ * 悬浮窗整窗设置页：「显示 / 内容 / 费用统计」三组。
  *
- * v1.5 精简后的页面：
- * · 「显示」：透明度滑杆（自绘、拖动**实时**回调预览）/ 图标大小三档 / 回复卡片两档；
- *   「主题 · 跟随主应用」只读行、「点击窗外自动收起」、「自动捕获消息」与整个「悬浮助手」组
- *   都已在这次重构里删除——主题即主 App 主题（颜色全量取 [LoveBrainTheme.colors]，
- *   不再引用 `FloatingTokens142` 的任何蓝灰硬编码），悬浮助手相关动作归宿主页头。
- * · 「内容」：当前人物（头像胶囊 + 展开带头像列表）与持续意图。
+ * · 「显示」：透明度滑杆（自绘、拖动实时回调预览）/ 图标大小三档 / 回复卡片两档；
+ * · 「内容」：当前人物（单行横向头像胶囊列，一点即切）与持续意图（开关联动显隐、
+ *   通栏多行输入框、内嵌 `×` 静默清空、400ms 防抖 / 失焦 / 离页自动静默保存）；
+ * · 「费用统计」：全部 5 项（今日 / 本次 / 首字 / 累计 / 已统计）静态紧凑卡片，等宽数字，不轮播。
  *
- * [onOpenAppPage] / [onTemporarilyHide] / [onCloseWindow] 已无页内入口，但**签名保留**：
- * 宿主 `FloatingPanel` 的接线不动，合回时不产生跨文件改动。
+ * 透明底一律直接使用 [Color.Transparent]，绝不对 [Color.Transparent] 调用 `.copy(alpha = ...)`，
+ * 防止 RGB=(0,0,0) 被覆写 alpha 形成纯黑实心底。
  *
- * 无状态：全部读数来自 [FloatingUiState]，写操作原样发回 [onIntent]（零新增 Intent）。
- * 页头（返回 / 标题 / 收起）归宿主 `FloatingPanel`，本页不画第二颗。
- *
- * 分组卡照 CSS：1dp line 细描边、13dp 圆角、底色透明——杜绝实心白块
- * 叠加在透明外框上，也零黑影（无 `.shadow`）。所有可点件 `indication = null`，关闭波纹。
+ * [onOpenAppPage] / [onTemporarilyHide] / [onCloseWindow] 签名保留以维持宿主 `FloatingPanel` 接线不变；
+ * 末尾 [resizeHandle] 供自适应高度模式将 `//` 缩放手柄贴在右下角。
  */
 @Composable
 internal fun FloatingSettingsScreen(
@@ -105,48 +109,76 @@ internal fun FloatingSettingsScreen(
     onIntent: (FloatingIntent) -> Unit,
     onOpenAppPage: () -> Unit,
     onTemporarilyHide: () -> Unit,
-    onCloseWindow: () -> Unit
+    onCloseWindow: () -> Unit,
+    resizeHandle: (@Composable () -> Unit)? = null
 ) {
     val settings = state.settings
     val intention = settings.persistentIntention
-    Column(
-        Modifier.fillMaxWidth().verticalScroll(rememberScrollState()).imePadding()
-            .padding(top = Gap.sm, bottom = Gap.xl)
-    ) {
-        SettingsGroupTitle("显示", Modifier.testTag(SettingsTags.GROUP_DISPLAY))
-        SettingsGroupCard(Modifier.testTag(SettingsTags.CARD_DISPLAY)) {
-            SettingsOpacityEntry(settings.backdropOpacityPercent) { onIntent(FloatingIntent.UpdateBackdropOpacity(it)) }
-            SettingsRowDivider()
-            SettingsBubbleSizeEntry(settings.bubbleSizeDp) { onIntent(FloatingIntent.UpdateBubbleSize(it)) }
-            SettingsRowDivider()
-            SettingsReplyLayoutEntry(settings.replyCardLayout) { onIntent(FloatingIntent.UpdateReplyCardLayout(it)) }
+    val bottomPadding = if (resizeHandle != null) Gap.lg else Gap.xl
+    Box(Modifier.fillMaxWidth()) {
+        Column(
+            Modifier
+                .fillMaxWidth()
+                .verticalScroll(rememberScrollState())
+                .imePadding()
+                .padding(top = Gap.sm, bottom = bottomPadding)
+        ) {
+            SettingsGroupTitle("显示", Modifier.testTag(SettingsTags.GROUP_DISPLAY))
+            SettingsGroupCard(Modifier.testTag(SettingsTags.CARD_DISPLAY)) {
+                SettingsOpacityEntry(settings.backdropOpacityPercent) {
+                    onIntent(FloatingIntent.UpdateBackdropOpacity(it))
+                }
+                SettingsRowDivider()
+                SettingsBubbleSizeEntry(settings.bubbleSizeDp) {
+                    onIntent(FloatingIntent.UpdateBubbleSize(it))
+                }
+                SettingsRowDivider()
+                SettingsReplyLayoutEntry(settings.replyCardLayout) {
+                    onIntent(FloatingIntent.UpdateReplyCardLayout(it))
+                }
+            }
+
+            SettingsGroupTitle("内容", Modifier.testTag(SettingsTags.GROUP_CONTENT))
+            SettingsGroupCard(Modifier.testTag(SettingsTags.CARD_CONTENT)) {
+                SettingsPersonEntry(
+                    people = state.people,
+                    active = state.activePerson,
+                    onSelect = { onIntent(FloatingIntent.SelectPerson(it)) }
+                )
+                SettingsRowDivider()
+                SettingsIntentionEntry(
+                    enabled = intention.enabled,
+                    draft = state.intentionDraft,
+                    savedText = intention.text,
+                    saving = state.intentionSaving,
+                    inputEvents = inputEvents,
+                    onToggle = { onIntent(FloatingIntent.TogglePersistentIntention(it)) },
+                    onDraftChange = { onIntent(FloatingIntent.UpdatePersistentIntentionDraft(it)) },
+                    onAutoSave = { onIntent(FloatingIntent.AutoSavePersistentIntention) },
+                    onClear = { onIntent(FloatingIntent.ClearPersistentIntentionSilent) }
+                )
+            }
+
+            SettingsGroupTitle("费用统计", Modifier.testTag(SettingsTags.GROUP_USAGE))
+            SettingsUsageCard(
+                usageStat = state.usageStat,
+                modifier = Modifier.testTag(SettingsTags.CARD_USAGE)
+            )
         }
 
-        SettingsGroupTitle("内容", Modifier.testTag(SettingsTags.GROUP_CONTENT))
-        SettingsGroupCard(Modifier.testTag(SettingsTags.CARD_CONTENT)) {
-            SettingsPersonEntry(
-                people = state.people,
-                active = state.activePerson,
-                onSelect = { onIntent(FloatingIntent.SelectPerson(it)) }
-            )
-            SettingsRowDivider()
-            SettingsIntentionEntry(
-                enabled = intention.enabled,
-                draft = state.intentionDraft,
-                savedText = intention.text,
-                saving = state.intentionSaving,
-                inputEvents = inputEvents,
-                onToggle = { onIntent(FloatingIntent.TogglePersistentIntention(it)) },
-                onDraftChange = { onIntent(FloatingIntent.UpdatePersistentIntentionDraft(it)) },
-                onSave = { onIntent(FloatingIntent.SavePersistentIntention) },
-                onClear = { onIntent(FloatingIntent.ClearPersistentIntention) }
-            )
+        resizeHandle?.let {
+            Box(
+                modifier = Modifier.align(Alignment.BottomEnd),
+                contentAlignment = Alignment.BottomEnd
+            ) {
+                it()
+            }
         }
     }
 }
 
 /**
- * 当前人物切换的紧凑横排：宿主紧凑顶栏（[FloatingPanelHeader142]）在用这一份。
+ * 当前人物切换的紧凑横排（供外部复用保留原签名）。
  *
  * 只读 [people] / [activePersonId] 两组读数，选中时把 [PersonId] 原样交给 [onSelect]。
  * 这是纯 UI 件——不碰 service、data，也不自己决定选谁；空列表给出可读占位而不是画一排空胶囊。
@@ -160,7 +192,7 @@ internal fun FloatingPersonSwitcher(
     enabled: Boolean = true
 ) {
     if (people.isEmpty()) {
-        Text("还没有人物档案", style = PanelMicro, color = LoveBrainTheme.colors.muted)
+        Text("还没有人物档案", style = PanelMicro, color = LoveBrainTheme.colors.textSecondary)
     } else {
         Row(
             modifier.fillMaxWidth().horizontalScroll(rememberScrollState()),
@@ -184,24 +216,27 @@ internal fun FloatingPersonSwitcher(
 
 // ═══ 间距（原型 `Spacing` 的数，只在这一族行里成立，故私有） ═══
 private object Gap {
-    val xs = 2.dp
-    val sm = 4.dp
+    val xs = 4.dp
+    val sm = 6.dp
     val md = 8.dp
     val lg = 12.dp
     val xl = 16.dp
 }
 
-/** 页面几何：行版式 / 分段 / 自绘滑杆 / 开关 / 动作按钮。 */
+/** 页面几何：行版式 / 分段 / 自绘滑杆 / 开关 / 头像胶囊。 */
 private object Dimens {
-    /** 行版式下限 = `AppDimens.TOUCH_TARGET_MIN_DP`。 */
+    /** 行版式下限。 */
     val RowMin = 48.dp
+
     /** 分段轨道容器内缩 / 格间距 / 单字档最小格宽 / 两字档最小格宽。 */
     val TrackPadding = 3.dp
     val TrackGap = 2.dp
     val CellMinWidth = 37.dp
     val CellMinWidthCompact = 49.dp
-    /** 分段格可见高 28 + 上下各 3。 */
+
+    /** 分段格可见高 28。 */
     val TrackVisible = 34.dp
+
     /** 自绘滑杆：可视槽 28 / 轨 4 / 球 15 / 白圈 2 / 最大宽 125 / 读数最小宽 27。 */
     val SliderVisible = 28.dp
     val Track = 4.dp
@@ -209,14 +244,22 @@ private object Dimens {
     val ThumbRing = 2.dp
     val SliderMaxWidth = 125.dp
     val ReadoutMinWidth = 27.dp
+
     /** 36×20 开关：轨道 36×20、球 16、球离轨边 2。 */
     val SwitchTrackWidth = 36.dp
     val SwitchTrackHeight = 20.dp
     val SwitchThumb = 16.dp
     val SwitchThumbInset = 2.dp
-    /** 实心动作按钮可见高 = `AppDimens.INPUT_ROW_HEIGHT_DP`。 */
-    val ActionHeight = 36.dp
-    const val ArrowFontSizeSp = 17
+
+    /** 横向人物胶囊：圆形头像 18dp、最小触控高度 36dp。 */
+    val PersonAvatarSize = 18.dp
+    val PersonCapsuleMinHeight = 36.dp
+    val PersonCapsulePadH = 10.dp
+    val PersonCapsulePadV = 6.dp
+
+    /** 持续意图内嵌清除 `×` 按钮尺寸。 */
+    val ClearIconSize = 14.dp
+    val ClearTouchSize = 30.dp
 }
 
 /** 圆角标尺（`.settings-section` 的 13px 落成 Lg，其余沿用原型几何）。 */
@@ -232,14 +275,22 @@ private object Type {
     val LabelSmall = TextStyle(fontSize = 10.sp, fontWeight = FontWeight.Medium, lineHeight = 14.sp)
     val LabelMedium = TextStyle(fontSize = 11.sp, fontWeight = FontWeight.Medium, lineHeight = 16.sp)
     val LabelLarge = TextStyle(fontSize = 12.sp, fontWeight = FontWeight.Medium, lineHeight = 16.sp)
+    val StatValue = TextStyle(
+        fontSize = 11.sp,
+        fontWeight = FontWeight.SemiBold,
+        lineHeight = 15.sp,
+        fontFeatureSettings = LoveBrainType.TABULAR_NUMS
+    )
 }
 
 /** 本页 testTag 锚点。 */
 private object SettingsTags {
     const val GROUP_DISPLAY = "settings-group-display"
     const val GROUP_CONTENT = "settings-group-content"
+    const val GROUP_USAGE = "settings-group-usage"
     const val CARD_DISPLAY = "settings-card-display"
     const val CARD_CONTENT = "settings-card-content"
+    const val CARD_USAGE = "settings-card-usage"
     const val SWITCH_TRACK = "settings-switch-track"
     const val SWITCH_THUMB = "settings-switch-thumb"
     const val ROW_OPACITY = "settings-row-opacity"
@@ -247,12 +298,17 @@ private object SettingsTags {
     const val ROW_REPLY = "settings-row-reply"
     const val ROW_PERSON = "settings-row-person"
     const val ROW_INTENTION = "settings-row-intention"
-    const val PERSON_OPTIONS = "settings-person-options"
-    const val PERSON_OPTION = "settings-person-option"
-    const val INTENT_SAVE = "settings-save-button"
+    const val INTENTION_INPUT = "settings-intention-input"
+    const val INTENTION_CLEAR = "settings-intention-clear"
+    const val USAGE_EMPTY = "settings-usage-empty"
+    const val USAGE_TODAY = "settings-usage-today"
+    const val USAGE_LAST = "settings-usage-last"
+    const val USAGE_FIRST_TOKEN = "settings-usage-first-token"
+    const val USAGE_COUNT = "settings-usage-count"
+    const val USAGE_TOTAL = "settings-usage-total"
 }
 
-/** 分段的一格：可见 28dp、透明底、选中实心主题色。 */
+/** 分段的一格：可见 28dp、直接用 [Color.Transparent] 透明底、选中实心主题色。 */
 private object SegmentCell {
     val Height = 28.dp
     val Shape = RoundedCornerShape(Radius.Sm)
@@ -262,14 +318,13 @@ private object SegmentCell {
 private fun SettingsGroupTitle(text: String, modifier: Modifier = Modifier) {
     Text(
         text,
-        // 原型 `.section-title{padding:10px 5px 7px}` 收到 8/8/4
-        modifier = modifier.padding(top = Gap.md, bottom = Gap.md, start = Gap.sm),
+        modifier = modifier.padding(top = Gap.md, bottom = Gap.md, start = Gap.xs),
         style = Type.LabelSmall.copy(fontWeight = FontWeight.SemiBold),
         color = LoveBrainTheme.colors.textSecondary
     )
 }
 
-/** 分组卡：1dp line 细描边 + 13dp 圆角 + 透明底（照 `.settings-section`），无投影。 */
+/** 分组卡：1dp line 细描边 + 13dp 圆角 + 纯透明底，无投影。 */
 @Composable
 private fun SettingsGroupCard(
     modifier: Modifier = Modifier,
@@ -278,9 +333,15 @@ private fun SettingsGroupCard(
     val palette = LoveBrainTheme.colors
     val shape = RoundedCornerShape(Radius.Lg)
     Column(
-        modifier.fillMaxWidth().clip(shape).background(Color.Transparent, shape)
-            .border(1.dp, palette.line, shape).padding(horizontal = Gap.lg, vertical = Gap.xs)
-    ) { content() }
+        modifier
+            .fillMaxWidth()
+            .clip(shape)
+            .background(Color.Transparent, shape)
+            .border(1.dp, palette.line, shape)
+            .padding(horizontal = Gap.lg, vertical = Gap.xs)
+    ) {
+        content()
+    }
 }
 
 /** 行分隔线：line 再淡一档（`.settings-row` 的 `line 75%`）。 */
@@ -295,7 +356,14 @@ private fun Modifier.settingsEntryRow(): Modifier = fillMaxWidth().heightIn(min 
 /** 行标签：labelLarge 12sp Medium + textPrimary，单行省略，自然宽。 */
 @Composable
 private fun SettingsRowLabel(text: String, modifier: Modifier = Modifier) {
-    Text(text, modifier, style = Type.LabelLarge, color = LoveBrainTheme.colors.textPrimary, maxLines = 1, overflow = TextOverflow.Ellipsis)
+    Text(
+        text,
+        modifier,
+        style = Type.LabelLarge,
+        color = LoveBrainTheme.colors.textPrimary,
+        maxLines = 1,
+        overflow = TextOverflow.Ellipsis
+    )
 }
 
 /**
@@ -312,24 +380,34 @@ private fun SettingsSwitch(
     val surfaceAlpha = LocalPanelSurfaceAlpha.current
     val interaction = remember { MutableInteractionSource() }
     Box(
-        modifier = Modifier.heightIn(min = Dimens.RowMin).widthIn(min = Dimens.RowMin)
+        modifier = Modifier
+            .heightIn(min = Dimens.RowMin)
+            .widthIn(min = Dimens.RowMin)
             .toggleable(
-                value = checked, role = Role.Switch,
-                interactionSource = interaction, indication = null, onValueChange = onCheckedChange
+                value = checked,
+                role = Role.Switch,
+                interactionSource = interaction,
+                indication = null,
+                onValueChange = onCheckedChange
             )
             .semantics { contentDescription = label },
         contentAlignment = Alignment.Center
     ) {
         Box(
-            Modifier.size(Dimens.SwitchTrackWidth, Dimens.SwitchTrackHeight)
+            Modifier
+                .size(Dimens.SwitchTrackWidth, Dimens.SwitchTrackHeight)
                 .testTag(SettingsTags.SWITCH_TRACK)
-                .clip(CircleShape).background((if (checked) palette.action else palette.line).copy(alpha = surfaceAlpha))
+                .clip(CircleShape)
+                .background((if (checked) palette.action else palette.line).copy(alpha = surfaceAlpha))
         ) {
             Box(
-                Modifier.align(if (checked) Alignment.CenterEnd else Alignment.CenterStart)
-                    .padding(Dimens.SwitchThumbInset).size(Dimens.SwitchThumb)
+                Modifier
+                    .align(if (checked) Alignment.CenterEnd else Alignment.CenterStart)
+                    .padding(Dimens.SwitchThumbInset)
+                    .size(Dimens.SwitchThumb)
                     .testTag(SettingsTags.SWITCH_THUMB)
-                    .clip(CircleShape).background(Color.White)
+                    .clip(CircleShape)
+                    .background(Color.White)
             )
         }
     }
@@ -338,12 +416,8 @@ private fun SettingsSwitch(
 /**
  * 透明度滑杆（自绘）：label + 细轨滑杆 + 百分比读数。
  *
- * 屏上是**真透明度**（0% = 完全不透明），盘上与回调仍是**不透明度**；换算只走 [PanelBackdropOpacity]
- * 那对镜像口，范围动态取 `MIN_PERCENT..MAX_PERCENT`。轨道与居中圆点都画在同一只 [androidx.compose.foundation.Canvas]
- * 里——球心恒在轨道中线上，不再有 Material3 Slider 那种 thumb 被钉在 TopStart 的偏移。
- *
- * **拖动即提交**：每跨过一格（5% 吸附）就实时回调 [onOpacityChange]，宿主当场刷窗口透明度，
- * 所见即所得；连续落在同一格不重发。点击轨道任意位置同效。
+ * 屏上是真透明度（0% = 完全不透明），盘上与回调仍是不透明度；换算走 [PanelBackdropOpacity]。
+ * 拖动跨格（5% 吸附）实时回调 [onOpacityChange]，所见即所得；连续落在同一格不重发。
  */
 @Composable
 private fun SettingsOpacityEntry(opacityPercent: Int, onOpacityChange: (Int) -> Unit) {
@@ -352,8 +426,6 @@ private fun SettingsOpacityEntry(opacityPercent: Int, onOpacityChange: (Int) -> 
     val opaqueEnd = PanelBackdropOpacity.transparencyOf(PanelBackdropOpacity.MAX_PERCENT)
     val span = transparentEnd - opaqueEnd
     val emitOpacity by rememberUpdatedState(onOpacityChange)
-    // 拖动预览（屏上真透明度）与"本条手势已提交过的格位"；松手即清——宿主回写读数落地后，
-    // 下一条手势从干净状态起步，起点在已持久化的那一格也照常提交。
     var draggingTransparency by remember { mutableStateOf<Int?>(null) }
     var lastStepped by remember { mutableStateOf<Int?>(null) }
     val shownTransparency = draggingTransparency ?: PanelBackdropOpacity.transparencyOf(opacityPercent)
@@ -372,18 +444,17 @@ private fun SettingsOpacityEntry(opacityPercent: Int, onOpacityChange: (Int) -> 
     ) {
         SettingsRowLabel("透明度")
         Spacer(Modifier.weight(1f))
-        Spacer(Modifier.width(Gap.sm))
+        Spacer(Modifier.width(Gap.xs))
         Box(
             Modifier
-                // 先 widthIn 封顶再 fillMaxWidth：反过来 weight 会把约束钉成 min=max，收不回 125。
-                // 高度给 40dp 触控下限，内部 Canvas 固定 28dp 可视高、由 contentAlignment 居中——
-                // 轨道与球心始终落在行中线上，不再有 M3 Slider 的 thumb 钉在 TopStart 的偏移。
-                .widthIn(max = Dimens.SliderMaxWidth).fillMaxWidth().heightIn(min = PanelTouch.MIN)
+                .widthIn(max = Dimens.SliderMaxWidth)
+                .fillMaxWidth()
+                .heightIn(min = PanelTouch.MIN)
                 .testTag(FloatingTags.OPACITY)
                 .semantics {
-                    // 无障碍：当进度条读（真透明度轴），宿主测试与读屏都走 SetProgress 这一条口
                     progressBarRangeInfo = ProgressBarRangeInfo(
-                        shownTransparency.toFloat(), opaqueEnd.toFloat()..transparentEnd.toFloat()
+                        shownTransparency.toFloat(),
+                        opaqueEnd.toFloat()..transparentEnd.toFloat()
                     )
                     contentDescription = sliderName
                     stateDescription = percentReadout
@@ -451,15 +522,22 @@ private fun SettingsOpacityEntry(opacityPercent: Int, onOpacityChange: (Int) -> 
                 if (fraction > 0f) {
                     drawLine(palette.action, Offset(start, centerY), Offset(thumbX, centerY), stroke, StrokeCap.Round)
                 }
-                // 球心恒在轨道中线上：两颗圆都画在 centerY，白圈包主题色芯
                 drawCircle(Color.White, radius, Offset(thumbX, centerY))
-                drawCircle(palette.action, (radius - Dimens.ThumbRing.toPx()).coerceAtLeast(0f), Offset(thumbX, centerY))
+                drawCircle(
+                    palette.action,
+                    (radius - Dimens.ThumbRing.toPx()).coerceAtLeast(0f),
+                    Offset(thumbX, centerY)
+                )
             }
         }
-        Spacer(Modifier.width(Gap.sm))
+        Spacer(Modifier.width(Gap.xs))
         Text(
-            percentReadout, Modifier.widthIn(min = Dimens.ReadoutMinWidth), style = Type.LabelMedium,
-            color = palette.accentDeep, textAlign = TextAlign.Right, maxLines = 1
+            percentReadout,
+            Modifier.widthIn(min = Dimens.ReadoutMinWidth),
+            style = Type.LabelMedium.copy(fontFeatureSettings = LoveBrainType.TABULAR_NUMS),
+            color = palette.accentDeep,
+            textAlign = TextAlign.Right,
+            maxLines = 1
         )
     }
 }
@@ -472,7 +550,7 @@ private fun sliderTransparencyAt(x: Float, width: Float, radiusPx: Float, opaque
     return opaqueEnd + (span * fraction).roundToInt()
 }
 
-/** 分段轨道（`.reply-layout-switch` 的皮）：soft 浅底 34dp 高，格子透明，选中才实心；底色跟面板透明度一起淡。 */
+/** 分段轨道（`.reply-layout-switch` 的皮）：soft 浅底 34dp 高，格子直接透明，选中才实心。 */
 @Composable
 private fun SettingsSegmentedPill(modifier: Modifier = Modifier, content: @Composable RowScope.() -> Unit) {
     val palette = LoveBrainTheme.colors
@@ -498,7 +576,25 @@ private fun SettingsSegmentedPill(modifier: Modifier = Modifier, content: @Compo
     }
 }
 
-/** 分段的一格：可见 28dp，外盒垫到 48 只买热区；选中主题色实心底白字，无波纹。 */
+/** 分段格视觉色解析：未选中恒为纯 [Color.Transparent]（绝不覆写 alpha 变纯黑）配 [LoveBrainPalette.textSecondary]。 */
+internal data class SettingsSegmentColors(
+    val background: Color,
+    val text: Color
+)
+
+internal fun settingsSegmentColors(
+    isSelected: Boolean,
+    palette: LoveBrainPalette,
+    surfaceAlpha: Float
+): SettingsSegmentColors = SettingsSegmentColors(
+    background = if (isSelected) palette.action.copy(alpha = surfaceAlpha) else Color.Transparent,
+    text = if (isSelected) Color.White else palette.textSecondary
+)
+
+/**
+ * 分段的一格：可见 28dp，外盒垫到 48 只买热区；选中主题色实心底白字，
+ * 未选中直接使用 [Color.Transparent]（严禁 `.copy(alpha = ...)`）配清晰可读的 [LoveBrainPalette.textSecondary]。
+ */
 @Composable
 private fun SettingsSegmentCell(
     label: String,
@@ -507,33 +603,41 @@ private fun SettingsSegmentCell(
     onClick: () -> Unit
 ) {
     val palette = LoveBrainTheme.colors
+    val surfaceAlpha = LocalPanelSurfaceAlpha.current
+    val colors = settingsSegmentColors(isSelected, palette, surfaceAlpha)
     val interaction = remember { MutableInteractionSource() }
     val pressed by interaction.collectIsPressedAsState()
     val scale = if (pressed) 0.94f else 1f
     Box(
-        Modifier.heightIn(min = Dimens.RowMin)
+        Modifier
+            .heightIn(min = Dimens.RowMin)
             .clickable(
-                interactionSource = interaction, indication = null,
-                role = Role.Tab, onClick = onClick
+                interactionSource = interaction,
+                indication = null,
+                role = Role.Tab,
+                onClick = onClick
             )
             .semantics { selected = isSelected },
         contentAlignment = Alignment.Center
     ) {
         Box(
-            Modifier.widthIn(min = minWidth).height(SegmentCell.Height).graphicsLayer {
-                scaleX = scale; scaleY = scale
-            }.clip(SegmentCell.Shape)
-                .background(
-                    (if (isSelected) palette.action else Color.Transparent).copy(alpha = LocalPanelSurfaceAlpha.current),
-                    SegmentCell.Shape
-                )
-                .border(1.dp, Color.Transparent, SegmentCell.Shape)
+            Modifier
+                .widthIn(min = minWidth)
+                .height(SegmentCell.Height)
+                .graphicsLayer {
+                    scaleX = scale
+                    scaleY = scale
+                }
+                .clip(SegmentCell.Shape)
+                .background(colors.background, SegmentCell.Shape)
                 .padding(horizontal = Gap.md),
             contentAlignment = Alignment.Center
         ) {
             Text(
-                label, style = Type.LabelMedium, maxLines = 1,
-                color = if (isSelected) Color.White else palette.textHint,
+                label,
+                style = Type.LabelMedium,
+                maxLines = 1,
+                color = colors.text,
                 fontWeight = if (isSelected) FontWeight.Medium else FontWeight.Normal
             )
         }
@@ -543,7 +647,6 @@ private fun SettingsSegmentCell(
 /** 「图标大小」：小 / 标准 / 大 三档分段，档位真值取自 [BubbleSizeTier]。 */
 @Composable
 private fun SettingsBubbleSizeEntry(sizeDp: Int, onSizeChange: (Int) -> Unit) {
-    // 宿主读数是普通取值、没有可观察通道，所以点一下先按同一把尺及时重绘；读回值到了再让位
     var selectedDp by remember(sizeDp) { mutableStateOf(BubbleSizeTier.snapDp(sizeDp)) }
     Row(
         verticalAlignment = Alignment.CenterVertically,
@@ -554,8 +657,15 @@ private fun SettingsBubbleSizeEntry(sizeDp: Int, onSizeChange: (Int) -> Unit) {
         Spacer(Modifier.width(Gap.sm))
         SettingsSegmentedPill(Modifier.selectableGroup()) {
             (BubbleSizeTier.ALLOWED_DP zip BubbleSizeLabels).forEach { (dp, label) ->
-                SettingsSegmentCell(label, isSelected = dp == selectedDp, minWidth = Dimens.CellMinWidth,
-                    onClick = { onSizeChange(dp); selectedDp = BubbleSizeTier.snapDp(dp) })
+                SettingsSegmentCell(
+                    label = label,
+                    isSelected = dp == selectedDp,
+                    minWidth = Dimens.CellMinWidth,
+                    onClick = {
+                        onSizeChange(dp)
+                        selectedDp = BubbleSizeTier.snapDp(dp)
+                    }
+                )
             }
         }
     }
@@ -574,21 +684,29 @@ private fun SettingsReplyLayoutEntry(layout: ReplyCardLayout, onLayoutChange: (R
         Spacer(Modifier.weight(1f))
         Spacer(Modifier.width(Gap.sm))
         SettingsSegmentedPill(Modifier.selectableGroup()) {
-            SettingsSegmentCell("上下", isSelected = layout == ReplyCardLayout.VERTICAL,
-                minWidth = Dimens.CellMinWidthCompact, onClick = { onLayoutChange(ReplyCardLayout.VERTICAL) })
-            SettingsSegmentCell("左右", isSelected = layout == ReplyCardLayout.HORIZONTAL,
-                minWidth = Dimens.CellMinWidthCompact, onClick = { onLayoutChange(ReplyCardLayout.HORIZONTAL) })
+            SettingsSegmentCell(
+                label = "上下",
+                isSelected = layout == ReplyCardLayout.VERTICAL,
+                minWidth = Dimens.CellMinWidthCompact,
+                onClick = { onLayoutChange(ReplyCardLayout.VERTICAL) }
+            )
+            SettingsSegmentCell(
+                label = "左右",
+                isSelected = layout == ReplyCardLayout.HORIZONTAL,
+                minWidth = Dimens.CellMinWidthCompact,
+                onClick = { onLayoutChange(ReplyCardLayout.HORIZONTAL) }
+            )
         }
     }
 }
 
 /**
- * 「当前人物」：默认一行——左标签，右**头像胶囊**（与主页顶部那颗同款：soft 底 + line 描边 +
- * 16dp 圆头像 + 名字 + 箭头），**整行可点**展开列表。展开态只是屏幕上的开合（不落盘）；
- * 名字只在切换真的落地后才跟着换，不预涂。
+ * 「当前人物」：单行横向头像胶囊列（左标签 + 右侧横向可滚动胶囊列）。
  *
- * 一处有意不同：原型在"一条档案都没有"时整行不画。这里保留可读占位
- * 「还没有人物档案」——整行消失会让用户以为设置页少了东西。
+ * · 每颗胶囊：18dp 圆形 [PersonPortrait] + 人物名；
+ * · 选中态：主题实底 `palette.action`（跟随面板透明度）+ 白字；
+ * · 未选中态：`palette.soft.copy(alpha = surfaceAlpha)` + `palette.line` 细描边 + `palette.textPrimary`；
+ * · 一点即切，无纵向展开列表；空列表保留清晰可读的「还没有人物档案」占位。
  */
 @Composable
 private fun SettingsPersonEntry(
@@ -597,111 +715,107 @@ private fun SettingsPersonEntry(
     onSelect: (PersonId) -> Unit
 ) {
     val palette = LoveBrainTheme.colors
-    var expanded by remember { mutableStateOf(false) }
-    val hasPeople = people.isNotEmpty()
-    val rowInteraction = remember { MutableInteractionSource() }
-    Column(Modifier.fillMaxWidth()) {
-        Row(
-            verticalAlignment = Alignment.CenterVertically,
-            modifier = Modifier.settingsEntryRow().clip(RoundedCornerShape(Radius.Sm))
-                .clickable(
-                    enabled = hasPeople, role = Role.Button, onClickLabel = "切换当前人物",
-                    interactionSource = rowInteraction, indication = null
-                ) { expanded = !expanded }
-                .testTag(SettingsTags.ROW_PERSON)
-        ) {
-            SettingsRowLabel("当前人物")
+    Row(
+        modifier = Modifier
+            .fillMaxWidth()
+            .heightIn(min = Dimens.RowMin)
+            .testTag(SettingsTags.ROW_PERSON),
+        verticalAlignment = Alignment.CenterVertically,
+        horizontalArrangement = Arrangement.spacedBy(Gap.md)
+    ) {
+        SettingsRowLabel("当前人物")
+        if (people.isEmpty()) {
             Spacer(Modifier.weight(1f))
-            if (hasPeople) {
-                PersonPill(
-                    name = people.firstOrNull { it.id == active?.id }?.name
-                        ?: active?.name ?: "选择人物",
-                    avatarIndex = people.firstOrNull { it.id == active?.id }?.avatarIndex
-                        ?: active?.avatarIndex ?: 0,
-                    photoPath = active?.photoPath,
-                    expanded = expanded
-                )
-            } else {
-                Text("还没有人物档案", style = Type.LabelMedium, color = palette.textHint, maxLines = 1)
-            }
-        }
-        if (expanded) {
-            Column(
-                Modifier.fillMaxWidth().padding(top = Gap.sm, bottom = Gap.md).testTag(SettingsTags.PERSON_OPTIONS)
+            Text(
+                "还没有人物档案",
+                style = Type.LabelMedium,
+                color = palette.textSecondary,
+                maxLines = 1,
+                overflow = TextOverflow.Ellipsis
+            )
+        } else {
+            Row(
+                modifier = Modifier
+                    .weight(1f)
+                    .horizontalScroll(rememberScrollState()),
+                horizontalArrangement = Arrangement.spacedBy(Gap.sm),
+                verticalAlignment = Alignment.CenterVertically
             ) {
-                SettingsRowDivider()
                 people.forEach { person ->
-                    PersonOptionLine(person, isCurrent = person.id == active?.id) {
-                        expanded = false
-                        onSelect(person.id)
-                    }
+                    SettingsPersonCapsule(
+                        person = person,
+                        isSelected = person.id == active?.id,
+                        onClick = { onSelect(person.id) }
+                    )
                 }
             }
         }
     }
 }
 
-/** 人物胶囊（主页顶部同款）：soft 底 + 1dp line 描边全圆角，16dp 圆头像 + 名字 + 开合箭头。 */
 @Composable
-private fun PersonPill(name: String, avatarIndex: Int, photoPath: String?, expanded: Boolean) {
+private fun SettingsPersonCapsule(
+    person: PersonSummary,
+    isSelected: Boolean,
+    onClick: () -> Unit
+) {
     val palette = LoveBrainTheme.colors
-    val pillShape = RoundedCornerShape(Radius.Full)
-    Row(
-        Modifier.clip(pillShape).background(palette.soft.copy(alpha = LocalPanelSurfaceAlpha.current), pillShape)
-            .border(1.dp, palette.line, pillShape)
-            .padding(horizontal = Gap.lg, vertical = 3.dp),
-        verticalAlignment = Alignment.CenterVertically,
-        horizontalArrangement = Arrangement.spacedBy(5.dp)
-    ) {
-        Box(Modifier.size(16.dp).clip(CircleShape)) {
-            PersonPortrait(avatarIndex, photoPath, Modifier.matchParentSize(), maxEdgePx = 96)
-        }
-        Text(
-            name, Modifier.weight(1f, fill = false), style = Type.LabelMedium,
-            color = palette.textPrimary, maxLines = 1, overflow = TextOverflow.Ellipsis
-        )
-        Text(if (expanded) "⌄" else "›", fontSize = Dimens.ArrowFontSizeSp.sp, color = palette.textHint, maxLines = 1)
-    }
-}
-
-/** 展开列表里的一行：20dp 圆头像 + 名字；当前项 accentSoft 柔底 + accent 细描边且按不动。 */
-@Composable
-private fun PersonOptionLine(person: PersonSummary, isCurrent: Boolean, onPick: () -> Unit) {
-    val palette = LoveBrainTheme.colors
-    val shape = RoundedCornerShape(Radius.Sm)
+    val surfaceAlpha = LocalPanelSurfaceAlpha.current
     val interaction = remember { MutableInteractionSource() }
-    Row(
-        Modifier.fillMaxWidth().heightIn(min = Dimens.RowMin).clip(shape)
-            .background(
-                (if (isCurrent) palette.accentSoft else Color.Transparent).copy(alpha = LocalPanelSurfaceAlpha.current),
-                shape
-            )
-            .border(1.dp, if (isCurrent) palette.accent else Color.Transparent, shape)
+    val pressed by interaction.collectIsPressedAsState()
+    val scale = if (pressed) 0.96f else 1f
+    val shape = RoundedCornerShape(Radius.Full)
+    val bgColor = if (isSelected) palette.action.copy(alpha = surfaceAlpha) else palette.soft.copy(alpha = surfaceAlpha)
+    val borderColor = if (isSelected) palette.action else palette.line
+
+    Box(
+        modifier = Modifier
+            .heightIn(min = Dimens.PersonCapsuleMinHeight)
             .clickable(
-                enabled = !isCurrent, role = Role.Button,
-                interactionSource = interaction, indication = null, onClick = onPick
+                interactionSource = interaction,
+                indication = null,
+                role = Role.Button,
+                onClick = onClick
             )
-            .padding(horizontal = Gap.md, vertical = Gap.xs)
-            .testTag(SettingsTags.PERSON_OPTION),
-        verticalAlignment = Alignment.CenterVertically,
-        horizontalArrangement = Arrangement.spacedBy(Gap.sm)
+            .semantics { selected = isSelected },
+        contentAlignment = Alignment.Center
     ) {
-        Box(Modifier.size(20.dp).clip(CircleShape)) {
-            PersonPortrait(person.avatarIndex, person.photoPath, Modifier.matchParentSize(), maxEdgePx = 96)
+        Row(
+            modifier = Modifier
+                .heightIn(min = Dimens.PersonCapsuleMinHeight)
+                .graphicsLayer {
+                    scaleX = scale
+                    scaleY = scale
+                }
+                .clip(shape)
+                .background(bgColor, shape)
+                .border(1.dp, borderColor, shape)
+                .padding(horizontal = Dimens.PersonCapsulePadH, vertical = Dimens.PersonCapsulePadV),
+            verticalAlignment = Alignment.CenterVertically,
+            horizontalArrangement = Arrangement.spacedBy(Gap.xs)
+        ) {
+            Box(Modifier.size(Dimens.PersonAvatarSize).clip(CircleShape)) {
+                PersonPortrait(person.avatarIndex, person.photoPath, Modifier.matchParentSize(), maxEdgePx = 96)
+            }
+            Text(
+                person.name,
+                style = Type.LabelMedium,
+                color = if (isSelected) Color.White else palette.textPrimary,
+                fontWeight = if (isSelected) FontWeight.Medium else FontWeight.Normal,
+                maxLines = 1,
+                overflow = TextOverflow.Ellipsis
+            )
         }
-        Text(
-            person.name, Modifier.weight(1f), style = Type.LabelMedium,
-            color = if (isCurrent) palette.accentDeep else palette.textSecondary,
-            maxLines = 1, overflow = TextOverflow.Ellipsis
-        )
     }
 }
 
 /**
- * 「持续意图」：开关行 + 其下紧跟的兄弟段（同框、不画分隔线）——单行输入 + 「保存」+「清空意图」。
+ * 「持续意图」：开关行 + 联动展开的通栏多行输入框。
  *
- * 写口支持"关着也能改草稿并保存"（`SavePersistentIntention` 以当前开关值原样写回），
- * 所以这一段**常驻**；开关只决定意图是否注入生成。
+ * · 开关关闭：`AnimatedVisibility(visible = enabled)` 收起下方输入区，但绝不清空草稿；
+ * · 开关开启：展开通栏宽度多行输入框（`maxLines = 4`），右侧内嵌紧凑 `×` 清空图标；
+ * · 静默自动保存：开启状态下内容变更防抖 400ms 自动派发 [FloatingIntent.AutoSavePersistentIntention]，
+ *   输入框失焦与页面 `onDispose` 时若 `draft != savedText` 立即补发一次。
  */
 @Composable
 private fun SettingsIntentionEntry(
@@ -712,9 +826,39 @@ private fun SettingsIntentionEntry(
     inputEvents: PanelInputEvents,
     onToggle: (Boolean) -> Unit,
     onDraftChange: (String) -> Unit,
-    onSave: () -> Unit,
+    onAutoSave: () -> Unit,
     onClear: () -> Unit
 ) {
+    val currentEnabled by rememberUpdatedState(enabled)
+    val currentDraft by rememberUpdatedState(draft)
+    val currentSavedText by rememberUpdatedState(savedText)
+    val currentSaving by rememberUpdatedState(saving)
+    val currentOnAutoSave by rememberUpdatedState(onAutoSave)
+
+    var lastFlushedDraft by remember(draft) { mutableStateOf<String?>(null) }
+    val flushIfDirty: () -> Unit = {
+        val draftToFlush = currentDraft
+        if (currentEnabled && draftToFlush != currentSavedText && !currentSaving && lastFlushedDraft != draftToFlush) {
+            lastFlushedDraft = draftToFlush
+            currentOnAutoSave()
+        }
+    }
+    val latestFlush by rememberUpdatedState(flushIfDirty)
+
+    var lastObservedDraft by remember { mutableStateOf(draft) }
+    LaunchedEffect(enabled, draft) {
+        // 初始脏草稿可能来自宿主同步，只有本次页面会话内真正的内容变更才启动防抖。
+        if (draft == lastObservedDraft) return@LaunchedEffect
+        lastObservedDraft = draft
+        if (!enabled || draft == savedText || saving) return@LaunchedEffect
+        delay(INTENTION_AUTO_SAVE_DEBOUNCE_MS)
+        latestFlush()
+    }
+
+    DisposableEffect(Unit) {
+        onDispose { latestFlush() }
+    }
+
     Column(Modifier.fillMaxWidth()) {
         Row(
             Modifier.settingsEntryRow().testTag(SettingsTags.ROW_INTENTION),
@@ -723,76 +867,188 @@ private fun SettingsIntentionEntry(
         ) {
             SettingsRowLabel("持续意图")
             SettingsSwitch(
-                checked = enabled, label = "启用持续意图",
-                onCheckedChange = { onToggle(it) }
+                checked = enabled,
+                label = "启用持续意图",
+                onCheckedChange = onToggle
             )
         }
-        Row(
-            Modifier.settingsEntryRow(), verticalAlignment = Alignment.CenterVertically,
-            horizontalArrangement = Arrangement.spacedBy(Gap.sm)
-        ) {
-            CompositionLocalProvider(LocalLoveBrainPalette provides panelFieldPalette(LoveBrainTheme.colors)) {
-                LbFieldInput(
-                    value = draft, onValueChange = onDraftChange, placeholder = "输入希望军师参考的意图…",
-                    onInputIntent = { inputEvents.request("settings_intention") },
-                    onFocusChange = { inputEvents.focusChanged("settings_intention", it) },
-                    textStyle = Type.LabelMedium, modifier = Modifier.weight(1f)
-                )
-            }
-            SettingsSolidAction(
-                "保存", onClick = onSave, enabled = draft != savedText && !saving,
-                modifier = Modifier.testTag(SettingsTags.INTENT_SAVE)
+        AnimatedVisibility(visible = enabled) {
+            PanelField(
+                inputId = "settings_intention",
+                value = draft,
+                placeholder = "输入希望军师参考的意图…",
+                inputEvents = inputEvents,
+                onChange = onDraftChange,
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .padding(bottom = Gap.md)
+                    .onFocusChanged { focusState ->
+                        if (!focusState.hasFocus) {
+                            latestFlush()
+                        }
+                    }
+                    .testTag(SettingsTags.INTENTION_INPUT),
+                maxLines = 4,
+                trailingAction = if (draft.isNotEmpty()) {
+                    {
+                        SettingsIntentionClearButton(onClick = onClear)
+                    }
+                } else {
+                    null
+                }
             )
-            SettingsSolidAction("清空意图", onClick = onClear, enabled = draft.isNotEmpty() || savedText.isNotEmpty(), outlined = true)
         }
     }
 }
 
-/**
- * 动作芯片：实心档（主题色底白字）或描边档（透明底 + line 描边 + textSecondary 字）。
- * 可见高 36dp、圆角 10dp，外盒垫到 48 只买热区；无波纹，按压 0.96 缩放。
- */
 @Composable
-private fun SettingsSolidAction(
-    label: String,
-    onClick: () -> Unit,
-    enabled: Boolean,
-    modifier: Modifier = Modifier,
-    outlined: Boolean = false
-) {
+private fun SettingsIntentionClearButton(onClick: () -> Unit) {
     val palette = LoveBrainTheme.colors
     val interaction = remember { MutableInteractionSource() }
-    val pressed by interaction.collectIsPressedAsState()
-    val scale = if (pressed) 0.96f else 1f
-    val shape = RoundedCornerShape(Radius.Md)
     Box(
-        modifier.heightIn(min = Dimens.RowMin).widthIn(min = Dimens.RowMin)
+        modifier = Modifier
+            .size(Dimens.ClearTouchSize)
+            .clip(CircleShape)
             .clickable(
-                interactionSource = interaction, indication = null,
-                role = Role.Button, enabled = enabled, onClick = onClick
-            ),
+                interactionSource = interaction,
+                indication = null,
+                role = Role.Button,
+                onClickLabel = "清空持续意图",
+                onClick = onClick
+            )
+            .testTag(SettingsTags.INTENTION_CLEAR)
+            .semantics { contentDescription = "清空持续意图" },
         contentAlignment = Alignment.Center
     ) {
-        Box(
-            Modifier.height(Dimens.ActionHeight).graphicsLayer { scaleX = scale; scaleY = scale }
-                .clip(shape)
-                .background(
-                    (if (!outlined && enabled) palette.action else Color.Transparent).copy(alpha = LocalPanelSurfaceAlpha.current),
-                    shape
+        Icon(
+            imageVector = LbIcons.Close,
+            contentDescription = null,
+            modifier = Modifier.size(Dimens.ClearIconSize),
+            tint = palette.textSecondary
+        )
+    }
+}
+
+/**
+ * 「费用统计」紧凑卡片区：全部 5 项静态展示，不轮播。
+ *
+ * · 第一行（3 列等宽）：今日（主题高亮）/ 本次 / 首字（null 显示 `—`）
+ * · 第二行（2 列等宽）：累计（`N次`）/ 已统计
+ * · 数值统一使用 `TABULAR_NUMS` 等宽数字；`usageStat == null` 显示简洁「暂无费用统计」占位。
+ */
+@Composable
+private fun SettingsUsageCard(
+    usageStat: FloatingUsageStat?,
+    modifier: Modifier = Modifier
+) {
+    val palette = LoveBrainTheme.colors
+    val shape = RoundedCornerShape(Radius.Lg)
+
+    Column(
+        modifier = modifier
+            .fillMaxWidth()
+            .clip(shape)
+            .background(Color.Transparent, shape)
+            .border(1.dp, palette.line, shape)
+            .padding(horizontal = 10.dp, vertical = 10.dp)
+    ) {
+        if (usageStat == null) {
+            Box(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .heightIn(min = 44.dp),
+                contentAlignment = Alignment.Center
+            ) {
+                Text(
+                    "暂无费用统计",
+                    modifier = Modifier.testTag(SettingsTags.USAGE_EMPTY),
+                    style = Type.LabelMedium,
+                    color = palette.textSecondary,
+                    maxLines = 1
                 )
-                .border(1.dp, if (outlined || !enabled) palette.line else palette.action, shape)
-                .padding(horizontal = Gap.lg),
-            contentAlignment = Alignment.Center
-        ) {
-            Text(
-                label, style = Type.LabelMedium, maxLines = 1,
-                color = when {
-                    outlined -> if (enabled) palette.textSecondary else palette.textHint
-                    enabled -> Color.White
-                    else -> palette.textHint
-                },
-                fontWeight = FontWeight.SemiBold
-            )
+            }
+        } else {
+            Column(
+                modifier = Modifier.fillMaxWidth(),
+                verticalArrangement = Arrangement.spacedBy(Gap.sm)
+            ) {
+                Row(
+                    modifier = Modifier.fillMaxWidth(),
+                    horizontalArrangement = Arrangement.spacedBy(Gap.sm)
+                ) {
+                    SettingsUsageStatCell(
+                        label = "今日",
+                        value = usageStat.todayCost,
+                        highlight = true,
+                        modifier = Modifier.weight(1f).testTag(SettingsTags.USAGE_TODAY)
+                    )
+                    SettingsUsageStatCell(
+                        label = "本次",
+                        value = usageStat.lastCost,
+                        highlight = false,
+                        modifier = Modifier.weight(1f).testTag(SettingsTags.USAGE_LAST)
+                    )
+                    SettingsUsageStatCell(
+                        label = "首字",
+                        value = usageStat.firstTokenSeconds ?: "—",
+                        highlight = false,
+                        modifier = Modifier.weight(1f).testTag(SettingsTags.USAGE_FIRST_TOKEN)
+                    )
+                }
+                Row(
+                    modifier = Modifier.fillMaxWidth(),
+                    horizontalArrangement = Arrangement.spacedBy(Gap.sm)
+                ) {
+                    SettingsUsageStatCell(
+                        label = "累计",
+                        value = "${usageStat.generateCount}次",
+                        highlight = false,
+                        modifier = Modifier.weight(1f).testTag(SettingsTags.USAGE_COUNT)
+                    )
+                    SettingsUsageStatCell(
+                        label = "已统计",
+                        value = usageStat.totalCost,
+                        highlight = false,
+                        modifier = Modifier.weight(1f).testTag(SettingsTags.USAGE_TOTAL)
+                    )
+                }
+            }
         }
+    }
+}
+
+@Composable
+private fun SettingsUsageStatCell(
+    label: String,
+    value: String,
+    highlight: Boolean,
+    modifier: Modifier = Modifier
+) {
+    val palette = LoveBrainTheme.colors
+    val surfaceAlpha = LocalPanelSurfaceAlpha.current
+    val cellShape = RoundedCornerShape(Radius.Md)
+    Column(
+        modifier = modifier
+            .clip(cellShape)
+            .background(palette.soft.copy(alpha = surfaceAlpha), cellShape)
+            .border(1.dp, palette.line.copy(alpha = 0.75f), cellShape)
+            .padding(horizontal = 6.dp, vertical = 6.dp)
+            .semantics(mergeDescendants = true) { contentDescription = "$label $value" },
+        verticalArrangement = Arrangement.spacedBy(2.dp)
+    ) {
+        Text(
+            text = label,
+            style = Type.LabelSmall,
+            color = palette.textSecondary,
+            maxLines = 1,
+            overflow = TextOverflow.Ellipsis
+        )
+        Text(
+            text = value,
+            style = Type.StatValue,
+            color = if (highlight) palette.accentDeep else palette.textPrimary,
+            maxLines = 1,
+            overflow = TextOverflow.Ellipsis
+        )
     }
 }

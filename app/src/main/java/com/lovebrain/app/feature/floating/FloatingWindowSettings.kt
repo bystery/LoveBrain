@@ -90,6 +90,25 @@ internal class FloatingWindowSettings(
                 enabled = _uiState.value.settings.persistentIntention.enabled,
                 receiptOnUnchangedToggle = true
             )
+            // 关浮窗等场景的静默落盘：草稿确实改过才写盘，不发「已保存」也不动回执
+            FloatingIntent.AutoSavePersistentIntention -> {
+                val state = _uiState.value
+                if (state.intentionDraft != state.settings.persistentIntention.text) {
+                    persistPersistentIntention(
+                        text = state.intentionDraft,
+                        enabled = state.settings.persistentIntention.enabled,
+                        receiptOnUnchangedToggle = false,
+                        silent = true
+                    )
+                }
+            }
+            // 清空草稿并静默落盘：不弹提示
+            FloatingIntent.ClearPersistentIntentionSilent -> persistPersistentIntention(
+                text = "",
+                enabled = _uiState.value.settings.persistentIntention.enabled,
+                receiptOnUnchangedToggle = false,
+                silent = true
+            )
         }
     }
 
@@ -135,7 +154,8 @@ internal class FloatingWindowSettings(
     private fun persistPersistentIntention(
         text: String,
         enabled: Boolean,
-        receiptOnUnchangedToggle: Boolean
+        receiptOnUnchangedToggle: Boolean,
+        silent: Boolean = false
     ) {
         val state = _uiState.value
         if (state.intentionSaving) return
@@ -150,18 +170,20 @@ internal class FloatingWindowSettings(
                     settings = cur.settings.copy(persistentIntention = updated),
                     intentionDraft = updated.text,
                     intentionSaving = false,
-                    intentionSaveReceipt = if (!toggled || receiptOnUnchangedToggle) {
+                    intentionSaveReceipt = if (!silent && (!toggled || receiptOnUnchangedToggle)) {
                         cur.intentionSaveReceipt + 1
                     } else {
                         cur.intentionSaveReceipt
                     }
                 )
             }
-            val notice = when {
-                toggled -> if (updated.enabled) INTENTION_ENABLED_NOTICE else INTENTION_DISABLED_NOTICE
-                else -> INTENTION_SAVED_NOTICE
+            if (!silent) {
+                val notice = when {
+                    toggled -> if (updated.enabled) INTENTION_ENABLED_NOTICE else INTENTION_DISABLED_NOTICE
+                    else -> INTENTION_SAVED_NOTICE
+                }
+                _effects.tryEmit(FloatingEffect.ShowMessage(notice))
             }
-            _effects.tryEmit(FloatingEffect.ShowMessage(notice))
         } catch (e: CancellationException) {
             throw e
         } catch (_: Exception) {

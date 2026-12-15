@@ -1,12 +1,71 @@
 package com.lovebrain.app.ui.floating
 
+import com.lovebrain.app.model.MessageRole
+import kotlin.math.abs
+
 // ─────────────────────────────────────────────────────────────────────────────
-// 长按拖动重排：认人靠稳定 id，画位置靠累计位移。
+// 消息行长按拖动重排：认人靠稳定 id，画位置靠累计位移。
 // 纯函数只算「交换 / 补偿 / 边缘速度 / 视口夹持」，UI 把 layoutInfo 的最新读数喂进来。
 //
-// 消息行的横滑手势（切归属 / 滑出删除）已整体移除：横向那一下让给三态横滑切屏，
-// 切归属走点头像、删除走气泡旁的小删除钮，判据不再需要速度/阈值纯函数。
+// 消息行水平轻滑手势（切换归属 / 滑出删除）：按角色区分左右方向，越过阈值才触发，
+// 未越过则回弹归零；拖拽重排进行中（draggedId != null）由 UI 禁用横滑互不干扰。
 // ─────────────────────────────────────────────────────────────────────────────
+
+internal enum class MessageSwipeAction { NONE, TOGGLE_ROLE, DELETE }
+
+internal object MessageSwipe {
+    /** 水平轻滑触发阈值（dp） */
+    const val THRESHOLD_DP = 56f
+
+    /** 跟手平移的最大视觉位移上限（dp） */
+    const val MAX_DRAG_DP = 104f
+}
+
+/**
+ * 消息气泡水平滑动动作判定（纯函数，UI 与单测共用）。
+ *
+ * - [MessageRole.OTHER]（对方）：右滑越过阈值 → [MessageSwipeAction.TOGGLE_ROLE]（变为我）；
+ *   左滑越过阈值 → [MessageSwipeAction.DELETE]（删除）；
+ * - [MessageRole.SELF]（我）：左滑越过阈值 → [MessageSwipeAction.TOGGLE_ROLE]（变为对方）；
+ *   右滑越过阈值 → [MessageSwipeAction.DELETE]（删除）；
+ * - 阈值无效（`<= 0`）或未达阈值 → [MessageSwipeAction.NONE]。
+ */
+internal fun resolveMessageSwipeAction(
+    role: MessageRole,
+    offsetPx: Float,
+    thresholdPx: Float
+): MessageSwipeAction {
+    if (thresholdPx <= 0f || !offsetPx.isFinite() || !thresholdPx.isFinite()) {
+        return MessageSwipeAction.NONE
+    }
+    return when (role) {
+        MessageRole.OTHER -> when {
+            offsetPx >= thresholdPx -> MessageSwipeAction.TOGGLE_ROLE
+            offsetPx <= -thresholdPx -> MessageSwipeAction.DELETE
+            else -> MessageSwipeAction.NONE
+        }
+        MessageRole.SELF -> when {
+            offsetPx <= -thresholdPx -> MessageSwipeAction.TOGGLE_ROLE
+            offsetPx >= thresholdPx -> MessageSwipeAction.DELETE
+            else -> MessageSwipeAction.NONE
+        }
+    }
+}
+
+/**
+ * 消息行横滑跟手阻尼与上限：`±maxOffsetPx` 内 1:1 跟手，越界后按 0.45 衰减并夹持在 `±1.25 * maxOffsetPx`。
+ */
+internal fun dampMessageSwipeOffset(rawOffsetPx: Float, maxOffsetPx: Float): Float {
+    if (!rawOffsetPx.isFinite() || maxOffsetPx <= 0f || !maxOffsetPx.isFinite()) return 0f
+    val absRaw = abs(rawOffsetPx)
+    val damped = if (absRaw <= maxOffsetPx) {
+        absRaw
+    } else {
+        maxOffsetPx + (absRaw - maxOffsetPx) * 0.45f
+    }
+    val clamped = damped.coerceAtMost(maxOffsetPx * 1.25f)
+    return if (rawOffsetPx < 0f) -clamped else clamped
+}
 
 internal object MessageDrag {
     /** 手指离视口上下边缘多近才开始自动滚动 */

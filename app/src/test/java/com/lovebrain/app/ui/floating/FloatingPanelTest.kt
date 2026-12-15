@@ -1,22 +1,28 @@
 package com.lovebrain.app.ui.floating
 
+import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
+import androidx.compose.foundation.layout.Row
+import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.size
+import androidx.compose.foundation.layout.width
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.setValue
+import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.geometry.Rect
 import androidx.compose.ui.semantics.SemanticsActions
 import androidx.compose.ui.test.assertCountEquals
 import androidx.compose.ui.test.assertIsDisplayed
+import androidx.compose.ui.test.assertIsSelected
 import androidx.compose.ui.test.click
 import androidx.compose.ui.test.junit4.createComposeRule
+import androidx.compose.ui.test.onAllNodesWithTag
 import androidx.compose.ui.test.onNodeWithContentDescription
 import androidx.compose.ui.test.onNodeWithTag
 import androidx.compose.ui.test.onNodeWithText
-import androidx.compose.ui.test.onAllNodesWithTag
 import androidx.compose.ui.test.performClick
 import androidx.compose.ui.test.performScrollTo
 import androidx.compose.ui.test.performScrollToIndex
@@ -59,8 +65,11 @@ import org.robolectric.RobolectricTestRunner
 import org.robolectric.annotation.Config
 
 @RunWith(RobolectricTestRunner::class)
-@Config(application = UiProbeApplication::class, sdk = [35],
-    qualifiers = "zh-rCN-w360dp-h800dp-normal-long-notround-any-xhdpi")
+@Config(
+    application = UiProbeApplication::class,
+    sdk = [35],
+    qualifiers = "zh-rCN-w360dp-h800dp-normal-long-notround-any-xhdpi"
+)
 class FloatingPanelTest {
     @get:Rule
     val rule = createComposeRule()
@@ -110,160 +119,190 @@ class FloatingPanelTest {
     }
 
     @Test
-    fun `v142 header actions keep the forty dp touch floor`() {
+    fun `compact header keeps 32dp height and slim 8dp grab bar without bloated button boxes`() {
         mount(FloatingUiState(activePerson = person))
-        val minimumTouchPx = with(rule.density) { 40.dp.toPx() }
+        val headerRowPx = with(rule.density) { PanelHeaderRowHeight.toPx() }
+        val grabHeightPx = rule.onNodeWithTag(FloatingTags.GRAB).fetchSemanticsNode().boundsInRoot.height
+        assertEquals(with(rule.density) { PanelDragHandle.height.toPx() }, grabHeightPx, 1f)
 
         listOf("设置", "收起悬浮窗").forEach { label ->
             val bounds = rule.onNodeWithContentDescription(label).fetchSemanticsNode().boundsInRoot
-            assertTrue("$label 宽度不得小于 40dp", bounds.width >= minimumTouchPx)
-            assertTrue("$label 高度不得小于 40dp", bounds.height >= minimumTouchPx)
+            assertEquals("$label 高度应与紧凑顶栏对齐", headerRowPx, bounds.height, 1.5f)
+            assertTrue("$label 高度不再被 40dp 热区撑胖", bounds.height < with(rule.density) { 36.dp.toPx() })
         }
     }
 
     @Test
-    fun `settings header swaps gear for back and centers the title over the stat bar`() {
+    fun `settings header swaps gear for back and centers the title over segmented tabs`() {
         mount(FloatingUiState(activePerson = person, screen = PanelScreen.SETTINGS))
 
-        // 设置页顶栏：⚙️ 换成「返回设置页」，中段是居中的「设置」标题，统计条不在树上
+        // 设置页顶栏：⚙ 换成「返回设置页」，中段是居中的「设置」标题，三态切换胶囊与旧统计条均不在树上
         rule.onNodeWithContentDescription("返回设置页").assertIsDisplayed()
         rule.onNodeWithContentDescription("设置").assertDoesNotExist()
         rule.onNodeWithText("设置").assertIsDisplayed()
+        rule.onNodeWithTag(HEADER_TAB_TAG_PREFIX + PanelScreen.INITIAL.name).assertDoesNotExist()
         rule.onNodeWithTag(UsageStatTags.BAR).assertDoesNotExist()
         rule.onNodeWithContentDescription("收起悬浮窗").assertIsDisplayed()
     }
 
     @Test
-    fun `panel pager follows external screen changes and swipes emit SwitchScreen`() {
-        var state by mutableStateOf(FloatingUiState(activePerson = person, providerReady = true))
+    fun `header three-state segmented tabs switch screens directly and replace old usage bar`() {
+        val message = CapturedMessage("m1", MessageRole.OTHER, "今天下班比较晚")
+        val candidate = ReplyCandidate(CandidateId("c1"), GenerationId("g1"), person.id, "warm", "温暖", "早点休息呀")
+        var state by mutableStateOf(
+            FloatingUiState(
+                activePerson = person,
+                providerReady = true,
+                usageStat = FloatingUsageStat("¥1.235", "¥1.235", null, 15, "¥1.235"),
+                round = RoundState.Results(context, listOf(message), listOf(candidate))
+            )
+        )
         mount { state }
 
-        // 外部 screen → MESSAGES：pager 同步过去，同时语义树上出现消息屏的加号按钮
-        rule.runOnIdle { state = state.copy(screen = PanelScreen.MESSAGES) }
-        rule.waitForIdle()
-        rule.mainClock.advanceTimeBy(600)
-        rule.onNodeWithContentDescription("添加消息").assertIsDisplayed()
-        // 手指向右滑（从第 1 页 MESSAGES 翻回第 0 页 INITIAL）：pager 发 SwitchScreen(INITIAL)
-        intents.clear()
-        val swipeDistance = with(rule.density) { 160.dp.toPx() }
-        rule.onNodeWithTag(PanelPagerTags.ROOT, useUnmergedTree = true)
-            .performTouchInput { swipe(center, center + Offset(swipeDistance, 0f), durationMillis = 300) }
-        rule.mainClock.advanceTimeBy(600)
-        rule.runOnIdle {
-            assertEquals(listOf<FloatingIntent>(FloatingIntent.SwitchScreen(PanelScreen.INITIAL)), intents)
-        }
-        // 回声：意图回流后 state.screen 已是 INITIAL，再同步一次也不二次派发
-        rule.runOnIdle { state = state.copy(screen = PanelScreen.INITIAL) }
-        rule.mainClock.advanceTimeBy(600)
-        rule.runOnIdle { assertEquals(0, inputRequests) }
-    }
+        // 顶栏不再显示旧费用统计轮播，而是 [ 建议 | 消息 | 回复 ] 三态分段胶囊
+        rule.onNodeWithTag(UsageStatTags.BAR).assertDoesNotExist()
+        rule.onNodeWithTag(HEADER_TAB_TAG_PREFIX + PanelScreen.INITIAL.name).assertIsDisplayed().assertIsSelected()
+        rule.onNodeWithTag(HEADER_TAB_TAG_PREFIX + PanelScreen.MESSAGES.name).assertIsDisplayed()
+        rule.onNodeWithTag(HEADER_TAB_TAG_PREFIX + PanelScreen.RESULTS.name).assertIsDisplayed()
 
-    @Test
-    fun `pager is absent on settings and present on the initial screen`() {
-        var state by mutableStateOf(FloatingUiState(activePerson = person, screen = PanelScreen.SETTINGS))
-        mount { state }
-        rule.onNodeWithTag(PanelPagerTags.ROOT, useUnmergedTree = true).assertDoesNotExist()
-
-        rule.runOnIdle { state = state.copy(screen = PanelScreen.INITIAL) }
-        rule.waitForIdle()
-        rule.onNodeWithTag(PanelPagerTags.ROOT, useUnmergedTree = true).assertIsDisplayed()
-    }
-
-    // ═══════════ Wave 2 · 三态横滑闭环 ═══════════
-
-    /** 按宿主口径把一条 SwitchScreen 意图写回 state（与真实 VM 的 `else` 分支同一行为）。 */
-    private fun settle(state: FloatingUiState, intent: FloatingIntent): FloatingUiState =
-        when (intent) {
-            is FloatingIntent.SwitchScreen -> state.copy(screen = intent.screen)
-            else -> state
-        }
-
-    @Test
-    fun `swiping into an empty results page stays there instead of bouncing back`() {
-        // 空轮次、没有候选：第 2 页是一片空的结果屏
-        var state by mutableStateOf(FloatingUiState(activePerson = person, providerReady = true, screen = PanelScreen.MESSAGES))
-        mount { state }
-        val distance = with(rule.density) { 160.dp.toPx() }
-
-        // 从消息页左滑进空结果页
-        rule.onNodeWithTag(PanelPagerTags.ROOT, useUnmergedTree = true)
-            .performTouchInput { swipe(center, center + Offset(-distance, 0f), durationMillis = 300) }
-        rule.mainClock.advanceTimeBy(600)
-        rule.runOnIdle { assertEquals(listOf<FloatingIntent>(FloatingIntent.SwitchScreen(PanelScreen.RESULTS)), intents) }
-        rule.runOnIdle { state = settle(state, intents.last()) }
-        rule.mainClock.advanceTimeBy(600)
-        rule.onNodeWithText("暂无候选回复，左右滑动回到消息页添加消息").assertIsDisplayed()
-
-        // 再往回滑：空结果页 ⇄ 消息页双向都走得通，不弹回、不重复派发
-        intents.clear()
-        rule.onNodeWithTag(PanelPagerTags.ROOT, useUnmergedTree = true)
-            .performTouchInput { swipe(center, center + Offset(distance, 0f), durationMillis = 300) }
-        rule.mainClock.advanceTimeBy(600)
+        // 点击「消息」→ SwitchScreen(MESSAGES)
+        rule.onNodeWithTag(HEADER_TAB_TAG_PREFIX + PanelScreen.MESSAGES.name).performClick()
         rule.runOnIdle {
             assertEquals(listOf<FloatingIntent>(FloatingIntent.SwitchScreen(PanelScreen.MESSAGES)), intents)
             state = settle(state, intents.last())
         }
-        rule.mainClock.advanceTimeBy(600)
+        rule.onNodeWithTag(HEADER_TAB_TAG_PREFIX + PanelScreen.MESSAGES.name).assertIsSelected()
         rule.onNodeWithContentDescription("添加消息").assertIsDisplayed()
-        rule.runOnIdle { assertEquals("回声不得二次派发", 1, intents.size) }
-    }
 
-    @Test
-    fun `the three pages can be traversed freely in both directions with an empty round`() {
-        var state by mutableStateOf(FloatingUiState(activePerson = person, providerReady = true, screen = PanelScreen.INITIAL))
-        mount { state }
-        val distance = with(rule.density) { 160.dp.toPx() }
-        val pager = rule.onNodeWithTag(PanelPagerTags.ROOT, useUnmergedTree = true)
-
-        /** 滑一页并按宿主口径把意图写回 state，返回这一下滑出来的屏。 */
-        fun swipeOnce(toRight: Boolean): PanelScreen {
-            intents.clear()
-            val dx = if (toRight) distance else -distance
-            pager.performTouchInput { swipe(center, center + Offset(dx, 0f), durationMillis = 300) }
-            rule.mainClock.advanceTimeBy(600)
-            val screen = (intents.single() as FloatingIntent.SwitchScreen).screen
-            rule.runOnIdle { state = settle(state, intents.single()) }
-            rule.mainClock.advanceTimeBy(600)
-            return screen
+        // 点击「回复」→ SwitchScreen(RESULTS)
+        intents.clear()
+        rule.onNodeWithTag(HEADER_TAB_TAG_PREFIX + PanelScreen.RESULTS.name).performClick()
+        rule.runOnIdle {
+            assertEquals(listOf<FloatingIntent>(FloatingIntent.SwitchScreen(PanelScreen.RESULTS)), intents)
+            state = settle(state, intents.last())
         }
+        rule.onNodeWithTag(HEADER_TAB_TAG_PREFIX + PanelScreen.RESULTS.name).assertIsSelected()
+        rule.onNodeWithTag(ResultsTags.LIST).assertIsDisplayed()
 
-        // INITIAL → MESSAGES → RESULTS：一路左滑到底
-        assertEquals(PanelScreen.MESSAGES, swipeOnce(toRight = false))
-        assertEquals(PanelScreen.RESULTS, swipeOnce(toRight = false))
-        rule.onNodeWithText("暂无候选回复，左右滑动回到消息页添加消息").assertIsDisplayed()
-
-        // RESULTS → MESSAGES → INITIAL：一路右滑回起点
-        assertEquals(PanelScreen.MESSAGES, swipeOnce(toRight = true))
-        assertEquals(PanelScreen.INITIAL, swipeOnce(toRight = true))
-        rule.onNodeWithContentDescription("收起悬浮窗").assertIsDisplayed()
+        // 点击「建议」→ SwitchScreen(INITIAL)
+        intents.clear()
+        rule.onNodeWithTag(HEADER_TAB_TAG_PREFIX + PanelScreen.INITIAL.name).performClick()
+        rule.runOnIdle {
+            assertEquals(listOf<FloatingIntent>(FloatingIntent.SwitchScreen(PanelScreen.INITIAL)), intents)
+            state = settle(state, intents.last())
+        }
+        rule.onNodeWithTag(HEADER_TAB_TAG_PREFIX + PanelScreen.INITIAL.name).assertIsSelected()
         rule.onNodeWithText("有事分享").assertIsDisplayed()
     }
 
     @Test
-    fun `settings opens over any of the three pages and returns to the page it was opened from`() {
-        var state by mutableStateOf(FloatingUiState(activePerson = person, providerReady = true, screen = PanelScreen.RESULTS))
+    fun `segmented tabs allow entering empty results and switching back to messages and advice`() {
+        var state by mutableStateOf(
+            FloatingUiState(activePerson = person, providerReady = true, screen = PanelScreen.INITIAL)
+        )
         mount { state }
 
-        // 结果页上点 ⚙️：pager 让位给设置页
+        // INITIAL → RESULTS（空结果页）
+        rule.onNodeWithTag(HEADER_TAB_TAG_PREFIX + PanelScreen.RESULTS.name).performClick()
+        rule.runOnIdle {
+            assertEquals(listOf<FloatingIntent>(FloatingIntent.SwitchScreen(PanelScreen.RESULTS)), intents)
+            state = settle(state, intents.last())
+        }
+        rule.onNodeWithText("暂无候选回复，可切到顶部「消息」添加对话").assertIsDisplayed()
+
+        // RESULTS → MESSAGES → INITIAL
+        intents.clear()
+        rule.onNodeWithTag(HEADER_TAB_TAG_PREFIX + PanelScreen.MESSAGES.name).performClick()
+        rule.runOnIdle {
+            assertEquals(listOf<FloatingIntent>(FloatingIntent.SwitchScreen(PanelScreen.MESSAGES)), intents)
+            state = settle(state, intents.last())
+        }
+        rule.onNodeWithContentDescription("添加消息").assertIsDisplayed()
+
+        intents.clear()
+        rule.onNodeWithTag(HEADER_TAB_TAG_PREFIX + PanelScreen.INITIAL.name).performClick()
+        rule.runOnIdle {
+            assertEquals(listOf<FloatingIntent>(FloatingIntent.SwitchScreen(PanelScreen.INITIAL)), intents)
+            state = settle(state, intents.last())
+        }
+        rule.onNodeWithText("有事分享").assertIsDisplayed()
+    }
+
+    @Test
+    fun `settings opens over any screen and returns to the previous screen`() {
+        var state by mutableStateOf(
+            FloatingUiState(activePerson = person, providerReady = true, screen = PanelScreen.RESULTS)
+        )
+        mount { state }
+
+        // 结果页上点 ⚙：进入设置页
         rule.onNodeWithContentDescription("设置").performClick()
         rule.runOnIdle { assertEquals(FloatingIntent.SwitchScreen(PanelScreen.SETTINGS), intents.last()) }
         rule.runOnIdle { state = settle(state, intents.last()) }
-        rule.onNodeWithTag(PanelPagerTags.ROOT, useUnmergedTree = true).assertDoesNotExist()
+        rule.onNodeWithTag(HEADER_TAB_TAG_PREFIX + PanelScreen.RESULTS.name).assertDoesNotExist()
         rule.onNodeWithContentDescription("返回设置页").assertIsDisplayed()
 
-        // 点返回：pager 回来，仍停在结果页（不是被重置到初始页）
+        // 点返回：回到结果页，分段胶囊恢复
         rule.onNodeWithContentDescription("返回设置页").performClick()
         rule.runOnIdle { assertEquals(FloatingIntent.CloseSettings, intents.last()) }
         rule.runOnIdle { state = state.copy(screen = PanelScreen.RESULTS) }
-        rule.mainClock.advanceTimeBy(600)
-        rule.onNodeWithTag(PanelPagerTags.ROOT, useUnmergedTree = true).assertIsDisplayed()
-        rule.onNodeWithText("暂无候选回复，左右滑动回到消息页添加消息").assertIsDisplayed()
+        rule.onNodeWithTag(HEADER_TAB_TAG_PREFIX + PanelScreen.RESULTS.name).assertIsDisplayed().assertIsSelected()
+        rule.onNodeWithText("暂无候选回复，可切到顶部「消息」添加对话").assertIsDisplayed()
+    }
+
+    @Test
+    fun `adaptive panel height hugs short content and caps tall content at maxHeightCapPx`() {
+        val capDp = 280.dp
+        val capPx = with(rule.density) { capDp.toPx().toInt() }
+        val manyMessages = (1..15).map { index ->
+            CapturedMessage("m$index", if (index % 2 == 0) MessageRole.SELF else MessageRole.OTHER, "第 $index 条聊天记录用于撑高消息列表")
+        }
+        var state by mutableStateOf(
+            FloatingUiState(activePerson = person, providerReady = true, screen = PanelScreen.INITIAL)
+        )
+        rule.setContent {
+            Box(Modifier.size(320.dp, 600.dp)) {
+                FloatingPanel(
+                    state = state,
+                    inputEvents = PanelInputEvents({ inputRequests++ }, { _, _ -> }),
+                    onIntent = { intents += it },
+                    onCopy = {},
+                    onOpenAppPage = { navigations++ },
+                    onCollapse = { collapses++ },
+                    onMove = { x, y -> movement += Offset(x, y) },
+                    onResize = { width, height -> resizedTo += width to height },
+                    onResizeEnd = { resizeCommits++ },
+                    onTemporarilyHide = {},
+                    onCloseWindow = {},
+                    maxHeightCapPx = { capPx }
+                )
+            }
+        }
+
+        // 短内容：外壳紧贴内容，不再硬撑到 600dp 或 280dp 封顶
+        val initialHeight = panelBounds().height
+        assertTrue("短内容外壳高度 ($initialHeight) 应小于封顶高度 ($capPx)", initialHeight < capPx)
+
+        // 长内容（15 条消息）：外壳自适应长高但封顶在 maxHeightCapPx 内部滚动
+        rule.runOnIdle {
+            state = state.copy(
+                screen = PanelScreen.MESSAGES,
+                round = RoundState.Editing(context, manyMessages)
+            )
+        }
+        val messagesHeight = panelBounds().height
+        assertTrue("长内容外壳高度 ($messagesHeight) 应大于短内容 ($initialHeight)", messagesHeight > initialHeight)
+        assertTrue("长内容外壳高度 ($messagesHeight) 不得超过封顶高度 ($capPx)", messagesHeight <= capPx + 2f)
     }
 
     @Test
     fun `corner drag updates size during the gesture and commits once on release`() {
         mount(FloatingUiState())
         val handle = rule.onNodeWithTag(FloatingTags.RESIZE)
+        val handleBounds = handle.fetchSemanticsNode().boundsInRoot
+        assertEquals(with(rule.density) { 22.dp.toPx() }, handleBounds.width, 1.5f)
+        assertEquals(with(rule.density) { 34.dp.toPx() }, handleBounds.height, 1.5f)
+
         val distance = with(rule.density) { 40.dp.toPx() }
         handle.performTouchInput {
             swipe(center, center - Offset(distance, distance), durationMillis = 450)
@@ -278,7 +317,7 @@ class FloatingPanelTest {
     }
 
     @Test
-    fun `resize height starts from the fixed window height when content is shorter`() {
+    fun `resize height starts from minOf measured height and effective cap so dragging up shrinks immediately`() {
         rule.setContent {
             LoveBrainTheme {
                 PanelResizeHandle(
@@ -292,20 +331,60 @@ class FloatingPanelTest {
         val handle = rule.onNodeWithTag(FloatingTags.RESIZE)
         val distance = with(rule.density) { 40.dp.toPx() }
         handle.performTouchInput {
-            swipe(center, center + Offset(0f, distance), durationMillis = 450)
+            swipe(center, center - Offset(0f, distance), durationMillis = 450)
         }
         rule.runOnIdle {
             assertTrue(resizedTo.isNotEmpty())
-            assertTrue(resizedTo.last().second > 500)
+            assertTrue("向上拉应以实际高度 200 为起点立即压矮，实际=${resizedTo.last().second}", resizedTo.last().second < 200)
             assertEquals(1, resizeCommits)
         }
     }
 
     @Test
+    fun `panel action with fillWidth expands across its slot instead of huddling`() {
+        rule.setContent {
+            LoveBrainTheme {
+                Row(
+                    Modifier.width(260.dp),
+                    horizontalArrangement = Arrangement.spacedBy(8.dp),
+                    verticalAlignment = Alignment.CenterVertically
+                ) {
+                    PanelAction(
+                        label = "补充",
+                        onClick = {},
+                        modifier = Modifier.weight(1f),
+                        primary = false,
+                        height = 34.dp,
+                        fillWidth = true
+                    )
+                    PanelAction(
+                        label = "生成回复",
+                        onClick = {},
+                        modifier = Modifier.weight(1f),
+                        primary = true,
+                        height = 34.dp,
+                        fillWidth = true
+                    )
+                }
+            }
+        }
+        val expectedMinWidthPx = with(rule.density) { 100.dp.toPx() }
+        val secondaryWidth = rule.onNodeWithText("补充").fetchSemanticsNode().boundsInRoot.width
+        val primaryWidth = rule.onNodeWithText("生成回复").fetchSemanticsNode().boundsInRoot.width
+        assertTrue("次级按钮 fillWidth=true 应撑满槽位，实际=$secondaryWidth", secondaryWidth >= expectedMinWidthPx)
+        assertTrue("主按钮 fillWidth=true 应撑满槽位，实际=$primaryWidth", primaryWidth >= expectedMinWidthPx)
+    }
+
+    @Test
     fun `avatar tap changes role and missing provider action uses host navigation`() {
         val message = CapturedMessage("m1", MessageRole.OTHER, "今天下班比较晚")
-        mount(FloatingUiState(activePerson = person, screen = PanelScreen.MESSAGES,
-            round = RoundState.Editing(context, listOf(message))))
+        mount(
+            FloatingUiState(
+                activePerson = person,
+                screen = PanelScreen.MESSAGES,
+                round = RoundState.Editing(context, listOf(message))
+            )
+        )
 
         rule.onNodeWithText("尚未配置可用的模型供应商").assertIsDisplayed()
         rule.onNodeWithText("生成回复").assertDoesNotExist()
@@ -319,17 +398,26 @@ class FloatingPanelTest {
     }
 
     @Test
-    fun `the small delete button removes a message and the undo row can restore it`() {
+    fun `swiping a message removes it and the undo row can restore it`() {
         val message = CapturedMessage("m1", MessageRole.OTHER, "今天下班比较晚")
-        var state by mutableStateOf(FloatingUiState(activePerson = person, screen = PanelScreen.MESSAGES,
-            round = RoundState.Editing(context, listOf(message)), providerReady = true))
+        var state by mutableStateOf(
+            FloatingUiState(
+                activePerson = person,
+                screen = PanelScreen.MESSAGES,
+                round = RoundState.Editing(context, listOf(message)),
+                providerReady = true
+            )
+        )
         mount { state }
 
-        rule.onNodeWithTag(MESSAGE_DELETE_TAG_PREFIX + message.id, useUnmergedTree = true).performClick()
+        // 新需求移除旧裸露删除按钮，改为左滑删除（对方消息左滑越过 56dp 阈值触发 RemoveMessage）
+        rule.onNodeWithTag(MESSAGE_DELETE_TAG_PREFIX + message.id, useUnmergedTree = true).assertDoesNotExist()
+        val swipeDistance = with(rule.density) { 96.dp.toPx() }
+        rule.onNodeWithTag(FloatingTags.MESSAGE + message.id, useUnmergedTree = true)
+            .performTouchInput { swipe(center, center - Offset(swipeDistance, 0f), durationMillis = 300) }
         rule.runOnIdle {
             assertEquals(listOf(FloatingIntent.RemoveMessage(message.id)), intents)
             assertEquals(0, inputRequests)
-            // 删除走撤销条恢复（横滑删除已移除，这里只钉「删除动作可撤销」的入口仍在）
             state = state.copy(pendingMessageRemoval = PendingMessageRemoval(message, 0))
         }
         rule.onNodeWithTag(FloatingTags.UNDO_REMOVE).performClick()
@@ -339,8 +427,14 @@ class FloatingPanelTest {
     @Test
     fun `the undo row appears after a removal and sends UndoRemoveMessage when tapped`() {
         val message = CapturedMessage("m1", MessageRole.OTHER, "今天下班比较晚")
-        var state by mutableStateOf(FloatingUiState(activePerson = person, screen = PanelScreen.MESSAGES,
-            round = RoundState.Editing(context, listOf(message)), providerReady = true))
+        var state by mutableStateOf(
+            FloatingUiState(
+                activePerson = person,
+                screen = PanelScreen.MESSAGES,
+                round = RoundState.Editing(context, listOf(message)),
+                providerReady = true
+            )
+        )
         mount { state }
         rule.onNodeWithTag(FloatingTags.UNDO_REMOVE).assertDoesNotExist()
 
@@ -349,7 +443,7 @@ class FloatingPanelTest {
         }
         rule.onNodeWithText("已删除一条消息").assertIsDisplayed()
         rule.onNodeWithTag(FloatingTags.UNDO_REMOVE).performClick()
-        rule.runOnIdle { assertEquals(listOf<FloatingIntent>(FloatingIntent.UndoRemoveMessage), intents) }
+        rule.runOnIdle { assertEquals(listOf(FloatingIntent.UndoRemoveMessage), intents) }
 
         rule.runOnIdle { state = state.copy(pendingMessageRemoval = null) }
         rule.mainClock.advanceTimeBy(600)
@@ -357,21 +451,22 @@ class FloatingPanelTest {
     }
 
     @Test
-    fun `share tags stay inside the fixed window and their selected state remains actionable`() {
+    fun `share tags stay inside the adaptive panel and their selected state remains actionable`() {
+        val capPx = with(rule.density) { 420.dp.toPx().toInt() }
+        val copiedTexts = mutableListOf<String>()
         var state by mutableStateOf(FloatingUiState(activePerson = person, providerReady = true))
-        mount { state }
+        mount(maxHeightCapPx = { capPx }, onCopy = { copiedTexts += it }) { state }
 
         val pane = rule.onNodeWithTag(FloatingTags.ADVICE)
         val relation = rule.onNodeWithContentDescription("当前阶段 待了解")
         val entry = rule.onNodeWithText("有事分享")
-        val skeletonBefore = rootBounds()
         val initialPaneHeight = pane.fetchSemanticsNode().boundsInRoot.height
         relation.assertIsDisplayed()
         entry.performClick()
 
-        // 窗口高固定：骨架一寸不动；建议窗仍在滚动柱里按内容长高——变多的是屏内滚动，不是窗口
         rule.runOnIdle { state = state.copy(sharePhase = SharePhase.TAGS) }
-        assertEquals(skeletonBefore, rootBounds())
+        val tagsBounds = panelBounds()
+        assertTrue("面板高度不得超过封顶高度", tagsBounds.height <= capPx + 2f)
         assertTrue(pane.fetchSemanticsNode().boundsInRoot.height > initialPaneHeight)
         pane.assertIsDisplayed()
         relation.assertIsDisplayed()
@@ -379,20 +474,32 @@ class FloatingPanelTest {
         rule.onNodeWithContentDescription("生成分享建议").performClick()
 
         rule.runOnIdle {
-            state = state.copy(sharePhase = SharePhase.RESULTS,
-                shareResults = listOf(ShareResult("今天发现了一家有趣的店", listOf("轻松开场", "自然接话"))))
+            state = state.copy(
+                sharePhase = SharePhase.RESULTS,
+                shareResults = listOf(ShareResult("今天发现了一家有趣的店", listOf("轻松开场", "自然接话")))
+            )
         }
-        assertEquals(skeletonBefore, rootBounds())
-        relation.assertIsDisplayed()
-        entry.assertIsDisplayed().performClick()
-        rule.onNodeWithContentDescription("复制第 1 条分享建议").assertIsDisplayed()
+        assertTrue("结果态面板高度不得超过封顶高度", panelBounds().height <= capPx + 2f)
+        // 分享结果进入独立面板（ShareResultsPanel），隐藏关系圆圈、建议盒与底部 #标签栏，无独立复制方块
+        relation.assertDoesNotExist()
+        pane.assertDoesNotExist()
+        entry.assertDoesNotExist()
+        rule.onNodeWithContentDescription("复制第 1 条分享建议").assertDoesNotExist()
+
+        rule.onNodeWithTag(InitialShareTags.RESULT_ITEM + 0).assertIsDisplayed().performClick()
+        rule.runOnIdle { assertEquals(listOf("今天发现了一家有趣的店"), copiedTexts) }
+
+        rule.onNodeWithTag(InitialShareTags.BACK_TO_TAGS).assertIsDisplayed().performClick()
         rule.runOnIdle {
-            assertEquals(listOf(
-                FloatingIntent.OpenShareTags,
-                FloatingIntent.ToggleShareType("生活趣事"),
-                FloatingIntent.GenerateShare,
-                FloatingIntent.OpenShareTags
-            ), intents)
+            assertEquals(
+                listOf(
+                    FloatingIntent.OpenShareTags,
+                    FloatingIntent.ToggleShareType("生活趣事"),
+                    FloatingIntent.GenerateShare,
+                    FloatingIntent.BackToShareTags
+                ),
+                intents
+            )
             assertEquals(0, inputRequests)
         }
     }
@@ -403,8 +510,14 @@ class FloatingPanelTest {
             ReplyCandidate(CandidateId("candidate-$index"), GenerationId("g1"), person.id, key, tone, "回复 ${index + 1}")
         }
         val round = RoundState.Results(context, emptyList(), replyOptions)
-        mount(FloatingUiState(screen = PanelScreen.RESULTS, round = round, providerReady = true,
-            settings = FloatingSettings(replyCardLayout = ReplyCardLayout.HORIZONTAL)))
+        mount(
+            FloatingUiState(
+                screen = PanelScreen.RESULTS,
+                round = round,
+                providerReady = true,
+                settings = FloatingSettings(replyCardLayout = ReplyCardLayout.HORIZONTAL)
+            )
+        )
         val first = replyOptions.first()
 
         rule.onNodeWithTag(FloatingTags.TONE + first.id.value, useUnmergedTree = true).assertIsDisplayed()
@@ -430,55 +543,72 @@ class FloatingPanelTest {
         val candidates = PromptComposer.REPLY_TONE_LABELS.entries.take(texts.size).mapIndexed { index, (key, tone) ->
             ReplyCandidate(CandidateId("candidate-$index"), GenerationId("g1"), person.id, key, tone, texts[index])
         }
-        mount(FloatingUiState(screen = PanelScreen.RESULTS, providerReady = true,
-            round = RoundState.Results(context, emptyList(), candidates),
-            settings = FloatingSettings(replyCardLayout = ReplyCardLayout.VERTICAL)))
+        mount(
+            FloatingUiState(
+                screen = PanelScreen.RESULTS,
+                providerReady = true,
+                round = RoundState.Results(context, emptyList(), candidates),
+                settings = FloatingSettings(replyCardLayout = ReplyCardLayout.VERTICAL)
+            )
+        )
 
         candidates.forEachIndexed { index, candidate ->
             rule.onNodeWithTag(ResultsTags.LIST).performScrollToIndex(index)
             rule.onNodeWithTag(FloatingTags.TONE + candidate.id.value, useUnmergedTree = true).assertIsDisplayed()
         }
         rule.onNodeWithText("下一轮").assertIsDisplayed()
-        // 点卡选中：卡片不再是纯阅读
         rule.onNodeWithText(texts[1]).performTouchInput { click() }
         rule.runOnIdle {
-            assertEquals(listOf(FloatingIntent.ToggleSelectCandidate(candidates[1].id)), intents)
+            assertEquals(listOf(FloatingIntent.TapCandidate(candidates[1].id)), intents)
         }
-        intents.clear()
-        rule.onNodeWithTag(ResultsTags.COPY + candidates[1].id.value).performClick()
-        rule.runOnIdle {
-            assertEquals(listOf(FloatingIntent.CopyCandidate(candidates[1].id)), intents)
-        }
+        rule.onNodeWithTag("floating_copy_" + candidates[1].id.value).assertDoesNotExist()
     }
 
     @Test
     fun `all writable settings emit persistence intents alongside the live opacity preview`() {
-        mount(FloatingUiState(
-            activePerson = person,
-            screen = PanelScreen.SETTINGS,
-            settings = FloatingSettings(persistentIntention = PersistentIntention("周末见面", false))
-        ))
+        var state by mutableStateOf(
+            FloatingUiState(
+                activePerson = person,
+                screen = PanelScreen.SETTINGS,
+                intentionDraft = "周末见面",
+                settings = FloatingSettings(persistentIntention = PersistentIntention("周末见面", false))
+            )
+        )
+        mount { state }
+
         rule.onNodeWithContentDescription("启用持续意图").performScrollTo().performClick()
-        rule.onNodeWithText("清空意图").performScrollTo().performClick()
+        rule.runOnIdle {
+            assertEquals(listOf<FloatingIntent>(FloatingIntent.TogglePersistentIntention(true)), intents)
+            state = state.copy(
+                settings = state.settings.copy(
+                    persistentIntention = state.settings.persistentIntention.copy(enabled = true)
+                )
+            )
+        }
+        rule.waitForIdle()
+        rule.onNodeWithContentDescription("清空持续意图").performScrollTo().performClick()
         rule.onNodeWithTag(FloatingTags.OPACITY).performScrollTo()
             .performSemanticsAction(SemanticsActions.SetProgress) { it(35f) }
         rule.onNodeWithText("大").performScrollTo().performClick()
         rule.onNodeWithText("左右").performScrollTo().performClick()
 
         rule.runOnIdle {
-            assertEquals(listOf(
-                FloatingIntent.TogglePersistentIntention(true),
-                FloatingIntent.ClearPersistentIntention,
-                FloatingIntent.UpdateBackdropOpacity(65),
-                FloatingIntent.UpdateBubbleSize(BubbleSizeTier.LARGE_DP),
-                FloatingIntent.UpdateReplyCardLayout(ReplyCardLayout.HORIZONTAL)
-            ), intents)
+            assertEquals(
+                listOf(
+                    FloatingIntent.TogglePersistentIntention(true),
+                    FloatingIntent.ClearPersistentIntentionSilent,
+                    FloatingIntent.UpdateBackdropOpacity(65),
+                    FloatingIntent.UpdateBubbleSize(BubbleSizeTier.LARGE_DP),
+                    FloatingIntent.UpdateReplyCardLayout(ReplyCardLayout.HORIZONTAL)
+                ),
+                intents
+            )
             assertEquals(0, inputRequests)
         }
     }
 
     @Test
-    fun `usage bar lives in the single row header and updates actual billed amounts`() {
+    fun `header does not display old usage bar regardless of usageStat state`() {
         var state by mutableStateOf(
             FloatingUiState(
                 activePerson = person,
@@ -487,64 +617,26 @@ class FloatingPanelTest {
         )
         mount { state }
 
-        rule.onNodeWithTag(UsageStatTags.BAR).assertIsDisplayed()
-        rule.onNodeWithText("今日 ¥1.235").assertIsDisplayed()
-        rule.onNodeWithText("本次 ¥1.235").assertIsDisplayed()
-        rule.onNodeWithText("累计 15次").assertIsDisplayed()
-        rule.onNodeWithText("已统计 ¥1.235").assertIsDisplayed()
-        // Phase 7：主页顶栏的人物胶囊废除（人物切换移到设置页），顶栏只剩 ⚙️ | 统计 | ⌄
-        rule.onNodeWithText(person.name).assertDoesNotExist()
-        // 页头不再重复显示金额与归档状态，花费只走顶部统计条
-        rule.onNodeWithText("¥1.23").assertDoesNotExist()
-        rule.onNodeWithText("已归档 12 轮").assertDoesNotExist()
+        rule.onNodeWithTag(UsageStatTags.BAR).assertDoesNotExist()
+        rule.onAllNodesWithTag(UsageStatTags.PAGE_PREFIX, useUnmergedTree = true).assertCountEquals(0)
+        rule.onNodeWithText("今日 ¥1.235").assertDoesNotExist()
+        rule.onNodeWithText("¥0.00").assertDoesNotExist()
 
         rule.runOnIdle {
-            state = state.copy(usageStat = FloatingUsageStat("¥2.000", "¥2.000", null, 16, "¥2.000"))
+            state = state.copy(usageStat = FloatingUsageStat("—", "—", null, 4, "—"))
         }
-        rule.onNodeWithText("今日 ¥2.000").assertIsDisplayed()
-        rule.onNodeWithText("已统计 ¥2.000").assertIsDisplayed()
-        rule.onNodeWithText("¥2.00").assertDoesNotExist()
-    }
-
-    @Test
-    fun `an unbilled usage ledger shows a dash and never a fake zero amount`() {
-        mount(
-            FloatingUiState(
-                activePerson = person,
-                usageStat = FloatingUsageStat("—", "—", null, 4, "—")
-            )
-        )
-
-        // 未计费是「不知道花了多少」，不是「没花钱」：142 统计条的今日/本次/已统计均为「—」
-        rule.onNodeWithText("今日 —").assertIsDisplayed()
-        rule.onNodeWithText("本次 —").assertIsDisplayed()
-        rule.onNodeWithText("已统计 —").assertIsDisplayed()
-        rule.onNodeWithText("¥0.00").assertDoesNotExist()
-        // 累计生成次数是真实读数，未计费也照常显示
-        rule.onNodeWithText("累计 4次").assertIsDisplayed()
-    }
-
-    @Test
-    fun `before the usage ledger has loaded the bar is empty and no counts are invented`() {
-        mount(FloatingUiState(activePerson = person, usageStat = null))
-
-        rule.onNodeWithTag(UsageStatTags.BAR).assertIsDisplayed()
-        rule.onAllNodesWithTag(UsageStatTags.PAGE_PREFIX, useUnmergedTree = true).assertCountEquals(0)
-        rule.onNodeWithText("¥0.00").assertDoesNotExist()
-        // 账本还没到就不能把「未知」谎报成「零」
-        rule.onNodeWithText("累计 0次").assertDoesNotExist()
-        rule.onNodeWithText("回复 0 次", substring = true).assertDoesNotExist()
-        rule.onNodeWithText("记忆 0 次", substring = true).assertDoesNotExist()
+        rule.onNodeWithTag(UsageStatTags.BAR).assertDoesNotExist()
+        rule.onNodeWithText("累计 4次").assertDoesNotExist()
     }
 
     @Test
     fun `grab and resize gestures report their start and end to the host exactly once`() {
         val log = mutableListOf<String>()
-        // 这一条要把手势起止回调接出来看，所以不走默认空回调的 mount
         rule.setContent {
             Box(Modifier.size(300.dp, 420.dp)) {
                 FloatingPanel(
-                    FloatingUiState(), PanelInputEvents({ inputRequests++ }, { _, _ -> }),
+                    FloatingUiState(),
+                    PanelInputEvents({ inputRequests++ }, { _, _ -> }),
                     onIntent = { intents += it },
                     onCopy = {},
                     onOpenAppPage = {},
@@ -570,7 +662,8 @@ class FloatingPanelTest {
         rule.runOnIdle {
             assertEquals(
                 "拖动条与缩放手柄各自：开始一次、结束一次；宿主据此把拖动排除在窗外点击之外",
-                listOf("start", "end", "start", "end"), log
+                listOf("start", "end", "start", "end"),
+                log
             )
         }
     }
@@ -581,29 +674,37 @@ class FloatingPanelTest {
             ReplyCandidate(CandidateId("candidate-$index"), GenerationId("g1"), person.id, key, tone, "回复 ${index + 1}")
         }
         val longError = (1..40).joinToString(" ") { "第${it}段供应商返回的错误详情" }
-        mount(FloatingUiState(screen = PanelScreen.RESULTS, activePerson = person, providerReady = true,
-            round = RoundState.Results(context, emptyList(), candidates),
-            settings = FloatingSettings(replyCardLayout = ReplyCardLayout.VERTICAL), lastError = longError))
+        mount(
+            FloatingUiState(
+                screen = PanelScreen.RESULTS,
+                activePerson = person,
+                providerReady = true,
+                round = RoundState.Results(context, emptyList(), candidates),
+                settings = FloatingSettings(replyCardLayout = ReplyCardLayout.VERTICAL),
+                lastError = longError
+            )
+        )
 
-        // 错误条本身可点（折叠 ⇄ 展开），「关闭提示」可达且能派发 DismissError，候选列表仍在屏内。
-        // 「折叠后只占 3 行高」在 Robolectric 下量不出来（这里中文长串不换行），待真机验证。
         val notice = rule.onNodeWithTag(FloatingTags.NOTICE_ERROR)
-        assertTrue("错误条必须可点（展开/收起）",
-            notice.fetchSemanticsNode().config.contains(SemanticsActions.OnClick))
+        assertTrue(
+            "错误条必须可点（展开/收起）",
+            notice.fetchSemanticsNode().config.contains(SemanticsActions.OnClick)
+        )
         rule.onNodeWithTag(ResultsTags.LIST).assertIsDisplayed()
         rule.onNodeWithContentDescription("关闭提示").assertIsDisplayed().performClick()
         rule.runOnIdle { assertEquals(FloatingIntent.DismissError, intents.last()) }
-        // 错误原文必须完整留在语义树里：折叠只影响显示，不丢信息
         rule.onNodeWithText(longError).assertExists()
     }
 
-    private fun mount(state: FloatingUiState) = mount { state }
+    private fun settle(state: FloatingUiState, intent: FloatingIntent): FloatingUiState =
+        when (intent) {
+            is FloatingIntent.SwitchScreen -> state.copy(screen = intent.screen)
+            else -> state
+        }
 
-    /**
-     * 面板骨架那一块矩形：顶边取拖动带上沿，底边取缩放手柄下沿，左右取两者较宽者。
-     * 根上没有 testTag（[FloatingPanel] 的对外签名不能动），拿根 Column 首尾两个直接子节点当代理；
-     * 它与根本身差着根的底部内边距这一常量，所以只用来比「前后一寸不动」，不拿来断言等于窗口。
-     */
+    private fun panelBounds(): Rect =
+        rule.onNodeWithTag(FloatingTags.PANEL_ROOT).fetchSemanticsNode().boundsInRoot
+
     private fun rootBounds(): Rect {
         val grab = rule.onNodeWithTag(FloatingTags.GRAB).fetchSemanticsNode().boundsInRoot
         val resize = rule.onNodeWithTag(FloatingTags.RESIZE).fetchSemanticsNode().boundsInRoot
@@ -615,20 +716,28 @@ class FloatingPanelTest {
         )
     }
 
-    private fun mount(state: () -> FloatingUiState) {
+    private fun mount(state: FloatingUiState) = mount { state }
+
+    private fun mount(
+        maxHeightCapPx: () -> Int = { 0 },
+        onCopy: (String) -> Unit = {},
+        state: () -> FloatingUiState
+    ) {
         rule.setContent {
             Box(Modifier.size(300.dp, 420.dp)) {
                 FloatingPanel(
-                    state(), PanelInputEvents({ inputRequests++ }, { _, _ -> }),
+                    state(),
+                    PanelInputEvents({ inputRequests++ }, { _, _ -> }),
                     onIntent = { intents += it },
-                    onCopy = {},
+                    onCopy = onCopy,
                     onOpenAppPage = { navigations++ },
                     onCollapse = { collapses++ },
                     onMove = { x, y -> movement += Offset(x, y) },
                     onResize = { width, height -> resizedTo += width to height },
                     onResizeEnd = { resizeCommits++ },
                     onTemporarilyHide = {},
-                    onCloseWindow = {}
+                    onCloseWindow = {},
+                    maxHeightCapPx = maxHeightCapPx
                 )
             }
         }

@@ -57,6 +57,31 @@ data class StreamingCandidate(
     val text: String
 )
 
+/**
+ * 本轮指纹：把「生成这批候选时的输入」压成一个字符串——每条消息的 `id + role + text`（按顺序）
+ * 加上军师备注。消息增删改序、换归属或改备注都会让指纹变化，与 `Results.isStale` 配对使用：
+ * 指纹不一致 ⇒ 候选已过期，下一轮不许拿旧候选直接入库。
+ */
+fun roundFingerprint(messages: List<CapturedMessage>, advisorNote: String): String =
+    messages.joinToString(separator = "\u0000") { "${it.id}\u0001${it.role}\u0001${it.text}" } +
+        "\u0000note\u0001$advisorNote"
+
+/** 轮次当前的消息列表，三种状态各自的消息承载字段的统一出口（UI 只问这个，不摸内部字段名） */
+val RoundState.roundMessages: List<CapturedMessage>
+    get() = when (this) {
+        RoundState.Empty -> emptyList()
+        is RoundState.Editing -> messages
+        is RoundState.Results -> capturedMessages
+    }
+
+/** 轮次当前的军师备注，与 [roundMessages] 同一套统一出口 */
+val RoundState.roundAdvisorNote: String
+    get() = when (this) {
+        RoundState.Empty -> ""
+        is RoundState.Editing -> advisorNote
+        is RoundState.Results -> advisorNote
+    }
+
 sealed interface RoundState {
     data object Empty : RoundState
     data class Editing(
@@ -70,10 +95,20 @@ sealed interface RoundState {
         val candidates: List<ReplyCandidate>,
         val selectedId: CandidateId? = null,
         val advisorNote: String = "",
-        val generatedMessageIds: Set<String> = emptySet()
+        val generatedMessageIds: Set<String> = emptySet(),
+        /** 生成这批候选时的 [roundFingerprint]；空 = 旧数据没有指纹，回退到 id 集合比对 */
+        val generatedFingerprint: String = ""
     ) : RoundState {
         val isStale: Boolean
-            get() = capturedMessages.map { it.id }.toSet() != generatedMessageIds
+            get() = if (generatedFingerprint.isNotEmpty()) {
+                roundFingerprint(capturedMessages, advisorNote) != generatedFingerprint
+            } else {
+                capturedMessages.map { it.id }.toSet() != generatedMessageIds
+            }
+
+        /** 下一轮入库的候选：显式选中的；一个都没点过就默认第 1 条 */
+        val effectiveSelectedId: CandidateId?
+            get() = selectedId ?: candidates.firstOrNull()?.id
     }
 }
 
@@ -190,6 +225,10 @@ sealed interface FloatingIntent {
     data object StopGeneration : FloatingIntent
     data class ToggleSelectCandidate(val id: CandidateId) : FloatingIntent
     data class CopyCandidate(val id: CandidateId) : FloatingIntent
+    /**
+     * 结果卡单击语义：未选中 → 选中并复制；已选中同一条 → 仅取消选中，绝不重复复制。
+     */
+    data class TapCandidate(val id: CandidateId) : FloatingIntent
     data object NextRound : FloatingIntent
     /** 有候选时只进入确认态；没有候选（或正在生成）才直接放弃 */
     data object DiscardRound : FloatingIntent
@@ -204,6 +243,8 @@ sealed interface FloatingIntent {
     data class ToggleShareStyle(val tag: String) : FloatingIntent
     data class ToggleShareGoal(val tag: String) : FloatingIntent
     data object GenerateShare : FloatingIntent
+    /** 从分享生成中返回标签页：中断在途生成，仅切 phase，素材与已选标签全保留 */
+    data object BackToShareTags : FloatingIntent
 
     // 03_guide 初始态话题选择
     data class SelectTopic(val topicId: String?) : FloatingIntent
@@ -220,6 +261,10 @@ sealed interface FloatingIntent {
     data class TogglePersistentIntention(val enabled: Boolean) : Settings
     data object SavePersistentIntention : Settings
     data object ClearPersistentIntention : Settings
+    /** 静默落盘当前持续意图草稿与开关：不发「已保存」提示 */
+    data object AutoSavePersistentIntention : Settings
+    /** 清空持续意图草稿并静默落盘：不弹任何提示 */
+    data object ClearPersistentIntentionSilent : Settings
     data object DismissError : FloatingIntent
 }
 
