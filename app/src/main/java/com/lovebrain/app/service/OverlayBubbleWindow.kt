@@ -13,6 +13,7 @@ import androidx.interpolator.view.animation.FastOutSlowInInterpolator
 import com.lovebrain.app.AppConfig
 import com.lovebrain.app.BubbleSizeTier
 import com.lovebrain.app.PanelBackdropOpacity
+import com.lovebrain.app.core.designsystem.LoveBrainHaptics
 import com.lovebrain.app.model.BubbleUiState
 import com.lovebrain.app.util.L
 import kotlin.math.hypot
@@ -191,6 +192,43 @@ internal class BubbleVelocityTracker(
     }
 }
 
+internal enum class BubbleBoundaryEdge { LEFT, RIGHT, TOP, BOTTOM }
+
+/** 纯函数：计算悬浮球当前是否触及屏幕边界，用于进入边界时单次轻震（绝不逐像素触发）。 */
+internal fun bubbleBoundaryEdge(
+    x: Int,
+    y: Int,
+    screenW: Int,
+    screenH: Int,
+    mainSize: Int
+): BubbleBoundaryEdge? {
+    val maxX = (screenW - mainSize).coerceAtLeast(0)
+    val maxY = (screenH - mainSize).coerceAtLeast(0)
+    return when {
+        x <= 0 -> BubbleBoundaryEdge.LEFT
+        x >= maxX -> BubbleBoundaryEdge.RIGHT
+        y <= 0 -> BubbleBoundaryEdge.TOP
+        y >= maxY -> BubbleBoundaryEdge.BOTTOM
+        else -> null
+    }
+}
+
+internal class BubbleBoundaryTracker {
+    var currentEdge: BubbleBoundaryEdge? = null
+        private set
+
+    /** 仅在刚进入或切换到新边界时返回 true，停留在同一边界内连续拖动返回 false。 */
+    fun update(nextEdge: BubbleBoundaryEdge?): Boolean {
+        val entered = nextEdge != null && nextEdge != currentEdge
+        currentEdge = nextEdge
+        return entered
+    }
+
+    fun reset() {
+        currentEdge = null
+    }
+}
+
 /**
  * 悬浮球那一扇 overlay 窗口。
  *
@@ -243,6 +281,7 @@ internal class OverlayBubbleWindow(
     private var dragRemainderX = 0f
     private var dragRemainderY = 0f
     private val velocityTracker = BubbleVelocityTracker()
+    private val boundaryTracker = BubbleBoundaryTracker()
 
     private var bubbleAnim: ValueAnimator? = null   // ：持有引用，onDestroy 取消防泄漏
 
@@ -304,6 +343,7 @@ internal class OverlayBubbleWindow(
     /** 统一取消吸边动画——先清引用再 cancel，防 listener 操作已失效引用 */
     fun cancelAnimation() {
         velocityTracker.reset()
+        boundaryTracker.reset()
         val anim = bubbleAnim ?: return
         bubbleAnim = null
         anim.cancel()
@@ -369,6 +409,7 @@ internal class OverlayBubbleWindow(
     fun hideForTempHidden() {
         cancelAnimation()
         velocityTracker.reset()
+        boundaryTracker.reset()
         dragRemainderX = 0f
         dragRemainderY = 0f
         bubbleUi.value = bubbleUi.value.copy(dragging = false)
@@ -438,6 +479,11 @@ internal class OverlayBubbleWindow(
             p.y = y
             host.updateLayout(cv, p)
             velocityTracker.record(actualDx, actualDy, SystemClock.uptimeMillis())
+            // 方案 B 触觉：仅在刚触及屏幕边界时触发一次极轻离散反馈，绝不逐像素震动
+            val edge = bubbleBoundaryEdge(x, y, screenW, screenH, mainSize)
+            if (boundaryTracker.update(edge)) {
+                LoveBrainHaptics.threshold(cv)
+            }
         } else {
             velocityTracker.record(0f, 0f, SystemClock.uptimeMillis())
         }
@@ -449,6 +495,7 @@ internal class OverlayBubbleWindow(
 
     /** 松手后按甩动惯性与就近规则平滑贴边 */
     private fun snapBubbleToEdge() {
+        boundaryTracker.reset()
         if (!bubbleUi.value.dragging || bubbleView?.visibility != View.VISIBLE) {
             velocityTracker.reset()
             return
@@ -476,7 +523,8 @@ internal class OverlayBubbleWindow(
         // 同步红点偏移方向（朝屏幕中心侧）
         bubbleUi.value = bubbleUi.value.copy(snapLeft = targetX + mainSize / 2 < screenW / 2)
         animateBubbleTo(targetX, targetY) { _, _ ->
-            // 去掉触觉震动；不再持久化位置，每次启动固定左上方
+            // 方案 B 触觉：仅在自然吸附贴边完成那一刻给一次离散轻震，绝不逐帧触发
+            bubbleView?.let { LoveBrainHaptics.threshold(it) }
             onUserInteraction()
         }
     }

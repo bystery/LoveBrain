@@ -1,0 +1,158 @@
+package com.lovebrain.app.ui.floating
+
+import androidx.compose.ui.graphics.Color
+import com.lovebrain.app.core.designsystem.LoveBrainDesignTokens
+import com.lovebrain.app.model.ThemeId
+import org.junit.Assert.assertEquals
+import org.junit.Assert.assertFalse
+import org.junit.Assert.assertNull
+import org.junit.Assert.assertTrue
+import org.junit.Test
+
+class FloatingPolishLogicTest {
+
+    private val palette = LoveBrainDesignTokens.palette(ThemeId.ROSE)
+
+    // ── 低透明度可读性：表面、禁用底、文字满不透明 ─────────────────────
+
+    @Test
+    fun `panelFieldPalette scales soft, card, and disabledBg while keeping text opaque`() {
+        val lowAlpha = 0.10f
+        val fieldPalette = panelFieldPalette(palette, lowAlpha)
+
+        assertEquals(lowAlpha, fieldPalette.soft.alpha, 0.001f)
+        assertEquals(lowAlpha, fieldPalette.card.alpha, 0.001f)
+        assertEquals(palette.disabledBg.alpha * lowAlpha, fieldPalette.disabledBg.alpha, 0.001f)
+        assertEquals(1f, fieldPalette.textPrimary.alpha, 0.001f)
+        assertEquals(1f, fieldPalette.dark.alpha, 0.001f)
+    }
+
+    @Test
+    fun `panelSurfaceColor keeps Color.Transparent truly transparent`() {
+        val result = panelSurfaceColor(Color.Transparent, surfaceAlpha = 0.25f)
+        assertEquals(Color.Transparent, result)
+        assertEquals(0f, result.alpha, 0.0001f)
+    }
+
+    @Test
+    fun `disabled action fill scales once with surfaceAlpha and ink stays readable`() {
+        val lowAlpha = 0.20f
+        val disabledFill = panelActionFillColor(
+            palette = palette,
+            filled = true,
+            outlined = false,
+            enabled = false,
+            surfaceAlpha = lowAlpha
+        )
+        val expectedDisabledAlpha = palette.disabledBg.alpha * lowAlpha
+        assertEquals(expectedDisabledAlpha, disabledFill.alpha, 0.001f)
+
+        val enabledPrimaryInk = panelActionInkColor(palette, filled = true, outlined = false, enabled = true)
+        val enabledOutlinedInk = panelActionInkColor(palette, filled = false, outlined = true, enabled = true)
+        val disabledInk = panelActionInkColor(palette, filled = true, outlined = false, enabled = false)
+        assertEquals(1f, enabledPrimaryInk.alpha, 0.001f)
+        assertEquals(1f, enabledOutlinedInk.alpha, 0.001f)
+        assertTrue("禁用态文字与图标仍应保持可辨识不透明度", disabledInk.alpha >= 0.65f)
+    }
+
+    @Test
+    fun `settingsSegmentColors preserves transparent unselected cell and readable ink`() {
+        val unselected = settingsSegmentColors(isSelected = false, palette = palette, surfaceAlpha = 0.15f)
+        val selected = settingsSegmentColors(isSelected = true, palette = palette, surfaceAlpha = 0.15f)
+
+        assertEquals(Color.Transparent, unselected.background)
+        assertTrue(unselected.text.alpha >= 0.78f)
+        assertEquals(0.15f, selected.background.alpha, 0.001f)
+        assertEquals(Color.White, selected.text)
+    }
+
+    // ── 错误分类展示与重试/配置引导 ─────────────────────────────────
+
+    @Test
+    fun `resolvePanelErrorPresentation classifies config, network, rate-limit, content, and generic errors`() {
+        val auth = resolvePanelErrorPresentation("API Key 无效或已过期，请检查设置", providerReady = true)
+        assertEquals(PanelErrorTone.CONFIG, auth.tone)
+        assertTrue(auth.offerProviderSettings)
+
+        val missingProvider = resolvePanelErrorPresentation("请先配置一个可用的模型供应商", providerReady = false)
+        assertEquals(PanelErrorTone.CONFIG, missingProvider.tone)
+        assertTrue(missingProvider.offerProviderSettings)
+
+        val network = resolvePanelErrorPresentation("网络连接失败，请检查网络后重试", providerReady = true)
+        assertEquals(PanelErrorTone.NETWORK, network.tone)
+        assertFalse(network.offerProviderSettings)
+
+        val rateLimit = resolvePanelErrorPresentation("请求太频繁了，稍等几秒再试", providerReady = true)
+        assertEquals(PanelErrorTone.RATE_LIMIT, rateLimit.tone)
+        assertFalse(rateLimit.offerProviderSettings)
+
+        val content = resolvePanelErrorPresentation("内容被安全过滤拦截了，换个说法再试", providerReady = true)
+        assertEquals(PanelErrorTone.CONTENT, content.tone)
+        assertFalse(content.offerProviderSettings)
+
+        val longGeneric = resolvePanelErrorPresentation(
+            "服务返回了一段非常长的诊断错误信息，需要支持点击展开与收起以查看完整说明文字内容。",
+            providerReady = false
+        )
+        assertEquals(PanelErrorTone.GENERIC, longGeneric.tone)
+        assertTrue(longGeneric.expandable)
+        assertTrue(longGeneric.offerProviderSettings)
+
+        val shortGeneric = resolvePanelErrorPresentation("保存失败", providerReady = true)
+        assertEquals(PanelErrorTone.GENERIC, shortGeneric.tone)
+        assertFalse(shortGeneric.expandable)
+        assertFalse(shortGeneric.offerProviderSettings)
+        assertNull(shortGeneric.hint)
+    }
+
+    // ── 快速连点防抖门 ───────────────────────────────────────────────
+
+    @Test
+    fun `debouncer suppresses rapid repeat generate taps while letting StopGeneration pass immediately`() {
+        val debouncer = FloatingPanelDebouncer(cooldownMs = 320L)
+
+        assertTrue(debouncer.tryAcquire(nowMs = 1_000L))
+        assertFalse(debouncer.tryAcquire(nowMs = 1_080L))
+        assertFalse(debouncer.tryAcquire(nowMs = 1_319L))
+
+        // 停止生成立即放行，并重置冷却计时
+        assertTrue(debouncer.tryAcquire(nowMs = 1_200L, isImmediate = true))
+        assertFalse(debouncer.tryAcquire(nowMs = 1_350L))
+        assertTrue(debouncer.tryAcquire(nowMs = 1_520L))
+    }
+
+    // ── 缩放手柄触边单次轻震判定 ─────────────────────────────────────
+
+    @Test
+    fun `resize boundary tracker fires once per edge entry and never spams per pixel`() {
+        val bounds = PanelResizeBounds(minWidthPx = 260, maxWidthPx = 350, maxHeightCapPx = 500)
+        val tracker = PanelResizeBoundaryTracker()
+
+        // 正常区间内不触发
+        assertFalse(tracker.update(panelResizeEdge(300, 400, verticalResize = true, bounds = bounds)))
+        assertNull(tracker.currentEdge)
+
+        // 首次触达最小宽 -> 触发一次
+        assertTrue(tracker.update(panelResizeEdge(260, 400, verticalResize = true, bounds = bounds)))
+        assertEquals(PanelResizeEdge.WIDTH_MIN, tracker.currentEdge)
+
+        // 持续贴边拖动 -> 绝不重复触发
+        assertFalse(tracker.update(panelResizeEdge(240, 400, verticalResize = true, bounds = bounds)))
+        assertFalse(tracker.update(panelResizeEdge(255, 400, verticalResize = true, bounds = bounds)))
+
+        // 拉回区间后切换至最大宽 -> 再触发一次
+        assertFalse(tracker.update(panelResizeEdge(300, 400, verticalResize = true, bounds = bounds)))
+        assertTrue(tracker.update(panelResizeEdge(350, 400, verticalResize = true, bounds = bounds)))
+        assertEquals(PanelResizeEdge.WIDTH_MAX, tracker.currentEdge)
+
+        // 未进入竖向缩放时不误报高度上限
+        assertFalse(tracker.update(panelResizeEdge(300, 520, verticalResize = false, bounds = bounds)))
+        // 竖向缩放触达高度上限 -> 触发一次
+        assertTrue(tracker.update(panelResizeEdge(300, 510, verticalResize = true, bounds = bounds)))
+        assertEquals(PanelResizeEdge.HEIGHT_CAP, tracker.currentEdge)
+
+        tracker.reset()
+        assertNull(tracker.currentEdge)
+        assertTrue(tracker.update(panelResizeEdge(260, 400, verticalResize = false, bounds = bounds)))
+    }
+}

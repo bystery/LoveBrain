@@ -1,15 +1,13 @@
 package com.lovebrain.app.ui.floating
 
-import androidx.compose.animation.core.RepeatMode
-import androidx.compose.animation.core.animateFloat
-import androidx.compose.animation.core.infiniteRepeatable
-import androidx.compose.animation.core.rememberInfiniteTransition
+import androidx.compose.animation.animateColorAsState
 import androidx.compose.animation.core.tween
 import androidx.compose.foundation.Canvas
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.horizontalScroll
+import androidx.compose.foundation.interaction.MutableInteractionSource
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
@@ -26,7 +24,6 @@ import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material3.HorizontalDivider
-import androidx.compose.material3.Icon
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
@@ -34,6 +31,7 @@ import androidx.compose.runtime.getValue
 import androidx.compose.runtime.key
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
+import androidx.compose.runtime.rememberUpdatedState
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
@@ -62,7 +60,9 @@ import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import com.lovebrain.app.core.designsystem.FloatingSemantics
 import com.lovebrain.app.core.designsystem.LbIcons
+import com.lovebrain.app.core.designsystem.LoveBrainCopyMark
 import com.lovebrain.app.core.designsystem.LoveBrainHaptics
+import com.lovebrain.app.core.designsystem.LoveBrainMotion
 import com.lovebrain.app.core.designsystem.LoveBrainTheme
 import com.lovebrain.app.core.designsystem.LoveBrainType
 import com.lovebrain.app.core.designsystem.MotionTokens
@@ -141,7 +141,8 @@ internal fun FloatingInitialScreen(
                     enabled = true,
                     actionEnabled = state.generating || state.providerReady,
                     actionIcon = if (state.generating) LbIcons.Stop else LbIcons.Send,
-                    actionPrimary = true
+                    actionPrimary = true,
+                    actionEmphasized = state.generating || (state.providerReady && state.shareMaterial.isNotBlank())
                 )
             } else {
                 PanelComposer(
@@ -282,7 +283,7 @@ private fun ShareResultsPanel(
                     .padding(horizontal = 2.dp)
                     .testTag(InitialShareTags.SUMMARY),
                 style = PanelMicro,
-                color = palette.textHint,
+                color = palette.textSecondary,
                 maxLines = 1,
                 overflow = TextOverflow.Ellipsis
             )
@@ -305,6 +306,12 @@ private fun ShareResultsPanel(
                 when {
                     state.generating && state.shareResults.isEmpty() -> ShareThinkingPlaceholder()
                     state.shareResults.isNotEmpty() -> ShareResultsList(state.shareResults, onCopy)
+                    !state.generating -> Text(
+                        "暂无开场白建议，可点击下方「换一批」重新生成",
+                        Modifier.fillMaxWidth().padding(horizontal = 8.dp, vertical = 10.dp),
+                        style = PanelLabel,
+                        color = palette.textSecondary
+                    )
                 }
             }
             if (scrollState.canScrollBackward) {
@@ -387,7 +394,6 @@ private fun ShareResultsPanel(
     }
 }
 
-/** 结果面板顶部可编辑输入框 + 右侧生成 / 原地停止按钮。 */
 @Composable
 private fun ShareComposerRow(
     state: FloatingUiState,
@@ -409,7 +415,8 @@ private fun ShareComposerRow(
         enabled = true,
         actionEnabled = state.generating || state.providerReady,
         actionIcon = if (state.generating) LbIcons.Stop else LbIcons.Send,
-        actionPrimary = true
+        actionPrimary = true,
+        actionEmphasized = state.generating || (state.providerReady && state.shareMaterial.isNotBlank())
     )
 }
 
@@ -422,35 +429,28 @@ internal fun formatShareConditionSummary(
     return if (selected.isEmpty()) "" else "已选：${selected.joinToString(" · ")}"
 }
 
-/** 生成中、结果尚未到达时的紧凑呼吸圆点占位。 */
+/** 生成中、结果尚未到达时的紧凑三圆点呼吸占位（绝不伪造进度百分比）。 */
 @Composable
 private fun ShareThinkingPlaceholder() {
     val palette = LoveBrainTheme.colors
-    val pulse = rememberInfiniteTransition(label = "shareThinkingDot")
-    val dotAlpha by pulse.animateFloat(
-        initialValue = 1f,
-        targetValue = 0.3f,
-        animationSpec = infiniteRepeatable(tween(600), RepeatMode.Reverse),
-        label = "shareThinkingDotAlpha"
-    )
+    val surfaceAlpha = LocalPanelSurfaceAlpha.current
+    val shape = RoundedCornerShape(MotionTokens.RadiusMd)
     Row(
         Modifier
             .fillMaxWidth()
             .testTag(InitialShareTags.THINKING)
+            .clip(shape)
+            .background(panelSurfaceColor(palette.card, surfaceAlpha), shape)
+            .border(1.dp, panelBorderColor(palette.line, surfaceAlpha), shape)
             .padding(horizontal = 10.dp, vertical = 10.dp),
         verticalAlignment = Alignment.CenterVertically,
-        horizontalArrangement = Arrangement.spacedBy(7.dp)
+        horizontalArrangement = Arrangement.spacedBy(8.dp)
     ) {
-        Box(
-            Modifier
-                .size(7.dp)
-                .graphicsLayer { alpha = dotAlpha }
-                .background(palette.accent, CircleShape)
-        )
+        PanelThinkingDots(color = palette.accent)
         Text(
             "正在构思开场白…",
             Modifier.weight(1f),
-            style = LoveBrainType.Body13.copy(fontSize = 12.sp, lineHeight = 17.sp),
+            style = LoveBrainType.Body13.copy(fontSize = 12.sp, lineHeight = 17.sp, fontWeight = FontWeight.Medium),
             color = palette.accentDeep,
             maxLines = 1,
             overflow = TextOverflow.Ellipsis
@@ -463,8 +463,7 @@ private fun RelationRing(phase: RelationPhase, average: Double?) {
     val palette = LoveBrainTheme.colors
     val description = if (average == null) "当前阶段 ${phase.wireValue}" else
         "当前阶段 ${phase.wireValue}，关系评分 ${average.toInt()} 分"
-    // 阶段环的底盘是实心渐变：跟面板统一透明度一起淡，否则 90% 透明时它是一块实心圆。
-    // CompositionLocal 只能在组合阶段读，DrawScope 里读不到，所以先在这里取出
+    // 阶段环的底盘与描边跟随面板统一透明度一起淡，正文阶段名保持满不透明。
     val surfaceAlpha = LocalPanelSurfaceAlpha.current
     Box(
         Modifier.size(74.dp).semantics { contentDescription = description },
@@ -474,17 +473,20 @@ private fun RelationRing(phase: RelationPhase, average: Double?) {
             val diameter = size.minDimension
             drawCircle(
                 Brush.radialGradient(
-                    listOf(palette.card.copy(alpha = surfaceAlpha), palette.soft.copy(alpha = surfaceAlpha)),
+                    listOf(
+                        panelSurfaceColor(palette.card, surfaceAlpha),
+                        panelSurfaceColor(palette.soft, surfaceAlpha)
+                    ),
                     center = Offset(diameter * 0.35f, diameter * 0.28f),
                     radius = diameter * 0.78f
                 ),
                 radius = diameter * 0.46f
             )
-            drawCircle(palette.line, diameter * 0.46f, style = Stroke(1.dp.toPx()))
+            drawCircle(panelBorderColor(palette.line, surfaceAlpha), diameter * 0.46f, style = Stroke(1.dp.toPx()))
             val outer = diameter * 0.41f
             val inner = diameter * 0.34f
-            drawCircle(palette.ringTrack, outer, style = Stroke(1.7.dp.toPx()))
-            drawCircle(palette.line, inner, style = Stroke(0.7.dp.toPx()))
+            drawCircle(panelBorderColor(palette.ringTrack, surfaceAlpha), outer, style = Stroke(1.7.dp.toPx()))
+            drawCircle(panelBorderColor(palette.line, surfaceAlpha), inner, style = Stroke(0.8.dp.toPx()))
             val phaseProgress = phase.stepIndex.toFloat() / RelationPhase.entries.last().stepIndex
             if (phaseProgress > 0f) {
                 drawArc(
@@ -518,12 +520,12 @@ private fun AdvicePane(
 ) {
     val palette = LoveBrainTheme.colors
     val shape = RoundedCornerShape(MotionTokens.RadiusMd)
-    // 底色跟随面板统一透明度：外框多透，建议窗就多透，不留一块实心补丁
+    // 底色与边框跟随面板统一透明度：外框多透，建议窗就多透，正文保持满不透明。
     val surfaceAlpha = LocalPanelSurfaceAlpha.current
     Box(
         modifier.testTag(FloatingTags.ADVICE)
-            .background(palette.card.copy(alpha = surfaceAlpha), shape)
-            .border(1.dp, palette.line, shape)
+            .background(panelSurfaceColor(palette.card, surfaceAlpha), shape)
+            .border(1.dp, panelBorderColor(palette.line, surfaceAlpha), shape)
             .padding(horizontal = 6.dp, vertical = 5.dp)
             .semantics { liveRegion = LiveRegionMode.Polite },
         contentAlignment = Alignment.Center
@@ -539,26 +541,27 @@ private fun AdvicePane(
 @Composable
 private fun Advice(advice: GuideAdvice, topic: GuideTopic?) {
     val palette = LoveBrainTheme.colors
+    val bodyInk = palette.textPrimary.copy(alpha = 0.86f)
     Column(
         Modifier.fillMaxWidth().padding(horizontal = 4.dp),
         verticalArrangement = Arrangement.spacedBy(3.dp)
     ) {
         if (topic == null) {
             Text(advice.title, style = LoveBrainType.Body13.copy(fontWeight = FontWeight(650)), color = palette.dark)
-            Text(advice.text, style = PanelLabel.copy(fontSize = 12.sp, lineHeight = 17.sp), color = palette.muted)
+            Text(advice.text, style = PanelLabel.copy(fontSize = 12.sp, lineHeight = 17.sp), color = bodyInk)
         } else {
             topic.steps.forEachIndexed { index, step ->
                 Row(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
                     Box(
                         Modifier.size(15.dp).background(
-                            palette.soft.copy(alpha = LocalPanelSurfaceAlpha.current),
+                            panelSurfaceColor(palette.soft, LocalPanelSurfaceAlpha.current),
                             RoundedCornerShape(5.dp)
                         ),
                         contentAlignment = Alignment.Center
                     ) {
                         Text((index + 1).toString(), style = PanelMicro, color = palette.accentDeep)
                     }
-                    Text(step, style = PanelLabel.copy(fontSize = 12.sp, lineHeight = 17.sp), color = palette.muted)
+                    Text(step, style = PanelLabel.copy(fontSize = 12.sp, lineHeight = 17.sp), color = bodyInk)
                 }
             }
         }
@@ -622,40 +625,59 @@ private fun ShareTags(state: FloatingUiState, onIntent: (FloatingIntent) -> Unit
 
 /**
  * 单容器浅底 + `0.5dp` 极细分割线结果列表。
- * 无右侧复制方块，100% 宽度留给开场白文案；点击整条直接复制并给 1.2s 浅高亮 + 行尾小勾。
+ * 无右侧复制方块，100% 宽度留给开场白文案；点击整条直接复制并给 1.2s 浅高亮 + 行尾 [LoveBrainCopyMark]。
  */
 @Composable
 private fun ShareResultsList(results: List<ShareResult>, onCopy: (String) -> Unit) {
     val palette = LoveBrainTheme.colors
     val surfaceAlpha = LocalPanelSurfaceAlpha.current
     val view = LocalView.current
+    val latestOnCopy by rememberUpdatedState(onCopy)
     val containerShape = RoundedCornerShape(MotionTokens.RadiusMd)
+    val dividerColor = panelBorderColor(palette.line, surfaceAlpha)
     Column(
         Modifier
             .fillMaxWidth()
             .clip(containerShape)
-            .background(palette.card.copy(alpha = surfaceAlpha))
-            .border(1.dp, palette.line, containerShape)
+            .background(panelSurfaceColor(palette.card, surfaceAlpha))
+            .border(1.dp, dividerColor, containerShape)
     ) {
         results.forEachIndexed { index, result ->
             key(index, result.text, result.path) {
                 var copied by remember { mutableStateOf(false) }
+                val interaction = remember { MutableInteractionSource() }
+                val pressScale by panelPressScale(interaction)
                 LaunchedEffect(copied) {
                     if (copied) {
                         delay(SHARE_COPY_FEEDBACK_MS)
                         copied = false
                     }
                 }
+                val rowBg by animateColorAsState(
+                    targetValue = if (copied) panelSurfaceColor(palette.selected, surfaceAlpha) else Color.Transparent,
+                    animationSpec = tween(LoveBrainMotion.SELECTION_MS, easing = LoveBrainMotion.StandardEasing),
+                    label = "shareRowCopyBg"
+                )
                 Column(
                     Modifier
                         .fillMaxWidth()
                         .testTag(InitialShareTags.RESULT_ITEM + index)
-                        .background(if (copied) palette.selected.copy(alpha = surfaceAlpha) else Color.Transparent)
-                        .clickable(role = Role.Button) {
-                            onCopy(result.text)
-                            LoveBrainHaptics.threshold(view)
-                            copied = true
+                        .graphicsLayer {
+                            scaleX = pressScale
+                            scaleY = pressScale
                         }
+                        .background(rowBg)
+                        .clickable(
+                            interactionSource = interaction,
+                            indication = null,
+                            role = Role.Button,
+                            onClick = {
+                                if (copied) return@clickable
+                                latestOnCopy(result.text)
+                                LoveBrainHaptics.success(view)
+                                copied = true
+                            }
+                        )
                         .padding(horizontal = 10.dp, vertical = 8.dp)
                 ) {
                     Row(
@@ -670,16 +692,23 @@ private fun ShareResultsList(results: List<ShareResult>, onCopy: (String) -> Uni
                             color = palette.textPrimary
                         )
                         if (copied) {
-                            Icon(
-                                LbIcons.Check,
-                                contentDescription = "已复制",
-                                modifier = Modifier.padding(top = 2.dp).size(15.dp),
-                                tint = FloatingSemantics.SuccessInk
-                            )
+                            Box(
+                                Modifier
+                                    .padding(top = 2.dp)
+                                    .size(15.dp)
+                                    .semantics { contentDescription = "已复制" },
+                                contentAlignment = Alignment.Center
+                            ) {
+                                LoveBrainCopyMark(
+                                    copied = true,
+                                    tint = FloatingSemantics.SuccessInk,
+                                    modifier = Modifier.size(15.dp)
+                                )
+                            }
                         }
                     }
                     if (result.path.isNotEmpty()) {
-                        val barColor = palette.accent.copy(alpha = 0.45f)
+                        val barColor = palette.accent.copy(alpha = 0.55f)
                         Row(
                             Modifier
                                 .fillMaxWidth()
@@ -706,21 +735,21 @@ private fun ShareResultsList(results: List<ShareResult>, onCopy: (String) -> Uni
                                     lineHeight = 15.sp,
                                     fontWeight = FontWeight.Medium
                                 ),
-                                color = palette.accentDeep.copy(alpha = 0.8f),
+                                color = palette.accentDeep,
                                 maxLines = 1
                             )
                             Text(
                                 result.path.joinToString(" → "),
                                 Modifier.weight(1f),
                                 style = PanelLabel.copy(fontSize = 11.sp, lineHeight = 15.sp),
-                                color = palette.muted
+                                color = palette.textSecondary
                             )
                         }
                     }
                 }
             }
             if (index < results.lastIndex) {
-                HorizontalDivider(thickness = 0.5.dp, color = palette.line)
+                HorizontalDivider(thickness = 0.5.dp, color = dividerColor)
             }
         }
     }

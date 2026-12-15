@@ -1,11 +1,7 @@
 package com.lovebrain.app.ui.floating
 
 import androidx.compose.animation.animateColorAsState
-import androidx.compose.animation.core.RepeatMode
-import androidx.compose.animation.core.animateFloat
 import androidx.compose.animation.core.animateFloatAsState
-import androidx.compose.animation.core.infiniteRepeatable
-import androidx.compose.animation.core.rememberInfiniteTransition
 import androidx.compose.animation.core.tween
 import androidx.compose.foundation.ExperimentalFoundationApi
 import androidx.compose.foundation.background
@@ -37,26 +33,34 @@ import androidx.compose.material3.LinearProgressIndicator
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.Immutable
+import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.derivedStateOf
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.key
+import androidx.compose.runtime.mutableIntStateOf
+import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
+import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.graphicsLayer
+import androidx.compose.ui.graphics.lerp
 import androidx.compose.ui.platform.LocalView
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.semantics.clearAndSetSemantics
+import androidx.compose.ui.semantics.contentDescription
+import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import com.lovebrain.app.ReplyCardLayout
 import com.lovebrain.app.core.designsystem.LbIcons
+import com.lovebrain.app.core.designsystem.LoveBrainCopyMark
 import com.lovebrain.app.core.designsystem.LoveBrainHaptics
 import com.lovebrain.app.core.designsystem.LoveBrainMotion
 import com.lovebrain.app.core.designsystem.LoveBrainPalette
@@ -71,6 +75,7 @@ import com.lovebrain.app.feature.floating.RoundState
 import com.lovebrain.app.feature.floating.StreamingCandidate
 import com.lovebrain.app.model.CandidateId
 import com.lovebrain.app.model.ReplyCandidate
+import kotlinx.coroutines.delay
 
 /** 结果屏测试锚点；与 [FloatingTags] 一样由 UI 层统一暴露给单测。 */
 internal object ResultsTags {
@@ -232,6 +237,25 @@ internal fun FloatingResultsScreen(
     val streaming = state.streamingCandidate
     val hasScrollableContent = candidates.isNotEmpty() ||
         (layout == ReplyCardLayout.VERTICAL && streaming == null && !state.generating)
+    var copiedCandidateId by remember { mutableStateOf<CandidateId?>(null) }
+    var copyPulse by remember { mutableIntStateOf(0) }
+    var lastSelectedId by remember { mutableStateOf(selectedId) }
+    LaunchedEffect(selectedId) {
+        val prev = lastSelectedId
+        lastSelectedId = selectedId
+        if (selectedId != null && selectedId != prev) {
+            copiedCandidateId = selectedId
+            copyPulse++
+        } else if (selectedId == null) {
+            copiedCandidateId = null
+        }
+    }
+    LaunchedEffect(copyPulse) {
+        if (copyPulse > 0) {
+            delay(PANEL_COPY_FEEDBACK_MS)
+            copiedCandidateId = null
+        }
+    }
 
     Column(
         Modifier.fillMaxWidth(),
@@ -243,6 +267,7 @@ internal fun FloatingResultsScreen(
                 ReplyCard(
                     candidate = candidate,
                     selected = candidate.id == selectedId,
+                    copyFeedbackActive = candidate.id == copiedCandidateId,
                     enabled = !state.generating && !state.committingRound,
                     boundedHeight = bounded,
                     onIntent = onIntent,
@@ -254,6 +279,7 @@ internal fun FloatingResultsScreen(
                     VerticalReplyList(
                         candidates = candidates,
                         selectedId = selectedId,
+                        copyFeedbackId = copiedCandidateId,
                         enabled = !state.generating && !state.committingRound,
                         onIntent = onIntent,
                         modifier = viewport
@@ -295,6 +321,7 @@ internal fun FloatingResultsScreen(
 private fun VerticalReplyList(
     candidates: List<ReplyCandidate>,
     selectedId: CandidateId?,
+    copyFeedbackId: CandidateId?,
     enabled: Boolean,
     onIntent: (FloatingIntent) -> Unit,
     modifier: Modifier = Modifier
@@ -308,14 +335,15 @@ private fun VerticalReplyList(
             listState.layoutInfo.visibleItemsInfo.isNotEmpty() && listState.canScrollForward
         }
     }
-    val containerSurface = palette.card.copy(alpha = surfaceAlpha)
+    val containerSurface = panelSurfaceColor(palette.card, surfaceAlpha)
+    val containerBorder = panelBorderColor(palette.line, surfaceAlpha)
 
     Box(
         modifier
             .testTag(ResultsTags.LIST_CONTAINER)
             .clip(containerShape)
             .background(containerSurface)
-            .border(1.dp, palette.line, containerShape)
+            .border(1.dp, containerBorder, containerShape)
     ) {
         LazyColumn(
             Modifier.fillMaxWidth().testTag(ResultsTags.LIST),
@@ -328,13 +356,14 @@ private fun VerticalReplyList(
                         Modifier
                             .fillMaxWidth()
                             .height(ReplyCardDimens.DividerThickness)
-                            .background(palette.line)
+                            .background(containerBorder)
                     )
                 }
                 Box(Modifier.fillMaxWidth()) {
                     ReplyCard(
                         candidate = candidate,
                         selected = selected,
+                        copyFeedbackActive = candidate.id == copyFeedbackId,
                         enabled = enabled,
                         boundedHeight = false,
                         onIntent = onIntent
@@ -360,7 +389,7 @@ private fun VerticalReplyList(
                 .align(Alignment.BottomCenter)
                 .fillMaxWidth()
                 .height(ReplyCardDimens.DividerThickness)
-                .background(palette.line)
+                .background(containerBorder)
         )
     }
 }
@@ -374,16 +403,16 @@ private fun EmptyResultsCard(text: String) {
         Modifier
             .fillMaxWidth()
             .clip(shape)
-            .background(palette.card.copy(alpha = surfaceAlpha))
-            .border(1.dp, palette.line, shape)
+            .background(panelSurfaceColor(palette.card, surfaceAlpha))
+            .border(1.dp, panelBorderColor(palette.line, surfaceAlpha), shape)
             .padding(horizontal = ReplyCardDimens.RowHPad, vertical = 9.dp)
     ) {
-        Text(text, style = LoveBrainType.Body13, color = palette.muted)
+        Text(text, style = LoveBrainType.Body13, color = palette.textSecondary)
     }
 }
 
 /**
- * 生成中、首字未到的紧凑提示卡：与正式容器同圆角、同浅底；去掉复制占位块。
+ * 生成中、首字未到的紧凑提示卡：与正式容器同圆角、同浅底 + 三圆点交错呼吸等待态。
  */
 @Composable
 private fun ThinkingCard() {
@@ -395,32 +424,17 @@ private fun ThinkingCard() {
             .fillMaxWidth()
             .testTag(ResultsTags.THINKING)
             .clip(shape)
-            .background(palette.card.copy(alpha = alpha))
-            .border(1.dp, palette.line, shape)
+            .background(panelSurfaceColor(palette.card, alpha))
+            .border(1.dp, panelBorderColor(palette.line, alpha), shape)
             .padding(horizontal = ReplyCardDimens.RowHPad, vertical = ReplyCardDimens.RowVPad),
         verticalAlignment = Alignment.CenterVertically,
         horizontalArrangement = Arrangement.spacedBy(ReplyCardDimens.SegmentGap)
     ) {
-        val pulse = rememberInfiniteTransition(label = "thinkingDot")
-        val dotAlpha by pulse.animateFloat(
-            initialValue = 1f,
-            targetValue = 0.35f,
-            animationSpec = infiniteRepeatable(
-                tween(600, easing = LoveBrainMotion.StandardEasing),
-                RepeatMode.Reverse
-            ),
-            label = "thinkingDotAlpha"
-        )
-        Box(
-            Modifier
-                .size(8.dp)
-                .graphicsLayer { this.alpha = dotAlpha }
-                .background(palette.accent, CircleShape)
-        )
+        PanelThinkingDots(color = palette.accent)
         Text(
             "军师正在思考回复…",
             Modifier.weight(1f),
-            style = LoveBrainType.Body13.copy(fontSize = 13.sp, lineHeight = 18.sp),
+            style = LoveBrainType.Body13.copy(fontSize = 13.sp, lineHeight = 18.sp, fontWeight = FontWeight.Medium),
             color = palette.accentDeep,
             maxLines = 1
         )
@@ -440,8 +454,8 @@ private fun StreamingReplyCard(candidate: StreamingCandidate) {
             .fillMaxWidth()
             .testTag(ResultsTags.STREAMING + candidate.key)
             .clip(shape)
-            .background(palette.card.copy(alpha = alpha))
-            .border(1.dp, palette.accent, shape)
+            .background(panelSurfaceColor(palette.card, alpha))
+            .border(1.dp, panelBorderColor(palette.accent, alpha), shape)
             .padding(horizontal = ReplyCardDimens.RowHPad, vertical = ReplyCardDimens.RowVPad),
         verticalAlignment = Alignment.CenterVertically,
         horizontalArrangement = Arrangement.spacedBy(ReplyCardDimens.SegmentGap)
@@ -460,25 +474,35 @@ private fun StreamingReplyCard(candidate: StreamingCandidate) {
     }
 }
 
-/** 流式到达的条数读数，不伪造总数、不画假进度百分比。 */
+/** 真实到达条数读数：0 条时展示柔和流动等待条（不卡死、不造假百分比），到达后按真实比例推进。 */
 @Composable
 private fun IncrementalProgress(streamed: Int, expected: Int) {
     val palette = LoveBrainTheme.colors
+    val surfaceAlpha = LocalPanelSurfaceAlpha.current
+    val trackColor = panelBorderColor(palette.ringTrack, surfaceAlpha)
     Row(
         Modifier.fillMaxWidth().testTag(ResultsTags.PROGRESS),
         verticalAlignment = Alignment.CenterVertically,
         horizontalArrangement = Arrangement.spacedBy(6.dp)
     ) {
-        LinearProgressIndicator(
-            progress = { streamed.toFloat() / expected },
-            modifier = Modifier.weight(1f).height(3.dp),
-            color = palette.accent,
-            trackColor = palette.ringTrack
-        )
+        if (streamed <= 0) {
+            LinearProgressIndicator(
+                modifier = Modifier.weight(1f).height(3.dp),
+                color = palette.accent,
+                trackColor = trackColor
+            )
+        } else {
+            LinearProgressIndicator(
+                progress = { (streamed.toFloat() / expected.coerceAtLeast(1)).coerceIn(0f, 1f) },
+                modifier = Modifier.weight(1f).height(3.dp),
+                color = palette.accent,
+                trackColor = trackColor
+            )
+        }
         Text(
-            "已收到 $streamed / $expected 条",
+            if (streamed <= 0) "等待首批回复…" else "已收到 $streamed / $expected 条",
             style = PanelMicro.copy(fontFeatureSettings = LoveBrainType.TABULAR_NUMS),
-            color = palette.muted,
+            color = palette.textSecondary,
             maxLines = 1
         )
     }
@@ -509,7 +533,8 @@ private fun ResultActions(
                 Modifier
                     .fillMaxWidth()
                     .clip(RoundedCornerShape(7.dp))
-                    .background(palette.warning.copy(alpha = 0.12f * surfaceAlpha))
+                    .background(panelSurfaceColor(palette.warning.copy(alpha = 0.14f), surfaceAlpha))
+                    .border(1.dp, panelBorderColor(palette.warning.copy(alpha = 0.36f), surfaceAlpha), RoundedCornerShape(7.dp))
                     .padding(horizontal = 8.dp, vertical = 3.dp)
                     .testTag(ResultsTags.STALE_HINT),
                 verticalAlignment = Alignment.CenterVertically
@@ -517,7 +542,7 @@ private fun ResultActions(
                 Text(
                     "消息已更新，请重生成",
                     style = PanelMicro,
-                    color = palette.warning,
+                    color = lerp(palette.warning, palette.dark, 0.35f),
                     maxLines = 1,
                     overflow = TextOverflow.Ellipsis
                 )
@@ -589,7 +614,12 @@ private fun HorizontalReplies(
                 .align(Alignment.BottomEnd)
                 .testTag(ResultsTags.PAGE_INDICATOR)
                 .background(
-                    palette.card.copy(alpha = LocalPanelSurfaceAlpha.current),
+                    panelSurfaceColor(palette.card, LocalPanelSurfaceAlpha.current),
+                    RoundedCornerShape(MotionTokens.RadiusSm)
+                )
+                .border(
+                    1.dp,
+                    panelBorderColor(palette.line, LocalPanelSurfaceAlpha.current),
                     RoundedCornerShape(MotionTokens.RadiusSm)
                 )
                 .padding(horizontal = 6.dp, vertical = 2.dp),
@@ -600,16 +630,17 @@ private fun HorizontalReplies(
 }
 
 /**
- * 紧凑同行回复项：`[选中态 3dp 主题竖条][分层风格标签][正文 weight(1f)][选中态小勾]`。
+ * 紧凑同行回复项：`[选中态 3dp 主题竖条][分层风格标签][正文 weight(1f)][选中态小勾 / 复制动效]`。
  *
  * - 无独立圆角外框（外框统一由外层单容器承担，条目间以 0.5dp 细线分隔）；
  * - 无右侧复制方块，100% 宽度归还正文；
- * - 整条点击派发 [FloatingIntent.TapCandidate]；仅选中行呈现高亮底 + 左侧竖条 + 行尾小勾。
+ * - 整条点击派发 [FloatingIntent.TapCandidate]；仅选中行呈现高亮底 + 左侧竖条 + 行尾小勾（新复制时短时切为 [LoveBrainCopyMark] 动效后回落）。
  */
 @Composable
 private fun ReplyCard(
     candidate: ReplyCandidate,
     selected: Boolean,
+    copyFeedbackActive: Boolean,
     enabled: Boolean,
     boundedHeight: Boolean,
     onIntent: (FloatingIntent) -> Unit,
@@ -617,7 +648,6 @@ private fun ReplyCard(
 ) {
     val palette = LoveBrainTheme.colors
     val surfaceAlpha = LocalPanelSurfaceAlpha.current
-    val view = LocalView.current
     val cardShape = RoundedCornerShape(ReplyCardDimens.CardRadius)
     val selectionAnimSpec = tween<Float>(
         durationMillis = LoveBrainMotion.SELECTION_MS,
@@ -632,7 +662,7 @@ private fun ReplyCard(
         animationSpec = selectionAnimSpec,
         label = "replySelectionProgress"
     )
-    val targetFill = if (selected) palette.selected.copy(alpha = surfaceAlpha) else palette.card.copy(alpha = surfaceAlpha)
+    val targetFill = if (selected) panelSurfaceColor(palette.selected, surfaceAlpha) else panelSurfaceColor(palette.card, surfaceAlpha)
     val animatedFill by animateColorAsState(
         targetValue = targetFill,
         animationSpec = selectionColorSpec,
@@ -651,7 +681,7 @@ private fun ReplyCard(
             .loveBrainPress(enabled)
             .clip(cardShape)
             .background(animatedFill)
-            .border(1.dp, animatedBorder, cardShape)
+            .border(1.dp, panelBorderColor(animatedBorder, surfaceAlpha), cardShape)
     } else {
         modifier
             .fillMaxWidth()
@@ -666,10 +696,7 @@ private fun ReplyCard(
                 selected = selected,
                 enabled = enabled,
                 role = Role.Button,
-                onClick = {
-                    LoveBrainHaptics.threshold(view)
-                    onIntent(FloatingIntent.TapCandidate(candidate.id))
-                }
+                onClick = { onIntent(FloatingIntent.TapCandidate(candidate.id)) }
             )
             .padding(horizontal = ReplyCardDimens.RowHPad, vertical = ReplyCardDimens.RowVPad),
         verticalAlignment = Alignment.CenterVertically,
@@ -708,22 +735,39 @@ private fun ReplyCard(
             overflow = TextOverflow.Ellipsis
         )
         if (selectionProgress > 0.01f) {
-            Icon(
-                imageVector = LbIcons.Check,
-                contentDescription = null,
-                modifier = Modifier
+            Box(
+                Modifier
                     .size(ReplyCardDimens.SelectedCheckSize)
                     .graphicsLayer {
-                        alpha = selectionProgress
-                        scaleX = 0.75f + 0.25f * selectionProgress
-                        scaleY = 0.75f + 0.25f * selectionProgress
+                        val contentAlpha = if (copyFeedbackActive) 1f else selectionProgress
+                        val checkScale = 0.75f + 0.25f * selectionProgress
+                        alpha = contentAlpha
+                        scaleX = checkScale
+                        scaleY = checkScale
                     }
                     .then(
                         if (selected) Modifier.testTag(ResultsTags.SELECTED_CHECK + candidate.id.value)
                         else Modifier.clearAndSetSemantics {}
                     ),
-                tint = palette.action
-            )
+                contentAlignment = Alignment.Center
+            ) {
+                if (copyFeedbackActive) {
+                    LoveBrainCopyMark(
+                        copied = true,
+                        tint = FloatingSemantics.SuccessInk,
+                        modifier = Modifier
+                            .size(ReplyCardDimens.SelectedCheckSize)
+                            .semantics { contentDescription = "已复制" }
+                    )
+                } else {
+                    Icon(
+                        imageVector = LbIcons.Check,
+                        contentDescription = null,
+                        modifier = Modifier.size(ReplyCardDimens.SelectedCheckSize),
+                        tint = palette.action
+                    )
+                }
+            }
         }
     }
 }
@@ -776,7 +820,7 @@ internal fun ReplyLayoutOptions(
                 onClick = {
                     if (layout != option) {
                         onIntent(FloatingIntent.UpdateReplyCardLayout(option))
-                        LoveBrainHaptics.confirm(view)
+                        LoveBrainHaptics.threshold(view)
                     }
                 },
                 modifier = Modifier.weight(1f),

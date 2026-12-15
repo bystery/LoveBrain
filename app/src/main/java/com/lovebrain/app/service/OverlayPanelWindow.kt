@@ -13,10 +13,13 @@ import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Modifier
+import androidx.core.view.ViewCompat
+import androidx.core.view.WindowInsetsCompat
 import androidx.interpolator.view.animation.FastOutSlowInInterpolator
 import com.lovebrain.app.AppConfig
 import com.lovebrain.app.BubbleSizeTier
 import com.lovebrain.app.R
+import com.lovebrain.app.core.designsystem.LoveBrainHaptics
 import kotlin.math.roundToInt
 
 /**
@@ -122,6 +125,62 @@ internal object OutsideCollapseGuard {
     }
 }
 
+internal enum class PanelMoveEdge { LEFT, RIGHT, TOP, BOTTOM }
+
+/** 纯函数：判定面板拖动是否触及屏幕边界，用于进入边界时给单次离散轻震（绝不逐像素触发）。 */
+internal fun panelMoveBoundaryEdge(
+    x: Int,
+    y: Int,
+    viewW: Int,
+    viewH: Int,
+    screenW: Int,
+    screenH: Int
+): PanelMoveEdge? {
+    if (screenW <= 0 || screenH <= 0 || viewW <= 0 || viewH <= 0) return null
+    val maxX = (screenW - viewW).coerceAtLeast(0)
+    val maxY = (screenH - viewH).coerceAtLeast(0)
+    return when {
+        x <= 0 -> PanelMoveEdge.LEFT
+        x >= maxX -> PanelMoveEdge.RIGHT
+        y <= 0 -> PanelMoveEdge.TOP
+        y >= maxY -> PanelMoveEdge.BOTTOM
+        else -> null
+    }
+}
+
+/**
+ * 计算进入 EDITING 态时避开刘海/状态栏的安全顶部下界：
+ * - 若系统回报的顶部 inset 合法，则取 `max(insetTop, fallback)` 并限制在屏高 1/5 内，
+ *   防止异常 inset 把面板压出可用区；若面板已位于安全区内则返回原 y，绝不无故跳动。
+ */
+internal fun panelEditingTopSafeY(
+    currentY: Int,
+    insetTopPx: Int,
+    fallbackTopPx: Int,
+    screenHeightPx: Int
+): Int {
+    if (screenHeightPx <= 0) return currentY.coerceAtLeast(0)
+    val rawSafe = maxOf(insetTopPx, fallbackTopPx).coerceAtLeast(0)
+    val maxAllowed = (screenHeightPx / 5).coerceAtLeast(fallbackTopPx)
+    val safeTop = rawSafe.coerceAtMost(maxAllowed)
+    return currentY.coerceAtLeast(safeTop)
+}
+
+internal class PanelMoveBoundaryTracker {
+    var currentEdge: PanelMoveEdge? = null
+        private set
+
+    fun update(nextEdge: PanelMoveEdge?): Boolean {
+        val entered = nextEdge != null && nextEdge != currentEdge
+        currentEdge = nextEdge
+        return entered
+    }
+
+    fun reset() {
+        currentEdge = null
+    }
+}
+
 /**
  * 军师面板那一扇 overlay 窗口。
  *
@@ -184,15 +243,19 @@ internal class OverlayPanelWindow(
     /** 悬浮窗拖动条 / 缩放手柄的手势正在进行中；期间窗外触摸不算「点到外面」 */
     private var geometryGestureActive = false
     private var geometryGestureEndedAtMs = -1L
+    private val moveBoundaryTracker = PanelMoveBoundaryTracker()
+    private var topSafeInsetPx = 0
 
     /** 拖动条 / 缩放手柄按下：从这一刻起 OUTSIDE 不得收起面板 */
     fun beginGeometryGesture() {
         geometryGestureActive = true
+        moveBoundaryTracker.reset()
     }
 
     /** 拖动条 / 缩放手柄松手（含取消）：留一小段豁免窗口吸收乱序的 OUTSIDE */
     fun endGeometryGesture() {
         if (!geometryGestureActive) return
+        moveBoundaryTracker.reset()
         geometryGestureEndedAtMs = uptimeMillis()
         geometryGestureActive = false
     }
@@ -212,10 +275,25 @@ internal class OverlayPanelWindow(
         val cv = composeView ?: return false
         val params = cv.layoutParams as? WindowManager.LayoutParams ?: return false
         val previousFlags = params.flags
+        val previousY = params.y
+        val enteringEditing =
+            (previousFlags and WindowManager.LayoutParams.FLAG_NOT_FOCUSABLE != 0) &&
+                (flags and WindowManager.LayoutParams.FLAG_NOT_FOCUSABLE == 0)
         params.flags = flags
+        if (enteringEditing) {
+            params.y = panelEditingTopSafeY(
+                currentY = previousY,
+                insetTopPx = topSafeInsetPx,
+                fallbackTopPx = host.dp(24),
+                screenHeightPx = host.screenHeight()
+            )
+        }
         val applied = host.updateLayout(cv, params)
         // updateLayout 失败时必须连活着的 LayoutParams.flags 一起回滚，防止永久抢焦点
-        if (!applied) params.flags = previousFlags
+        if (!applied) {
+            params.flags = previousFlags
+            params.y = previousY
+        }
         return applied
     }
 
@@ -286,6 +364,14 @@ internal class OverlayPanelWindow(
             addOnLayoutChangeListener { _, _, _, _, _, _, _, _, _ ->
                 if (isShowing) clampToMeasuredBounds()
             }
+            // 仅观测状态栏/挖孔与 IME 顶部安全下界，不消费 insets，不扩大窗口遮挡范围
+            ViewCompat.setOnApplyWindowInsetsListener(this) { _, insets ->
+                val top = insets.getInsets(
+                    WindowInsetsCompat.Type.systemBars() or WindowInsetsCompat.Type.ime()
+                ).top
+                if (top > 0) topSafeInsetPx = top
+                insets
+            }
         }
 
         composeView = cv
@@ -338,6 +424,7 @@ internal class OverlayPanelWindow(
         // 否则卡在「进行中」的标记会让「点击窗外自动收起」从此失效
         geometryGestureActive = false
         geometryGestureEndedAtMs = -1L
+        moveBoundaryTracker.reset()
         isShowing = true
 
         cv.visibility = View.VISIBLE
@@ -512,12 +599,19 @@ internal class OverlayPanelWindow(
         val p = cv.layoutParams as? WindowManager.LayoutParams ?: return
 
         releaseInput("move")
+        val screenW = host.screenWidth()
+        val screenH = host.screenHeight()
         val (x, y) = panelMovedOrigin(
-            p.x, p.y, dxPx, dyPx, cv.width, cv.height, host.screenWidth(), host.screenHeight()
+            p.x, p.y, dxPx, dyPx, cv.width, cv.height, screenW, screenH
         )
         p.x = x
         p.y = y
         host.updateLayout(cv, p)
+        // 方案 B 触觉：仅在刚触及屏幕边界时触发一次极轻离散反馈，绝不逐像素震动
+        val edge = panelMoveBoundaryEdge(x, y, cv.width, cv.height, screenW, screenH)
+        if (moveBoundaryTracker.update(edge)) {
+            LoveBrainHaptics.threshold(cv)
+        }
     }
 
     // ═══════════ 焦点与输入的所有对外入口（转交 PanelInputFocusOwner） ═══════════

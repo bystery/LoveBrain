@@ -1,9 +1,7 @@
 package com.lovebrain.app.ui.floating
 
 import androidx.compose.animation.AnimatedVisibility
-import androidx.compose.animation.core.Spring
 import androidx.compose.animation.core.animateFloatAsState
-import androidx.compose.animation.core.spring
 import androidx.compose.animation.fadeIn
 import androidx.compose.animation.fadeOut
 import androidx.compose.animation.scaleIn
@@ -35,10 +33,7 @@ import androidx.compose.ui.draw.alpha
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.graphicsLayer
-import androidx.compose.ui.hapticfeedback.HapticFeedbackType
 import androidx.compose.ui.input.pointer.pointerInput
-import androidx.compose.ui.platform.LocalHapticFeedback
-import androidx.compose.ui.platform.LocalView
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.res.painterResource
 import androidx.compose.ui.semantics.Role
@@ -47,12 +42,10 @@ import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.unit.dp
 import com.lovebrain.app.PanelBackdropOpacity
 import com.lovebrain.app.R
-import com.lovebrain.app.core.designsystem.LoveBrainHaptics
+import com.lovebrain.app.core.designsystem.LoveBrainMotion
 import com.lovebrain.app.core.designsystem.LoveBrainText
 import com.lovebrain.app.model.BubbleUiState
 
-private const val BUBBLE_SCALE_REST = 1.0f
-private const val BUBBLE_SCALE_PRESSED = 0.96f
 private const val BUBBLE_SCALE_DRAGGING = 1.04f
 
 @Composable
@@ -65,20 +58,15 @@ fun FloatingBubbleView(
     val drag by rememberUpdatedState(onDragDelta)
     val stopDrag by rememberUpdatedState(onDragEnd)
     val latestOnBubbleClick by rememberUpdatedState(onBubbleClick)
-    val view = LocalView.current
-    val haptics = LocalHapticFeedback.current
     var pressed by remember { mutableStateOf(false) }
     val targetScale = when {
         state.dragging -> BUBBLE_SCALE_DRAGGING
-        pressed -> BUBBLE_SCALE_PRESSED
-        else -> BUBBLE_SCALE_REST
+        pressed -> LoveBrainMotion.SCALE_PRESS
+        else -> 1f
     }
     val scale by animateFloatAsState(
         targetValue = targetScale,
-        animationSpec = spring(
-            dampingRatio = Spring.DampingRatioNoBouncy,
-            stiffness = Spring.StiffnessMedium
-        ),
+        animationSpec = LoveBrainMotion.press(pressed = state.dragging || pressed),
         label = "bubble-scale"
     )
     val opacity = PanelBackdropOpacity.effectiveAlpha(
@@ -105,11 +93,8 @@ fun FloatingBubbleView(
                     interactionSource = remember { MutableInteractionSource() },
                     indication = null,
                     role = Role.Button,
-                    onClick = {
-                        LoveBrainHaptics.threshold(view)
-                        LoveBrainHaptics.threshold(haptics)
-                        latestOnBubbleClick()
-                    }
+                    // 方案 B 触觉：普通展开/收起只做视觉按压，不额外震动
+                    onClick = { latestOnBubbleClick() }
                 )
                 .semantics { contentDescription = "打开 LoveBrain 悬浮面板" }
                 .pointerInput(Unit) {
