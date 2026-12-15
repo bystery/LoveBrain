@@ -25,6 +25,7 @@ import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.lerp
 import androidx.compose.ui.layout.ContentScale
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.res.stringResource
@@ -36,6 +37,7 @@ import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.dp
 import com.lovebrain.app.R
 import com.lovebrain.app.core.designsystem.LbIcons
+import com.lovebrain.app.core.designsystem.LoveBrainPalette
 import com.lovebrain.app.core.designsystem.LoveBrainShadows
 import com.lovebrain.app.core.designsystem.LoveBrainTheme
 import com.lovebrain.app.domain.prompt.AssetRegistry
@@ -61,6 +63,7 @@ internal fun CoverSection(state: HomeUiState, onIntent: (HomeIntent) -> Unit, he
     val palette = LoveBrainTheme.colors
     val topInset = homeTopInset()
     val roomArt = themeArtPath(state.themeId, ThemeArtSlot.ROOM)
+    val person = ResolveContext.person(state.knowledge, state.personId)
     // 大屏上封面收成居中窄画报：只限封面本身，不拉伸高度；手机宽度小于上限时几何与守卫不变。
     // 主题钮、人物胶囊等热区都在这块容器里，随之整体居中，不会留在屏幕边缘。
     Box(modifier = Modifier.fillMaxWidth(), contentAlignment = Alignment.TopCenter) {
@@ -70,6 +73,9 @@ internal fun CoverSection(state: HomeUiState, onIntent: (HomeIntent) -> Unit, he
                 .fillMaxWidth()
                 .height(height)
         ) {
+            // 封面底色：图片就绪前与立绘切换的间隙都由它垫着，取房间图的平均色调（wall 偏 dark），
+            // 与下方压暗层、羽化层同源，不出现突兀的 wall 色空白
+            Box(Modifier.matchParentSize().background(coverBackdrop(palette)))
             AssetImage(
                 assetPath = roomArt,
                 modifier = Modifier
@@ -84,10 +90,11 @@ internal fun CoverSection(state: HomeUiState, onIntent: (HomeIntent) -> Unit, he
                             0.96f to Color.Black.copy(alpha = 0.12f),
                             1f to Color.Transparent
                         )
-                    }
+                    },
+                retain = true
             )
             CoverPortrait(
-                person = ResolveContext.person(state.knowledge, state.personId),
+                person = person,
                 roomArt = roomArt,
                 modifier = Modifier
                     .align(Alignment.CenterEnd)
@@ -101,7 +108,7 @@ internal fun CoverSection(state: HomeUiState, onIntent: (HomeIntent) -> Unit, he
             // 纵向融入：底部 23% 由 wall 渐入，封面底缘与页面底色无缝衔接
             Box(Modifier.matchParentSize().background(Spec.coverFeather(palette)))
             CoverBrandRow(onIntent = onIntent, modifier = Modifier.padding(top = topInset))
-            CoverHeadline(person = ResolveContext.person(state.knowledge, state.personId), onIntent = onIntent, modifier = Modifier.padding(top = topInset))
+            CoverHeadline(person = person, onIntent = onIntent, modifier = Modifier.padding(top = topInset))
             Text(
                 text = issueNo(),
                 style = HomeText.IssueNo.copy(shadow = LoveBrainShadows.CoverTextSoft),
@@ -115,8 +122,18 @@ internal fun CoverSection(state: HomeUiState, onIntent: (HomeIntent) -> Unit, he
 }
 
 /**
+ * 封面底色：房间图与立绘就绪前的那几帧、以及切换人物时两张图交接的间隙，都由它垫着。
+ * 取 `wall` 向 `dark` 压 35%——实测 5 张房间图的平均亮度都落在这个色调附近，
+ * 图片淡入时是从一块同色底的「变清晰」而不是「从空白里冒出来」。
+ */
+private fun coverBackdrop(palette: LoveBrainPalette): Color = lerp(palette.wall, palette.dark, 0.35f)
+
+/**
  * 右侧人物层：有当前人物叠其立绘/照片，没有则叠房间图。
  * Why 不复用 [HomePersonAvatar]：它只负责「人物 → 图」；这里要处理无人物的回退与整幅裁切，是封面的职责。
+ *
+ * 立绘（或无人物时的房间图）与房间底图一起划入首页驻留工作集：切走再切回首页时两张图都命中缓存，
+ * 不会先露底色再淡入。
  */
 @Composable
 private fun CoverPortrait(person: PersonSummary?, roomArt: String, modifier: Modifier = Modifier) {
@@ -138,7 +155,8 @@ private fun CoverPortrait(person: PersonSummary?, roomArt: String, modifier: Mod
                 assetPath = artPath,
                 modifier = Modifier.fillMaxSize(),
                 contentScale = ContentScale.Crop,
-                alignment = alignment
+                alignment = alignment,
+                retain = true
             )
         }
     }

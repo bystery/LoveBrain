@@ -1,7 +1,5 @@
 package com.lovebrain.app.ui.knowledge
 
-import android.graphics.BitmapFactory
-import android.util.LruCache
 import androidx.compose.foundation.Image
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.State
@@ -11,13 +9,12 @@ import androidx.compose.runtime.staticCompositionLocalOf
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.graphics.ImageBitmap
-import androidx.compose.ui.graphics.asImageBitmap
 import androidx.compose.ui.layout.ContentScale
 import androidx.compose.ui.platform.LocalContext
 import com.lovebrain.app.domain.prompt.AssetRegistry
+import com.lovebrain.app.ui.media.AssetImageCache
 import kotlinx.coroutines.CoroutineDispatcher
 import kotlinx.coroutines.Dispatchers
-import kotlinx.coroutines.withContext
 
 sealed interface KnowledgeImageState {
     data object Loading : KnowledgeImageState
@@ -32,20 +29,16 @@ sealed interface KnowledgeImageState {
  * [Dispatchers.IO] 上，Robolectric 的 Espresso IdlingResource 等不到它们，直接抛 AppNotIdleException。
  * 缓存命中后重组零 IO，用例也不再依赖真线程池的时序。
  *
+ * Why 委托给 [AssetImageCache]：它与首页封面共用同一份缓存，同一路径（房间图、立绘）两边只解码一次。
+ * 本对象只保留既有公开 API（`get`/`put`），不再自带 LRU——容量与淘汰策略统一由 [AssetImageCache] 决定。
+ *
  * 不捕获任何异常：资产随包发且由 PromptComposerTest 逐个核对存在性，读不出即是程序错误，让它当场崩。
  */
 object KnowledgeImageCache {
-    private const val MAX_KIB = 24 * 1024
-
-    private val cache = object : LruCache<String, ImageBitmap>(MAX_KIB) {
-        override fun sizeOf(key: String, value: ImageBitmap): Int =
-            value.width * value.height * 4 / 1024
-    }
-
-    fun get(assetPath: String): ImageBitmap? = cache.get(assetPath)
+    fun get(assetPath: String): ImageBitmap? = AssetImageCache.get(assetPath)
 
     fun put(assetPath: String, image: ImageBitmap) {
-        cache.put(assetPath, image)
+        AssetImageCache.put(assetPath, image)
     }
 }
 
@@ -67,11 +60,7 @@ fun rememberKnowledgeImage(assetPath: String): State<KnowledgeImageState> {
         key1 = assetPath
     ) {
         if (cached != null) return@produceState
-        val bitmap = withContext(dispatcher) {
-            context.assets.open(assetPath).use { BitmapFactory.decodeStream(it) }
-        } ?: throw IllegalStateException("asset 解码返回 null：$assetPath")
-        val image = bitmap.asImageBitmap()
-        KnowledgeImageCache.put(assetPath, image)
+        val image = AssetImageCache.load(assetPath, { context.assets.open(assetPath) }, dispatcher)
         value = KnowledgeImageState.Ready(image)
     }
 }
