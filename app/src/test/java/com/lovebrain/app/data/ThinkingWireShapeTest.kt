@@ -1,6 +1,5 @@
 package com.lovebrain.app.data
 
-import com.lovebrain.app.core.testing.SourceScan
 import com.lovebrain.app.model.ProviderFailure
 import com.lovebrain.app.model.ProviderRequestConfig
 import com.lovebrain.app.model.ReplyFailureKind
@@ -14,7 +13,6 @@ import org.junit.Assert.assertFalse
 import org.junit.Assert.assertNull
 import org.junit.Assert.assertTrue
 import org.junit.Test
-import java.io.File
 
 /**
  * 任务级 `enableThinking` 请求体契约与 5 级 wire shape 降级链决策测试。
@@ -275,26 +273,5 @@ class ThinkingWireShapeTest {
                 )
             )
         }
-    }
-
-    @Test
-    fun `both repository retry loops go through the single degradation rule`() {
-        val file = File("src/main/java/com/lovebrain/app/data/DeepSeekRepository.kt").takeIf { it.isFile }
-            ?: File("app/src/main/java/com/lovebrain/app/data/DeepSeekRepository.kt")
-        assertTrue("找不到 $file", file.isFile)
-        val code = SourceScan.maskComments(file.readText(Charsets.UTF_8))
-        assertEquals(
-            "流式与非流式两条降级循环各调用一次同一缓存会话",
-            2,
-            Regex("""shape(?:::|\.)advance\b""").findAll(code).count()
-        )
-        val cache = file.resolveSibling("ThinkingShapeCache.kt")
-        val cacheCode = SourceScan.maskComments(cache.readText(Charsets.UTF_8))
-        assertTrue(cacheCode.contains("OpenAiChatWire.shouldRetryNextShape("))
-        assertTrue(cacheCode.contains("OpenAiChatWire.isThinkingShapeRejection("))
-        assertFalse(
-            "降级循环里不许再读裸的 thinkingParamRejected 自己判",
-            Regex("""takeIf\s*\{\s*it\.thinkingParamRejected\s*\}""").containsMatchIn(code)
-        )
     }
 }

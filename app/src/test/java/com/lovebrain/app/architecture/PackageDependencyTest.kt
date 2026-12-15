@@ -1,6 +1,5 @@
 package com.lovebrain.app.architecture
 
-import com.lovebrain.app.core.testing.SourceScan
 import org.junit.Assert.assertTrue
 import org.junit.Test
 import java.io.File
@@ -80,7 +79,7 @@ class PackageDependencyTest {
             if (!dir.isDirectory) continue
             dir.walkTopDown().filter { it.isFile && it.extension == "kt" }.forEach { file ->
                 val rel = "$pkg/" + file.relativeTo(dir).path.replace(File.separatorChar, '/')
-                val masked = SourceScan.maskComments(file.readText(Charsets.UTF_8))
+                val masked = stripComments(file.readText(Charsets.UTF_8))
                 masked.lineSequence().forEach { line ->
                     val trimmed = line.trim()
                     if (trimmed.startsWith("import ")) {
@@ -106,5 +105,42 @@ class PackageDependencyTest {
             "发现 ${violations.size} 条跨层依赖违规：\n" + violations.joinToString("\n"),
             violations.isEmpty()
         )
+    }
+
+    private fun stripComments(src: String): String {
+        val out = StringBuilder(src.length)
+        var i = 0
+        while (i < src.length) {
+            when {
+                src[i] == '"' -> {
+                    val triple = src.startsWith("\"\"\"", i)
+                    val start = i
+                    i += if (triple) 3 else 1
+                    while (i < src.length) {
+                        if (triple && src.startsWith("\"\"\"", i)) { i += 3; break }
+                        if (!triple && src[i] == '\\') { i += 2; continue }
+                        if (!triple && src[i] == '"') { i++; break }
+                        i++
+                    }
+                    out.append(src, start, minOf(i, src.length))
+                }
+                src.startsWith("//", i) -> {
+                    while (i < src.length && src[i] != '\n') { out.append(' '); i++ }
+                }
+                src.startsWith("/*", i) -> {
+                    var depth = 0
+                    while (i < src.length) {
+                        when {
+                            src.startsWith("/*", i) -> { depth++; out.append("  "); i += 2 }
+                            src.startsWith("*/", i) -> { depth--; out.append("  "); i += 2 }
+                            else -> { out.append(if (src[i] == '\n') '\n' else ' '); i++ }
+                        }
+                        if (depth == 0) break
+                    }
+                }
+                else -> { out.append(src[i]); i++ }
+            }
+        }
+        return out.toString()
     }
 }

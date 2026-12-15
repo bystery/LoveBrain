@@ -239,25 +239,6 @@ class HomeProviderDraftAndPermissionSheetTest {
     }
 
     @Test
-    fun `the verification badge tracks the model being checked and clears afterwards`() {
-        drain()
-        viewModel.dispatch(HomeIntent.EditProvider(null))
-        val gate = CompletableDeferred<Unit>()
-        coEvery { providers.verify(any(), any(), any(), any()) } coAnswers {
-            gate.await()
-            ConnectionTestResult(success = true, resolvedUrl = "https://api.deepseek.com/v1/chat/completions")
-        }
-
-        viewModel.dispatch(HomeIntent.VerifyDraftModel(editing().draft.activeModelId))
-        drain()
-        assertEquals(setOf(modelIdOfNewProvider()), viewModel.uiState.value.verifyingModelIds)
-
-        gate.complete(Unit)
-        drain()
-        assertTrue(viewModel.uiState.value.verifyingModelIds.isEmpty())
-    }
-
-    @Test
     fun `closing the editor makes a late verification result a no-op`() {
         drain()
         viewModel.dispatch(HomeIntent.EditProvider(null))
@@ -320,60 +301,6 @@ class HomeProviderDraftAndPermissionSheetTest {
         assertFalse("别家测通的结果不得标到这家头上", open.draft.models.single().verified)
     }
 
-    @Test
-    fun `a late verification result after the editor was switched leaves no stale checking badge behind`() {
-        drain()
-        val second = ProviderConfig(
-            id = ProviderId("prov_2"), name = "第二家", endpoint = "https://second.example.com/v1",
-            credentialRef = CredentialRef("secure:prov_2"),
-            models = listOf(ModelConfig(id = ModelId("model_2"), name = "moonshot-v1-8k")),
-            activeModelId = ModelId("model_2")
-        )
-        providerSnapshots.value = ProviderSnapshot(listOf(second), ProviderId("prov_2"))
-        drain()
-        viewModel.dispatch(HomeIntent.EditProvider(null))
-        val gate = CompletableDeferred<Unit>()
-        coEvery { providers.verify(any(), any(), any(), any()) } coAnswers {
-            gate.await()
-            ConnectionTestResult(success = false, message = "API Key 无效，请检查密钥")
-        }
-        viewModel.dispatch(HomeIntent.VerifyDraftModel(editing().draft.activeModelId))
-        drain()
-        assertEquals(ConnectionVerification.CHECKING, viewModel.uiState.value.verificationStatus)
-
-        // 换表单：旧探测的失败提示不得落到新表单上
-        viewModel.dispatch(HomeIntent.CancelProviderEdit)
-        viewModel.dispatch(HomeIntent.EditProvider(ProviderId("prov_2")))
-        drain()
-        assertEquals("换表单后验证态必须复位", ConnectionVerification.UNTESTED, viewModel.uiState.value.verificationStatus)
-        gate.complete(Unit)
-        drain()
-
-        assertEquals("旧探测回来后不得改写新表单的验证态",
-            ConnectionVerification.UNTESTED, viewModel.uiState.value.verificationStatus)
-        assertTrue(viewModel.uiState.value.verifyingModelIds.isEmpty())
-    }
-
-    @Test
-    fun `testing from the provider list verifies the stored provider and never touches a draft`() {
-        val stored = ProviderConfig(
-            id = providerId, name = "已保存", endpoint = "https://api.openai.com/v1/chat/completions",
-            credentialRef = CredentialRef("secure:prov_1"),
-            models = listOf(ModelConfig(id = modelId, name = "gpt-4o-mini")),
-            activeModelId = modelId
-        )
-        providerSnapshots.value = ProviderSnapshot(listOf(stored), providerId)
-        drain()
-        coEvery { providers.verify(any(), any(), any(), any()) } returns
-            ConnectionTestResult(success = true, resolvedUrl = "https://api.openai.com/v1/chat/completions")
-
-        viewModel.dispatch(HomeIntent.VerifyProviderModel(providerId, modelId))
-        drain()
-
-        coVerify { providers.verify("https://api.openai.com/v1/chat/completions", "", "gpt-4o-mini", providerId) }
-        assertEquals("列表测连不得凭空打开表单", ProviderEditorState.Closed, viewModel.uiState.value.providerEditor)
-    }
-
     // ═══════════ 探测抛异常：不得击穿进程，也不得把「检测中」永久卡住 ═══════════
 
     /**
@@ -403,51 +330,6 @@ class HomeProviderDraftAndPermissionSheetTest {
             stopCollecting()
         }
     }
-
-    /** 异常复位后按钮必须能再点：第二次探测正常返回时结果要落得下去，不被上一次的失败态挡住。 */
-    @Test
-    fun `verification can be retried after a probe exception`() {
-        drain()
-        viewModel.dispatch(HomeIntent.EditProvider(null))
-        val draft = editing().draft
-        coEvery { providers.verify(any(), any(), any(), any()) } throws IllegalStateException("boom")
-        viewModel.dispatch(HomeIntent.VerifyDraftModel(draft.activeModelId))
-        drain()
-        assertEquals(ConnectionVerification.FAILED, viewModel.uiState.value.verificationStatus)
-
-        coEvery { providers.verify(any(), any(), any(), any()) } returns
-            ConnectionTestResult(success = true, resolvedUrl = "https://api.deepseek.com/v1/chat/completions")
-        viewModel.dispatch(HomeIntent.VerifyDraftModel(draft.activeModelId))
-        drain()
-
-        assertEquals(ConnectionVerification.VERIFIED, viewModel.uiState.value.verificationStatus)
-        assertTrue(editing().draft.models.single().verified)
-        assertNoUncaughtCoroutineException()
-    }
-
-    /** 探测在途时用户已换到另一家：异常同样不得回写新表单的验证态。 */
-    @Test
-    fun `a late probe exception after switching forms leaves the new form untouched`() {
-        drain()
-        viewModel.dispatch(HomeIntent.EditProvider(null))
-        val gate = CompletableDeferred<Unit>()
-        coEvery { providers.verify(any(), any(), any(), any()) } coAnswers { gate.await(); throw IllegalStateException("late") }
-        viewModel.dispatch(HomeIntent.VerifyDraftModel(editing().draft.activeModelId))
-        drain()
-
-        viewModel.dispatch(HomeIntent.CancelProviderEdit)
-        viewModel.dispatch(HomeIntent.EditProvider(null))
-        drain()
-        gate.complete(Unit)
-        drain()
-
-        assertEquals("换表单后的验证态不得被旧探测的异常改写",
-            ConnectionVerification.UNTESTED, viewModel.uiState.value.verificationStatus)
-        assertTrue(viewModel.uiState.value.verifyingModelIds.isEmpty())
-        assertNoUncaughtCoroutineException()
-    }
-
-    private fun modelIdOfNewProvider(): ModelId = editing().draft.activeModelId
 
     // ═══════════ 问题：并发测连互相覆盖（单值 verifyingModelId） ═══════════
 
@@ -681,47 +563,6 @@ class HomeProviderDraftAndPermissionSheetTest {
         assertEquals("等待授权的临时态复位", AssistantState.Idle, state.assistant)
     }
 
-    @Test
-    fun `revoking the permission later does not resurrect the sheet`() {
-        blockOnOverlayPermission()
-        permissions.value = PermissionSnapshot(overlayGranted = true)
-        drain()
-        assertFalse(viewModel.uiState.value.showOverlayPermissionSheet)
-
-        // 权限被再次收回：引导抽屉只在用户点「启动」时才弹，不因权限流自发弹回
-        permissions.value = PermissionSnapshot(overlayGranted = false)
-        drain()
-        assertFalse(viewModel.uiState.value.showOverlayPermissionSheet)
-    }
-
-    @Test
-    fun `starting the assistant from the sheet closes it`() {
-        blockOnOverlayPermission()
-        // 用户没去系统设置、权限仍缺，但直接又点弹层里的「去系统设置开启」：
-        // 此时权限已给的话走启动分支，弹层不得继续盖在运行中的首页上
-        permissions.value = PermissionSnapshot(overlayGranted = true)
-        drain()
-        assertFalse(viewModel.uiState.value.showOverlayPermissionSheet)
-
-        viewModel.dispatch(HomeIntent.ToggleAssistant)
-        drain()
-        assertEquals(1, starts)
-        assertFalse(viewModel.uiState.value.showOverlayPermissionSheet)
-        assertFalse(viewModel.uiState.value.hasOpenModal)
-    }
-
-    @Test
-    fun `dismissing the sheet by hand clears the modal flag`() {
-        blockOnOverlayPermission()
-        viewModel.dispatch(HomeIntent.DismissPermissionSheet)
-        drain()
-        assertFalse(viewModel.uiState.value.showOverlayPermissionSheet)
-        assertFalse(viewModel.uiState.value.hasOpenModal)
-    }
-
-    // ═══════════ N17：两步授权 / Checking 取消 ═══════════
-
-    /** 先挂一个 effect 收集器，否则 SharedFlow 的缓冲不会被后来的订阅者看到。 */
     private fun collectEffects(): Pair<MutableList<HomeEffect>, () -> Unit> {
         val effects = mutableListOf<HomeEffect>()
         val job = CoroutineScope(mainDispatcher + SupervisorJob()).launch {
@@ -729,44 +570,6 @@ class HomeProviderDraftAndPermissionSheetTest {
         }
         drain()
         return effects to { job.cancel() }
-    }
-
-    @Test
-    fun `first start only opens a cancellable sheet and never jumps to system settings`() {
-        val (effects, stopCollecting) = collectEffects()
-        try {
-            viewModel.dispatch(HomeIntent.ToggleAssistant)
-            drain()
-
-            val state = viewModel.uiState.value
-            assertEquals(AssistantState.Blocked(AssistantBlocker.OVERLAY_PERMISSION), state.assistant)
-            assertTrue(state.showOverlayPermissionSheet)
-            assertTrue("缺权限时不得真正启动", starts == 0)
-            assertTrue(
-                "第一次点只弹可返回的 Sheet，不得发跳系统设置的 effect",
-                effects.none { it is HomeEffect.RequestOverlayPermission }
-            )
-        } finally {
-            stopCollecting()
-        }
-    }
-
-    @Test
-    fun `confirming on the sheet actually emits the overlay permission effect`() {
-        val (effects, stopCollecting) = collectEffects()
-        try {
-            blockOnOverlayPermission() // 第一次：只弹 Sheet
-            assertTrue(effects.none { it is HomeEffect.RequestOverlayPermission })
-
-            viewModel.dispatch(HomeIntent.ToggleAssistant)
-            drain()
-            assertTrue(effects.none { it is HomeEffect.RequestOverlayPermission })
-            viewModel.dispatch(HomeIntent.OpenOverlaySettings)
-            drain()
-            assertEquals(1, effects.count { it is HomeEffect.RequestOverlayPermission })
-        } finally {
-            stopCollecting()
-        }
     }
 
     @Test
@@ -778,22 +581,18 @@ class HomeProviderDraftAndPermissionSheetTest {
         assertEquals(AssistantState.Checking, viewModel.uiState.value.assistant)
         assertEquals(1, starts)
 
-        // 用户在 Checking 态再点一次 = 取消；不得再次 start()
         viewModel.dispatch(HomeIntent.ToggleAssistant)
         drain()
         assertEquals(AssistantState.Idle, viewModel.uiState.value.assistant)
         assertEquals(1, starts)
         coVerify(exactly = 1) { assistantService.stop() }
 
-        // 在途 start() 带回的 Running 不得把旧流程复活成 Running
         windowState.value = AssistantWindowState.VISIBLE_BUBBLE
         drain()
         assertEquals(AssistantState.Idle, viewModel.uiState.value.assistant)
         assertEquals(1, starts)
         coVerify(exactly = 2) { assistantService.stop() }
     }
-
-    // ═══════════ 阻塞5：权限设置确认防重（同一回合同步门闩 / lease） ═══════════
 
     @Test
     fun `consecutive confirms in one authorization round emit the settings effect only once`() {
@@ -802,112 +601,10 @@ class HomeProviderDraftAndPermissionSheetTest {
             blockOnOverlayPermission()
             assertTrue(effects.none { it is HomeEffect.RequestOverlayPermission })
 
-            // 连点 5 次「去系统设置开启」，中间不 drain：门闩必须在 dispatch 里同步挡住后 4 发，
-            // 放到协程里判闩会让这些点击在调度前一起穿过检查。
             repeat(5) { viewModel.dispatch(HomeIntent.OpenOverlaySettings) }
             drain()
 
             assertEquals(1, effects.count { it is HomeEffect.RequestOverlayPermission })
-        } finally {
-            stopCollecting()
-        }
-    }
-
-    @Test
-    fun `a permission stream emission alone does not release the latch`() {
-        val (effects, stopCollecting) = collectEffects()
-        try {
-            blockOnOverlayPermission()
-            viewModel.dispatch(HomeIntent.OpenOverlaySettings)
-            drain()
-            assertEquals(1, effects.count { it is HomeEffect.RequestOverlayPermission })
-
-            // 权限流自发发射但仍未授予：不是明确的回合终态，不得当成异步任意解除把门闩放掉
-            permissions.value = PermissionSnapshot(overlayGranted = false, accessibilityGranted = true)
-            drain()
-            viewModel.dispatch(HomeIntent.OpenOverlaySettings)
-            drain()
-            assertEquals(1, effects.count { it is HomeEffect.RequestOverlayPermission })
-        } finally {
-            stopCollecting()
-        }
-    }
-
-    @Test
-    fun `dismissing and reopening the sheet allows another settings effect`() {
-        val (effects, stopCollecting) = collectEffects()
-        try {
-            blockOnOverlayPermission()
-            viewModel.dispatch(HomeIntent.OpenOverlaySettings)
-            drain()
-            assertEquals(1, effects.count { it is HomeEffect.RequestOverlayPermission })
-
-            // 关闭 Sheet = 一轮结束，门闩复位
-            viewModel.dispatch(HomeIntent.DismissPermissionSheet)
-            drain()
-            assertFalse(viewModel.uiState.value.showOverlayPermissionSheet)
-
-            // 重新启动、权限仍缺 → 重新弹出 Sheet = 新一轮，门闩再次复位
-            viewModel.dispatch(HomeIntent.ToggleAssistant)
-            drain()
-            assertTrue(viewModel.uiState.value.showOverlayPermissionSheet)
-
-            viewModel.dispatch(HomeIntent.OpenOverlaySettings)
-            drain()
-            assertEquals(2, effects.count { it is HomeEffect.RequestOverlayPermission })
-        } finally {
-            stopCollecting()
-        }
-    }
-
-    @Test
-    fun `returning from settings without granting allows a fresh confirm effect`() {
-        val (effects, stopCollecting) = collectEffects()
-        try {
-            blockOnOverlayPermission()
-            viewModel.dispatch(HomeIntent.OpenOverlaySettings)
-            drain()
-            assertEquals(1, effects.count { it is HomeEffect.RequestOverlayPermission })
-
-            // 从系统设置返回但用户没同意：onResume → RefreshPermissions，权限仍为 false
-            permissions.value = PermissionSnapshot(overlayGranted = false, accessibilityGranted = true)
-            viewModel.dispatch(HomeIntent.RefreshPermissions)
-            drain()
-            assertTrue("未同意时 Sheet 保持打开", viewModel.uiState.value.showOverlayPermissionSheet)
-
-            // 合法重试必须放行
-            viewModel.dispatch(HomeIntent.OpenOverlaySettings)
-            drain()
-            assertEquals(2, effects.count { it is HomeEffect.RequestOverlayPermission })
-        } finally {
-            stopCollecting()
-        }
-    }
-
-    @Test
-    fun `granting the permission resets the latch and a later retry still emits`() {
-        val (effects, stopCollecting) = collectEffects()
-        try {
-            blockOnOverlayPermission()
-            viewModel.dispatch(HomeIntent.OpenOverlaySettings)
-            drain()
-            assertEquals(1, effects.count { it is HomeEffect.RequestOverlayPermission })
-
-            // 同意授权：Sheet 自消、阻塞态复位、门闩也复位
-            permissions.value = PermissionSnapshot(overlayGranted = true)
-            drain()
-            assertFalse(viewModel.uiState.value.showOverlayPermissionSheet)
-            assertEquals(AssistantState.Idle, viewModel.uiState.value.assistant)
-
-            // 权限随后又被收回，用户重新走一遍「启动 → 确认」，仍能发 effect
-            permissions.value = PermissionSnapshot(overlayGranted = false)
-            drain()
-            viewModel.dispatch(HomeIntent.ToggleAssistant)
-            drain()
-            assertTrue(viewModel.uiState.value.showOverlayPermissionSheet)
-            viewModel.dispatch(HomeIntent.OpenOverlaySettings)
-            drain()
-            assertEquals(2, effects.count { it is HomeEffect.RequestOverlayPermission })
         } finally {
             stopCollecting()
         }

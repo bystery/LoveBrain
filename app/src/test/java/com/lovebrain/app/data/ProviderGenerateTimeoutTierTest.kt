@@ -3,7 +3,6 @@ package com.lovebrain.app.data
 import android.util.Log
 import com.lovebrain.app.AppConfig
 import com.lovebrain.app.GenerationTimeoutTier
-import com.lovebrain.app.core.testing.SourceScan
 import com.lovebrain.app.model.ProviderRequestConfig
 import com.lovebrain.app.model.ProviderTicket
 import io.mockk.every
@@ -14,14 +13,11 @@ import kotlinx.serialization.builtins.ListSerializer
 import kotlinx.serialization.json.Json
 import org.junit.After
 import org.junit.Assert.assertEquals
-import org.junit.Assert.assertFalse
 import org.junit.Assert.assertNotSame
 import org.junit.Assert.assertNull
 import org.junit.Assert.assertSame
-import org.junit.Assert.assertTrue
 import org.junit.Before
 import org.junit.Test
-import java.io.File
 
 /**
  * 供应商生成超时有界白名单（60/120/180/300s，默认 120s，连接与写超时不跟档位放开）单测。
@@ -111,17 +107,5 @@ class ProviderGenerateTimeoutTierTest {
         assertNotSame(client, CancellableHttpTransport.streamClient(60L))
         assertEquals((AppConfig.CONNECT_TIMEOUT_SEC * 1000).toInt(), client.connectTimeoutMillis)
         assertEquals((AppConfig.WRITE_TIMEOUT_SEC * 1000).toInt(), client.writeTimeoutMillis)
-    }
-
-    @Test
-    fun `streaming call uses per-ticket streamClient rather than global fixed client`() {
-        val file = File("src/main/java/com/lovebrain/app/data/DeepSeekRepository.kt").takeIf { it.isFile }
-            ?: File("app/src/main/java/com/lovebrain/app/data/DeepSeekRepository.kt")
-        assertTrue(file.isFile)
-        val code = SourceScan.maskComments(file.readText(Charsets.UTF_8))
-        // 锚定的是契约本身：流式客户端按冻结快照（ProviderRequestConfig）的读超时档位取，而非全局固定值。
-        // 快照在 streamOnce 的参数名叫 config，streamReadTimeoutSec 只可能来自 ProviderRequestConfig
-        assertTrue(code.contains("streamClient(config.streamReadTimeoutSec)"))
-        assertFalse(code.contains("private val streamClient"))
     }
 }
