@@ -20,6 +20,7 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.draw.drawBehind
 import androidx.compose.ui.geometry.Offset
+import androidx.compose.ui.platform.LocalHapticFeedback
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.semantics.Role
@@ -30,6 +31,7 @@ import androidx.compose.ui.unit.sp
 import com.lovebrain.app.R
 import com.lovebrain.app.core.designsystem.LbIcons
 import com.lovebrain.app.core.designsystem.LoveBrainGlass
+import com.lovebrain.app.core.designsystem.LoveBrainHaptics
 import com.lovebrain.app.core.designsystem.LoveBrainTheme
 import com.lovebrain.app.domain.usecase.ResolveContext
 import com.lovebrain.app.feature.home.HomeIntent
@@ -81,9 +83,13 @@ fun HomePeoplePage(state: HomeUiState, onIntent: (HomeIntent) -> Unit) {
 @Composable
 private fun PersonRow(person: PersonSummary, isCurrent: Boolean, onIntent: (HomeIntent) -> Unit) {
     val palette = LoveBrainTheme.colors
+    val haptics = LocalHapticFeedback.current
     val faceShape = RoundedCornerShape(Spec.PERSON_FACE_RADIUS)
     PressScaleBox(
-        onClick = { onIntent(HomeIntent.SelectPerson(person.id)) },
+        onClick = {
+            if (!isCurrent) LoveBrainHaptics.threshold(haptics)
+            onIntent(HomeIntent.SelectPerson(person.id))
+        },
         role = Role.Button,
         modifier = Modifier
             .fillMaxWidth()

@@ -36,7 +36,7 @@ data class LoveBrainPalette(
     val bg: Color
 ) {
     val textPrimary: Color get() = dark
-    val textSecondary: Color get() = dark.copy(alpha = 0.72f)
+    val textSecondary: Color get() = dark.copy(alpha = 0.83f)
     val textHint: Color get() = dark.copy(alpha = 0.45f)
     val error: Color get() = Color(0xFFB94A48)
     val success: Color get() = Color(0xFF3E7A55)
@@ -56,7 +56,7 @@ data class LoveBrainPalette(
 
     /** 底栏胶囊底色（card 77% 与 soft 23% 混色）。 */
     val navBarSurface: Color get() = lerp(card, soft, 0.23f)
-    val navBarLabel: Color get() = lerp(dark, paper, 0.32f)
+    val navBarLabel: Color get() = lerp(dark, paper, 0.22f)
 
     /** 底栏所在条的顶色（paper 91% 与 wall 9% 混色）。 */
     val navStripTop: Color get() = lerp(paper, wall, 0.09f)

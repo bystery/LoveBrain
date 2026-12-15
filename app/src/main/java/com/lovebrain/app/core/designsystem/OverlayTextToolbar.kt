@@ -115,16 +115,20 @@ class OverlayTextToolbar : TextToolbar {
                     .padding(horizontal = 4.dp, vertical = 2.dp)
             ) {
                 snapshot.labels.forEachIndexed { index, label ->
-                    Text(
-                        text = label,
-                        color = palette.textPrimary,
+                    // 将 padding 放在独立内层 Box 上、位于 clickable 之后，确保命中测试穿过 clickable 覆盖完整内边距
+                    Box(
                         modifier = Modifier
                             .clickable {
                                 snapshot.actions.getOrNull(index)?.invoke()
                                 hide()
                             }
                             .padding(horizontal = 12.dp, vertical = 8.dp)
-                    )
+                    ) {
+                        Text(
+                            text = label,
+                            color = palette.textPrimary
+                        )
+                    }
                 }
             }
         }

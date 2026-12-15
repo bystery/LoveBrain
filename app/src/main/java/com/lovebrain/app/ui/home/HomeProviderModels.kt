@@ -5,6 +5,7 @@ import androidx.compose.animation.core.tween
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
 import androidx.compose.foundation.layout.Arrangement
+import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
@@ -14,6 +15,7 @@ import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
+import androidx.compose.foundation.selection.selectableGroup
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
@@ -181,27 +183,32 @@ private fun ModelUnit(
             enabled = enabled
         )
         Row(
-            modifier = Modifier.fillMaxWidth().padding(top = Spec.MODEL_OPTS_TOP, bottom = 2.dp),
+            modifier = Modifier
+                .fillMaxWidth()
+                .selectableGroup()
+                .padding(top = Spec.MODEL_OPTS_TOP, bottom = 2.dp),
             horizontalArrangement = Arrangement.spacedBy(Spec.MODEL_OPTS_GAP)
         ) {
-            // 语义挂在整段文字上（文字自身可点、可选中）；单选钮只画状态，不另起一个可点节点
+            // 语义挂在整段文字上（文字自身可点、可选中）；padding 落在内层 Box 上以免命中链被 clickable 截断
             PressScaleBox(
                 onClick = { submit(draft.copy(activeModelId = model.id)) },
                 enabled = enabled,
                 role = Role.RadioButton,
                 haptic = !isActive,
                 modifier = Modifier
-                    .heightIn(min = Spec.SMALL_BUTTON_MIN_HEIGHT)
+                    .heightIn(min = 36.dp)
                     .clip(RoundedCornerShape(Spec.BUTTON_RADIUS))
                     .semantics { this[SemanticsProperties.Selected] = isActive }
             ) {
-                Row(
-                    modifier = Modifier.padding(horizontal = 4.dp, vertical = 4.dp),
-                    verticalAlignment = Alignment.CenterVertically
+                Box(
+                    modifier = Modifier.padding(horizontal = 6.dp, vertical = 7.dp),
+                    contentAlignment = Alignment.CenterStart
                 ) {
-                    HomeRadio(selected = isActive)
-                    Spacer(Modifier.width(Spec.FIELD_GAP))
-                    Text(stringResource(R.string.home7_form_model_set_active), style = HomeText.Small, color = Spec.stateText(palette))
+                    Row(verticalAlignment = Alignment.CenterVertically) {
+                        HomeRadio(selected = isActive)
+                        Spacer(Modifier.width(Spec.FIELD_GAP))
+                        Text(stringResource(R.string.home7_form_model_set_active), style = HomeText.Small, color = Spec.stateText(palette))
+                    }
                 }
             }
         }

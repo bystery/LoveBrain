@@ -22,6 +22,7 @@ import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.offset
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
+import androidx.compose.foundation.layout.sizeIn
 import androidx.compose.foundation.layout.statusBars
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.layout.widthIn
@@ -29,6 +30,7 @@ import androidx.compose.foundation.layout.wrapContentWidth
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.ScrollState
 import androidx.compose.foundation.selection.selectable
+import androidx.compose.foundation.selection.selectableGroup
 import androidx.compose.foundation.selection.toggleable
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
@@ -65,6 +67,7 @@ import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
+import com.lovebrain.app.core.designsystem.AppDimens
 import com.lovebrain.app.core.designsystem.LbIcons
 import com.lovebrain.app.core.designsystem.LoveBrainGlass
 import com.lovebrain.app.core.designsystem.LoveBrainHaptics
@@ -292,9 +295,11 @@ fun <T> HomeSegmentTabs(
     role: Role = Role.Tab
 ) {
     val palette = LoveBrainTheme.colors
+    val haptics = LocalHapticFeedback.current
     Row(
         modifier = modifier
             .fillMaxWidth()
+            .selectableGroup()
             .clip(RoundedCornerShape(Spec.SEG_RADIUS))
             .background(palette.soft)
             .border(1.dp, palette.line, RoundedCornerShape(Spec.SEG_RADIUS))
@@ -304,7 +309,10 @@ fun <T> HomeSegmentTabs(
         options.forEach { option ->
             val isSelected = option == selected
             PressScaleBox(
-                onClick = { onSelect(option) },
+                onClick = {
+                    if (!isSelected) LoveBrainHaptics.threshold(haptics)
+                    onSelect(option)
+                },
                 role = role,
                 modifier = Modifier
                     .weight(1f)
@@ -535,7 +543,7 @@ fun HomeIcon(imageVector: ImageVector, tint: Color, modifier: Modifier = Modifie
     Icon(imageVector = imageVector, contentDescription = null, tint = tint, modifier = modifier)
 }
 
-/** 自绘紧凑开关：`toggleable` 挂在轨道上，读屏与测试落在同一节点；切换触发阈值档轻震。 */
+/** 自绘紧凑开关：视觉保持 37×22dp 胶囊轨道，外层承接 48dp 触控热区与 `toggleable` 语义；切换触发阈值档轻震。 */
 @Composable
 fun HomeSwitch(
     checked: Boolean,
@@ -557,11 +565,11 @@ fun HomeSwitch(
     )
     Box(
         modifier = modifier
-            .size(Spec.SWITCH_WIDTH, Spec.SWITCH_HEIGHT)
+            .sizeIn(
+                minWidth = AppDimens.TOUCH_TARGET_MIN_DP.dp,
+                minHeight = AppDimens.TOUCH_TARGET_MIN_DP.dp
+            )
             .loveBrainPress(enabled)
-            .clip(CircleShape)
-            .background(track)
-            .border(1.dp, LoveBrainGlass.BorderGlass, CircleShape)
             .toggleable(
                 value = checked,
                 enabled = enabled,
@@ -571,16 +579,25 @@ fun HomeSwitch(
                     onCheckedChange()
                 }
             ),
-        contentAlignment = Alignment.CenterStart
+        contentAlignment = Alignment.Center
     ) {
         Box(
             modifier = Modifier
-                .padding(start = Spec.SWITCH_THUMB_INSET)
-                .offset(x = travel)
-                .size(Spec.SWITCH_THUMB)
+                .size(Spec.SWITCH_WIDTH, Spec.SWITCH_HEIGHT)
                 .clip(CircleShape)
-                .background(Spec.ON_ACTION)
-        )
+                .background(track)
+                .border(1.dp, LoveBrainGlass.BorderGlass, CircleShape),
+            contentAlignment = Alignment.CenterStart
+        ) {
+            Box(
+                modifier = Modifier
+                    .padding(start = Spec.SWITCH_THUMB_INSET)
+                    .offset(x = travel)
+                    .size(Spec.SWITCH_THUMB)
+                    .clip(CircleShape)
+                    .background(Spec.ON_ACTION)
+            )
+        }
     }
 }
 

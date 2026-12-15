@@ -5,6 +5,7 @@ import androidx.compose.animation.core.tween
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
 import androidx.compose.foundation.layout.Arrangement
+import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
@@ -14,6 +15,7 @@ import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.rememberScrollState
+import androidx.compose.foundation.selection.selectableGroup
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
@@ -239,6 +241,7 @@ private fun RequestGroup(draft: ProviderConfig, enabled: Boolean, onIntent: (Hom
         Row(
             modifier = Modifier
                 .fillMaxWidth()
+                .selectableGroup()
                 .testTag(HomeTags.TIMEOUT_OPTIONS),
             horizontalArrangement = Arrangement.spacedBy(Spec.FIELD_GAP)
         ) {
@@ -249,7 +252,7 @@ private fun RequestGroup(draft: ProviderConfig, enabled: Boolean, onIntent: (Hom
                     animationSpec = tween(LoveBrainMotion.SELECTION_MS, easing = LoveBrainMotion.StandardEasing),
                     label = "timeoutBg"
                 )
-                // 语义挂在含文字的整块上（文字自身可点、可选中）；单选钮只画状态，不另起可点节点
+                // 语义挂在含文字的整块上（文字自身可点、可选中）；padding 落在内层 Box 上以免命中链被 clickable 截断
                 PressScaleBox(
                     onClick = { onIntent(HomeIntent.UpdateProviderDraft(draft.copy(timeoutSeconds = tier.seconds))) },
                     enabled = enabled,
@@ -257,24 +260,29 @@ private fun RequestGroup(draft: ProviderConfig, enabled: Boolean, onIntent: (Hom
                     haptic = !selected,
                     modifier = Modifier
                         .weight(1f)
-                        .heightIn(min = Spec.SMALL_BUTTON_MIN_HEIGHT)
+                        .heightIn(min = 36.dp)
                         .clip(RoundedCornerShape(Spec.BUTTON_RADIUS))
                         .background(bg)
                         .semantics { this[SemanticsProperties.Selected] = selected }
                 ) {
-                    Row(
-                        modifier = Modifier.padding(Spec.SMALL_BUTTON_PADDING_H, Spec.SMALL_BUTTON_PADDING_V),
-                        verticalAlignment = Alignment.CenterVertically
+                    Box(
+                        modifier = Modifier.padding(
+                            horizontal = Spec.SMALL_BUTTON_PADDING_H,
+                            vertical = Spec.SMALL_BUTTON_PADDING_V + 2.dp
+                        ),
+                        contentAlignment = Alignment.CenterStart
                     ) {
-                        HomeRadio(selected = selected)
-                        Spacer(Modifier.width(Spec.FIELD_GAP))
-                        Text(
-                            stringResource(R.string.home7_form_timeout_option, tier.seconds),
-                            style = HomeText.Small,
-                            color = Spec.stateText(palette),
-                            maxLines = 1,
-                            overflow = TextOverflow.Ellipsis
-                        )
+                        Row(verticalAlignment = Alignment.CenterVertically) {
+                            HomeRadio(selected = selected)
+                            Spacer(Modifier.width(Spec.FIELD_GAP))
+                            Text(
+                                stringResource(R.string.home7_form_timeout_option, tier.seconds),
+                                style = HomeText.Small,
+                                color = Spec.stateText(palette),
+                                maxLines = 1,
+                                overflow = TextOverflow.Ellipsis
+                            )
+                        }
                     }
                 }
             }

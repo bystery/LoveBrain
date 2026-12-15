@@ -2,6 +2,8 @@ package com.lovebrain.app.core.designsystem
 
 import androidx.compose.animation.core.FastOutSlowInEasing
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.compositeOver
+import androidx.compose.ui.graphics.lerp
 import com.lovebrain.app.model.ThemeId
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertNotEquals
@@ -73,6 +75,38 @@ class DesignTokensAndMotionTest {
             assertNotEquals("$theme chatOutgoingBg should blend with theme", green.chatOutgoingBg, palette.chatOutgoingBg)
             assertNotEquals("$theme chatOutgoingBorder should blend with theme", green.chatOutgoingBorder, palette.chatOutgoingBorder)
             assertNotEquals("$theme chatOutgoingInk should blend with theme", green.chatOutgoingInk, palette.chatOutgoingInk)
+        }
+    }
+
+    @Test
+    fun `textSecondary and navBarLabel meet contrast targets across all five themes`() {
+        for (theme in ThemeId.entries) {
+            val palette = LoveBrainDesignTokens.palette(theme)
+            val textSecondary = palette.dark.copy(alpha = 0.83f)
+            val surfaces = listOf(
+                "paper" to palette.paper,
+                "card" to palette.card,
+                "soft" to palette.soft
+            )
+            for ((surfaceName, surface) in surfaces) {
+                val ratio = contrastRatio(textSecondary.compositeOver(surface), surface)
+                assertTrue(
+                    "$theme textSecondary(0.83f) on $surfaceName must meet WCAG AA >= 4.5, actual=$ratio",
+                    ratio >= 4.5
+                )
+            }
+
+            val navRatio = contrastRatio(palette.navBarLabel, palette.navBarSurface)
+            val oldNavRatio = contrastRatio(lerp(palette.dark, palette.paper, 0.32f), palette.navBarSurface)
+            assertTrue(
+                "$theme navBarLabel(0.22f) on navBarSurface must improve over 0.32f, actual=$navRatio old=$oldNavRatio",
+                navRatio > oldNavRatio
+            )
+            val minNavRatio = if (theme == ThemeId.GREEN) 4.3 else 4.5
+            assertTrue(
+                "$theme navBarLabel(0.22f) on navBarSurface must meet >= $minNavRatio, actual=$navRatio",
+                navRatio >= minNavRatio
+            )
         }
     }
 

@@ -17,6 +17,7 @@ import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.Brush
+import androidx.compose.ui.platform.LocalHapticFeedback
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.text.font.FontWeight
@@ -26,6 +27,7 @@ import androidx.compose.ui.unit.sp
 import com.lovebrain.app.R
 import com.lovebrain.app.core.designsystem.LbIcons
 import com.lovebrain.app.core.designsystem.LoveBrainGlass
+import com.lovebrain.app.core.designsystem.LoveBrainHaptics
 import com.lovebrain.app.core.designsystem.LoveBrainTheme
 import com.lovebrain.app.feature.home.HomeIntent
 import com.lovebrain.app.feature.home.HomeUiState
@@ -169,6 +171,7 @@ private fun ProviderEmptyState() {
 @Composable
 private fun ProviderCard(provider: ProviderConfig, isCurrent: Boolean, onIntent: (HomeIntent) -> Unit) {
     val palette = LoveBrainTheme.colors
+    val haptics = LocalHapticFeedback.current
     val shape = RoundedCornerShape(Spec.CARD_INNER_RADIUS)
     Column(
         modifier = Modifier
@@ -225,7 +228,10 @@ private fun ProviderCard(provider: ProviderConfig, isCurrent: Boolean, onIntent:
             } else {
                 PrimaryButton(
                     text = stringResource(R.string.home7_provider_set_current),
-                    onClick = { onIntent(HomeIntent.ActivateProvider(provider.id)) },
+                    onClick = {
+                        LoveBrainHaptics.threshold(haptics)
+                        onIntent(HomeIntent.ActivateProvider(provider.id))
+                    },
                     enabled = provider.isReady(),
                     small = true
                 )

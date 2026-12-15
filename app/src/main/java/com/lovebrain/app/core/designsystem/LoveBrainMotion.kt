@@ -19,7 +19,6 @@ import androidx.compose.foundation.gestures.awaitEachGesture
 import androidx.compose.foundation.gestures.awaitFirstDown
 import androidx.compose.foundation.hoverable
 import androidx.compose.foundation.interaction.MutableInteractionSource
-import androidx.compose.foundation.interaction.collectIsFocusedAsState
 import androidx.compose.foundation.interaction.collectIsHoveredAsState
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
@@ -113,31 +112,21 @@ object LoveBrainMotion {
  * - 手指移出边界、滑动超过 `touchSlop`（不误触滚动）、手势取消或 `enabled` 切为 `false` 时，
  *   可靠恢复 `scale = 1f`；
  * - 不消费指针事件，点击、滚动、焦点与无障碍语义完全由调用方组件承载；
- * - 支持键盘焦点与无障碍激活反馈（监听 Enter / NumPadEnter / Spacebar 与焦点切入）。
+ * - 支持键盘 Enter / NumPadEnter / Spacebar 按压脉冲反馈。
  */
 fun Modifier.loveBrainPress(enabled: Boolean = true): Modifier =
     composed {
-        var pointerDown by remember { mutableStateOf(false) }
         var pulseActive by remember { mutableStateOf(false) }
-        val interactionSource = remember { MutableInteractionSource() }
-        val focused by interactionSource.collectIsFocusedAsState()
         val scope = rememberCoroutineScope()
         var pulseJob by remember { mutableStateOf<Job?>(null) }
-        val pressed = enabled && (pointerDown || pulseActive)
+        val pressed = enabled && pulseActive
         val pressScale by animateFloatAsState(
             targetValue = if (pressed) LoveBrainMotion.SCALE_PRESS else 1f,
             animationSpec = LoveBrainMotion.press(pressed),
             label = "press"
         )
-        LaunchedEffect(enabled, focused) {
+        LaunchedEffect(enabled) {
             if (!enabled) {
-                pointerDown = false
-                pulseActive = false
-            } else if (focused) {
-                pulseActive = true
-                delay(LoveBrainMotion.PRESS_MS.toLong())
-                pulseActive = false
-            } else {
                 pulseActive = false
             }
         }
@@ -151,7 +140,6 @@ fun Modifier.loveBrainPress(enabled: Boolean = true): Modifier =
                         val down = awaitFirstDown(requireUnconsumed = false)
                         val width = size.width.toFloat()
                         val height = size.height.toFloat()
-                        pointerDown = true
                         try {
                             while (true) {
                                 val event = awaitPointerEvent()
@@ -165,9 +153,10 @@ fun Modifier.loveBrainPress(enabled: Boolean = true): Modifier =
                                 ) {
                                     break
                                 }
+                                pulseActive = true
                             }
                         } finally {
-                            pointerDown = false
+                            pulseActive = false
                         }
                     }
                 }
@@ -190,7 +179,6 @@ fun Modifier.loveBrainPress(enabled: Boolean = true): Modifier =
         }
         this
             .then(gestureModifier)
-            .hoverable(interactionSource, enabled = enabled)
             .graphicsLayer {
                 scaleX = pressScale
                 scaleY = pressScale

@@ -220,7 +220,6 @@ fun LbFieldInput(
                     if (isRow || compactMultiline) Modifier.heightIn(min = minBoxHeight)
                     else Modifier.heightIn(min = AppDimens.INPUT_ROW_HEIGHT_DP.dp)
                 )
-                .loveBrainPress(enabled)
                 .drawWithContent {
                     if (halo.alpha > 0f) {
                         drawOutline(shape.createOutline(size, layoutDirection, this), halo, style = Stroke(6.dp.toPx()))
