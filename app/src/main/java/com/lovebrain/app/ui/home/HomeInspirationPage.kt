@@ -12,7 +12,6 @@ import androidx.compose.foundation.border
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
-import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.ColumnScope
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
@@ -34,8 +33,8 @@ import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.semantics.Role
+import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.unit.dp
-import androidx.compose.ui.unit.sp
 import com.lovebrain.app.R
 import com.lovebrain.app.core.designsystem.LbIcons
 import com.lovebrain.app.core.designsystem.LoveBrainGlass
@@ -102,10 +101,11 @@ private fun TodayInspiration(item: InspirationItem?, savedIds: Set<String>, artP
             targetState = item,
             contentKey = { it.id },
             transitionSpec = {
-                (fadeIn(tween(LoveBrainMotion.COMPONENT_MS)) +
-                    slideInVertically(tween(LoveBrainMotion.COMPONENT_MS)) { it / 8 }) togetherWith
-                    (fadeOut(tween(LoveBrainMotion.EXIT_MS)) +
-                        slideOutVertically(tween(LoveBrainMotion.EXIT_MS)) { -it / 8 })
+                val enter = fadeIn(tween(LoveBrainMotion.COMPONENT_MS, easing = LoveBrainMotion.StandardEasing)) +
+                    slideInVertically(tween(LoveBrainMotion.COMPONENT_MS, easing = LoveBrainMotion.StandardEasing)) { it / 8 }
+                val exit = fadeOut(tween(LoveBrainMotion.EXIT_MS, easing = LoveBrainMotion.StandardEasing)) +
+                    slideOutVertically(tween(LoveBrainMotion.EXIT_MS, easing = LoveBrainMotion.StandardEasing)) { -it / 8 }
+                (enter togetherWith exit).using(null)
             },
             label = "inspiration switch"
         ) { shown ->
@@ -131,21 +131,14 @@ private fun TodayInspiration(item: InspirationItem?, savedIds: Set<String>, artP
             icon = LbIcons.Refresh,
             modifier = Modifier.weight(1f)
         )
-        if (item.id in savedIds) {
-            SecondaryButton(
-                text = stringResource(R.string.home7_inspiration_saved_state),
-                onClick = { onIntent(HomeIntent.ToggleInspirationFavorite(item.id)) },
-                icon = LbIcons.Star,
-                modifier = Modifier.weight(1f)
-            )
-        } else {
-            PrimaryButton(
-                text = stringResource(R.string.home7_inspiration_save),
-                onClick = { onIntent(HomeIntent.ToggleInspirationFavorite(item.id)) },
-                icon = LbIcons.Star,
-                modifier = Modifier.weight(1f)
-            )
-        }
+        val isSaved = item.id in savedIds
+        SecondaryButton(
+            text = stringResource(if (isSaved) R.string.home7_inspiration_saved_state else R.string.home7_inspiration_save),
+            onClick = { onIntent(HomeIntent.ToggleInspirationFavorite(item.id)) },
+            icon = LbIcons.Star,
+            haptic = true,
+            modifier = Modifier.weight(1f)
+        )
     }
     SectionTitle(
         title = stringResource(R.string.home7_inspiration_about),
@@ -220,7 +213,8 @@ private fun SavedInspirationList(saved: List<InspirationItem>, onIntent: (HomeIn
             text = stringResource(R.string.home7_inspiration_empty),
             style = HomeText.Small,
             color = Spec.subText(palette),
-            modifier = Modifier.padding(vertical = 10.dp)
+            textAlign = TextAlign.Center,
+            modifier = Modifier.fillMaxWidth().padding(vertical = 18.dp)
         )
         return
     }

@@ -29,7 +29,7 @@ import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.Shape
 import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.graphics.vector.ImageVector
-import androidx.compose.ui.platform.LocalView
+import androidx.compose.ui.platform.LocalHapticFeedback
 import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.semantics.contentDescription
 import androidx.compose.ui.semantics.semantics
@@ -45,16 +45,25 @@ import com.lovebrain.app.core.designsystem.LoveBrainTheme
 import com.lovebrain.app.core.designsystem.LoveBrainType
 import com.lovebrain.app.ui.home.HomeSpec as Spec
 
-/** 轻按微缩反馈：`scale(0.96)` 物理弹簧，离散点击补齐轻触感反馈，不叠涟漪；禁用时整体降透明且不吃点击。 */
+/**
+ * 轻按微缩反馈：`scale(0.96)` 物理弹簧，不叠涟漪；禁用时整体降透明且不吃点击。
+ * 方案 B 触觉策略：默认 `haptic = false`（普通按钮、入口卡、返回钮仅视觉按压），
+ * 仅关键确认/切换/保存/同意动作显式传 `haptic = true` 触发确认档轻震。
+ */
 @Composable
-private fun Modifier.pressScale(enabled: Boolean, role: Role?, onClick: () -> Unit): Modifier {
+private fun Modifier.pressScale(
+    enabled: Boolean,
+    role: Role?,
+    haptic: Boolean,
+    onClick: () -> Unit
+): Modifier {
     val interaction = remember { MutableInteractionSource() }
     val pressed by interaction.collectIsPressedAsState()
-    val view = LocalView.current
+    val haptics = LocalHapticFeedback.current
     val scale by animateFloatAsState(
-        targetValue = if (pressed) LoveBrainMotion.SCALE_PRESS else 1f,
+        targetValue = if (pressed && enabled) LoveBrainMotion.SCALE_PRESS else 1f,
         // 按下无回弹弹簧、抬起微阻尼弹簧，与全局物理动效同一套手感
-        animationSpec = LoveBrainMotion.press(pressed),
+        animationSpec = LoveBrainMotion.press(pressed && enabled),
         label = "pressScale"
     )
     return this
@@ -69,7 +78,7 @@ private fun Modifier.pressScale(enabled: Boolean, role: Role?, onClick: () -> Un
             enabled = enabled,
             role = role,
             onClick = {
-                LoveBrainHaptics.threshold(view)
+                if (haptic) LoveBrainHaptics.confirm(haptics)
                 onClick()
             }
         )
@@ -81,10 +90,11 @@ fun PressScaleBox(
     modifier: Modifier = Modifier,
     enabled: Boolean = true,
     role: Role? = null,
+    haptic: Boolean = false,
     centerContent: @Composable () -> Unit
 ) {
     Box(
-        modifier = modifier.pressScale(enabled, role, onClick),
+        modifier = modifier.pressScale(enabled, role, haptic, onClick),
         contentAlignment = Alignment.Center
     ) {
         centerContent()
@@ -98,10 +108,11 @@ fun PressScaleBoxScope(
     modifier: Modifier = Modifier,
     enabled: Boolean = true,
     role: Role? = null,
+    haptic: Boolean = false,
     content: @Composable BoxScope.() -> Unit
 ) {
     Box(
-        modifier = modifier.pressScale(enabled, role, onClick),
+        modifier = modifier.pressScale(enabled, role, haptic, onClick),
         contentAlignment = Alignment.Center
     ) {
         content()
@@ -116,7 +127,8 @@ fun PrimaryButton(
     modifier: Modifier = Modifier,
     enabled: Boolean = true,
     icon: ImageVector? = null,
-    small: Boolean = false
+    small: Boolean = false,
+    haptic: Boolean = false
 ) {
     val palette = LoveBrainTheme.colors
     val shape = RoundedCornerShape(Spec.BUTTON_RADIUS)
@@ -124,6 +136,7 @@ fun PrimaryButton(
         onClick = onClick,
         enabled = enabled,
         role = Role.Button,
+        haptic = haptic,
         modifier = modifier
             .heightIn(min = if (small) Spec.SMALL_BUTTON_MIN_HEIGHT else Spec.BUTTON_MIN_HEIGHT)
             .clip(shape)
@@ -146,7 +159,8 @@ fun SecondaryButton(
     modifier: Modifier = Modifier,
     enabled: Boolean = true,
     icon: ImageVector? = null,
-    small: Boolean = false
+    small: Boolean = false,
+    haptic: Boolean = false
 ) {
     val palette = LoveBrainTheme.colors
     val shape = RoundedCornerShape(Spec.BUTTON_RADIUS)
@@ -155,6 +169,7 @@ fun SecondaryButton(
         onClick = onClick,
         enabled = enabled,
         role = Role.Button,
+        haptic = haptic,
         modifier = modifier
             .heightIn(min = if (small) Spec.SMALL_BUTTON_MIN_HEIGHT else Spec.BUTTON_MIN_HEIGHT)
             .clip(shape)

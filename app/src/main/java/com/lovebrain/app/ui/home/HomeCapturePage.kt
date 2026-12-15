@@ -4,6 +4,7 @@ import android.util.Log
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
+import androidx.compose.foundation.interaction.MutableInteractionSource
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.ColumnScope
@@ -30,8 +31,10 @@ import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.vector.ImageVector
 import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.platform.LocalHapticFeedback
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.res.stringResource
+import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.text.TextStyle
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
@@ -40,8 +43,10 @@ import com.lovebrain.app.AppConfig
 import com.lovebrain.app.R
 import com.lovebrain.app.core.designsystem.LbIcons
 import com.lovebrain.app.core.designsystem.LoveBrainGlass
+import com.lovebrain.app.core.designsystem.LoveBrainHaptics
 import com.lovebrain.app.core.designsystem.LoveBrainTheme
 import com.lovebrain.app.core.designsystem.Spacing
+import com.lovebrain.app.core.designsystem.loveBrainPress
 import com.lovebrain.app.feature.home.CaptureUiState
 import com.lovebrain.app.feature.home.HomeIntent
 import com.lovebrain.app.feature.home.HomeUiState
@@ -124,9 +129,13 @@ private fun captureStateWord(capture: CaptureUiState): String = stringResource(
     }
 )
 
-/** 15dp 圆角卡底行；[onTap] 为空即整卡不可点，点击挂在裁剪之后涟漪才跟圆角。 */
+/** 15dp 圆角卡底行；[onTap] 为空即整卡不可点，可点态挂统一 `loveBrainPress` 物理按压，不叠波纹。 */
 @Composable
-private fun CardRow(modifier: Modifier = Modifier, onTap: (() -> Unit)? = null, content: @Composable RowScope.() -> Unit) {
+private fun CardRow(
+    modifier: Modifier = Modifier,
+    onTap: (() -> Unit)? = null,
+    content: @Composable RowScope.() -> Unit
+) {
     val palette = LoveBrainTheme.colors
     val shape = RoundedCornerShape(Spec.CARD_INNER_RADIUS)
     Row(
@@ -135,7 +144,20 @@ private fun CardRow(modifier: Modifier = Modifier, onTap: (() -> Unit)? = null, 
             .clip(shape)
             .background(Brush.linearGradient(listOf(palette.card.copy(alpha = 0.70f), palette.card.copy(alpha = 0.32f))))
             .border(1.dp, LoveBrainGlass.BorderGlass, shape)
-            .then(if (onTap != null) Modifier.clickable(onClick = onTap) else Modifier)
+            .then(
+                if (onTap != null) {
+                    Modifier
+                        .loveBrainPress(true)
+                        .clickable(
+                            interactionSource = remember { MutableInteractionSource() },
+                            indication = null,
+                            role = Role.Button,
+                            onClick = onTap
+                        )
+                } else {
+                    Modifier
+                }
+            )
             .padding(Spec.PANEL_PADDING),
         horizontalArrangement = Arrangement.spacedBy(Spec.ROW_GAP),
         verticalAlignment = Alignment.CenterVertically,
@@ -206,6 +228,7 @@ private fun SoftPanel(modifier: Modifier = Modifier, content: @Composable Column
 
 @Composable
 private fun PermissionsTab(capture: CaptureUiState, onIntent: (HomeIntent) -> Unit) {
+    val haptics = LocalHapticFeedback.current
     var showConsent by remember { mutableStateOf(false) }
     var showDiagnostics by remember { mutableStateOf(false) }
     val a11yGranted = capture.permissions.accessibilityGranted
@@ -228,6 +251,7 @@ private fun PermissionsTab(capture: CaptureUiState, onIntent: (HomeIntent) -> Un
                 agreed = consentAgreed,
                 onCancel = { showConsent = false },
                 onAgree = {
+                    LoveBrainHaptics.confirm(haptics)
                     onIntent(HomeIntent.AcceptCaptureConsent(AppConfig.CAPTURE_DISCLOSURE_VERSION))
                     if (!a11yGranted) onIntent(HomeIntent.RequestAccessibilityPermission)
                     showConsent = false
@@ -280,7 +304,7 @@ private fun ConsentPanel(agreed: Boolean, onCancel: () -> Unit, onAgree: () -> U
         Text(stringResource(R.string.capture_disclosure_title), style = HomeText.PageTitle, color = palette.dark)
         DisclosureParagraphs.forEach { textRes ->
             Spacer(Modifier.height(Spacing.sm))
-            Text(stringResource(textRes), style = HomeText.Caption, color = Spec.subText(palette))
+            Text(stringResource(textRes), style = HomeText.Small.copy(lineHeight = 18.sp), color = Spec.subText(palette))
         }
         Spacer(Modifier.height(Spacing.sm))
         Row(horizontalArrangement = Arrangement.spacedBy(Spacing.sm)) {
@@ -339,7 +363,7 @@ private fun DiagnosticsPanel(diagnostics: CaptureRuntimeDiagnostics, expanded: B
             readings.forEach { (label, value) ->
                 Row(
                     modifier = Modifier.fillMaxWidth().padding(vertical = 2.dp),
-                    verticalAlignment = Alignment.Bottom
+                    verticalAlignment = Alignment.Top
                 ) {
                     // Why 弹性权重给标签而不是值：带 weight 的子项会先量满剩余宽度，无权重的一侧只剩最小宽度。
                     // 之前权重在值那边，四个标签被压成几像素，真机上只能看到右边的数值、看不到标签名

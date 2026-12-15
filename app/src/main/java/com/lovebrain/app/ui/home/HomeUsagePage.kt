@@ -62,14 +62,14 @@ fun HomeUsagePage(state: HomeUiState, onIntent: (HomeIntent) -> Unit) {
         eyebrow = stringResource(R.string.home7_page_usage_en)
     ) {
         LedgerHero(state = state, modifier = Modifier.padding(bottom = Spec.LEDGER_BOTTOM))
-        Row(modifier = Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+        Row(modifier = Modifier.fillMaxWidth().height(IntrinsicSize.Min), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
             SplitCell(
                 icon = LbIcons.Chat,
                 title = stringResource(R.string.home7_usage_split_replies),
                 value = replyTotal.toString(),
                 note = stringResource(R.string.home7_usage_replies_meta, replyTotal),
                 valueTag = HomeTags.USAGE_SPLIT_REPLY,
-                modifier = Modifier.weight(1f)
+                modifier = Modifier.weight(1f).fillMaxHeight()
             )
             SplitCell(
                 icon = LbIcons.Notebook,
@@ -77,7 +77,7 @@ fun HomeUsagePage(state: HomeUiState, onIntent: (HomeIntent) -> Unit) {
                 value = memoryTotal.toString(),
                 note = stringResource(R.string.home7_usage_memory_meta, memoryTotal),
                 valueTag = HomeTags.USAGE_SPLIT_MEMORY,
-                modifier = Modifier.weight(1f)
+                modifier = Modifier.weight(1f).fillMaxHeight()
             )
         }
         SectionTitle(title = stringResource(R.string.home7_usage_recent))
@@ -203,7 +203,7 @@ private fun SplitCell(
     ) {
         Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(5.dp)) {
             HomeIcon(icon, tint = palette.accent, modifier = Modifier.size(14.dp))
-            Text(title, style = HomeText.Caption, color = Spec.subText(palette), maxLines = 1)
+            Text(title, style = HomeText.Caption, color = Spec.subText(palette), maxLines = 1, overflow = TextOverflow.Ellipsis)
         }
         Text(
             value,
@@ -218,7 +218,7 @@ private fun SplitCell(
 @Composable
 private fun UsageEntryList(entries: List<UsageEntry>) {
     val palette = LoveBrainTheme.colors
-    val shape = RoundedCornerShape(13.dp)
+    val shape = RoundedCornerShape(Spec.FORM_GROUP_RADIUS)
     Column(
         modifier = Modifier
             .fillMaxWidth()
@@ -287,7 +287,7 @@ private fun UsageEntryRow(entry: UsageEntry, divider: Boolean, dividerColor: Col
             )
             Text(
                 text = stringResource(R.string.home7_usage_entry_meta, formatEntryTime(entry.epochMillis), entryDisplayNames(entry)),
-                style = HomeText.Tiny,
+                style = HomeText.Small.copy(lineHeight = 18.sp),
                 color = Spec.subText(palette),
                 maxLines = 2,
                 overflow = TextOverflow.Ellipsis

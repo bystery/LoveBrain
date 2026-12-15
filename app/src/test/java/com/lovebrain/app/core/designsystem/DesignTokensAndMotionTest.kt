@@ -79,8 +79,9 @@ class DesignTokensAndMotionTest {
     @Test
     fun `motion specs expose unified press scale, standard easing, and calibrated durations`() {
         assertEquals(0.96f, LoveBrainMotion.SCALE_PRESS, 0.0001f)
-        assertEquals(LoveBrainMotion.SCALE_PRESS, MotionTokens.SCALE_PRESS, 0.0001f)
         assertSame(FastOutSlowInEasing, LoveBrainMotion.StandardEasing)
+        assertNotEquals(LoveBrainMotion.drawerIn, LoveBrainMotion.sheetIn)
+        assertNotEquals(LoveBrainMotion.drawerOut, LoveBrainMotion.sheetOut)
 
         val coreDurations = listOf(
             "SELECTION_MS" to LoveBrainMotion.SELECTION_MS,

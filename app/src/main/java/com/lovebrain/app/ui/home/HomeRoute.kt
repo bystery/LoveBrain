@@ -33,7 +33,8 @@ fun HomeRoute(
         HomeOverviewScreen(state, viewModel::dispatch, onStatusBarDarkIconsChange)
         AnimatedContent(
             targetState = state.page,
-            transitionSpec = { (LoveBrainMotion.drawerIn togetherWith LoveBrainMotion.drawerOut).using(null) },
+            // 首页二级页是底部升起的圆角纸色面板：自下而上微滑入 + 淡入，退场对称下滑淡出
+            transitionSpec = { (LoveBrainMotion.sheetIn togetherWith LoveBrainMotion.sheetOut).using(null) },
             label = "home page"
         ) { page ->
             if (page == HomePage.OVERVIEW) return@AnimatedContent

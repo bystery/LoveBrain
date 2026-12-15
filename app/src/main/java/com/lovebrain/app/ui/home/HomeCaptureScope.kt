@@ -26,6 +26,7 @@ import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.Brush
+import androidx.compose.ui.platform.LocalHapticFeedback
 import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.text.font.FontWeight
@@ -35,8 +36,10 @@ import androidx.compose.ui.unit.sp
 import com.lovebrain.app.R
 import com.lovebrain.app.core.designsystem.LbFieldInput
 import com.lovebrain.app.core.designsystem.LoveBrainGlass
+import com.lovebrain.app.core.designsystem.LoveBrainHaptics
 import com.lovebrain.app.core.designsystem.LoveBrainTheme
 import com.lovebrain.app.core.designsystem.Spacing
+import com.lovebrain.app.core.designsystem.loveBrainPress
 import com.lovebrain.app.feature.home.HomeIntent
 import com.lovebrain.app.feature.home.HomeUiState
 import com.lovebrain.app.ui.home.HomeSpec as Spec
@@ -121,6 +124,7 @@ private fun ScopeAppList(apps: List<CaptureAppRow>, query: String, allowed: Set<
 @Composable
 private fun ScopeAppRow(row: CaptureAppRow, allowed: Boolean, onToggle: () -> Unit) {
     val palette = LoveBrainTheme.colors
+    val haptics = LocalHapticFeedback.current
     val markShape = RoundedCornerShape(Spec.APP_MARK_RADIUS)
     val rowShape = RoundedCornerShape(Spec.CARD_INNER_RADIUS)
     Row(
@@ -130,7 +134,15 @@ private fun ScopeAppRow(row: CaptureAppRow, allowed: Boolean, onToggle: () -> Un
             .clip(rowShape)
             .background(Brush.linearGradient(listOf(palette.card.copy(alpha = 0.70f), palette.card.copy(alpha = 0.32f))))
             .border(1.dp, LoveBrainGlass.BorderGlass, rowShape)
-            .toggleable(value = allowed, role = Role.Checkbox, onValueChange = { onToggle() })
+            .loveBrainPress(true)
+            .toggleable(
+                value = allowed,
+                role = Role.Checkbox,
+                onValueChange = {
+                    LoveBrainHaptics.threshold(haptics)
+                    onToggle()
+                }
+            )
             .padding(Spec.PANEL_PADDING),
         verticalAlignment = Alignment.CenterVertically,
         horizontalArrangement = Arrangement.spacedBy(Spec.ROW_GAP)
@@ -145,8 +157,9 @@ private fun ScopeAppRow(row: CaptureAppRow, allowed: Boolean, onToggle: () -> Un
             contentAlignment = Alignment.Center
         ) {
             // 取首个码点而非首个 UTF-16 单元：emoji 开头的应用名用 take(1) 会画出半个代理对。
+            val safeLabel = row.label.ifEmpty { row.packageName }
             Text(
-                text = String(Character.toChars(row.label.codePointAt(0))),
+                text = String(Character.toChars(safeLabel.codePointAt(0))),
                 style = HomeText.Body.copy(fontWeight = FontWeight(650), fontSize = 14.sp, lineHeight = 18.sp),
                 color = Spec.ON_ACTION,
                 maxLines = 1

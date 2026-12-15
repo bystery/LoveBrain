@@ -53,6 +53,7 @@ import androidx.compose.ui.graphics.drawscope.DrawScope
 import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.graphics.lerp
 import androidx.compose.ui.graphics.vector.ImageVector
+import androidx.compose.ui.platform.LocalHapticFeedback
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.semantics.SemanticsProperties
@@ -66,10 +67,12 @@ import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import com.lovebrain.app.core.designsystem.LbIcons
 import com.lovebrain.app.core.designsystem.LoveBrainGlass
+import com.lovebrain.app.core.designsystem.LoveBrainHaptics
+import com.lovebrain.app.core.designsystem.LoveBrainMotion
 import com.lovebrain.app.core.designsystem.LoveBrainPalette
 import com.lovebrain.app.core.designsystem.LoveBrainTheme
 import com.lovebrain.app.core.designsystem.LoveBrainType
-import com.lovebrain.app.core.designsystem.MotionTokens
+import com.lovebrain.app.core.designsystem.loveBrainPress
 import com.lovebrain.app.ui.home.HomeSpec as Spec
 /** 首页字阶：封面、启动卡、金额与引语走衬线，正文与按钮走无衬线；数值一律等宽数字。 */
 object HomeText {
@@ -266,9 +269,14 @@ private fun SubPageHeader(title: String, eyebrow: String?, backLabel: String, on
             icon = LbIcons.Close,
             iconSize = Spec.SUBPAGE_HEADER_ICON
         )
-        Column(modifier = Modifier.align(Alignment.Center), horizontalAlignment = Alignment.CenterHorizontally) {
+        Column(
+            modifier = Modifier
+                .align(Alignment.Center)
+                .padding(horizontal = Spec.SUBPAGE_HEADER_BUTTON + Spec.SUBPAGE_HEADER_HORIZONTAL * 2),
+            horizontalAlignment = Alignment.CenterHorizontally
+        ) {
             Text(title, style = HomeText.PageTitle, color = palette.dark, maxLines = 1, overflow = TextOverflow.Ellipsis)
-            eyebrow?.let { Text(it, style = HomeText.PageEyebrow, color = palette.textSecondary, maxLines = 1) }
+            eyebrow?.let { Text(it, style = HomeText.PageEyebrow, color = palette.textSecondary, maxLines = 1, overflow = TextOverflow.Ellipsis) }
         }
     }
 }
@@ -280,7 +288,8 @@ fun <T> HomeSegmentTabs(
     selected: T,
     label: @Composable (T) -> String,
     onSelect: (T) -> Unit,
-    modifier: Modifier = Modifier
+    modifier: Modifier = Modifier,
+    role: Role = Role.Tab
 ) {
     val palette = LoveBrainTheme.colors
     Row(
@@ -296,6 +305,7 @@ fun <T> HomeSegmentTabs(
             val isSelected = option == selected
             PressScaleBox(
                 onClick = { onSelect(option) },
+                role = role,
                 modifier = Modifier
                     .weight(1f)
                     .height(Spec.SEG_BUTTON_HEIGHT)
@@ -307,7 +317,8 @@ fun <T> HomeSegmentTabs(
                     label(option),
                     style = HomeText.Small,
                     color = if (isSelected) palette.dark else palette.textSecondary,
-                    maxLines = 1
+                    maxLines = 1,
+                    overflow = TextOverflow.Ellipsis
                 )
             }
         }
@@ -524,7 +535,7 @@ fun HomeIcon(imageVector: ImageVector, tint: Color, modifier: Modifier = Modifie
     Icon(imageVector = imageVector, contentDescription = null, tint = tint, modifier = modifier)
 }
 
-/** 自绘紧凑开关：`toggleable` 挂在轨道上，读屏与测试落在同一节点。 */
+/** 自绘紧凑开关：`toggleable` 挂在轨道上，读屏与测试落在同一节点；切换触发阈值档轻震。 */
 @Composable
 fun HomeSwitch(
     checked: Boolean,
@@ -533,15 +544,33 @@ fun HomeSwitch(
     enabled: Boolean = true
 ) {
     val palette = LoveBrainTheme.colors
-    val track by animateColorAsState(if (checked) palette.action else palette.line, tween(MotionTokens.MOTION_SELECTION_MS), label = "switchTrack")
-    val travel by animateDpAsState(if (checked) Spec.SWITCH_TRAVEL else 0.dp, tween(MotionTokens.MOTION_SELECTION_MS), label = "switchTravel")
+    val haptics = LocalHapticFeedback.current
+    val track by animateColorAsState(
+        targetValue = if (checked) palette.action else palette.line,
+        animationSpec = tween(LoveBrainMotion.SELECTION_MS, easing = LoveBrainMotion.StandardEasing),
+        label = "switchTrack"
+    )
+    val travel by animateDpAsState(
+        targetValue = if (checked) Spec.SWITCH_TRAVEL else 0.dp,
+        animationSpec = tween(LoveBrainMotion.SELECTION_MS, easing = LoveBrainMotion.StandardEasing),
+        label = "switchTravel"
+    )
     Box(
         modifier = modifier
             .size(Spec.SWITCH_WIDTH, Spec.SWITCH_HEIGHT)
+            .loveBrainPress(enabled)
             .clip(CircleShape)
             .background(track)
             .border(1.dp, LoveBrainGlass.BorderGlass, CircleShape)
-            .toggleable(value = checked, enabled = enabled, role = Role.Switch, onValueChange = { onCheckedChange() }),
+            .toggleable(
+                value = checked,
+                enabled = enabled,
+                role = Role.Switch,
+                onValueChange = {
+                    LoveBrainHaptics.threshold(haptics)
+                    onCheckedChange()
+                }
+            ),
         contentAlignment = Alignment.CenterStart
     ) {
         Box(
@@ -555,34 +584,66 @@ fun HomeSwitch(
     }
 }
 
-/** 自绘单选圈：选中为主题色描边 + 实心内点。 */
+/** 自绘单选圈：选中为主题色描边 + 实心内点；独立可点时带统一弹簧按压与切换轻震。 */
 @Composable
 fun HomeRadio(selected: Boolean, modifier: Modifier = Modifier, onClick: (() -> Unit)? = null) {
     val palette = LoveBrainTheme.colors
+    val haptics = LocalHapticFeedback.current
     val tint = if (selected) palette.action else palette.line
     Box(
         modifier = modifier
             .size(Spec.CHECK_SIZE)
+            .then(
+                if (onClick != null) {
+                    Modifier
+                        .loveBrainPress(true)
+                        .selectable(
+                            selected = selected,
+                            role = Role.RadioButton,
+                            onClick = {
+                                LoveBrainHaptics.threshold(haptics)
+                                onClick()
+                            }
+                        )
+                } else {
+                    Modifier
+                }
+            )
             .clip(CircleShape)
-            .border(1.5.dp, tint, CircleShape)
-            .then(if (onClick != null) Modifier.selectable(selected = selected, role = Role.RadioButton, onClick = onClick) else Modifier),
+            .border(1.5.dp, tint, CircleShape),
         contentAlignment = Alignment.Center
     ) {
         if (selected) Box(Modifier.size(7.dp).clip(CircleShape).background(tint))
     }
 }
 
-/** 自绘复选框：选中为主题色底 + 白勾。 */
+/** 自绘复选框：选中为主题色底 + 白勾；独立可点时带统一弹簧按压与切换轻震。 */
 @Composable
 fun HomeCheckBox(checked: Boolean, modifier: Modifier = Modifier, onClick: (() -> Unit)? = null) {
     val palette = LoveBrainTheme.colors
+    val haptics = LocalHapticFeedback.current
     Box(
         modifier = modifier
             .size(Spec.CHECK_SIZE)
+            .then(
+                if (onClick != null) {
+                    Modifier
+                        .loveBrainPress(true)
+                        .toggleable(
+                            value = checked,
+                            role = Role.Checkbox,
+                            onValueChange = {
+                                LoveBrainHaptics.threshold(haptics)
+                                onClick?.invoke()
+                            }
+                        )
+                } else {
+                    Modifier
+                }
+            )
             .clip(RoundedCornerShape(5.dp))
             .background(if (checked) palette.action else palette.card)
-            .border(1.dp, if (checked) palette.action else palette.line, RoundedCornerShape(5.dp))
-            .then(if (onClick != null) Modifier.toggleable(value = checked, role = Role.Checkbox, onValueChange = { onClick?.invoke() }) else Modifier),
+            .border(1.dp, if (checked) palette.action else palette.line, RoundedCornerShape(5.dp)),
         contentAlignment = Alignment.Center
     ) {
         if (checked) HomeIcon(LbIcons.Check, tint = Spec.ON_ACTION, modifier = Modifier.size(11.dp))

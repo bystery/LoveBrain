@@ -114,8 +114,8 @@ fun HomeOverviewScreen(
         AnimatedVisibility(
             visible = state.showOverlayPermissionSheet,
             modifier = Modifier.fillMaxSize(),
-            enter = LoveBrainMotion.drawerIn,
-            exit = LoveBrainMotion.drawerOut
+            enter = LoveBrainMotion.sheetIn,
+            exit = LoveBrainMotion.sheetOut
         ) {
             OverlayPermissionSheet(onIntent = onIntent)
         }
@@ -189,6 +189,7 @@ private fun OverlayPermissionSheet(onIntent: (HomeIntent) -> Unit) {
             PrimaryButton(
                 text = stringResource(R.string.home7_sheet_go_settings),
                 onClick = { onIntent(HomeIntent.OpenOverlaySettings) },
+                haptic = true,
                 modifier = Modifier.fillMaxWidth()
             )
         }
