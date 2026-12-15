@@ -55,8 +55,10 @@ class FloatingGestureTest {
         assertEquals(48f, dampMessageSwipeOffset(48f, 104f), 0.001f)
         assertEquals(-48f, dampMessageSwipeOffset(-48f, 104f), 0.001f)
         assertEquals(104f, dampMessageSwipeOffset(104f, 104f), 0.001f)
-        // 越上限后按 0.45 阻尼并封顶在 1.25 * maxOffsetPx
-        assertEquals(104f + 100f * 0.45f, dampMessageSwipeOffset(204f, 104f), 0.001f)
+        // 越上限后按 0.45 阻尼（阻尼段 124 → 113，尚未触顶）
+        assertEquals(104f + 20f * 0.45f, dampMessageSwipeOffset(124f, 104f), 0.001f)
+        // 深拽触顶：夹持在 1.25 * maxOffsetPx
+        assertEquals(104f * 1.25f, dampMessageSwipeOffset(204f, 104f), 0.001f)
         assertEquals(-104f * 1.25f, dampMessageSwipeOffset(-1000f, 104f), 0.001f)
         assertEquals(0f, dampMessageSwipeOffset(Float.NaN, 104f), 0.001f)
         assertEquals(0f, dampMessageSwipeOffset(50f, 0f), 0.001f)
