@@ -38,7 +38,6 @@ import com.lovebrain.app.core.designsystem.LbIcons
 import com.lovebrain.app.core.designsystem.LoveBrainShadows
 import com.lovebrain.app.core.designsystem.LoveBrainTheme
 import com.lovebrain.app.core.designsystem.LoveBrainType
-import com.lovebrain.app.core.designsystem.loveBrainPress
 import com.lovebrain.app.feature.profile.ProfileCatalog
 import com.lovebrain.app.feature.profile.ProfileIntent
 import com.lovebrain.app.model.ProfileCategory
@@ -49,7 +48,6 @@ import com.lovebrain.app.ui.knowledge.CatalogSymbolSkin
 @OptIn(ExperimentalLayoutApi::class)
 @Composable
 internal fun ProfileIdentity(profile: UserProfile, onIntent: (ProfileIntent) -> Unit) {
-    val haptics = rememberProfileHaptics()
     val bio = listOfNotNull(
         profile.ageText.takeIf(String::isNotBlank)?.let { "${it}岁" },
         profile.city.takeIf(String::isNotBlank),
@@ -87,12 +85,10 @@ internal fun ProfileIdentity(profile: UserProfile, onIntent: (ProfileIntent) -> 
                     skin = ProfileSymbolSkin,
                     artSize = 56.dp,
                     onClick = {
-                        profileSelectionHaptic(haptics)
                         onIntent(if (picker == ProfilePicker.MBTI) ProfileIntent.OpenMbtiPicker else ProfileIntent.OpenZodiacPicker)
                     },
                     modifier = Modifier
                         .width(72.dp)
-                        .loveBrainPress()
                         .testTag("profile_picker_${picker.name.lowercase()}")
                 )
             }
