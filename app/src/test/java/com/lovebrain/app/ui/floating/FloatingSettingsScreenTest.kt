@@ -249,6 +249,7 @@ class FloatingSettingsScreenTest {
                             persistentIntention = PersistentIntention("", current.settings.persistentIntention.enabled)
                         )
                     )
+                is FloatingIntent.UpdatePersistentIntentionDraft -> current.copy(intentionDraft = intent.text)
                 else -> current
             }
             }
@@ -315,15 +316,15 @@ class FloatingSettingsScreenTest {
                 settings = FloatingSettings(persistentIntention = PersistentIntention("旧意图", true))
             ),
             onStateIntent = { current, intent ->
-            if (intent == FloatingIntent.AutoSavePersistentIntention) {
-                current.copy(
-                    settings = current.settings.copy(
-                        persistentIntention = current.settings.persistentIntention.copy(text = current.intentionDraft)
+                when (intent) {
+                    is FloatingIntent.UpdatePersistentIntentionDraft -> current.copy(intentionDraft = intent.text)
+                    FloatingIntent.AutoSavePersistentIntention -> current.copy(
+                        settings = current.settings.copy(
+                            persistentIntention = current.settings.persistentIntention.copy(text = current.intentionDraft)
+                        )
                     )
-                )
-            } else {
-                current
-            }
+                    else -> current
+                }
             }
         )
 
@@ -401,15 +402,15 @@ class FloatingSettingsScreenTest {
                 settings = FloatingSettings(persistentIntention = PersistentIntention("旧意图", true))
             ),
             onStateIntent = { current, intent ->
-            if (intent == FloatingIntent.AutoSavePersistentIntention) {
-                current.copy(
-                    settings = current.settings.copy(
-                        persistentIntention = current.settings.persistentIntention.copy(text = current.intentionDraft)
+                when (intent) {
+                    is FloatingIntent.UpdatePersistentIntentionDraft -> current.copy(intentionDraft = intent.text)
+                    FloatingIntent.AutoSavePersistentIntention -> current.copy(
+                        settings = current.settings.copy(
+                            persistentIntention = current.settings.persistentIntention.copy(text = current.intentionDraft)
+                        )
                     )
-                )
-            } else {
-                current
-            }
+                    else -> current
+                }
             }
         )
 
@@ -555,10 +556,12 @@ class FloatingSettingsScreenTest {
                 it(textLayouts)
             }
             val layout = textLayouts.single()
+            // Compose 将文字样式放进 spanStyle；段落 style 本身不承载 fontFeatureSettings。
+            val valueStyle = layout.layoutInput.style.spanStyle
             assertEquals(
                 "费用数值必须启用 TABULAR_NUMS 等宽数字",
                 LoveBrainType.TABULAR_NUMS,
-                layout.layoutInput.style.fontFeatureSettings
+                valueStyle?.fontFeatureSettings
             )
             if (tag == USAGE_TODAY) {
                 assertEquals("今日费用必须高亮显示", expectedPalette.accentDeep, layout.layoutInput.style.color)

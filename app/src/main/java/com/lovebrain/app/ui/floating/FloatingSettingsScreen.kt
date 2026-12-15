@@ -842,12 +842,14 @@ private fun SettingsIntentionEntry(
     }
     val latestFlush by rememberUpdatedState(flushIfDirty)
 
-    LaunchedEffect(enabled, draft, saving, savedText) {
+    var lastObservedDraft by remember { mutableStateOf(draft) }
+    LaunchedEffect(enabled, draft) {
+        // 初始脏草稿可能来自宿主同步，只有本次页面会话内真正的内容变更才启动防抖。
+        if (draft == lastObservedDraft) return@LaunchedEffect
+        lastObservedDraft = draft
         if (!enabled || draft == savedText || saving) return@LaunchedEffect
         delay(INTENTION_AUTO_SAVE_DEBOUNCE_MS)
-        if (currentEnabled && currentDraft != currentSavedText && !currentSaving) {
-            currentOnAutoSave()
-        }
+        latestFlush()
     }
 
     DisposableEffect(Unit) {
