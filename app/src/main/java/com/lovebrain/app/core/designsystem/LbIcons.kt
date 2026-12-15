@@ -1128,6 +1128,25 @@ object LbIcons {
         }.build()
     }
 
+    val Send: ImageVector by lazy {
+        ImageVector.Builder(
+            name = "LbIcons.Send",
+            defaultWidth = 24.dp,
+            defaultHeight = 24.dp,
+            viewportWidth = 24f,
+            viewportHeight = 24f,
+        ).apply {
+            addPath(
+                pathData = addPathNodes("M21 3 10 14M21 3l-7 18-4-7-7-4 18-7Z"),
+                fill = null,
+                stroke = SolidColor(Color.Black),
+                strokeLineWidth = LB_ICON_STROKE_F,
+                strokeLineCap = StrokeCap.Round,
+                strokeLineJoin = StrokeJoin.Round
+            )
+        }.build()
+    }
+
     // ---- 首页图标变体 ----
     // Why: 与上方同语义图标（Back/Plus/Edit/Trash/Shield/Clock）几何不同，故以 Home 前缀区分、不合并。
 
