@@ -29,6 +29,9 @@ object AppConfig {
     const val PANEL_MIN_H = 300
     const val PANEL_MAX_W = 350
     const val PANEL_MAX_H = 680
+    const val PANEL_MIN_CAP_H = 220
+    const val PANEL_DEFAULT_HEIGHT_FRACTION = 0.50f
+    const val PANEL_MAX_HEIGHT_FRACTION = 0.78f
     // 面板背景的透明程度**不在这一段**：那是用户可设的持久化项，不是尺寸常量，
     // 住在文件尾部的 [PanelBackdropOpacity]。
 

@@ -23,7 +23,8 @@ data class OverlayPanelCallbacks(
     val onCollapse: () -> Unit,
     val onReleaseInput: () -> Unit,
     val onTemporarilyHide: () -> Unit,
-    val onCloseWindow: () -> Unit
+    val onCloseWindow: () -> Unit,
+    val maxHeightCapPx: () -> Int = { 0 }
 )
 
 /**

@@ -1,9 +1,21 @@
 package com.lovebrain.app.service
 
+import android.content.Context
+import android.graphics.PixelFormat
+import android.view.View
+import android.view.WindowManager
+import androidx.test.core.app.ApplicationProvider
+import com.lovebrain.app.AppConfig
 import com.lovebrain.app.BubbleSizeTier
+import com.lovebrain.app.core.testing.UiProbeApplication
+import io.mockk.every
+import io.mockk.mockk
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertTrue
 import org.junit.Test
+import org.junit.runner.RunWith
+import org.robolectric.RobolectricTestRunner
+import org.robolectric.annotation.Config
 
 /**
  * 面板这一扇窗的几何规则（FloatingService 拆出来的那一格）。
@@ -138,15 +150,43 @@ class OverlayPanelWindowTest {
     @Test
     fun `用户拖出来的尺寸落在允许的区间里`() {
         val (minW, minH) = panelClampedSize(newWpx = 1, newHpx = 1, dp = dp)
-        assertEquals("太小的面板读不清：下限 260dp", 260, minW)
-        assertEquals(300, minH)
+        assertEquals("太小的面板读不清：下限 260dp", AppConfig.PANEL_MIN_W, minW)
+        assertEquals(AppConfig.PANEL_MIN_CAP_H, minH)
 
         val (maxW, maxH) = panelClampedSize(newWpx = 99_999, newHpx = 99_999, dp = dp)
-        assertEquals("太大的面板会压死宿主 App：上限 350dp", 350, maxW)
-        assertEquals(680, maxH)
+        assertEquals("太大的面板会压死宿主 App：上限 350dp", AppConfig.PANEL_MAX_W, maxW)
+        assertEquals(AppConfig.PANEL_MAX_H, maxH)
 
         val (w, h) = panelClampedSize(newWpx = 320, newHpx = 500, dp = dp)
         assertEquals(320 to 500, w to h)
+    }
+
+    // ═══════════ 自适应高度上限与安全边界 ═══════════
+
+    @Test
+    fun `默认最大高度上限为屏幕高度 50%`() {
+        assertEquals(220, AppConfig.PANEL_MIN_CAP_H)
+        assertEquals(0.50f, AppConfig.PANEL_DEFAULT_HEIGHT_FRACTION)
+        assertEquals(0.78f, AppConfig.PANEL_MAX_HEIGHT_FRACTION)
+
+        assertEquals(960, panelDefaultMaxHeightCap(screenH = 1920, dp = dp))
+        assertEquals(1200, panelDefaultMaxHeightCap(screenH = 2400, dp = dp))
+        assertEquals(960, panelDefaultMaxHeightCap(screenH = 1920, dp = { it * 2 }))
+    }
+
+    @Test
+    fun `高度上限钳制在最小保护高度 220dp 与最大 78% 安全上限之间`() {
+        assertEquals("低于最小保护高度时钳回 220dp", 220, panelClampedMaxHeightCap(100, screenH = 1920, dp = dp))
+        assertEquals(220, panelClampedMaxHeightCap(0, screenH = 1920, dp = dp))
+        assertEquals(220, panelClampedMaxHeightCap(-50, screenH = 1920, dp = dp))
+
+        assertEquals("区间内保留原值", 640, panelClampedMaxHeightCap(640, screenH = 1920, dp = dp))
+        assertEquals("超上限钳到屏幕 78%", 1498, panelClampedMaxHeightCap(1800, screenH = 1920, dp = dp))
+        assertEquals(1872, panelClampedMaxHeightCap(2400, screenH = 2400, dp = dp))
+
+        // 极矮屏：78% (390) 与 screenH-80dp (420) 取更小者，避免盖住输入栏
+        assertEquals(390, panelClampedMaxHeightCap(999, screenH = 500, dp = dp))
+        assertEquals(220, panelClampedMaxHeightCap(50, screenH = 500, dp = dp))
     }
 
     // ═══════════ 拖拽移动 ═══════════
@@ -173,5 +213,207 @@ class OverlayPanelWindowTest {
             viewW = 2000, viewH = 3000, screenW = 1080, screenH = 2400
         )
         assertEquals(0 to 0, x to y)
+    }
+}
+
+@RunWith(RobolectricTestRunner::class)
+@Config(application = UiProbeApplication::class)
+class OverlayPanelWindowAdaptiveHeightTest {
+
+    private data class Harness(
+        val panel: OverlayPanelWindow,
+        val view: PanelComposeView,
+        val params: WindowManager.LayoutParams
+    )
+
+    private fun createHarness(
+        initialWidth: Int = 300,
+        initialHeight: Int = 0,
+        screenW: Int = 1080,
+        screenH: Int = 1920,
+        bubbleOrigin: () -> Pair<Int, Int>? = { null },
+        persistSize: (Int, Int) -> Unit = { _, _ -> },
+        allowUpdate: () -> Boolean = { true }
+    ): Harness {
+        val ctx = ApplicationProvider.getApplicationContext<Context>()
+        lateinit var cv: PanelComposeView
+        val params = WindowManager.LayoutParams(
+            initialWidth,
+            WindowManager.LayoutParams.WRAP_CONTENT,
+            WindowManager.LayoutParams.TYPE_APPLICATION_OVERLAY,
+            panelFlagsFor(PanelFocusMode.PASSIVE),
+            PixelFormat.RGBA_8888
+        )
+        val host = mockk<OverlayWindowHost>(relaxed = true)
+        every { host.dp(any()) } answers { firstArg<Int>() }
+        every { host.screenWidth() } returns screenW
+        every { host.screenHeight() } returns screenH
+        every { host.overlayParams(any(), any(), any()) } answers {
+            params.width = firstArg()
+            params.height = secondArg()
+            params.flags = thirdArg()
+            params
+        }
+        every { host.newPanelComposeView(any()) } answers {
+            PanelComposeView(ctx, firstArg()).also { cv = it }
+        }
+        every { host.attach(any(), any(), any()) } answers {
+            cv.layoutParams = secondArg()
+            OverlayAttach.ATTACHED
+        }
+        every { host.updateLayout(any(), any()) } answers { allowUpdate() }
+
+        val panel = OverlayPanelWindow(
+            host = host,
+            bubbleOrigin = bubbleOrigin,
+            initialWidth = initialWidth,
+            initialHeight = initialHeight,
+            persistSize = persistSize,
+            content = {}
+        )
+        assertEquals(OverlayAttach.ATTACHED, panel.ensureCreated())
+        return Harness(panel, cv, params)
+    }
+
+    @Test
+    fun `系统窗口始终使用 WRAP_CONTENT 且默认最大高度上限为屏幕 50%`() {
+        val (panel, _, params) = createHarness(initialHeight = 0, screenH = 1920)
+        assertEquals(960, panel.currentMaxHeightCapPx)
+        assertEquals(WindowManager.LayoutParams.WRAP_CONTENT, params.height)
+
+        assertTrue(panel.present())
+        assertEquals(300, params.width)
+        assertEquals(WindowManager.LayoutParams.WRAP_CONTENT, params.height)
+        assertEquals(960, panel.currentMaxHeightCapPx)
+    }
+
+    @Test
+    fun `初始高度按最小 220dp 与最大 78% 安全边界钳制`() {
+        val (lowPanel, _, lowParams) = createHarness(initialHeight = 100, screenH = 1920)
+        assertEquals(220, lowPanel.currentMaxHeightCapPx)
+        assertEquals(WindowManager.LayoutParams.WRAP_CONTENT, lowParams.height)
+
+        val (highPanel, _, highParams) = createHarness(initialHeight = 5000, screenH = 1920)
+        assertEquals(1498, highPanel.currentMaxHeightCapPx)
+        assertEquals(WindowManager.LayoutParams.WRAP_CONTENT, highParams.height)
+
+        val (midPanel, _, midParams) = createHarness(initialHeight = 620, screenH = 1920)
+        assertEquals(620, midPanel.currentMaxHeightCapPx)
+        assertEquals(WindowManager.LayoutParams.WRAP_CONTENT, midParams.height)
+    }
+
+    @Test
+    fun `拖拽缩放更新宽度与最大高度上限并保持 WRAP_CONTENT，仅在 commitSize 落盘`() {
+        var persisted: Pair<Int, Int>? = null
+        val (panel, _, params) = createHarness(
+            initialHeight = 0,
+            screenH = 1920,
+            persistSize = { w, h -> persisted = w to h }
+        )
+        assertTrue(panel.present())
+
+        panel.resize(340, 720)
+        assertEquals(340, params.width)
+        assertEquals(WindowManager.LayoutParams.WRAP_CONTENT, params.height)
+        assertEquals(720, panel.currentMaxHeightCapPx)
+        assertEquals(null, persisted)
+
+        panel.commitSize()
+        assertEquals(340 to 720, persisted)
+
+        // 向上超界钳制到 350dp 宽与屏幕 78% 高
+        panel.resize(999, 99_999)
+        assertEquals(AppConfig.PANEL_MAX_W, params.width)
+        assertEquals(WindowManager.LayoutParams.WRAP_CONTENT, params.height)
+        assertEquals(1498, panel.currentMaxHeightCapPx)
+
+        // 向下超界钳制到 260dp 宽与 220dp 最小保护高
+        panel.resize(10, 10)
+        assertEquals(AppConfig.PANEL_MIN_W, params.width)
+        assertEquals(WindowManager.LayoutParams.WRAP_CONTENT, params.height)
+        assertEquals(AppConfig.PANEL_MIN_CAP_H, panel.currentMaxHeightCapPx)
+
+        panel.commitSize()
+        assertEquals(AppConfig.PANEL_MIN_W to AppConfig.PANEL_MIN_CAP_H, persisted)
+    }
+
+    private fun setMeasuredHeight(view: View, height: Int) {
+        val method = View::class.java.getDeclaredMethod(
+            "setMeasuredDimension",
+            Int::class.java,
+            Int::class.java
+        )
+        method.isAccessible = true
+        method.invoke(view, 300, height)
+    }
+
+    @Test
+    fun `高度增长触发布局边界回收，防止底边越出屏幕`() {
+        val (panel, cv, params) = createHarness(initialWidth = 300, initialHeight = 700, screenH = 1920)
+        assertTrue(panel.present())
+
+        // 初始内容高 500，面板位于 y=1300 时 1300+500=1800 <= 1920，位置不变
+        params.y = 1300
+        setMeasuredHeight(cv, 500)
+        cv.layout(0, 0, 300, 500)
+        assertEquals(500, cv.measuredHeight)
+        assertEquals(1300, params.y)
+        assertEquals(WindowManager.LayoutParams.WRAP_CONTENT, params.height)
+
+        // 内容增高到 700：1300+700=2000 > 1920，必须自动上移至 1920-700=1220
+        setMeasuredHeight(cv, 700)
+        cv.layout(0, 0, 300, 700)
+        assertEquals(700, cv.measuredHeight)
+        assertEquals(1220, params.y)
+        assertEquals(WindowManager.LayoutParams.WRAP_CONTENT, params.height)
+
+        // 缩放宽/上限时同样按实测高度回收越界 y（1500 + 700 > 1920 → 1220）
+        params.y = 1500
+        panel.resize(340, 800)
+        assertEquals(1220, params.y)
+        assertEquals(340, params.width)
+        assertEquals(800, panel.currentMaxHeightCapPx)
+        assertEquals(WindowManager.LayoutParams.WRAP_CONTENT, params.height)
+    }
+
+    @Test
+    fun `present 贴边定位按实测高度与最大高度上限较小值计算`() {
+        val (panel, cv, params) = createHarness(
+            initialWidth = 300,
+            initialHeight = 0,
+            screenH = 1920,
+            bubbleOrigin = { 300 to 1500 }
+        )
+        val wSpec = View.MeasureSpec.makeMeasureSpec(300, View.MeasureSpec.EXACTLY)
+
+        // 实测高 320 < 上限 960：用 320 算底部留白 → 1920 - 320 - 60 = 1540
+        cv.measure(wSpec, View.MeasureSpec.makeMeasureSpec(320, View.MeasureSpec.EXACTLY))
+        cv.layout(0, 0, 300, 320)
+        assertTrue(panel.present(restorePosition = false))
+        assertEquals(1540, params.y)
+        assertEquals(WindowManager.LayoutParams.WRAP_CONTENT, params.height)
+
+        // 实测高 1200 > 上限 960：封顶用 960 算底部留白 → 1920 - 960 - 60 = 900
+        cv.measure(wSpec, View.MeasureSpec.makeMeasureSpec(1200, View.MeasureSpec.EXACTLY))
+        cv.layout(0, 0, 300, 1200)
+        assertTrue(panel.present(restorePosition = false))
+        assertEquals(900, params.y)
+    }
+
+    @Test
+    fun `updateLayout 失败时回滚宽度、位置与最大高度上限`() {
+        var allow = true
+        val (panel, _, params) = createHarness(initialWidth = 300, initialHeight = 500, screenH = 1920, allowUpdate = { allow })
+        assertTrue(panel.present())
+        val originX = params.x
+        val originY = params.y
+
+        allow = false
+        panel.resize(350, 800)
+        assertEquals(300, params.width)
+        assertEquals(WindowManager.LayoutParams.WRAP_CONTENT, params.height)
+        assertEquals(originX, params.x)
+        assertEquals(originY, params.y)
+        assertEquals(500, panel.currentMaxHeightCapPx)
     }
 }

@@ -7,12 +7,16 @@ import android.view.MotionEvent
 import android.view.View
 import android.view.WindowManager
 import androidx.compose.foundation.layout.Box
-import androidx.compose.foundation.layout.fillMaxSize
+import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableIntStateOf
+import androidx.compose.runtime.setValue
 import androidx.compose.ui.Modifier
 import com.lovebrain.app.AppConfig
 import com.lovebrain.app.BubbleSizeTier
 import com.lovebrain.app.R
+import kotlin.math.roundToInt
 
 /**
  * 面板贴边定位：水平方向永远贴屏幕边缘——球在左半屏→贴左边缘，球在右半屏→贴右边缘。
@@ -58,10 +62,30 @@ internal fun panelFittedSize(
     panelW.coerceIn(1, (screenW - dp(8)).coerceAtLeast(1)) to
         panelH.coerceIn(1, (screenH - dp(80)).coerceAtLeast(1))
 
+/** 未手动缩放前的默认最大高度上限：屏幕高度的 50%（按安全边界钳制） */
+internal fun panelDefaultMaxHeightCap(screenH: Int, dp: (Int) -> Int): Int =
+    panelClampedMaxHeightCap(
+        rawHpx = (screenH.coerceAtLeast(0) * AppConfig.PANEL_DEFAULT_HEIGHT_FRACTION.toDouble()).roundToInt(),
+        screenH = screenH,
+        dp = dp
+    )
+
+/** 自适应窗口最大高度上限的安全边界：不低于 220dp、不高于屏幕 78% 且不侵占顶底 80dp 安全区 */
+internal fun panelClampedMaxHeightCap(rawHpx: Int, screenH: Int, dp: (Int) -> Int): Int {
+    val minCap = dp(AppConfig.PANEL_MIN_CAP_H)
+    val maxFractionCap = (screenH.coerceAtLeast(0) * AppConfig.PANEL_MAX_HEIGHT_FRACTION.toDouble()).roundToInt()
+    val safeScreenCap = (screenH - dp(80)).coerceAtLeast(1)
+    val safeMax = maxFractionCap.coerceAtMost(safeScreenCap).coerceAtLeast(minCap)
+    return rawHpx.coerceIn(minCap, safeMax)
+}
+
 /** 用户拖出来的尺寸要落在允许的区间里（太小读不清、太大压死宿主 App） */
-internal fun panelClampedSize(newWpx: Int, newHpx: Int, dp: (Int) -> Int): Pair<Int, Int> =
-    newWpx.coerceIn(dp(AppConfig.PANEL_MIN_W), dp(AppConfig.PANEL_MAX_W)) to
-        newHpx.coerceIn(dp(AppConfig.PANEL_MIN_H), dp(AppConfig.PANEL_MAX_H))
+internal fun panelClampedSize(newWpx: Int, newHpx: Int, dp: (Int) -> Int): Pair<Int, Int> {
+    val minCap = dp(AppConfig.PANEL_MIN_CAP_H)
+    val maxCap = dp(AppConfig.PANEL_MAX_H).coerceAtLeast(minCap)
+    return newWpx.coerceIn(dp(AppConfig.PANEL_MIN_W), dp(AppConfig.PANEL_MAX_W)) to
+        newHpx.coerceIn(minCap, maxCap)
+}
 
 /** 拖拽移动后的位置：整块面板不许被推出屏幕 */
 internal fun panelMovedOrigin(
@@ -129,7 +153,17 @@ internal class OverlayPanelWindow(
 
     private var composeView: PanelComposeView? = null
     private var panelW = initialWidth
-    private var panelH = initialHeight
+    private var maxHeightCapPx by mutableIntStateOf(
+        if (initialHeight > 0) {
+            panelClampedMaxHeightCap(initialHeight, host.screenHeight(), host::dp)
+        } else {
+            panelDefaultMaxHeightCap(host.screenHeight(), host::dp)
+        }
+    )
+
+    /** 当前自适应窗口最大高度上限（px），供 Compose 侧观测并约束内容最大高度 */
+    val currentMaxHeightCapPx: Int get() = maxHeightCapPx
+
     private var panelExitAnim: ValueAnimator? = null
     private var isPanelHiding = false
 
@@ -197,16 +231,17 @@ internal class OverlayPanelWindow(
     fun ensureCreated(): OverlayAttach {
         if (composeView != null) return OverlayAttach.ALREADY_ATTACHED
 
-        val (pw, ph) = fittedSize()
+        maxHeightCapPx = panelClampedMaxHeightCap(maxHeightCapPx, host.screenHeight(), host::dp)
+        val pw = fittedWidth()
+        val ph = fittedHeightCap()
         val (px, py) = positionFor(pw, ph)
 
         // 默认 PASSIVE：Panel 可见但不抢焦点，不阻止底层 App 交互。
         // FLAG_NOT_FOCUSABLE: Panel 默认不抢宿主 App 输入焦点
         // FLAG_NOT_TOUCH_MODAL: Panel 外部触摸继续交给底层 App
         // FLAG_WATCH_OUTSIDE_TOUCH: 用户点 Panel 外部时收到 ACTION_OUTSIDE → 收起
-        // 窗口高度是**固定值**（v1.4.2 同语义）：四屏共用同一块窗口矩形，切屏不改窗口尺寸。
-        // 以前高是 WRAP_CONTENT + 内容区 heightIn(max) ⇒ 窗口高 = 每屏内容量，切屏即跳变。
-        val params = host.overlayParams(pw, ph, panelFlagsFor(PanelFocusMode.PASSIVE)).apply {
+        // 窗口高度采用 WRAP_CONTENT：实际高度由 Compose 按当前页内容自适应（<= maxHeightCapPx），避免空白占位。
+        val params = host.overlayParams(pw, WindowManager.LayoutParams.WRAP_CONTENT, panelFlagsFor(PanelFocusMode.PASSIVE)).apply {
             x = px
             y = py
             // 悬浮窗美化：面板淡入淡出动画（替代 0=生硬弹出）
@@ -214,10 +249,9 @@ internal class OverlayPanelWindow(
         }
 
         val cv = host.newPanelComposeView(onTouchCancelled = { releaseInput("touch_cancel") }).apply {
-            // 窗口已经给了确切高度：内容铺满它，各屏在各自这块有界区域里自己滚动。
-            // 不再在 Compose 里另设一份「最大高度」——窗口高度只此一个来源（params.height）。
+            // 宽度铺满固定窗口宽，高度按内容包裹且在 Compose 侧受 maxHeightCapPx 约束，不再 fillMaxSize 强制拉高。
             panelContent = {
-                Box(Modifier.fillMaxSize()) {
+                Box(Modifier.fillMaxWidth()) {
                     content()
                 }
             }
@@ -286,16 +320,17 @@ internal class OverlayPanelWindow(
             isShowing = false
             return false
         }
-        val (pw, ph) = fittedSize()
+        maxHeightCapPx = panelClampedMaxHeightCap(maxHeightCapPx, host.screenHeight(), host::dp)
+        val pw = fittedWidth()
         if (!restorePosition) {
-            val (px, py) = positionFor(pw, ph)
+            val measuredH = cv.measuredHeight.takeIf { it > 0 } ?: maxHeightCapPx
+            val (px, py) = positionFor(pw, minOf(measuredH, maxHeightCapPx))
             p.x = px
             p.y = py
         }
-        // 宽高都是固定值，一并写回 LayoutParams：窗口矩形只由 panelW / panelH 决定，
-        // 与哪一屏在显示、那一屏内容有多少都无关（三态 / 四屏切换窗口尺寸不跳变）
+        // 宽度固定，高度保持 WRAP_CONTENT（由 Compose 侧观测 currentMaxHeightCapPx 约束最大高度）
         p.width = pw
-        p.height = ph
+        p.height = WindowManager.LayoutParams.WRAP_CONTENT
         p.windowAnimations = if (host.animatorDisabled()) 0 else R.style.PanelWindowAnimation
         if (!host.updateLayout(cv, p)) return false
         // 上一次的手势可能被系统打断（来电 / 临时隐藏）而没走到松手：每次打开都从干净的手势态开始，
@@ -407,8 +442,9 @@ internal class OverlayPanelWindow(
     private fun clampToMeasuredBounds() {
         val cv = composeView ?: return
         val p = cv.layoutParams as? WindowManager.LayoutParams ?: return
+        val actualHeight = cv.measuredHeight.takeIf { it > 0 } ?: maxHeightCapPx
         val (x, y) = panelMovedOrigin(
-            p.x, p.y, 0f, 0f, p.width, p.height, host.screenWidth(), host.screenHeight()
+            p.x, p.y, 0f, 0f, p.width, actualHeight, host.screenWidth(), host.screenHeight()
         )
         if (p.x == x && p.y == y) return
         p.x = x
@@ -421,25 +457,43 @@ internal class OverlayPanelWindow(
         val cv = composeView ?: return
         val p = cv.layoutParams as? WindowManager.LayoutParams ?: return
 
-        val (newW, newH) = panelClampedSize(newWpx, newHpx, host::dp)
+        val screenW = host.screenWidth()
+        val screenH = host.screenHeight()
+        val newW = newWpx.coerceIn(host.dp(AppConfig.PANEL_MIN_W), host.dp(AppConfig.PANEL_MAX_W))
+        val newCap = panelClampedMaxHeightCap(newHpx, screenH, host::dp)
 
         releaseInput("resize")
-        val (width, height) = panelFittedSize(newW, newH, host.screenWidth(), host.screenHeight(), host::dp)
-        val (oldWidth, oldHeight) = p.width to p.height
+        val width = panelFittedSize(newW, newCap, screenW, screenH, host::dp).first
+        val oldWidth = p.width
+        val oldHeight = p.height
+        val oldX = p.x
+        val oldY = p.y
+        val oldCap = maxHeightCapPx
+
         p.width = width
-        p.height = height
+        p.height = WindowManager.LayoutParams.WRAP_CONTENT
+        maxHeightCapPx = newCap
+        val actualHeight = cv.measuredHeight.takeIf { it > 0 } ?: newCap
+        val (clampedX, clampedY) = panelMovedOrigin(
+            p.x, p.y, 0f, 0f, width, actualHeight, screenW, screenH
+        )
+        p.x = clampedX
+        p.y = clampedY
         if (!host.updateLayout(cv, p)) {
             p.width = oldWidth
             p.height = oldHeight
+            p.x = oldX
+            p.y = oldY
+            maxHeightCapPx = oldCap
             return
         }
         panelW = newW
-        panelH = newH
+        clampToMeasuredBounds()
     }
 
     /** 拖拽松手时把当前尺寸交回 Service 落盘 */
     fun commitSize() {
-        persistSize(panelW, panelH)
+        persistSize(panelW, maxHeightCapPx)
     }
 
     fun move(dxPx: Float, dyPx: Float) {
@@ -502,8 +556,11 @@ internal class OverlayPanelWindow(
         cv.alpha = WINDOW_SHOWN_ALPHA
     }
 
-    private fun fittedSize(): Pair<Int, Int> =
-        panelFittedSize(panelW, panelH, host.screenWidth(), host.screenHeight(), host::dp)
+    private fun fittedWidth(): Int =
+        panelFittedSize(panelW, maxHeightCapPx, host.screenWidth(), host.screenHeight(), host::dp).first
+
+    private fun fittedHeightCap(): Int =
+        panelClampedMaxHeightCap(maxHeightCapPx, host.screenHeight(), host::dp)
 
     private fun positionFor(pw: Int, ph: Int): Pair<Int, Int> {
         val origin = bubbleOrigin()
