@@ -183,7 +183,8 @@ class FloatingWindowViewModelPhase2Test {
         val streamCallCount: () -> Int,
         private val effectJob: kotlinx.coroutines.Job,
         /** 逐条用量账本：推进它就是往「顶部花费统计行」喂真实数据 */
-        val usageEntries: MutableStateFlow<List<UsageEntry>> = MutableStateFlow(emptyList())
+        val usageEntries: MutableStateFlow<List<UsageEntry>> = MutableStateFlow(emptyList()),
+        val shareRequests: List<Pair<String, com.lovebrain.app.model.ShareGenerationRequest>> = emptyList()
     ) {
         fun close() {
             effectJob.cancel()
@@ -289,6 +290,24 @@ class FloatingWindowViewModelPhase2Test {
         }
         val backgroundCoordinator = mockk<BackgroundKnowledgeCoordinator>(relaxed = true)
         val coordinator = ForegroundOperationCoordinator(CoroutineScope(SupervisorJob() + Dispatchers.Default))
+        val shareRequests = mutableListOf<Pair<String, com.lovebrain.app.model.ShareGenerationRequest>>()
+        val generateShare = mockk<GenerateShareUseCase>()
+        var shareCalls = 0
+        coEvery { generateShare.invoke(any()) } coAnswers {
+            val req = firstArg<com.lovebrain.app.model.ShareGenerationRequest>()
+            val callIdx = synchronized(shareRequests) {
+                shareRequests += (req.id.value to req)
+                ++shareCalls
+            }
+            shareOutcomeProvider?.invoke(callIdx)
+                ?: com.lovebrain.app.model.ShareGenerationOutcome.Completed(
+                    com.lovebrain.app.model.ShareGenerationResult(
+                        generationId = req.id,
+                        results = listOf(com.lovebrain.app.model.ShareResult("试试聊最近的小事", emptyList())),
+                        usage = usageEntry(at = System.currentTimeMillis(), micros = 1_000)
+                    )
+                )
+        }
 
         val vm = FloatingWindowViewModel(
             themeRepository = themeRepo,
@@ -305,7 +324,7 @@ class FloatingWindowViewModelPhase2Test {
             assistantService = assistantService,
             promptComposer = promptComposer,
             generateReply = GenerateReplyUseCase(gateway, promptComposer, commits, clock, usageRepo),
-            generateShare = mockk<GenerateShareUseCase>(relaxed = true),
+            generateShare = generateShare,
             backgroundCoordinator = backgroundCoordinator,
             coordinator = coordinator
         )
@@ -325,7 +344,8 @@ class FloatingWindowViewModelPhase2Test {
             effects = effects,
             streamCallCount = { calls },
             effectJob = effectJob,
-            usageEntries = usageEntries
+            usageEntries = usageEntries,
+            shareRequests = shareRequests
         )
     }
 
@@ -1375,9 +1395,12 @@ class FloatingWindowViewModelPhase2Test {
         assertEquals(before.candidates, kept.candidates)
         assertEquals(selected, kept.selectedId)
 
-        // 结果屏上的候选还在：直接下一轮默认记入第 1 条
+        // 切回结果屏取消选中后，未显式选中时下一轮默认记入第 1 条
+        h.vm.dispatch(FloatingIntent.SwitchScreen(PanelScreen.RESULTS))
+        h.vm.dispatch(FloatingIntent.ToggleSelectCandidate(selected!!))
+        assertNull((h.vm.uiState.value.round as RoundState.Results).selectedId)
         h.vm.dispatch(FloatingIntent.NextRound)
-        awaitTrue { !h.vm.uiState.value.committingRound }
+        awaitTrue { !h.vm.uiState.value.committingRound && h.vm.uiState.value.round == RoundState.Empty }
         coVerify(exactly = 1) {
             h.knowledge.commitRoundAndArchive(any(), any(), listOf(before.candidates[0].id))
         }
@@ -1424,24 +1447,30 @@ class FloatingWindowViewModelPhase2Test {
         assertTrue(after.isStale)
         assertEquals(before.candidates, after.candidates)
         assertEquals(before.candidates[1].id, after.selectedId)
+        assertEquals(MessageRole.SELF, after.capturedMessages[0].role)
 
         // 重排：同上
         h.vm.dispatch(FloatingIntent.MoveMessage(before.capturedMessages[0].id, toIndex = 1))
         after = h.vm.uiState.value.round as RoundState.Results
         assertTrue(after.isStale)
         assertEquals(before.candidates, after.candidates)
+        assertEquals(listOf("第二句", "第一句"), after.capturedMessages.map { it.text })
+        val moved = after
 
         // 删除：候选保留
         h.vm.dispatch(FloatingIntent.RemoveMessage(before.capturedMessages[1].id))
         after = h.vm.uiState.value.round as RoundState.Results
         assertEquals(1, after.capturedMessages.size)
+        assertEquals("第二句", after.capturedMessages.single().text)
         assertEquals(before.candidates, after.candidates)
 
         // 撤销删除：放回原位，候选仍保留
         h.vm.dispatch(FloatingIntent.UndoRemoveMessage)
         after = h.vm.uiState.value.round as RoundState.Results
-        assertEquals(before.capturedMessages, after.capturedMessages)
+        assertEquals(moved.capturedMessages, after.capturedMessages)
+        assertTrue(after.isStale)
         assertEquals(before.candidates, after.candidates)
+        assertEquals(before.candidates[1].id, after.selectedId)
 
         h.close()
     }
@@ -1459,13 +1488,15 @@ class FloatingWindowViewModelPhase2Test {
         h.vm.dispatch(FloatingIntent.ConfirmAdvisorNote)
         var results = h.vm.uiState.value.round as RoundState.Results
         assertEquals("温柔一点", results.advisorNote)
-        assertEquals("", results.roundAdvisorNote.takeIf { false } ?: results.advisorNote)
+        assertEquals("温柔一点", results.roundAdvisorNote)
         assertTrue(results.isStale)
+        assertEquals(15, results.candidates.size)
 
         // 清空补充：候选保留、备注归空
         h.vm.dispatch(FloatingIntent.ClearAdvisorNote)
         results = h.vm.uiState.value.round as RoundState.Results
         assertEquals("", results.advisorNote)
+        assertEquals("", results.roundAdvisorNote)
         assertTrue(results.isStale)
         assertEquals(15, results.candidates.size)
 
@@ -1543,47 +1574,16 @@ class FloatingWindowViewModelPhase2Test {
 
     // ═══════════════════ 有事分享：立即进结果面板 / 中途返回标签页 ═══════════════════
 
-    private fun shareOutcomeGate(harness: Harness): Pair<CompletableDeferred<Unit>, CompletableDeferred<Unit>> {
-        val entered = CompletableDeferred<Unit>()
-        val gate = CompletableDeferred<Unit>()
-        return entered to gate
-    }
-
-    private fun stubShareOutcome(
-        h: Harness,
-        entered: CompletableDeferred<Unit>,
-        gate: CompletableDeferred<Unit>,
-        buildOutcome: () -> com.lovebrain.app.model.ShareGenerationOutcome
-    ) {
-        val shareUseCase = mockk<com.lovebrain.app.domain.usecase.GenerateShareUseCase>()
-        io.mockk.coEvery { shareUseCase.invoke(any()) } coAnswers {
-            entered.complete(Unit)
-            gate.await()
-            buildOutcome()
-        }
-        // 用例对象是构造参数：这里换不进去，改为在 dispatch 前打桩无用——
-        // 因此本辅助函数只用于断言结构；真正的分享用例走 createHarness 的默认 relaxed stub。
-        io.mockk.coVerify(timeout = 0) { shareUseCase.invoke(any()) }
-    }
-
     @Test
     fun `generate share switches to the results phase immediately and back to tags keeps material`() = runBlocking {
         val entered = CompletableDeferred<Unit>()
         val gate = CompletableDeferred<Unit>()
-        val h = createHarness()
-
-        // 重新桩掉 generateShare：挂起在闸门上模拟在途生成
         val shareDeferred = CompletableDeferred<com.lovebrain.app.model.ShareGenerationOutcome>()
-        val shareUseCase = h.vm.javaClass.getDeclaredField("generateShare").let { field ->
-            field.isAccessible = true
-            field.get(h.vm) as com.lovebrain.app.domain.usecase.GenerateShareUseCase
-        }
-        io.mockk.clearMocks(shareUseCase, answers = false)
-        io.mockk.coEvery { shareUseCase.invoke(any()) } coAnswers {
+        val h = createHarness(shareOutcomeProvider = {
             entered.complete(Unit)
             gate.await()
             shareDeferred.await()
-        }
+        })
 
         h.vm.dispatch(FloatingIntent.OpenShareTags)
         assertEquals(SharePhase.TAGS, h.vm.uiState.value.sharePhase)
@@ -1595,6 +1595,7 @@ class FloatingWindowViewModelPhase2Test {
         // 生成一开始就切独立结果面板：不等回包
         h.vm.dispatch(FloatingIntent.GenerateShare)
         entered.await()
+        val firstShareRequestId = h.shareRequests.single().first
         assertEquals(SharePhase.RESULTS, h.vm.uiState.value.sharePhase)
         assertTrue(h.vm.uiState.value.generating)
 
@@ -1608,14 +1609,16 @@ class FloatingWindowViewModelPhase2Test {
         assertEquals(setOf("自然接话"), h.vm.uiState.value.selectedShareGoals)
 
         // 被取消的回包不得把界面切回结果页
-        shareDeferred.complete(com.lovebrain.app.model.ShareGenerationOutcome.Completed(
-            com.lovebrain.app.model.ShareGenerationResult(
-                generationId = GenerationId("late"),
-                results = listOf(com.lovebrain.app.model.ShareResult("试试聊那家店", emptyList())),
-                usage = usageEntry(at = System.currentTimeMillis(), micros = 1_000)
-            )
-        ))
         gate.complete(Unit)
+        shareDeferred.complete(
+            com.lovebrain.app.model.ShareGenerationOutcome.Completed(
+                com.lovebrain.app.model.ShareGenerationResult(
+                    generationId = GenerationId(firstShareRequestId),
+                    results = listOf(com.lovebrain.app.model.ShareResult("试试聊那家店", emptyList())),
+                    usage = usageEntry(at = System.currentTimeMillis(), micros = 1_000)
+                )
+            )
+        )
         awaitTrue { !h.vm.uiState.value.generating }
         assertEquals("取消后的回包不得重新进入结果页", SharePhase.TAGS, h.vm.uiState.value.sharePhase)
 
@@ -1624,15 +1627,26 @@ class FloatingWindowViewModelPhase2Test {
 
     @Test
     fun `share failure on the results phase returns to tags with the error`() = runBlocking {
-        val h = createHarness()
+        val entered = CompletableDeferred<Unit>()
+        val gate = CompletableDeferred<Unit>()
+        val h = createHarness(shareOutcomeProvider = {
+            entered.complete(Unit)
+            gate.await()
+            com.lovebrain.app.model.ShareGenerationOutcome.Failure("网络超时，请稍后重试")
+        })
         h.vm.dispatch(FloatingIntent.OpenShareTags)
         h.vm.dispatch(FloatingIntent.UpdateShareMaterial("素材"))
         h.vm.dispatch(FloatingIntent.GenerateShare)
+        entered.await()
+
+        // 生成在途先进入 RESULTS；失败后送回标签页并给出错误、保留素材
+        assertEquals(SharePhase.RESULTS, h.vm.uiState.value.sharePhase)
+        assertTrue(h.vm.uiState.value.generating)
+        gate.complete(Unit)
         awaitTrue { !h.vm.uiState.value.generating }
 
-        // 默认桩返回 relaxed mock（无结果）：失败分支送回标签页并给出错误
         assertEquals(SharePhase.TAGS, h.vm.uiState.value.sharePhase)
-        assertNotNull(h.vm.uiState.value.lastError)
+        assertEquals("网络超时，请稍后重试", h.vm.uiState.value.lastError)
         assertEquals("素材", h.vm.uiState.value.shareMaterial)
 
         h.close()
