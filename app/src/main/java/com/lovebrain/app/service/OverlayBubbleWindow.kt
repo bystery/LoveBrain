@@ -3,6 +3,7 @@ package com.lovebrain.app.service
 import android.animation.Animator
 import android.animation.AnimatorListenerAdapter
 import android.animation.ValueAnimator
+import android.os.SystemClock
 import android.view.View
 import android.view.WindowManager
 import androidx.compose.runtime.Composable
@@ -14,6 +15,7 @@ import com.lovebrain.app.BubbleSizeTier
 import com.lovebrain.app.PanelBackdropOpacity
 import com.lovebrain.app.model.BubbleUiState
 import com.lovebrain.app.util.L
+import kotlin.math.hypot
 import kotlin.math.roundToInt
 
 /** 悬浮球窗口 flags：不抢焦点 + 外部触摸继续交给底层 App（球永远不 EDITING） */
@@ -71,6 +73,123 @@ internal fun bubbleCorrectedOrigin(
     x.coerceIn(0, (screenW - mainSize).coerceAtLeast(0)) to
         y.coerceIn(dp(48), (screenH - mainSize - dp(32)).coerceAtLeast(dp(48)))
 
+private const val BUBBLE_FLING_DOCK_VELOCITY_DP = 320
+private const val BUBBLE_FLING_INERTIA_SEC = 0.14f
+private const val BUBBLE_FLING_MAX_OFFSET_DP = 96
+private const val BUBBLE_SNAP_MIN_MS = 200L
+private const val BUBBLE_SNAP_MAX_MS = 280L
+private const val BUBBLE_VELOCITY_WINDOW_MS = 80L
+private const val BUBBLE_VELOCITY_MAX_IDLE_GAP_MS = 120L
+
+/**
+ * 悬浮球松手惯性贴边目标位：
+ * - 水平方向：若横向甩动速率超过阈值（默认 320dp/s），按甩动方向吸附左/右边缘（保留 BUBBLE_EDGE_MARGIN）；
+ *   否则按球中心位置吸附较近边缘。
+ * - 垂直方向：将纵向速度按阻尼惯性系数（0.14s）叠加到当前 y，单次惯性位移限制在 96dp 内，
+ *   再经 [bubbleCorrectedOrigin] 严格 clamp 在安全区内（顶避开状态栏、底避开导航条）。
+ */
+internal fun bubbleFlingDockTarget(
+    x: Int,
+    y: Int,
+    vxPxPerSec: Float,
+    vyPxPerSec: Float,
+    screenW: Int,
+    screenH: Int,
+    mainSize: Int,
+    dp: (Int) -> Int
+): Pair<Int, Int> {
+    val edgeMargin = dp(AppConfig.BUBBLE_EDGE_MARGIN)
+    val leftEdge = edgeMargin.coerceIn(0, (screenW - mainSize).coerceAtLeast(0))
+    val rightEdge = (screenW - mainSize - edgeMargin).coerceIn(0, (screenW - mainSize).coerceAtLeast(0))
+    val cx = x + mainSize / 2
+    val flingThresholdPx = dp(BUBBLE_FLING_DOCK_VELOCITY_DP).toFloat()
+    val safeVx = if (vxPxPerSec.isFinite()) vxPxPerSec else 0f
+    val safeVy = if (vyPxPerSec.isFinite()) vyPxPerSec else 0f
+    val targetX = when {
+        safeVx > flingThresholdPx -> rightEdge
+        safeVx < -flingThresholdPx -> leftEdge
+        cx < screenW / 2 -> leftEdge
+        else -> rightEdge
+    }
+    val maxInertiaOffsetPx = dp(BUBBLE_FLING_MAX_OFFSET_DP).toFloat()
+    val inertiaDy = (safeVy * BUBBLE_FLING_INERTIA_SEC)
+        .coerceIn(-maxInertiaOffsetPx, maxInertiaOffsetPx)
+        .roundToInt()
+    return bubbleCorrectedOrigin(targetX, y + inertiaDy, screenW, screenH, mainSize, dp)
+}
+
+/** 按实际滑行距离在 200ms..280ms 间自适应插值吸附动画时长 */
+internal fun bubbleSnapDurationMs(
+    startX: Int,
+    startY: Int,
+    targetX: Int,
+    targetY: Int,
+    screenW: Int
+): Long {
+    if (startX == targetX && startY == targetY) return BUBBLE_SNAP_MIN_MS
+    val dist = hypot((targetX - startX).toDouble(), (targetY - startY).toDouble())
+    if (!dist.isFinite() || dist <= 0.0) return BUBBLE_SNAP_MIN_MS
+    val refDist = (screenW.coerceAtLeast(1) * 0.45).coerceAtLeast(1.0)
+    val fraction = (dist / refDist).coerceIn(0.0, 1.0)
+    return (BUBBLE_SNAP_MIN_MS + (BUBBLE_SNAP_MAX_MS - BUBBLE_SNAP_MIN_MS) * fraction).roundToInt().toLong()
+}
+
+/**
+ * 悬浮球拖拽速度追踪器（纯 JVM 逻辑）：
+ * 在最近 ~80ms 滑动窗口内累计位移与首尾时间差，松手时估算 `(vx, vy)`（px/s）。
+ */
+internal class BubbleVelocityTracker(
+    private val windowMs: Long = BUBBLE_VELOCITY_WINDOW_MS,
+    private val maxIdleGapMs: Long = BUBBLE_VELOCITY_MAX_IDLE_GAP_MS
+) {
+    private data class Sample(
+        val dx: Float,
+        val dy: Float,
+        val uptimeMs: Long
+    )
+
+    private val samples = ArrayDeque<Sample>()
+
+    fun record(dx: Float, dy: Float, uptimeMs: Long) {
+        if (!dx.isFinite() || !dy.isFinite()) return
+        val last = samples.lastOrNull()
+        if (last != null && uptimeMs < last.uptimeMs) {
+            samples.clear()
+        }
+        samples.addLast(Sample(dx, dy, uptimeMs))
+        prune(uptimeMs)
+    }
+
+    fun computeVelocityPxPerSec(nowMs: Long): Pair<Float, Float> {
+        prune(nowMs)
+        if (samples.size < 2) return 0f to 0f
+        val first = samples.first()
+        val last = samples.last()
+        val dtMs = last.uptimeMs - first.uptimeMs
+        if (dtMs <= 0L) return 0f to 0f
+        if (nowMs - last.uptimeMs > maxIdleGapMs) return 0f to 0f
+        var sumDx = 0f
+        var sumDy = 0f
+        for (sample in samples) {
+            sumDx += sample.dx
+            sumDy += sample.dy
+        }
+        val dtSec = dtMs / 1000f
+        return (sumDx / dtSec) to (sumDy / dtSec)
+    }
+
+    fun reset() {
+        samples.clear()
+    }
+
+    private fun prune(nowMs: Long) {
+        val cutoff = nowMs - windowMs
+        while (samples.size > 1 && samples.first().uptimeMs < cutoff) {
+            samples.removeFirst()
+        }
+    }
+}
+
 /**
  * 悬浮球那一扇 overlay 窗口。
  *
@@ -122,6 +241,7 @@ internal class OverlayBubbleWindow(
 
     private var dragRemainderX = 0f
     private var dragRemainderY = 0f
+    private val velocityTracker = BubbleVelocityTracker()
 
     private var bubbleAnim: ValueAnimator? = null   // ：持有引用，onDestroy 取消防泄漏
 
@@ -182,6 +302,7 @@ internal class OverlayBubbleWindow(
 
     /** 统一取消吸边动画——先清引用再 cancel，防 listener 操作已失效引用 */
     fun cancelAnimation() {
+        velocityTracker.reset()
         val anim = bubbleAnim ?: return
         bubbleAnim = null
         anim.cancel()
@@ -246,6 +367,7 @@ internal class OverlayBubbleWindow(
     /** 临时隐藏：只改可见性，保留视图与位置 */
     fun hideForTempHidden() {
         cancelAnimation()
+        velocityTracker.reset()
         dragRemainderX = 0f
         dragRemainderY = 0f
         bubbleUi.value = bubbleUi.value.copy(dragging = false)
@@ -309,9 +431,14 @@ internal class OverlayBubbleWindow(
         dragRemainderX = requestedX.coerceIn(0f, (screenW - mainSize).coerceAtLeast(0).toFloat()) - x
         dragRemainderY = requestedY.coerceIn(0f, (screenH - mainSize).coerceAtLeast(0).toFloat()) - y
         if (p.x != x || p.y != y) {
+            val actualDx = (x - p.x).toFloat()
+            val actualDy = (y - p.y).toFloat()
             p.x = x
             p.y = y
             host.updateLayout(cv, p)
+            velocityTracker.record(actualDx, actualDy, SystemClock.uptimeMillis())
+        } else {
+            velocityTracker.record(0f, 0f, SystemClock.uptimeMillis())
         }
         if (!bubbleUi.value.dragging) {
             bubbleUi.value = bubbleUi.value.copy(dragging = true, idleDimmed = false)
@@ -319,27 +446,41 @@ internal class OverlayBubbleWindow(
         onUserInteraction()
     }
 
-    /** 松手后吸附到最近的屏幕边缘（保留平滑滑向动画；：去掉吸附震动） */
+    /** 松手后按甩动惯性与就近规则平滑贴边 */
     private fun snapBubbleToEdge() {
-        if (!bubbleUi.value.dragging || bubbleView?.visibility != View.VISIBLE) return
+        if (!bubbleUi.value.dragging || bubbleView?.visibility != View.VISIBLE) {
+            velocityTracker.reset()
+            return
+        }
+        val (vx, vy) = velocityTracker.computeVelocityPxPerSec(SystemClock.uptimeMillis())
+        velocityTracker.reset()
         bubbleUi.value = bubbleUi.value.copy(dragging = false)
         dragRemainderX = 0f
         dragRemainderY = 0f
         val p = bubbleParams ?: return
+        val screenW = host.screenWidth()
+        val screenH = host.screenHeight()
         val mainSize = bubbleSizePx()
 
-        // 同步红点偏移方向（朝屏幕中心侧）
-        bubbleUi.value = bubbleUi.value.copy(snapLeft = p.x + mainSize / 2 < host.screenWidth() / 2)
-        val (targetX, targetY) = bubbleDockTarget(
-            p.x, p.y, host.screenWidth(), host.screenHeight(), mainSize, host::dp
+        val (targetX, targetY) = bubbleFlingDockTarget(
+            x = p.x,
+            y = p.y,
+            vxPxPerSec = vx,
+            vyPxPerSec = vy,
+            screenW = screenW,
+            screenH = screenH,
+            mainSize = mainSize,
+            dp = host::dp
         )
+        // 同步红点偏移方向（朝屏幕中心侧）
+        bubbleUi.value = bubbleUi.value.copy(snapLeft = targetX + mainSize / 2 < screenW / 2)
         animateBubbleTo(targetX, targetY) { _, _ ->
             // 去掉触觉震动；不再持久化位置，每次启动固定左上方
             onUserInteraction()
         }
     }
 
-    /** 悬浮球平滑位移动画（250ms FastOutSlowIn，驱动 wm.updateViewLayout） */
+    /** 悬浮球平滑位移动画（200..280ms 自适应 FastOutSlowIn，驱动 wm.updateViewLayout） */
     private fun animateBubbleTo(targetX: Int, targetY: Int, onDone: ((Int, Int) -> Unit)? = null) {
         val cv = bubbleView ?: return
         val p = bubbleParams ?: return
@@ -356,7 +497,11 @@ internal class OverlayBubbleWindow(
 
         val animator = ValueAnimator.ofFloat(0f, 1f)
         var cancelled = false
-        animator.duration = if (host.animatorDisabled()) 0L else AppConfig.BUBBLE_SNAP_MS.toLong()
+        animator.duration = if (host.animatorDisabled()) {
+            0L
+        } else {
+            bubbleSnapDurationMs(startX, startY, targetX, targetY, host.screenWidth())
+        }
         animator.interpolator = FastOutSlowInInterpolator()
         animator.addUpdateListener {
             val f = it.animatedValue as Float

@@ -1,6 +1,9 @@
 package com.lovebrain.app.ui.floating
 
 import androidx.compose.animation.AnimatedVisibility
+import androidx.compose.animation.core.Spring
+import androidx.compose.animation.core.animateFloatAsState
+import androidx.compose.animation.core.spring
 import androidx.compose.animation.fadeIn
 import androidx.compose.animation.fadeOut
 import androidx.compose.animation.scaleIn
@@ -8,7 +11,10 @@ import androidx.compose.animation.scaleOut
 import androidx.compose.foundation.Image
 import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
+import androidx.compose.foundation.gestures.awaitEachGesture
+import androidx.compose.foundation.gestures.awaitFirstDown
 import androidx.compose.foundation.gestures.detectDragGestures
+import androidx.compose.foundation.gestures.waitForUpOrCancellation
 import androidx.compose.foundation.interaction.MutableInteractionSource
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.fillMaxSize
@@ -18,15 +24,21 @@ import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.rememberUpdatedState
+import androidx.compose.runtime.setValue
 import androidx.compose.ui.AbsoluteAlignment
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.alpha
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.graphicsLayer
+import androidx.compose.ui.hapticfeedback.HapticFeedbackType
 import androidx.compose.ui.input.pointer.pointerInput
+import androidx.compose.ui.platform.LocalHapticFeedback
+import androidx.compose.ui.platform.LocalView
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.res.painterResource
 import androidx.compose.ui.semantics.Role
@@ -35,8 +47,13 @@ import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.unit.dp
 import com.lovebrain.app.PanelBackdropOpacity
 import com.lovebrain.app.R
+import com.lovebrain.app.core.designsystem.LoveBrainHaptics
 import com.lovebrain.app.core.designsystem.LoveBrainText
 import com.lovebrain.app.model.BubbleUiState
+
+private const val BUBBLE_SCALE_REST = 1.0f
+private const val BUBBLE_SCALE_PRESSED = 0.96f
+private const val BUBBLE_SCALE_DRAGGING = 1.04f
 
 @Composable
 fun FloatingBubbleView(
@@ -47,6 +64,23 @@ fun FloatingBubbleView(
 ) {
     val drag by rememberUpdatedState(onDragDelta)
     val stopDrag by rememberUpdatedState(onDragEnd)
+    val latestOnBubbleClick by rememberUpdatedState(onBubbleClick)
+    val view = LocalView.current
+    val haptics = LocalHapticFeedback.current
+    var pressed by remember { mutableStateOf(false) }
+    val targetScale = when {
+        state.dragging -> BUBBLE_SCALE_DRAGGING
+        pressed -> BUBBLE_SCALE_PRESSED
+        else -> BUBBLE_SCALE_REST
+    }
+    val scale by animateFloatAsState(
+        targetValue = targetScale,
+        animationSpec = spring(
+            dampingRatio = Spring.DampingRatioNoBouncy,
+            stiffness = Spring.StiffnessMedium
+        ),
+        label = "bubble-scale"
+    )
     val opacity = PanelBackdropOpacity.effectiveAlpha(
         opacityPercentRaw = state.backdropOpacityPercent,
         idleDimmed = state.idleDimmed,
@@ -62,14 +96,33 @@ fun FloatingBubbleView(
     ) {
         Box(
             Modifier.fillMaxSize()
+                .graphicsLayer {
+                    scaleX = scale
+                    scaleY = scale
+                }
                 .clip(CircleShape)
                 .clickable(
                     interactionSource = remember { MutableInteractionSource() },
                     indication = null,
                     role = Role.Button,
-                    onClick = onBubbleClick
+                    onClick = {
+                        LoveBrainHaptics.threshold(view)
+                        LoveBrainHaptics.threshold(haptics)
+                        latestOnBubbleClick()
+                    }
                 )
                 .semantics { contentDescription = "打开 LoveBrain 悬浮面板" }
+                .pointerInput(Unit) {
+                    awaitEachGesture {
+                        awaitFirstDown(requireUnconsumed = false)
+                        pressed = true
+                        try {
+                            waitForUpOrCancellation()
+                        } finally {
+                            pressed = false
+                        }
+                    }
+                }
                 .pointerInput(Unit) {
                     detectDragGestures(
                         onDragEnd = { stopDrag() },

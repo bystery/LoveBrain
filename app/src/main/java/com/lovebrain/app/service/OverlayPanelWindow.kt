@@ -13,6 +13,7 @@ import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Modifier
+import androidx.interpolator.view.animation.FastOutSlowInInterpolator
 import com.lovebrain.app.AppConfig
 import com.lovebrain.app.BubbleSizeTier
 import com.lovebrain.app.R
@@ -349,10 +350,10 @@ internal class OverlayPanelWindow(
     }
 
     /**
-     * 淡出收起：150ms 从"完全显示"降到 0，结束后才真正隐藏。
-     * 焦点释放在动画开始之前已完成。
+     * 缩放淡出收起：180ms（FastOutSlowIn）以中心为轴从 1.0 缩至 0.92、同时从完全显示淡至 0，
+     * 结束后才真正隐藏并复位基准态。焦点释放在动画开始之前已完成。
      *
-     * 这条动画走的只有 [WINDOW_SHOWN_ALPHA] 那一格窗口强度：面板底色的透明程度是用户设的、
+     * 这条动画走的只有窗口级 alpha/scale：面板底色的透明程度是用户设的、
      * 存在颜色自己的 alpha 通道里，动画把整扇窗淡下去再复位，改不到那一位。
      *
      * @param revealBubble 动画结束回调——球是否重新可见由 Service 的窗口状态决定，
@@ -381,10 +382,17 @@ internal class OverlayPanelWindow(
             finish()
             return true
         }
-        panelExitAnim = ValueAnimator.ofFloat(WINDOW_SHOWN_ALPHA, 0f).apply {
-            duration = 150L
+        panelExitAnim = ValueAnimator.ofFloat(0f, 1f).apply {
+            duration = PANEL_EXIT_DURATION_MS
+            interpolator = FastOutSlowInInterpolator()
             addUpdateListener { anim ->
-                cv.alpha = anim.animatedValue as Float
+                val fraction = anim.animatedValue as Float
+                val scale = WINDOW_SHOWN_ALPHA + (WINDOW_HIDDEN_SCALE - WINDOW_SHOWN_ALPHA) * fraction
+                cv.pivotX = cv.width / 2f
+                cv.pivotY = cv.height / 2f
+                cv.alpha = WINDOW_SHOWN_ALPHA + (0f - WINDOW_SHOWN_ALPHA) * fraction
+                cv.scaleX = scale
+                cv.scaleY = scale
             }
             addListener(object : AnimatorListenerAdapter() {
                 override fun onAnimationEnd(animation: Animator) {
@@ -546,17 +554,21 @@ internal class OverlayPanelWindow(
          * 复位它抹不掉颜色里那一位。
          */
         const val WINDOW_SHOWN_ALPHA = 1f
+        const val WINDOW_HIDDEN_SCALE = 0.92f
+        const val PANEL_EXIT_DURATION_MS = 180L
     }
 
     /**
-     * 把**动画**那一条 alpha 复位回完全显示。
+     * 把**动画**通道（alpha 与 scale）复位回完全显示基准。
      *
      * 三个调用点（[present] / [fadeOut] 收尾 / [hideInstantly]）都必须走这里而不是各写一遍字面量：
-     * 上一次淡出残留 alpha=0 会让下回"打开"了却完全透明；而这条通道与用户设的背景透明度无关，
-     * 复位它只把窗口拉回"完全显示"，抹不到用户设的那一位上。
+     * 上一次淡出残留 alpha=0 或 scale=0.92 会让下回"打开"出现透明或缩放跳变；
+     * 而这条通道与用户设的背景透明度无关，复位它只把窗口拉回"完全显示"，抹不到用户设的那一位上。
      */
     private fun restoreFadeBaseline(cv: View) {
         cv.alpha = WINDOW_SHOWN_ALPHA
+        cv.scaleX = WINDOW_SHOWN_ALPHA
+        cv.scaleY = WINDOW_SHOWN_ALPHA
     }
 
     private fun fittedWidth(): Int =
