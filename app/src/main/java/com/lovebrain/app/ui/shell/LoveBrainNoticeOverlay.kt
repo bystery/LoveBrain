@@ -29,6 +29,7 @@ import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.graphics.Shadow
 import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.graphics.lerp
+import androidx.compose.ui.input.pointer.pointerInput
 import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.semantics.LiveRegionMode
 import androidx.compose.ui.semantics.liveRegion
@@ -147,14 +148,18 @@ fun LoveBrainNoticeOverlay(
                 label = "shellNoticeProgress"
             ) { if (it != null) 1f else 0f }
 
+            // Why: 轻提示卡片自身必须接住触摸，防止浮在底部按钮上方时点击卡片穿透误触底层控件；
+            //      外层全屏容器不挂 pointerInput，保持卡片外空白区域触摸透传。
             Box(
-                modifier = Modifier.graphicsLayer {
-                    alpha = progress
-                    val scale = NOTICE_HIDDEN_SCALE + (1f - NOTICE_HIDDEN_SCALE) * progress
-                    scaleX = scale
-                    scaleY = scale
-                    translationY = liftPx * (1f - progress)
-                }
+                modifier = Modifier
+                    .pointerInput(Unit) {}
+                    .graphicsLayer {
+                        alpha = progress
+                        val scale = NOTICE_HIDDEN_SCALE + (1f - NOTICE_HIDDEN_SCALE) * progress
+                        scaleX = scale
+                        scaleY = scale
+                        translationY = liftPx * (1f - progress)
+                    }
             ) {
                 LoveBrainNoticeCard(item = displayed)
             }

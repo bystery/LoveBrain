@@ -303,7 +303,7 @@ private fun BottomNavigationBar(
         palette.accent.copy(alpha = 0.24f),
         chromeAlpha
     )
-    val pillColor = palette.accent.copy(alpha = ShellNavTokens.SELECTED_OVERLAY_ALPHA * chromeAlpha)
+    val pillColor = palette.accent.copy(alpha = SELECTED_OVERLAY_ALPHA * chromeAlpha)
 
     Column(
         modifier = Modifier
@@ -391,7 +391,7 @@ private fun NavButton(
     onClick: () -> Unit
 ) {
     val palette = LoveBrainTheme.colors
-    val activeColor = palette.accent.copy(alpha = chromeAlpha)
+    val activeColor = palette.accentDeep.copy(alpha = chromeAlpha)
     val inactiveColor = palette.navBarLabel.copy(alpha = 0.44f + 0.56f * chromeAlpha)
     val contentColor by animateColorAsState(
         targetValue = if (selected) activeColor else inactiveColor,
@@ -452,3 +452,6 @@ private fun NavButton(
         }
     }
 }
+
+/** 底栏选中滑块叠层透明度：较默认 0.22f 略柔和，配合 accentDeep 提升五套主题下的选中态可读性。 */
+private const val SELECTED_OVERLAY_ALPHA = 0.16f
