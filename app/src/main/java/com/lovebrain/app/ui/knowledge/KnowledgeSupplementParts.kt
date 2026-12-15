@@ -72,6 +72,7 @@ private fun KindTile(
         enabled = enabled,
         haptic = haptic,
         role = Role.RadioButton,
+        selected = selected,
         modifier = modifier
             .heightIn(min = AppDimens.TOUCH_TARGET_MIN_DP.dp)
             .clip(shape)

@@ -285,7 +285,7 @@ private fun DayChip(
         onClick = onClick,
         haptic = haptic,
         role = Role.Tab,
-        contentDescription = if (selected) "$text，已选中" else text,
+        selected = selected,
         modifier = Modifier
             .heightIn(min = 36.dp)
             .clip(shape)

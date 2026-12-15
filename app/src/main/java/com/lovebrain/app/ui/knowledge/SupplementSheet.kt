@@ -317,6 +317,7 @@ private fun DateQuickChip(
         enabled = enabled,
         haptic = haptic,
         role = Role.RadioButton,
+        selected = selected,
         modifier = modifier
             .heightIn(min = AppDimens.TOUCH_TARGET_MIN_DP.dp)
             .clip(shape)
@@ -421,7 +422,8 @@ private fun InlineDatePickerPanel(
                             onClick = { onSelectDate(day.toString()) },
                             enabled = enabled,
                             haptic = !isSelected,
-                            role = Role.Button,
+                            role = Role.RadioButton,
+                            selected = isSelected,
                             contentDescription = day.toString(),
                             modifier = Modifier.weight(1f).heightIn(min = 38.dp)
                         ) {

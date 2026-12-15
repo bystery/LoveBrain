@@ -182,6 +182,7 @@ private fun AvatarTile(
         onClick = onClick,
         enabled = enabled,
         role = Role.RadioButton,
+        selected = selected,
         contentDescription = label,
         modifier = Modifier
             .fillMaxWidth()
@@ -212,6 +213,7 @@ internal fun PaletteSwatches(selected: Int, enabled: Boolean, onSelect: (Int) ->
                 enabled = enabled,
                 haptic = !isSelected,
                 role = Role.RadioButton,
+                selected = isSelected,
                 contentDescription = item.name,
                 modifier = Modifier.weight(1f).heightIn(min = 48.dp)
             ) {
@@ -291,6 +293,7 @@ private fun PickerChip(text: String, selected: Boolean, enabled: Boolean, onClic
         enabled = enabled,
         haptic = !selected,
         role = Role.RadioButton,
+        selected = selected,
         modifier = modifier
             .heightIn(min = 36.dp)
             .clip(shape)

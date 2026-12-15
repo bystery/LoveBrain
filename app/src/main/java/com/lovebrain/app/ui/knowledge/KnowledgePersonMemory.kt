@@ -33,6 +33,7 @@ import androidx.compose.ui.draw.drawBehind
 import androidx.compose.ui.draw.rotate
 import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.lerp
 import androidx.compose.ui.graphics.vector.ImageVector
 import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.text.style.TextOverflow
@@ -258,14 +259,14 @@ private fun MemoryRow(memory: MemoryItem) {
     }
 }
 
-/** 记忆状态：「计划中 / 已发生 / 已取消」沿用工程既有的语义色。 */
+/** 记忆状态：「计划中 / 已发生 / 已取消」沿用工程既有的语义色；计划中文字温和加深以保障对比度。 */
 @Composable
 private fun MemoryStatusPill(status: MemoryStatus) {
     val palette = LoveBrainTheme.colors
     val label: String
     val color: Color
     when (status) {
-        MemoryStatus.PLANNED -> { label = "计划中"; color = palette.warning }
+        MemoryStatus.PLANNED -> { label = "计划中"; color = lerp(palette.warning, palette.dark, 0.35f) }
         MemoryStatus.OCCURRED -> { label = "已发生"; color = palette.success }
         MemoryStatus.CANCELLED -> { label = "已取消"; color = palette.textHint }
     }

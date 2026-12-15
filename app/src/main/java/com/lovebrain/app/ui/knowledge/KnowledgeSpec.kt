@@ -1206,18 +1206,18 @@ internal object KnowledgeSpec {
         1f to Color(0xFF362639).copy(alpha = SHADE_RIGHT_2)
     )
 
-    /** 底部压暗 `.hero:after`（置顶大卡）。 */
+    /** 底部压暗 `.hero:after`（置顶大卡；第二止点抬至 0.40 保障浅色人物卡白字姓名可读性）。 */
     fun heroBottomShade(): Brush = Brush.verticalGradient(
         0.31f to Color.Transparent,
-        0.46f to Color(0xFF2C202C).copy(alpha = 0x10 / 255f),
+        0.46f to Color(0xFF2C202C).copy(alpha = 0.40f),
         0.76f to Color(0xFF352536).copy(alpha = 0x96 / 255f),
         1f to Color(0xFF302333).copy(alpha = 0xE8 / 255f)
     )
 
-    /** 底部压暗 `.card:after`（双列小卡）。 */
+    /** 底部压暗 `.card:after`（双列小卡；第二止点抬至 0.40 保障浅色人物卡白字姓名可读性）。 */
     fun gridBottomShade(): Brush = Brush.verticalGradient(
         0.29f to Color.Transparent,
-        0.43f to Color(0xFF302331).copy(alpha = 0x0A / 255f),
+        0.43f to Color(0xFF302331).copy(alpha = 0.40f),
         0.67f to Color(0xFF302333).copy(alpha = 0x96 / 255f),
         1f to Color(0xFF302333).copy(alpha = 0xEB / 255f)
     )

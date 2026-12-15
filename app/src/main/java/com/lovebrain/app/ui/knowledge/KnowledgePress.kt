@@ -18,6 +18,7 @@ import androidx.compose.ui.graphics.vector.ImageVector
 import androidx.compose.ui.platform.LocalView
 import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.semantics.contentDescription
+import androidx.compose.ui.semantics.selected
 import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.unit.Dp
 import com.lovebrain.app.core.designsystem.LoveBrainHaptics
@@ -39,6 +40,7 @@ fun PressScaleBox(
     modifier: Modifier = Modifier,
     enabled: Boolean = true,
     role: Role? = null,
+    selected: Boolean? = null,
     contentDescription: String? = null,
     contentAlignment: Alignment = Alignment.Center,
     haptic: Boolean = false,
@@ -70,7 +72,10 @@ fun PressScaleBox(
                     onClick()
                 }
             )
-            .semantics { if (contentDescription != null) this.contentDescription = contentDescription },
+            .semantics {
+                if (contentDescription != null) this.contentDescription = contentDescription
+                if (selected != null) this.selected = selected
+            },
         contentAlignment = contentAlignment
     ) {
         content()

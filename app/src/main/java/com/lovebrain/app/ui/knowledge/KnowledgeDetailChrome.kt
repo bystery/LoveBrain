@@ -37,8 +37,6 @@ import androidx.compose.ui.layout.onPlaced
 import androidx.compose.ui.layout.positionInParent
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.semantics.Role
-import androidx.compose.ui.semantics.selected
-import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.IntOffset
@@ -246,11 +244,11 @@ private fun TabPill(chip: DetailTabChip, selected: Boolean, onClick: () -> Unit,
     PressScaleBox(
         onClick = onClick,
         role = Role.Tab,
+        selected = selected,
         modifier = modifier
             .heightIn(min = KnowledgeSpec.TAB_HEIGHT)
             .clip(shape)
             .testTag("${KnowledgeTags.TAB_CHIP}${chip.tab.name}")
-            .semantics { this.selected = selected }
     ) {
         Row(
             modifier = Modifier

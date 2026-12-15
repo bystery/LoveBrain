@@ -698,6 +698,7 @@ private fun MiniFilterChip(
         enabled = enabled,
         haptic = haptic,
         role = Role.RadioButton,
+        selected = selected,
         modifier = Modifier
             .heightIn(min = 36.dp)
             .clip(shape)
@@ -731,6 +732,7 @@ private fun MemoryStatusOptionChip(
         enabled = enabled,
         haptic = haptic,
         role = Role.RadioButton,
+        selected = selected,
         modifier = modifier
             .heightIn(min = AppDimens.TOUCH_TARGET_MIN_DP.dp)
             .clip(shape)
