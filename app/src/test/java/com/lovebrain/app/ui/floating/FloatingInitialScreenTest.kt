@@ -7,11 +7,13 @@ import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.platform.testTag
+import androidx.compose.ui.test.assertCountEquals
 import androidx.compose.ui.test.assertIsDisplayed
 import androidx.compose.ui.test.assertIsEnabled
 import androidx.compose.ui.test.assertIsNotEnabled
 import androidx.compose.ui.test.hasSetTextAction
 import androidx.compose.ui.test.junit4.createComposeRule
+import androidx.compose.ui.test.onAllNodesWithText
 import androidx.compose.ui.test.onNodeWithContentDescription
 import androidx.compose.ui.test.onNodeWithTag
 import androidx.compose.ui.test.onNodeWithText
@@ -184,7 +186,7 @@ class FloatingInitialScreenTest {
         // 顶部可编辑输入框保留，100% 宽度展示文案，底部按钮与 resizeHandle 同行就位
         rule.onNodeWithContentDescription("输入想分享的事情…").assertIsDisplayed()
         rule.onNodeWithText(sampleResults[0].text).assertIsDisplayed()
-        rule.onNodeWithText("延展路径").assertIsDisplayed()
+        rule.onAllNodesWithText("延展路径").assertCountEquals(sampleResults.size)
         rule.onNodeWithText("← 改条件").assertIsDisplayed()
         rule.onNodeWithText("换一批").assertIsDisplayed()
         rule.onNodeWithTag(TEST_RESIZE_HANDLE).assertIsDisplayed()
