@@ -126,10 +126,10 @@ internal fun bubbleSnapDurationMs(
     targetY: Int,
     screenW: Int
 ): Long {
-    if (startX == targetX && startY == targetY) return BUBBLE_SNAP_MIN_MS
+    if (screenW <= 0 || (startX == targetX && startY == targetY)) return BUBBLE_SNAP_MIN_MS
     val dist = hypot((targetX - startX).toDouble(), (targetY - startY).toDouble())
     if (!dist.isFinite() || dist <= 0.0) return BUBBLE_SNAP_MIN_MS
-    val refDist = (screenW.coerceAtLeast(1) * 0.45).coerceAtLeast(1.0)
+    val refDist = (screenW * 0.45).coerceAtLeast(1.0)
     val fraction = (dist / refDist).coerceIn(0.0, 1.0)
     return (BUBBLE_SNAP_MIN_MS + (BUBBLE_SNAP_MAX_MS - BUBBLE_SNAP_MIN_MS) * fraction).roundToInt().toLong()
 }
@@ -170,9 +170,10 @@ internal class BubbleVelocityTracker(
         if (nowMs - last.uptimeMs > maxIdleGapMs) return 0f to 0f
         var sumDx = 0f
         var sumDy = 0f
-        for (sample in samples) {
-            sumDx += sample.dx
-            sumDy += sample.dy
+        // 首条样本的位移发生在 first.uptimeMs 之前，[first, last] 区间内仅累加第 2 条起的位移
+        for (i in 1 until samples.size) {
+            sumDx += samples[i].dx
+            sumDy += samples[i].dy
         }
         val dtSec = dtMs / 1000f
         return (sumDx / dtSec) to (sumDy / dtSec)

@@ -313,8 +313,7 @@ private fun PanelBody(
                         animationSpec = tween(
                             durationMillis = LoveBrainMotion.SELECTION_MS,
                             easing = LoveBrainMotion.StandardEasing
-                        ),
-                        label = "floatingScreenContentSize"
+                        )
                     )
             ) {
                 Crossfade(

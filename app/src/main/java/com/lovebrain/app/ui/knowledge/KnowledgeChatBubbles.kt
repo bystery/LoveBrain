@@ -31,12 +31,12 @@ import com.lovebrain.app.model.UserProfile
 
 /** 日期头：两侧各一段 22% 宽的细线，文字居中夹在中间。 */
 @Composable
-internal fun ChatDayHeader(day: String) {
+internal fun ChatDayHeader(day: String, modifier: Modifier = Modifier) {
     val rule = Modifier
         .height(KnowledgeSpec.CHAT_DAY_RULE_HEIGHT)
         .background(KnowledgeSpec.CHAT_DAY_RULE)
     Row(
-        modifier = Modifier
+        modifier = modifier
             .fillMaxWidth()
             .padding(top = KnowledgeSpec.CHAT_DAY_TOP, bottom = KnowledgeSpec.CHAT_DAY_BOTTOM),
         verticalAlignment = Alignment.CenterVertically

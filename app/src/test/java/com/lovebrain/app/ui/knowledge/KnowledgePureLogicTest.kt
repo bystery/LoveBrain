@@ -246,6 +246,9 @@ class KnowledgePureLogicTest {
         }
     }
 
+    private fun TimelineDay.ids(): List<String> = entries.ids()
+
+    @JvmName("timelineDayListIds")
     private fun List<TimelineDay>.ids(): List<String> = flatMap { it.entries.ids() }
 
     @Test
@@ -426,8 +429,15 @@ class KnowledgePureLogicTest {
     fun `search and day filters keep the woven order and drop empty days`() {
         val days = mergeTimelineDays(
             chats = listOf(
-                ChatGroup("2026-11-26", listOf(chat("m1", "09:00", "早安"), chat("m2", "15:00", "晚上吃寿喜烧"))),
-                ChatGroup("2026-11-25", listOf(chat("m3", "09:00", "早安")))
+                ChatGroup("2026-11-26", listOf(chat("m1", "09:00", "早安"), chat("m2", "15:00", "晚上见，吃寿喜烧"))),
+                ChatGroup(
+                    "2026-11-25",
+                    listOf(
+                        message("2026-11-25", "m3", "早安").copy(
+                            epochMillis = OffsetDateTime.parse("2026-11-25T09:00+08:00").toInstant().toEpochMilli()
+                        )
+                    )
+                )
             ),
             supplements = listOf(
                 supplement("s1", "2026-11-26", "见了面", SupplementKind.MEET, createdAtMillis = at("10:00")),

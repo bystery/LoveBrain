@@ -71,7 +71,10 @@ import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.IntOffset
 import androidx.compose.ui.unit.dp
+import androidx.compose.ui.unit.isSpecified
 import androidx.compose.ui.unit.sp
+import kotlinx.coroutines.coroutineScope
+import kotlinx.coroutines.launch
 import com.lovebrain.app.R
 import com.lovebrain.app.core.designsystem.LbIcons
 import com.lovebrain.app.core.designsystem.LoveBrainHaptics
@@ -216,14 +219,14 @@ private fun PanelHeaderSegmentedTabs(
         if (!targetX.isSpecified || !targetWidth.isSpecified) return@LaunchedEffect
         val liveX = tabBounds[activeScreen]?.let { with(density) { it.x.x.toDp() } } ?: targetX
         val liveWidth = tabBounds[activeScreen]?.let { with(density) { it.width.toDp() } } ?: targetWidth
-        val prevX = pillOffsetX.targetState
-        val prevWidth = pillWidth.targetState
+        val prevX = pillOffsetX.targetValue
+        val prevWidth = pillWidth.targetValue
         val boundsChanged = !prevX.isSpecified || !prevWidth.isSpecified || targetX != prevX || targetWidth != prevWidth
         val springSpec = LoveBrainMotion.snappySpring<Dp>()
         when {
-            boundsChanged && measured -> {
-                pillOffsetX.animateTo(targetX, animationSpec = springSpec)
-                pillWidth.animateTo(targetWidth, animationSpec = springSpec)
+            boundsChanged && measured -> coroutineScope {
+                launch { pillOffsetX.animateTo(targetX, animationSpec = springSpec) }
+                launch { pillWidth.animateTo(targetWidth, animationSpec = springSpec) }
             }
             boundsChanged || measured -> {
                 pillOffsetX.snapTo(liveX)
