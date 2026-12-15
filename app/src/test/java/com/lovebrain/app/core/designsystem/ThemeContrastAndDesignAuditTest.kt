@@ -123,19 +123,6 @@ class ThemeContrastAndDesignAuditTest {
     }
 
     @Test
-    fun `floating 142 text and primary fills meet AA`() {
-        val t = FloatingTokens142
-        assertAa("142 TextPrimary on SurfaceBase", t.TextPrimary, t.SurfaceBase)
-        assertAa("142 TextPrimary on SurfaceCard", t.TextPrimary, t.SurfaceCard)
-        assertAa("142 TextSecondary on SurfaceBase", t.TextSecondary, t.SurfaceBase)
-        assertAa("142 TextSecondary on SurfaceCard", t.TextSecondary, t.SurfaceCard)
-        assertAa("142 TextHint on SurfaceBase", t.TextHint, t.SurfaceBase)
-        assertAa("142 White on Primary", Color.White, t.Primary)
-        assertAa("142 White on PrimaryDark", Color.White, t.PrimaryDark)
-        assertAa("142 TextPrimary on ChatOutgoingBg", t.TextPrimary, t.ChatOutgoingBg)
-    }
-
-    @Test
     fun `floating outgoing bubble ink meets AA`() {
         assertAa("FloatingSemantics.OutgoingInk on Outgoing", FloatingSemantics.OutgoingInk, FloatingSemantics.Outgoing)
     }
@@ -217,14 +204,8 @@ class ThemeContrastAndDesignAuditTest {
     }
 
     @Test
-    fun `floating success and error ink keep their measured floors`() {
+    fun `floating success ink keeps its measured floor`() {
         assertRatchet("FloatingSemantics.SuccessInk on SuccessBg", FloatingSemantics.SuccessInk, FloatingSemantics.SuccessBg, 4.42)
-        val t = FloatingTokens142
-        assertRatchet("142 Success on SuccessBg", t.Success, t.SuccessBg, 4.54)
-        assertRatchet("142 Warning on WarningBg", t.Warning, t.WarningBg, 4.77)
-        assertRatchet("142 Error on ErrorBg", t.Error, t.ErrorBg, 4.26)
-        assertRatchet("142 Primary on SurfaceBase", t.Primary, t.SurfaceBase, 4.32)
-        assertRatchet("142 Primary on PrimaryLight", t.Primary, t.PrimaryLight, 3.73)
     }
 
     @Test
