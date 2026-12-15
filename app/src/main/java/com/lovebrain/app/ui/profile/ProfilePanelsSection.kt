@@ -3,6 +3,7 @@ package com.lovebrain.app.ui.profile
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
+import androidx.compose.foundation.interaction.MutableInteractionSource
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
@@ -20,6 +21,7 @@ import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material3.Icon
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.remember
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
@@ -29,12 +31,14 @@ import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import com.lovebrain.app.core.designsystem.LbIcons
 import com.lovebrain.app.core.designsystem.LoveBrainShadows
 import com.lovebrain.app.core.designsystem.LoveBrainTheme
 import com.lovebrain.app.core.designsystem.LoveBrainType
+import com.lovebrain.app.core.designsystem.loveBrainPress
 import com.lovebrain.app.feature.profile.ProfileCatalog
 import com.lovebrain.app.feature.profile.ProfileIntent
 import com.lovebrain.app.model.ProfileCategory
@@ -45,6 +49,7 @@ import com.lovebrain.app.ui.knowledge.CatalogSymbolSkin
 @OptIn(ExperimentalLayoutApi::class)
 @Composable
 internal fun ProfileIdentity(profile: UserProfile, onIntent: (ProfileIntent) -> Unit) {
+    val haptics = rememberProfileHaptics()
     val bio = listOfNotNull(
         profile.ageText.takeIf(String::isNotBlank)?.let { "${it}岁" },
         profile.city.takeIf(String::isNotBlank),
@@ -54,6 +59,7 @@ internal fun ProfileIdentity(profile: UserProfile, onIntent: (ProfileIntent) -> 
     Column(Modifier.fillMaxWidth().padding(start = 15.dp, end = 15.dp, top = 10.dp, bottom = 16.dp)) {
         FlowRow(
             horizontalArrangement = Arrangement.spacedBy(10.dp),
+            verticalArrangement = Arrangement.spacedBy(2.dp),
             modifier = Modifier.padding(bottom = 7.dp)
         ) {
             Text(
@@ -81,9 +87,13 @@ internal fun ProfileIdentity(profile: UserProfile, onIntent: (ProfileIntent) -> 
                     skin = ProfileSymbolSkin,
                     artSize = 56.dp,
                     onClick = {
+                        profileSelectionHaptic(haptics)
                         onIntent(if (picker == ProfilePicker.MBTI) ProfileIntent.OpenMbtiPicker else ProfileIntent.OpenZodiacPicker)
                     },
-                    modifier = Modifier.width(72.dp).testTag("profile_picker_${picker.name.lowercase()}")
+                    modifier = Modifier
+                        .width(72.dp)
+                        .loveBrainPress()
+                        .testTag("profile_picker_${picker.name.lowercase()}")
                 )
             }
         }
@@ -147,6 +157,7 @@ internal fun ProfilePanelsSection(profile: UserProfile, onEdit: (ProfileCategory
 @Composable
 private fun ProfilePanelRow(category: ProfileCategory, choices: List<String>, onClick: () -> Unit) {
     val palette = LoveBrainTheme.colors
+    val interaction = remember { MutableInteractionSource() }
     val icon = when (category) {
         ProfileCategory.INTERESTS -> LbIcons.Heart
         ProfileCategory.FAMILY -> LbIcons.Family
@@ -156,7 +167,14 @@ private fun ProfilePanelRow(category: ProfileCategory, choices: List<String>, on
         ProfileCategory.TAGS -> LbIcons.Tag
     }
     Row(
-        Modifier.fillMaxWidth().clickable(role = Role.Button, onClick = onClick)
+        Modifier.fillMaxWidth()
+            .profileSelectablePress(enabled = true, interactionSource = interaction)
+            .clickable(
+                interactionSource = interaction,
+                indication = null,
+                role = Role.Button,
+                onClick = onClick
+            )
             .testTag("profile_category_${category.wireKey}")
             .heightIn(min = 57.dp).padding(horizontal = 11.dp, vertical = 9.dp),
         horizontalArrangement = Arrangement.spacedBy(10.dp),
@@ -171,10 +189,18 @@ private fun ProfilePanelRow(category: ProfileCategory, choices: List<String>, on
         Column(Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(4.dp)) {
             Text(
                 category.title, color = palette.dark,
-                style = LoveBrainType.Body13.copy(fontSize = 14.sp, fontWeight = FontWeight(650))
+                style = LoveBrainType.Body13.copy(fontSize = 14.sp, fontWeight = FontWeight(650)),
+                maxLines = 1,
+                overflow = TextOverflow.Ellipsis
             )
             if (choices.isEmpty()) {
-                Text("点击选择", style = LoveBrainType.Button.copy(fontWeight = FontWeight.Normal), color = palette.textSecondary)
+                Text(
+                    "点击选择",
+                    style = LoveBrainType.Button.copy(fontWeight = FontWeight.Normal),
+                    color = palette.textSecondary,
+                    maxLines = 1,
+                    overflow = TextOverflow.Ellipsis
+                )
             } else {
                 FlowRow(horizontalArrangement = Arrangement.spacedBy(4.dp), verticalArrangement = Arrangement.spacedBy(4.dp)) {
                     val summary = choices.take(3) + if (choices.size > 3) listOf("+${choices.size - 3}") else emptyList()

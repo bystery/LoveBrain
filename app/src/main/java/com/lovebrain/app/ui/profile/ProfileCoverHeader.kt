@@ -6,8 +6,6 @@ import androidx.compose.animation.core.spring
 import androidx.compose.foundation.Image
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
-import androidx.compose.foundation.clickable
-import androidx.compose.foundation.interaction.MutableInteractionSource
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Row
@@ -40,6 +38,7 @@ import androidx.compose.ui.input.nestedscroll.NestedScrollSource
 import androidx.compose.ui.layout.ContentScale
 import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.semantics.Role
+import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.IntOffset
 import androidx.compose.ui.unit.IntSize
@@ -47,11 +46,9 @@ import androidx.compose.ui.unit.Velocity
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import com.lovebrain.app.core.designsystem.LbIcons
-import com.lovebrain.app.core.designsystem.LoveBrainGlass
 import com.lovebrain.app.core.designsystem.LoveBrainShadows
 import com.lovebrain.app.core.designsystem.LoveBrainTheme
 import com.lovebrain.app.core.designsystem.LoveBrainType
-import com.lovebrain.app.core.designsystem.loveBrainPress
 import com.lovebrain.app.domain.prompt.AssetRegistry
 import com.lovebrain.app.ui.knowledge.KnowledgeImageState
 import com.lovebrain.app.ui.knowledge.rememberKnowledgeImage
@@ -129,29 +126,36 @@ internal fun profileWallpaperCrop(image: IntSize, width: Float, seamY: Float): P
 @Composable
 internal fun ProfileEditPill(modifier: Modifier, onClick: () -> Unit) {
     val palette = LoveBrainTheme.colors
-    Row(
-        modifier.clip(CircleShape)
-            .background(Brush.verticalGradient(listOf(
-                Color.White.copy(alpha = 0.20f),
-                palette.dusk.copy(alpha = 0.44f)
-            )))
-            .border(1.dp, palette.accent.copy(alpha = 0.35f), CircleShape)
-            .loveBrainPress()
-            .clickable(
-                interactionSource = remember { MutableInteractionSource() },
-                indication = null,
-                role = Role.Button,
-                onClick = onClick
+    ProfilePressButton(
+        onClick = onClick,
+        role = Role.Button,
+        modifier = modifier
+            .clip(CircleShape)
+            .background(
+                Brush.verticalGradient(
+                    listOf(
+                        Color.White.copy(alpha = 0.20f),
+                        palette.dusk.copy(alpha = 0.44f)
+                    )
+                )
             )
-            .heightIn(min = 48.dp).padding(horizontal = 13.dp, vertical = 7.dp),
-        horizontalArrangement = Arrangement.spacedBy(5.dp),
-        verticalAlignment = Alignment.CenterVertically
+            .border(1.dp, palette.accent.copy(alpha = 0.35f), CircleShape)
+            .heightIn(min = 48.dp)
+            .padding(horizontal = 13.dp, vertical = 7.dp)
     ) {
-        Icon(LbIcons.Edit, contentDescription = null, modifier = Modifier.size(13.dp), tint = Color.White)
-        Text(
-            "编辑资料", color = Color.White,
-            style = LoveBrainType.Button.copy(fontSize = 11.sp, shadow = LoveBrainShadows.CoverTextSoft)
-        )
+        Row(
+            horizontalArrangement = Arrangement.spacedBy(5.dp),
+            verticalAlignment = Alignment.CenterVertically
+        ) {
+            Icon(LbIcons.Edit, contentDescription = null, modifier = Modifier.size(13.dp), tint = Color.White)
+            Text(
+                "编辑资料",
+                color = Color.White,
+                style = LoveBrainType.Button.copy(fontSize = 11.sp, shadow = LoveBrainShadows.CoverTextSoft),
+                maxLines = 1,
+                overflow = TextOverflow.Ellipsis
+            )
+        }
     }
 }
 
