@@ -208,7 +208,7 @@ class FloatingPanelTest {
             assertEquals(listOf<FloatingIntent>(FloatingIntent.SwitchScreen(PanelScreen.RESULTS)), intents)
             state = settle(state, intents.last())
         }
-        rule.onNodeWithText("暂无候选回复，左右滑动回到消息页添加消息").assertIsDisplayed()
+        rule.onNodeWithText("暂无候选回复，可切到顶部「消息」添加对话").assertIsDisplayed()
 
         // RESULTS → MESSAGES → INITIAL
         intents.clear()
@@ -247,7 +247,7 @@ class FloatingPanelTest {
         rule.runOnIdle { assertEquals(FloatingIntent.CloseSettings, intents.last()) }
         rule.runOnIdle { state = state.copy(screen = PanelScreen.RESULTS) }
         rule.onNodeWithTag(HEADER_TAB_TAG_PREFIX + PanelScreen.RESULTS.name).assertIsDisplayed().assertIsSelected()
-        rule.onNodeWithText("暂无候选回复，左右滑动回到消息页添加消息").assertIsDisplayed()
+        rule.onNodeWithText("暂无候选回复，可切到顶部「消息」添加对话").assertIsDisplayed()
     }
 
     @Test
@@ -398,7 +398,7 @@ class FloatingPanelTest {
     }
 
     @Test
-    fun `the small delete button removes a message and the undo row can restore it`() {
+    fun `swiping a message removes it and the undo row can restore it`() {
         val message = CapturedMessage("m1", MessageRole.OTHER, "今天下班比较晚")
         var state by mutableStateOf(
             FloatingUiState(
@@ -410,7 +410,11 @@ class FloatingPanelTest {
         )
         mount { state }
 
-        rule.onNodeWithTag(MESSAGE_DELETE_TAG_PREFIX + message.id, useUnmergedTree = true).performClick()
+        // 新需求移除旧裸露删除按钮，改为左滑删除（对方消息左滑越过 56dp 阈值触发 RemoveMessage）
+        rule.onNodeWithTag(MESSAGE_DELETE_TAG_PREFIX + message.id, useUnmergedTree = true).assertDoesNotExist()
+        val swipeDistance = with(rule.density) { 96.dp.toPx() }
+        rule.onNodeWithTag(FloatingTags.MESSAGE + message.id, useUnmergedTree = true)
+            .performTouchInput { swipe(center, center - Offset(swipeDistance, 0f), durationMillis = 300) }
         rule.runOnIdle {
             assertEquals(listOf(FloatingIntent.RemoveMessage(message.id)), intents)
             assertEquals(0, inputRequests)
@@ -449,8 +453,9 @@ class FloatingPanelTest {
     @Test
     fun `share tags stay inside the adaptive panel and their selected state remains actionable`() {
         val capPx = with(rule.density) { 420.dp.toPx().toInt() }
+        val copiedTexts = mutableListOf<String>()
         var state by mutableStateOf(FloatingUiState(activePerson = person, providerReady = true))
-        mount(maxHeightCapPx = { capPx }) { state }
+        mount(maxHeightCapPx = { capPx }, onCopy = { copiedTexts += it }) { state }
 
         val pane = rule.onNodeWithTag(FloatingTags.ADVICE)
         val relation = rule.onNodeWithContentDescription("当前阶段 待了解")
@@ -475,16 +480,23 @@ class FloatingPanelTest {
             )
         }
         assertTrue("结果态面板高度不得超过封顶高度", panelBounds().height <= capPx + 2f)
-        relation.assertIsDisplayed()
-        entry.assertIsDisplayed().performClick()
-        rule.onNodeWithContentDescription("复制第 1 条分享建议").assertIsDisplayed()
+        // 分享结果进入独立面板（ShareResultsPanel），隐藏关系圆圈、建议盒与底部 #标签栏，无独立复制方块
+        relation.assertDoesNotExist()
+        pane.assertDoesNotExist()
+        entry.assertDoesNotExist()
+        rule.onNodeWithContentDescription("复制第 1 条分享建议").assertDoesNotExist()
+
+        rule.onNodeWithTag(InitialShareTags.RESULT_ITEM + 0).assertIsDisplayed().performClick()
+        rule.runOnIdle { assertEquals(listOf("今天发现了一家有趣的店"), copiedTexts) }
+
+        rule.onNodeWithTag(InitialShareTags.BACK_TO_TAGS).assertIsDisplayed().performClick()
         rule.runOnIdle {
             assertEquals(
                 listOf(
                     FloatingIntent.OpenShareTags,
                     FloatingIntent.ToggleShareType("生活趣事"),
                     FloatingIntent.GenerateShare,
-                    FloatingIntent.OpenShareTags
+                    FloatingIntent.BackToShareTags
                 ),
                 intents
             )
@@ -554,15 +566,27 @@ class FloatingPanelTest {
 
     @Test
     fun `all writable settings emit persistence intents alongside the live opacity preview`() {
-        mount(
+        var state by mutableStateOf(
             FloatingUiState(
                 activePerson = person,
                 screen = PanelScreen.SETTINGS,
+                intentionDraft = "周末见面",
                 settings = FloatingSettings(persistentIntention = PersistentIntention("周末见面", false))
             )
         )
+        mount { state }
+
         rule.onNodeWithContentDescription("启用持续意图").performScrollTo().performClick()
-        rule.onNodeWithText("清空意图").performScrollTo().performClick()
+        rule.runOnIdle {
+            assertEquals(listOf<FloatingIntent>(FloatingIntent.TogglePersistentIntention(true)), intents)
+            state = state.copy(
+                settings = state.settings.copy(
+                    persistentIntention = state.settings.persistentIntention.copy(enabled = true)
+                )
+            )
+        }
+        rule.waitForIdle()
+        rule.onNodeWithContentDescription("清空持续意图").performScrollTo().performClick()
         rule.onNodeWithTag(FloatingTags.OPACITY).performScrollTo()
             .performSemanticsAction(SemanticsActions.SetProgress) { it(35f) }
         rule.onNodeWithText("大").performScrollTo().performClick()
@@ -572,7 +596,7 @@ class FloatingPanelTest {
             assertEquals(
                 listOf(
                     FloatingIntent.TogglePersistentIntention(true),
-                    FloatingIntent.ClearPersistentIntention,
+                    FloatingIntent.ClearPersistentIntentionSilent,
                     FloatingIntent.UpdateBackdropOpacity(65),
                     FloatingIntent.UpdateBubbleSize(BubbleSizeTier.LARGE_DP),
                     FloatingIntent.UpdateReplyCardLayout(ReplyCardLayout.HORIZONTAL)
@@ -696,6 +720,7 @@ class FloatingPanelTest {
 
     private fun mount(
         maxHeightCapPx: () -> Int = { 0 },
+        onCopy: (String) -> Unit = {},
         state: () -> FloatingUiState
     ) {
         rule.setContent {
@@ -704,7 +729,7 @@ class FloatingPanelTest {
                     state(),
                     PanelInputEvents({ inputRequests++ }, { _, _ -> }),
                     onIntent = { intents += it },
-                    onCopy = {},
+                    onCopy = onCopy,
                     onOpenAppPage = { navigations++ },
                     onCollapse = { collapses++ },
                     onMove = { x, y -> movement += Offset(x, y) },
