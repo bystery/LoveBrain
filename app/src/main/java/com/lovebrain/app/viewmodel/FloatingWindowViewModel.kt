@@ -552,18 +552,20 @@ class FloatingWindowViewModel(
                 // 生成在途时上面已停掉并按预览回滚——此刻要么还是 Editing，要么已是上一代旧结果
                 is RoundState.Results -> state.copy(
                     screen = PanelScreen.MESSAGES,
+                    confirmDiscardRoundId = null,
                     advisorNoteDraft = "",
                     editingAdvisorNote = false,
                     lastError = null
                 )
                 is RoundState.Editing -> state.copy(
                     screen = PanelScreen.MESSAGES,
+                    confirmDiscardRoundId = null,
                     lastError = null
                 )
                 RoundState.Empty -> if (allowEmptyToMessages) {
-                    state.copy(screen = PanelScreen.MESSAGES, lastError = null)
+                    state.copy(screen = PanelScreen.MESSAGES, confirmDiscardRoundId = null, lastError = null)
                 } else {
-                    state.copy(screen = PanelScreen.INITIAL, lastError = null)
+                    state.copy(screen = PanelScreen.INITIAL, confirmDiscardRoundId = null, lastError = null)
                 }
             }
         }

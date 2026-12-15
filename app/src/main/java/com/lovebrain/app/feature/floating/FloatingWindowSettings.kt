@@ -170,7 +170,7 @@ internal class FloatingWindowSettings(
                     settings = cur.settings.copy(persistentIntention = updated),
                     intentionDraft = updated.text,
                     intentionSaving = false,
-                    intentionSaveReceipt = if (!toggled || receiptOnUnchangedToggle) {
+                    intentionSaveReceipt = if (!silent && (!toggled || receiptOnUnchangedToggle)) {
                         cur.intentionSaveReceipt + 1
                     } else {
                         cur.intentionSaveReceipt
