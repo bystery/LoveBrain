@@ -47,6 +47,7 @@ import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.graphicsLayer
+import androidx.compose.ui.graphics.lerp
 import androidx.compose.ui.platform.LocalView
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.semantics.Role
@@ -541,7 +542,7 @@ private fun ResultActions(
                 Text(
                     "消息已更新，请重生成",
                     style = PanelMicro,
-                    color = palette.warning,
+                    color = lerp(palette.warning, palette.dark, 0.35f),
                     maxLines = 1,
                     overflow = TextOverflow.Ellipsis
                 )
@@ -647,7 +648,6 @@ private fun ReplyCard(
 ) {
     val palette = LoveBrainTheme.colors
     val surfaceAlpha = LocalPanelSurfaceAlpha.current
-    val view = LocalView.current
     val cardShape = RoundedCornerShape(ReplyCardDimens.CardRadius)
     val selectionAnimSpec = tween<Float>(
         durationMillis = LoveBrainMotion.SELECTION_MS,
@@ -696,13 +696,7 @@ private fun ReplyCard(
                 selected = selected,
                 enabled = enabled,
                 role = Role.Button,
-                onClick = {
-                    // 方案 B 触觉：仅选中并复制新候选时给轻震；取消选中不震动
-                    if (!selected) {
-                        LoveBrainHaptics.success(view)
-                    }
-                    onIntent(FloatingIntent.TapCandidate(candidate.id))
-                }
+                onClick = { onIntent(FloatingIntent.TapCandidate(candidate.id)) }
             )
             .padding(horizontal = ReplyCardDimens.RowHPad, vertical = ReplyCardDimens.RowVPad),
         verticalAlignment = Alignment.CenterVertically,
