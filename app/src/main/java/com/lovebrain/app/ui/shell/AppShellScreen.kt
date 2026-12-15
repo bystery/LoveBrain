@@ -2,12 +2,14 @@ package com.lovebrain.app.ui.shell
 
 import androidx.activity.compose.BackHandler
 import androidx.annotation.StringRes
+import androidx.compose.animation.Crossfade
 import androidx.compose.animation.core.animateFloatAsState
 import androidx.compose.animation.core.tween
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.interaction.MutableInteractionSource
+import androidx.compose.foundation.interaction.collectIsPressedAsState
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.BoxWithConstraints
@@ -38,6 +40,7 @@ import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.Brush
+import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.graphics.vector.ImageVector
 import androidx.compose.ui.platform.LocalHapticFeedback
 import androidx.compose.ui.res.stringResource
@@ -170,16 +173,26 @@ fun AppShellScreen(
                 .consumeWindowInsets(innerPadding)
                 // 状态栏安全区不由壳层垫：首页封面、我的页壁纸、抽屉遮罩都要通顶，各页面自己让位
         ) {
-            when (shellState.route) {
-                AppRoute.Home -> HomeRoute(
-                    viewModel = homeVm,
-                    onStatusBarDarkIconsChange = onHomeStatusBarDarkIconsChange
-                )
-                is AppRoute.Knowledge -> KnowledgeRoute(viewModel = knowledgeVm)
-                AppRoute.Profile -> ProfileRoute(
-                    viewModel = profileVm,
-                    onStatusBarDarkIconsChange = onProfileStatusBarDarkIconsChange
-                )
+            Crossfade(
+                targetState = shellState.route.destination,
+                modifier = Modifier.fillMaxSize(),
+                animationSpec = tween(
+                    durationMillis = LoveBrainMotion.SELECTION_MS,
+                    easing = LoveBrainMotion.StandardEasing
+                ),
+                label = "shell tab crossfade"
+            ) { destination ->
+                when (destination) {
+                    MainDestination.HOME -> HomeRoute(
+                        viewModel = homeVm,
+                        onStatusBarDarkIconsChange = onHomeStatusBarDarkIconsChange
+                    )
+                    MainDestination.KNOWLEDGE -> KnowledgeRoute(viewModel = knowledgeVm)
+                    MainDestination.PROFILE -> ProfileRoute(
+                        viewModel = profileVm,
+                        onStatusBarDarkIconsChange = onProfileStatusBarDarkIconsChange
+                    )
+                }
             }
         }
     }
@@ -215,7 +228,7 @@ private fun BottomNavigationBar(
     val activeIndex = NAV_ITEMS.indexOfFirst { it.destination == active }
     val indicatorIndex by animateFloatAsState(
         targetValue = activeIndex.toFloat(),
-        animationSpec = tween(LoveBrainMotion.SELECTION_MS),
+        animationSpec = LoveBrainMotion.snappySpring(),
         label = "bottom navigation selection"
     )
     // Why: 底部占位取 max(系统导航栏 inset, 13dp 保底)——手势/三键机型用系统 inset、不与保底高度叠加；
@@ -308,9 +321,19 @@ private fun NavButton(
     val palette = LoveBrainTheme.colors
     val contentColor = if (selected) palette.accent else palette.navBarLabel
     val interaction = remember { MutableInteractionSource() }
+    val pressed by interaction.collectIsPressedAsState()
+    val scale by animateFloatAsState(
+        targetValue = if (pressed && enabled) LoveBrainMotion.SCALE_PRESS else 1f,
+        animationSpec = LoveBrainMotion.press(pressed && enabled),
+        label = "navButtonPressScale"
+    )
     Box(
         modifier = modifier
             .height(48.dp)
+            .graphicsLayer {
+                scaleX = scale
+                scaleY = scale
+            }
             .clip(RoundedCornerShape(ShellNavTokens.BUTTON_RADIUS))
             .semantics { this.selected = selected }
             .clickable(

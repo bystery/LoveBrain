@@ -1,7 +1,9 @@
 package com.lovebrain.app.ui.floating
 
+import androidx.compose.animation.animateColorAsState
 import androidx.compose.animation.core.RepeatMode
 import androidx.compose.animation.core.animateFloat
+import androidx.compose.animation.core.animateFloatAsState
 import androidx.compose.animation.core.infiniteRepeatable
 import androidx.compose.animation.core.rememberInfiniteTransition
 import androidx.compose.animation.core.tween
@@ -48,6 +50,7 @@ import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.platform.LocalView
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.semantics.Role
+import androidx.compose.ui.semantics.clearAndSetSemantics
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
@@ -55,10 +58,12 @@ import androidx.compose.ui.unit.sp
 import com.lovebrain.app.ReplyCardLayout
 import com.lovebrain.app.core.designsystem.LbIcons
 import com.lovebrain.app.core.designsystem.LoveBrainHaptics
+import com.lovebrain.app.core.designsystem.LoveBrainMotion
 import com.lovebrain.app.core.designsystem.LoveBrainPalette
 import com.lovebrain.app.core.designsystem.LoveBrainTheme
 import com.lovebrain.app.core.designsystem.LoveBrainType
 import com.lovebrain.app.core.designsystem.MotionTokens
+import com.lovebrain.app.core.designsystem.loveBrainPress
 import com.lovebrain.app.core.designsystem.loveBrainTabIndicator
 import com.lovebrain.app.feature.floating.FloatingIntent
 import com.lovebrain.app.feature.floating.FloatingUiState
@@ -327,14 +332,6 @@ private fun VerticalReplyList(
                     )
                 }
                 Box(Modifier.fillMaxWidth()) {
-                    if (selected) {
-                        Box(
-                            Modifier
-                                .matchParentSize()
-                                .padding(start = 1.dp)
-                                .background(palette.selected.copy(alpha = surfaceAlpha))
-                        )
-                    }
                     ReplyCard(
                         candidate = candidate,
                         selected = selected,
@@ -408,7 +405,10 @@ private fun ThinkingCard() {
         val dotAlpha by pulse.animateFloat(
             initialValue = 1f,
             targetValue = 0.35f,
-            animationSpec = infiniteRepeatable(tween(600), RepeatMode.Reverse),
+            animationSpec = infiniteRepeatable(
+                tween(600, easing = LoveBrainMotion.StandardEasing),
+                RepeatMode.Reverse
+            ),
             label = "thinkingDotAlpha"
         )
         Box(
@@ -617,17 +617,46 @@ private fun ReplyCard(
 ) {
     val palette = LoveBrainTheme.colors
     val surfaceAlpha = LocalPanelSurfaceAlpha.current
+    val view = LocalView.current
     val cardShape = RoundedCornerShape(ReplyCardDimens.CardRadius)
+    val selectionAnimSpec = tween<Float>(
+        durationMillis = LoveBrainMotion.SELECTION_MS,
+        easing = LoveBrainMotion.StandardEasing
+    )
+    val selectionColorSpec = tween<Color>(
+        durationMillis = LoveBrainMotion.SELECTION_MS,
+        easing = LoveBrainMotion.StandardEasing
+    )
+    val selectionProgress by animateFloatAsState(
+        targetValue = if (selected) 1f else 0f,
+        animationSpec = selectionAnimSpec,
+        label = "replySelectionProgress"
+    )
+    val targetFill = if (selected) palette.selected.copy(alpha = surfaceAlpha) else palette.card.copy(alpha = surfaceAlpha)
+    val animatedFill by animateColorAsState(
+        targetValue = targetFill,
+        animationSpec = selectionColorSpec,
+        label = "replyCardFill"
+    )
+    val targetBorder = if (selected) palette.action else palette.line
+    val animatedBorder by animateColorAsState(
+        targetValue = targetBorder,
+        animationSpec = selectionColorSpec,
+        label = "replyCardBorder"
+    )
     val containerModifier = if (boundedHeight) {
-        val fill = if (selected) palette.selected.copy(alpha = surfaceAlpha) else palette.card.copy(alpha = surfaceAlpha)
         modifier
             .width(ReplyCardDimens.Width)
             .heightIn(min = 38.dp)
+            .loveBrainPress(enabled)
             .clip(cardShape)
-            .background(fill)
-            .border(1.dp, if (selected) palette.action else palette.line, cardShape)
+            .background(animatedFill)
+            .border(1.dp, animatedBorder, cardShape)
     } else {
-        modifier.fillMaxWidth()
+        modifier
+            .fillMaxWidth()
+            .loveBrainPress(enabled)
+            .background(animatedFill)
     }
 
     Row(
@@ -637,19 +666,29 @@ private fun ReplyCard(
                 selected = selected,
                 enabled = enabled,
                 role = Role.Button,
-                onClick = { onIntent(FloatingIntent.TapCandidate(candidate.id)) }
+                onClick = {
+                    LoveBrainHaptics.threshold(view)
+                    onIntent(FloatingIntent.TapCandidate(candidate.id))
+                }
             )
             .padding(horizontal = ReplyCardDimens.RowHPad, vertical = ReplyCardDimens.RowVPad),
         verticalAlignment = Alignment.CenterVertically,
         horizontalArrangement = Arrangement.spacedBy(ReplyCardDimens.SegmentGap)
     ) {
-        if (selected) {
+        if (selectionProgress > 0.01f) {
             Box(
                 Modifier
-                    .testTag(ResultsTags.SELECTED_BAR + candidate.id.value)
                     .size(
                         width = ReplyCardDimens.SelectedBarWidth,
                         height = ReplyCardDimens.SelectedBarHeight
+                    )
+                    .graphicsLayer {
+                        alpha = selectionProgress
+                        scaleY = 0.6f + 0.4f * selectionProgress
+                    }
+                    .then(
+                        if (selected) Modifier.testTag(ResultsTags.SELECTED_BAR + candidate.id.value)
+                        else Modifier.clearAndSetSemantics {}
                     )
                     .clip(CircleShape)
                     .background(palette.action)
@@ -668,13 +707,21 @@ private fun ReplyCard(
             maxLines = if (boundedHeight) 20 else 6,
             overflow = TextOverflow.Ellipsis
         )
-        if (selected) {
+        if (selectionProgress > 0.01f) {
             Icon(
                 imageVector = LbIcons.Check,
                 contentDescription = null,
                 modifier = Modifier
                     .size(ReplyCardDimens.SelectedCheckSize)
-                    .testTag(ResultsTags.SELECTED_CHECK + candidate.id.value),
+                    .graphicsLayer {
+                        alpha = selectionProgress
+                        scaleX = 0.75f + 0.25f * selectionProgress
+                        scaleY = 0.75f + 0.25f * selectionProgress
+                    }
+                    .then(
+                        if (selected) Modifier.testTag(ResultsTags.SELECTED_CHECK + candidate.id.value)
+                        else Modifier.clearAndSetSemantics {}
+                    ),
                 tint = palette.action
             )
         }
