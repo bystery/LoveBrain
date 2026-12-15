@@ -96,6 +96,9 @@ internal fun lbFieldVisualState(
  * - 行盒走 Compose 默认 `Trim.Both`（与 142 同）：光标高恒等于行盒高、行盒不被撑到 lineHeight，不另加 `LineHeightStyle`；
  * - 编辑态（光标/选区/IME 组合）驻留内部 [TextFieldValue]，仅外部 String 真变化时同步，避免输入卡顿丢字；
  * - `maxLines == 1` 时拦截硬件回车，IME 动作键走 Done；
+ * - [minTouchHeight] 是外层触控盒的最小高，默认 [AppDimens.TOUCH_TARGET_MIN_DP]（主应用 48dp）；
+ *   悬浮面板把它压到与并排按钮同高（36dp），单行内框随之收到同一高度——文字与光标靠盒内居中保持垂直居中。
+ *   主应用不传则几何逐字不变（单行内框 40 / 外层 48）；多行框内框是版式而非触控下限，不受它影响。
  * - 悬浮窗在文本框实际获焦后接管输入。已获焦时可以轻点重试平台录入焦点。
  */
 @Composable
@@ -112,7 +115,8 @@ fun LbFieldInput(
     trailingAction: (@Composable () -> Unit)? = null,
     onInputIntent: (() -> Unit)? = null,
     onFocusChange: ((Boolean) -> Unit)? = null,
-    focusRequester: FocusRequester? = null
+    focusRequester: FocusRequester? = null,
+    minTouchHeight: Dp = AppDimens.TOUCH_TARGET_MIN_DP.dp
 ) {
     val palette = LoveBrainTheme.colors
     val isRow = maxLines == 1
@@ -154,7 +158,7 @@ fun LbFieldInput(
     Box(
         modifier = modifier
             .fillMaxWidth()
-            .heightIn(min = AppDimens.TOUCH_TARGET_MIN_DP.dp)
+            .heightIn(min = minTouchHeight)
             .then(
                 if (enabled) {
                     Modifier.pointerInput(editFocusRequester) {
@@ -167,14 +171,16 @@ fun LbFieldInput(
             .overlayInputIntent(if (enabled) onInputIntent else null),
         contentAlignment = Alignment.CenterStart,
         propagateMinConstraints = true
-    ) {
-        Box(
+    ) {        Box(
             modifier = Modifier
                 .fillMaxWidth()
-                .then(
-                    if (isRow) Modifier.height(AppDimens.INPUT_ROW_HEIGHT_DP.dp)
-                    else Modifier.heightIn(min = AppDimens.INPUT_ROW_HEIGHT_DP.dp)
-                )
+            .then(
+                // 单行框内框高跟随触控下限、但不高于标准行高：默认 48 时取 40（与改动前逐字相同），
+                // 面板压到 36 时内外同为 36——文字与光标靠盒内居中保持垂直居中。
+                // 多行框的内框下限是版式（贴顶 + 对称 10dp 内边距），不是触控下限，不跟随
+                if (isRow) Modifier.height(minOf(minTouchHeight, AppDimens.INPUT_ROW_HEIGHT_DP.dp))
+                else Modifier.heightIn(min = AppDimens.INPUT_ROW_HEIGHT_DP.dp)
+            )
                 .loveBrainPress(enabled)
                 .drawWithContent {
                     if (halo.alpha > 0f) {

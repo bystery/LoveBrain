@@ -1,6 +1,10 @@
 package com.lovebrain.app.ui.floating
 
+import androidx.compose.animation.core.RepeatMode
+import androidx.compose.animation.core.animateFloat
 import androidx.compose.animation.core.animateFloatAsState
+import androidx.compose.animation.core.infiniteRepeatable
+import androidx.compose.animation.core.rememberInfiniteTransition
 import androidx.compose.animation.core.tween
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
@@ -27,6 +31,7 @@ import androidx.compose.foundation.pager.PageSize
 import androidx.compose.foundation.pager.rememberPagerState
 import androidx.compose.foundation.selection.selectable
 import androidx.compose.foundation.selection.selectableGroup
+import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material3.Icon
 import androidx.compose.material3.LinearProgressIndicator
@@ -62,6 +67,7 @@ import com.lovebrain.app.core.designsystem.loveBrainTabIndicator
 import com.lovebrain.app.feature.floating.FloatingIntent
 import com.lovebrain.app.feature.floating.FloatingUiState
 import com.lovebrain.app.feature.floating.RoundState
+import com.lovebrain.app.feature.floating.StreamingCandidate
 import com.lovebrain.app.model.CandidateId
 import com.lovebrain.app.model.ReplyCandidate
 import kotlinx.coroutines.delay
@@ -77,6 +83,10 @@ internal object ResultsTags {
     const val STOP = "floating_stop_generation"
     const val NEXT_ROUND = "floating_next_round"
     const val PAGE_INDICATOR = "floating_page_indicator"
+    /** 生成中、首字未到的那张「思考中」提示卡 */
+    const val THINKING = "floating_results_thinking"
+    /** 正在逐字吐出的流式卡：后缀是分支键 */
+    const val STREAMING = "floating_results_streaming_"
 }
 
 /** 复制成功后对勾停留的时长（142 `SchemeCopyFeedback.TICK_MS`）。 */
@@ -132,6 +142,7 @@ internal fun FloatingResultsScreen(
     }
 
     val selectedId = round?.selectedId
+    val streaming = state.streamingCandidate
     Column(Modifier.fillMaxWidth(), verticalArrangement = Arrangement.spacedBy(ReplyCardDimens.CardSpacing)) {
         val viewport = Modifier.weight(1f).fillMaxWidth()
         key(candidates.firstOrNull()?.id, layout) {
@@ -160,10 +171,97 @@ internal fun FloatingResultsScreen(
                 HorizontalReplies(candidates, viewport, card)
             }
         }
+        // 流式阶段（思考中 / 逐字吐字）画在候选视口下方、进度条上方：候选列表的高度不受它影响，
+        // 停止按钮始终钉在底部同一位置——首字一到，提示卡原位换成流式卡，不跳版
+        when {
+            streaming != null -> StreamingReplyCard(streaming)
+            state.generating && candidates.isEmpty() -> ThinkingCard()
+        }
 
         state.replyProgress?.let { IncrementalProgress(it.receivedCount, it.totalCount) }
         if (!state.providerReady && !state.generating) ProviderMissing(onOpenAppPage)
         ResultActions(state, selectedId, onIntent)
+    }
+}
+
+/**
+ * 生成中、首字还没到的那一张：与正式回复卡同款的单行紧凑卡，只放一枚主题色呼吸圆点和一句话。
+ * 用卡片而不是裸文字，是为了让它与随后的流式卡、正式卡占同一块位置——首字到达时原位替换，版面不跳。
+ */
+@Composable
+private fun ThinkingCard() {
+    val palette = LoveBrainTheme.colors
+    val alpha = LocalPanelSurfaceAlpha.current
+    val shape = RoundedCornerShape(MotionTokens.RadiusMd)
+    Row(
+        Modifier.fillMaxWidth()
+            .testTag(ResultsTags.THINKING)
+            .clip(shape)
+            .background(palette.card.copy(alpha = alpha))
+            .border(1.dp, palette.line, shape)
+            .padding(horizontal = ReplyCardDimens.HPad, vertical = ReplyCardDimens.VPad),
+        verticalAlignment = Alignment.CenterVertically,
+        horizontalArrangement = Arrangement.spacedBy(ReplyCardDimens.SegmentGap)
+    ) {
+        // 呼吸圆点：无限往返过渡，只活在这张卡自己的组合里（卡一走动画随之取消）
+        val pulse = rememberInfiniteTransition(label = "thinkingDot")
+        val dotAlpha by pulse.animateFloat(
+            initialValue = 1f,
+            targetValue = 0.35f,
+            animationSpec = infiniteRepeatable(tween(600), RepeatMode.Reverse),
+            label = "thinkingDotAlpha"
+        )
+        Box(
+            Modifier.size(8.dp)
+                // 写明 this：外层有同名的面板透明度 val alpha，裸写 alpha 会解析到它
+                .graphicsLayer { this.alpha = dotAlpha }
+                .background(palette.accent, CircleShape)
+        )
+        Text(
+            "军师正在思考回复…",
+            Modifier.weight(1f),
+            style = LoveBrainType.Body13.copy(fontSize = 13.sp, lineHeight = 18.sp),
+            color = palette.accentDeep,
+            maxLines = 1
+        )
+        // 与流式卡 / 正式卡的复制钮盒同尺寸的占位：三张卡内容行等高，首字到达时原位替换、版面不跳
+        Box(Modifier.size(ReplyCardDimens.CopyBox))
+    }
+}
+
+/**
+ * 正在逐字吐出的那一条：与正式卡同一套几何与三段式（语气胶囊 + 正文 + 28dp 占位），
+ * 正文交给 [StreamingTypewriterText] 逐字显示。不可点、不可选——它还不是一条候选。
+ */
+@Composable
+private fun StreamingReplyCard(candidate: StreamingCandidate) {
+    val palette = LoveBrainTheme.colors
+    val alpha = LocalPanelSurfaceAlpha.current
+    val shape = RoundedCornerShape(MotionTokens.RadiusMd)
+    Row(
+        Modifier.fillMaxWidth()
+            .testTag(ResultsTags.STREAMING + candidate.key)
+            .clip(shape)
+            .background(palette.card.copy(alpha = alpha))
+            .border(1.dp, palette.accent, shape)
+            .padding(horizontal = ReplyCardDimens.HPad, vertical = ReplyCardDimens.VPad),
+        verticalAlignment = Alignment.CenterVertically,
+        horizontalArrangement = Arrangement.spacedBy(ReplyCardDimens.SegmentGap)
+    ) {
+        SchemeTag(candidate.tone)
+        Box(Modifier.weight(1f), contentAlignment = Alignment.CenterStart) {
+            // 按分支键重组：换一条候选时打字机从头开始，不许继承上一条已显示的长度
+            key(candidate.key) {
+                StreamingTypewriterText(
+                    text = candidate.text,
+                    color = palette.textPrimary,
+                    style = LoveBrainType.Body13.copy(fontSize = 13.sp, lineHeight = 18.sp),
+                    maxLines = 6
+                )
+            }
+        }
+        // 与正式卡的复制钮同宽的占位：闭合后换成正式卡时，正文可用宽度不变、不跳版
+        Box(Modifier.size(ReplyCardDimens.CopyBox))
     }
 }
 
@@ -273,7 +371,7 @@ private fun HorizontalReplies(
             Modifier
                 .align(Alignment.BottomEnd)
                 .testTag(ResultsTags.PAGE_INDICATOR)
-                .background(palette.card, RoundedCornerShape(MotionTokens.RadiusSm))
+                .background(palette.card.copy(alpha = LocalPanelSurfaceAlpha.current), RoundedCornerShape(MotionTokens.RadiusSm))
                 .padding(horizontal = 6.dp, vertical = 2.dp),
             color = palette.accentDeep,
             style = PanelMicro
@@ -304,7 +402,7 @@ private fun ReplyCard(
     val palette = LoveBrainTheme.colors
     val shape = RoundedCornerShape(MotionTokens.RadiusMd)
     val border = if (selected) palette.accent else palette.line
-    val fill = if (selected) palette.selected else palette.card
+    val fill = (if (selected) palette.selected else palette.card).copy(alpha = LocalPanelSurfaceAlpha.current)
     val cardSize = if (boundedHeight) {
         Modifier.width(ReplyCardDimens.Width).heightIn(min = 38.dp)
     } else {
@@ -326,7 +424,7 @@ private fun ReplyCard(
         verticalAlignment = Alignment.CenterVertically,
         horizontalArrangement = Arrangement.spacedBy(ReplyCardDimens.SegmentGap)
     ) {
-        SchemeTag(candidate)
+        SchemeTag(candidate.tone, testTag = FloatingTags.TONE + candidate.id.value)
         Text(
             candidate.text,
             Modifier.weight(1f),
@@ -341,16 +439,16 @@ private fun ReplyCard(
 
 /** 卡片标签：小胶囊，`accentSoft` 底 + `accentDeep` 字（Phase 7 `reply-index` 的主题化翻译）。 */
 @Composable
-private fun SchemeTag(candidate: ReplyCandidate) {
+private fun SchemeTag(tone: String, modifier: Modifier = Modifier, testTag: String? = null) {
     val palette = LoveBrainTheme.colors
     Box(
-        Modifier
-            .background(palette.accentSoft, RoundedCornerShape(MotionTokens.RadiusSm))
-            .testTag(FloatingTags.TONE + candidate.id.value)
+        modifier
+            .background(palette.accentSoft.copy(alpha = LocalPanelSurfaceAlpha.current), RoundedCornerShape(MotionTokens.RadiusSm))
+            .then(if (testTag != null) Modifier.testTag(testTag) else Modifier)
             .padding(horizontal = ReplyCardDimens.TagHPad, vertical = ReplyCardDimens.TagVPad)
     ) {
         Text(
-            candidate.tone,
+            tone,
             color = palette.accentDeep,
             style = PanelLabel.copy(fontWeight = FontWeight.SemiBold),
             maxLines = 1,
@@ -408,7 +506,7 @@ private fun CopyAction(
             Modifier.size(ReplyCardDimens.CopyBox)
                 .testTag(ResultsTags.COPY_BOX + candidate.id.value)
                 .graphicsLayer { scaleX = scale; scaleY = scale }
-                .background(if (copied) FloatingSemantics.SuccessBg else palette.soft)
+                .background((if (copied) FloatingSemantics.SuccessBg else palette.soft).copy(alpha = LocalPanelSurfaceAlpha.current))
                 .clip(RoundedCornerShape(7.dp)),
             contentAlignment = Alignment.Center
         ) {

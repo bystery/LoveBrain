@@ -23,7 +23,6 @@ import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
-import androidx.compose.ui.draw.shadow
 import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.vector.ImageVector
@@ -52,7 +51,6 @@ internal fun DetailCard(
     Column(
         modifier = modifier
             .fillMaxWidth()
-            .shadow(KnowledgeSpec.CARD_ELEVATION_DETAIL, shape, clip = false, ambientColor = KnowledgeSpec.CARD_LINE_SHADOW, spotColor = KnowledgeSpec.CARD_LINE_SHADOW)
             .clip(shape)
             .then(if (background != null) Modifier.background(background) else Modifier.background(card))
             .border(KnowledgeSpec.CARD_BORDER_WIDTH, outline, shape)

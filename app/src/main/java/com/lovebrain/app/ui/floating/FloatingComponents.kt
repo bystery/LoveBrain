@@ -49,6 +49,7 @@ import com.lovebrain.app.core.designsystem.LbIcons
 import com.lovebrain.app.core.designsystem.LocalLoveBrainPalette
 import com.lovebrain.app.core.designsystem.LoveBrainCopyMark
 import com.lovebrain.app.core.designsystem.LoveBrainHaptics
+import com.lovebrain.app.core.designsystem.LoveBrainPalette
 import com.lovebrain.app.core.designsystem.LoveBrainTheme
 import com.lovebrain.app.core.designsystem.LoveBrainType
 import com.lovebrain.app.core.designsystem.MotionTokens
@@ -88,6 +89,17 @@ internal val PanelLabel = LoveBrainType.Body13.copy(fontSize = 11.sp, lineHeight
 internal val PanelMicro = PanelLabel.copy(fontSize = 10.sp, lineHeight = 13.sp)
 internal val PanelButton = LoveBrainType.Button.copy(fontWeight = FontWeight(650))
 
+/**
+ * 面板里的输入框底色：[LbFieldInput] 的五态底全取自调色板的 `soft` / `card` / `disabledBg`，
+ * 这里把这三格预乘上[LocalPanelSurfaceAlpha]再 provide 给它——输入框的大面积底就跟外框一起淡，
+ * 主应用那边（不包在这一层里）照旧完全不透明。
+ */
+@Composable
+internal fun panelFieldPalette(base: LoveBrainPalette): LoveBrainPalette {
+    val alpha = LocalPanelSurfaceAlpha.current
+    return base.copy(soft = base.soft.copy(alpha = alpha), card = base.card.copy(alpha = alpha))
+}
+
 @Composable
 internal fun PanelField(
     inputId: String,
@@ -106,7 +118,7 @@ internal fun PanelField(
         maxLines == 1 -> palette.copy(soft = palette.card)
         else -> palette
     }
-    CompositionLocalProvider(LocalLoveBrainPalette provides fieldPalette) {
+    CompositionLocalProvider(LocalLoveBrainPalette provides panelFieldPalette(fieldPalette)) {
         key(inputId) {
             LbFieldInput(
                 value = value,
@@ -117,11 +129,17 @@ internal fun PanelField(
                 maxLines = maxLines,
                 textStyle = LoveBrainType.Body13,
                 onInputIntent = { inputEvents.request(inputId) },
-                onFocusChange = { inputEvents.focusChanged(inputId, it) }
+                onFocusChange = { inputEvents.focusChanged(inputId, it) },
+                // 与并排的 36dp「+」按钮同高（单行框内外同为 36，文字与光标垂直居中）；
+                // 主应用的 48dp 触控下限不适用于这块最矮 300dp 的面板
+                minTouchHeight = PANEL_FIELD_HEIGHT
             )
         }
     }
 }
+
+/** 面板输入框与并排实心按钮的统一可视高（参考稿 `.panel-input` / `.panel-add`）。 */
+internal val PANEL_FIELD_HEIGHT = 36.dp
 
 @Composable
 internal fun PanelComposer(

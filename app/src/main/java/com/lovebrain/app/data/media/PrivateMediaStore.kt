@@ -19,7 +19,6 @@ import java.io.File
 import java.io.IOException
 import java.io.InputStream
 import java.io.OutputStream
-import java.io.SequenceInputStream
 import java.nio.ByteBuffer
 import java.nio.ByteOrder
 import kotlinx.coroutines.CancellationException
@@ -44,9 +43,9 @@ class PrivateMediaStore(
             }
             val mime = PrivateMediaFormat.avatarMime(rawMime)
             resolver.openInputStream(uri)?.use { input ->
-                val decoded = decodeAvatar(input, rawMime)
+                // decodeAvatar 已按 EXIF 方向校正并下采样，这里拿到的就是最终朝向
+                val oriented = decodeAvatar(input, rawMime)
                     ?: throw MediaImportException("图片读取失败，请重试。")
-                val oriented = orientAvatar(decoded.bitmap, decoded.rotationDegrees)
                 val usePng = mime == "image/png" || oriented.hasAlpha()
                 val key = PrivateMediaKey.avatar(if (usePng) "png" else "jpg")
                 try {
@@ -176,8 +175,12 @@ class PrivateMediaStore(
         )
 
         /**
-         * 单遍流式下采样解码（不把原图整块缓存在堆内存，原图 >8MB 也不会在压缩前被拒），
+         * 下采样解码：先探测尺寸再按 2 的幂降采样，长边压到 [AVATAR_MAX_EDGE] 内；
          * 同时截取前 64KB 头部用于 JPEG/HEIF 的 EXIF 方向校正。
+         *
+         * 尺寸探测与真解码都要读完整图像数据，而 [InputStream] 只能消费一次——
+         * 所以这里把源读成字节数组供两次解码复用。头像源上限就是 [AVATAR_LIMIT]（8MB），
+         * 这块内存本来就要在压缩落盘时过一遍，不会引入新的内存峰值。
          */
         fun decodeAvatar(input: InputStream, rawMime: String?): Bitmap? {
             val decoded = decodeOrientedAvatar(input, rawMime) ?: return null
@@ -188,30 +191,22 @@ class PrivateMediaStore(
         }
 
         internal fun decodeOrientedAvatar(input: InputStream, rawMime: String?): DecodedAvatar? {
-            val header = ByteArray(EXIF_HEADER_BYTES)
-            var headerSize = 0
-            while (headerSize < header.size) {
-                val count = input.read(header, headerSize, header.size - headerSize)
-                if (count < 0) break
-                headerSize += count
-            }
-            if (headerSize <= 0) return null
-            val buffered = SequenceInputStream(ByteArrayInputStream(header, 0, headerSize), input)
+            val bytes = input.use { it.readBytes() }
+            if (bytes.isEmpty()) return null
+            val headerSize = minOf(bytes.size, EXIF_HEADER_BYTES)
 
             val bounds = BitmapFactory.Options().apply { inJustDecodeBounds = true }
-            BitmapFactory.decodeStream(buffered, null, bounds)
+            BitmapFactory.decodeByteArray(bytes, 0, bytes.size, bounds)
             val edge = maxOf(bounds.outWidth, bounds.outHeight)
             if (bounds.outWidth <= 0 || bounds.outHeight <= 0) return null
 
             var sample = 1
             while (edge / sample > AVATAR_MAX_EDGE * 2) sample *= 2
-            val original = BitmapFactory.decodeStream(
-                buffered,
-                null,
-                BitmapFactory.Options().apply { inSampleSize = sample }
+            val original = BitmapFactory.decodeByteArray(
+                bytes, 0, bytes.size, BitmapFactory.Options().apply { inSampleSize = sample }
             ) ?: return null
             val scaled = scaleToMaxEdge(original)
-            val rotation = readOrientationDegrees(header, headerSize, rawMime, bounds.outWidth, bounds.outHeight)
+            val rotation = readOrientationDegrees(bytes, headerSize, rawMime, bounds.outWidth, bounds.outHeight)
             return DecodedAvatar(scaled, rotation)
         }
 

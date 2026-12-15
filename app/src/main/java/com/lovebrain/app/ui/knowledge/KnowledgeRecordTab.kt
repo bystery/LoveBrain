@@ -57,8 +57,11 @@ fun RecordTab(
     val palette = LoveBrainTheme.colors
     val hasChats = detail.chats.isNotEmpty()
     val hasSupplements = detail.supplements.isNotEmpty()
+    // 时间线数据（按天分组的聊天气泡 + 补充互动）与工具栏的日期选项是两个口径：
+    // 过滤与计数吃 TimelineDay，下拉吃 dayKey 字符串；后者由前者派生，日期天然一致
+    val timeline = mergeTimelineDays(detail.chats, detail.supplements)
     val days = timelineDayOptions(detail.chats, detail.supplements)
-    val visible = filterTimeline(days, query, selectedDay, supplementKindLabel = { it.kind.label })
+    val visible = filterTimeline(timeline, query, selectedDay, supplementKindLabel = { it.kind.label })
 
     if (hasChats || hasSupplements) {
         ChatToolbar(query = query, days = days, selectedDay = selectedDay, callbacks = callbacks)

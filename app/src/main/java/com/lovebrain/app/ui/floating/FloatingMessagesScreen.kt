@@ -418,9 +418,10 @@ internal fun shouldFollowNewMessage(
 @Composable
 private fun RemovalUndoRow(onIntent: (FloatingIntent) -> Unit) {
     val palette = LoveBrainTheme.colors
+    val surfaceAlpha = LocalPanelSurfaceAlpha.current
     Row(
         Modifier.fillMaxWidth()
-            .background(palette.soft, RoundedCornerShape(MotionTokens.RadiusSm))
+            .background(palette.soft.copy(alpha = surfaceAlpha), RoundedCornerShape(MotionTokens.RadiusSm))
             .padding(start = 9.dp),
         verticalAlignment = Alignment.CenterVertically
     ) {
@@ -449,7 +450,7 @@ private fun MessageInputRow(    state: FloatingUiState,
         PanelField(
             "panel_input", state.inputDraft, "粘贴或输入聊天消息…", inputEvents,
             onChange = { onIntent(FloatingIntent.UpdateInputDraft(it)) },
-            modifier = Modifier.weight(1f).heightIn(min = 36.dp, max = 72.dp),
+            modifier = Modifier.weight(1f).heightIn(min = PANEL_FIELD_HEIGHT, max = 72.dp),
             enabled = !state.generating,
             maxLines = 2
         )
@@ -497,11 +498,13 @@ private fun MessageBubble(
     modifier: Modifier = Modifier
 ) {
     val palette = LoveBrainTheme.colors
+    // 气泡底是面板里最大的一块卡底：必须跟着面板统一透明度一起淡，否则 90% 透明时消息区一排实心块
+    val surfaceAlpha = LocalPanelSurfaceAlpha.current
     val mine = message.role == MessageRole.SELF
     // Phase 7 气泡圆角：朝向发言者的一侧是 5dp 短角，其余三角 11dp（other 左上短、mine 右上短）。
     val shape = if (mine) RoundedCornerShape(11.dp, 5.dp, 11.dp, 11.dp)
     else RoundedCornerShape(5.dp, 11.dp, 11.dp, 11.dp)
-    val bubbleColor = if (mine) FloatingSemantics.Outgoing else palette.card
+    val bubbleColor = (if (mine) FloatingSemantics.Outgoing else palette.card).copy(alpha = surfaceAlpha)
     val bubbleBorder = if (mine) FloatingSemantics.OutgoingLine else palette.line
     val bubbleInk = if (mine) FloatingSemantics.OutgoingInk else palette.textPrimary
     val lift by animateFloatAsState(if (isDragged) 1.03f else 1f, label = "dragLift")
@@ -579,7 +582,8 @@ private fun MessageAvatar(
 ) {
     val palette = LoveBrainTheme.colors
     Box(
-        modifier.size(23.dp).clip(RoundedCornerShape(7.dp)).background(palette.soft)
+        modifier.size(23.dp).clip(RoundedCornerShape(7.dp))
+            .background(palette.soft.copy(alpha = LocalPanelSurfaceAlpha.current))
             .clickable(enabled = enabled, role = Role.Button, onClick = onClick)
             .semantics { contentDescription = if (mine) "我，点击切换消息归属" else "对方，点击切换消息归属" },
         contentAlignment = Alignment.Center
@@ -600,7 +604,7 @@ private fun AdvisorNote(note: String, enabled: Boolean, onIntent: (FloatingInten
         Modifier.fillMaxWidth()
             .clip(RoundedCornerShape(MotionTokens.RadiusSm))
             .clickable(enabled = enabled) { onIntent(FloatingIntent.SetEditingAdvisorNote(true)) }
-            .background(palette.soft)
+            .background(palette.soft.copy(alpha = LocalPanelSurfaceAlpha.current))
             .padding(start = 8.dp, end = 2.dp),
         verticalAlignment = Alignment.CenterVertically,
         horizontalArrangement = Arrangement.spacedBy(4.dp)

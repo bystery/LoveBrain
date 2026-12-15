@@ -10,34 +10,29 @@ import java.io.File
 /**
  * 结构守卫：全仓去硬件阴影与暗黑按压波纹的三道闸。
  *
- * 1. 包 3 范围内的 UI 源码不得再出现 `Modifier.shadow(...)` 与其专属常量；
+ * 1. **整个 `ui/` 目录**不得再出现 `Modifier.shadow(...)`（含其专属常量）——不限于当初包 3 的文件清单，
+ *    后来并入的知识库人物卡 / 详情卡 / 确认层同样在内；
  * 2. [LoveBrainTheme] 必须在 MaterialTheme 的 content 内层 provide [androidx.compose.foundation.LocalIndication]
  *    （MaterialTheme 1.2.1 自身会重新 provide 默认 ripple，外层包会被盖掉）；
  * 3. 悬浮球必须先裁圆再挂点击（debug 默认 indication 的方形 ripple 盖过 90° 圆角就炸黑方块）。
  *
- * 按形状认、掩掉注释后断言，不依赖文案。AppShellScreen / ProfileCoverHeader /
- * KnowledgeDetailScreen 等其他并行包负责的文件不在此守卫内。
+ * 按形状认、掩掉注释后断言，不依赖文案。
  */
 class ShadowAndIndicationAuditTest {
 
-    /** 包 3 独占的 UI 源码：这些文件必须零 shadow。 */
-    private val pkg3Sources = listOf(
-        "ui/floating/FloatingBubble.kt",
-        "ui/home/HomeButtons.kt",
-        "ui/home/HomeOverviewCover.kt",
-        "ui/home/HomeOverviewControls.kt",
-        "ui/home/HomeOverviewMagazine.kt",
-        "ui/home/HomeOverviewScreen.kt",
-        "ui/home/HomeCapturePage.kt",
-        "ui/home/HomeCaptureScope.kt",
-        "ui/home/HomeComponents.kt",
-        "ui/knowledge/KnowledgeSheet.kt",
-        "ui/knowledge/KnowledgeSpec.kt",
-        "ui/knowledge/CatalogSymbol.kt",
-        "ui/profile/ProfilePanelsSection.kt",
-        "ui/profile/ProfileSheet.kt",
-        "ui/profile/ProfileDiscardConfirm.kt"
-    )
+    private fun moduleRoot(): File =
+        listOf(File("src/main/java/com/lovebrain/app"), File("app/src/main/java/com/lovebrain/app"))
+            .first { it.isDirectory }
+
+    /** `ui/` 下全部 Kotlin 源码（递归），路径以 `ui/` 开头、与平台无关。 */
+    private fun uiSources(): List<String> {
+        val root = moduleRoot()
+        return File(root, "ui").walkTopDown()
+            .filter { it.isFile && it.extension == "kt" }
+            .map { root.toPath().relativize(it.toPath()).toString().replace(File.separatorChar, '/') }
+            .sorted()
+            .toList()
+    }
 
     private fun src(path: String): String {
         val file = File("src/main/java/com/lovebrain/app/$path").takeIf { it.isFile }
@@ -46,16 +41,17 @@ class ShadowAndIndicationAuditTest {
         return SourceScan.maskComments(file.readText(Charsets.UTF_8))
     }
 
-    // ———————————————— 闸 1：范围内零硬件阴影 ————————————————
+    // ———————————————— 闸 1：全 ui/ 零硬件阴影 ————————————————
 
     @Test
-    fun `pkg3 sources draw no hardware shadows`() {
-        pkg3Sources.forEach { path ->
-            assertFalse(
-                "$path 不得再画 Modifier.shadow（层次用 1dp 主题色描边）",
-                Regex("""\.shadow\(""").containsMatchIn(src(path))
-            )
-        }
+    fun `no ui source draws a hardware shadow`() {
+        val sources = uiSources()
+        assertTrue("找不到 ui/ 源码目录，扫描器失效", sources.size > 50)
+        val offenders = sources.filter { Regex("""\.shadow\(""").containsMatchIn(src(it)) }
+        assertTrue(
+            "ui/ 下不得再画 Modifier.shadow（层次用 1dp 主题色描边），违例：$offenders",
+            offenders.isEmpty()
+        )
     }
 
     @Test
@@ -63,7 +59,12 @@ class ShadowAndIndicationAuditTest {
         // 每个常量都曾专属服务某处 .shadow(...)；shadow 死了常量也必须死，不许留死档
         listOf(
             "ui/home/HomeSpec.kt" to listOf("COVER_BUTTON_ELEVATION", "LAUNCH_HALO", "LAUNCH_HALO_ALPHA", "UTILITY_SHADOW_ALPHA", "SHEET_ELEVATION"),
-            "ui/knowledge/KnowledgeSpec.kt" to listOf("SHEET_SHADOW_ELEVATION", "SHEET_SHADOW")
+            "ui/knowledge/KnowledgeSpec.kt" to listOf(
+                "SHEET_SHADOW_ELEVATION", "SHEET_SHADOW",
+                "CARD_ELEVATION", "CARD_SHADOW", "CARD_ELEVATION_DETAIL", "CARD_LINE_SHADOW",
+                "CONFIRM_ELEVATION", "CONFIRM_SHADOW"
+            ),
+            "core/designsystem/DesignTokens.kt" to listOf("BAR_SHADOW_ELEVATION", "BAR_SHADOW_COLOR")
         ).forEach { (path, names) ->
             val source = src(path)
             names.forEach { name ->
@@ -78,6 +79,9 @@ class ShadowAndIndicationAuditTest {
         assertTrue("KnowledgeSheet 必须用主题色细描边承接层次", Regex("""border\(1\.dp, palette\.line\.copy\(alpha = 0\.7f\), shape\)""").containsMatchIn(src("ui/knowledge/KnowledgeSheet.kt")))
         assertTrue("ProfileSheet 必须用主题色细描边承接层次", Regex("""border\(1\.dp, palette\.line\.copy\(alpha = 0\.7f\), shape\)""").containsMatchIn(src("ui/profile/ProfileSheet.kt")))
         assertTrue("ProfileDiscardConfirm 必须用主题色细描边承接层次", Regex("""border\(1\.dp, palette\.line\.copy\(alpha = 0\.7f\), shape\)""").containsMatchIn(src("ui/profile/ProfileDiscardConfirm.kt")))
+        assertTrue("知识库确认层必须用主题色细描边承接层次", Regex("""border\(1\.dp, palette\.line\.copy\(alpha = 0\.7f\), shape\)""").containsMatchIn(src("ui/knowledge/KnowledgeConfirmLayer.kt")))
+        assertTrue("知识库详情卡必须保留 line 细描边", Regex("""\.border\(KnowledgeSpec\.CARD_BORDER_WIDTH, outline, shape\)""").containsMatchIn(src("ui/knowledge/KnowledgeDetailCards.kt")))
+        assertTrue("人物海报卡必须用主题色细描边承接层次", Regex("""border\(1\.dp, LoveBrainTheme\.colors\.line\.copy\(alpha = 0\.7f\), RoundedCornerShape\(size\.radius\)\)""").containsMatchIn(src("ui/knowledge/PersonCard.kt")))
     }
 
     // ———————————————— 闸 2：全局关波纹 ————————————————
@@ -132,10 +136,11 @@ class ShadowAndIndicationAuditTest {
     // ———————————————— 主题色描边与波纹无回归 ————————————————
 
     @Test
-    fun `no Color Black drop shadows survive in pkg3 files`() {
-        // Color.Black 在包 3 文件里只剩封面羽化蒙版（BlendMode.DstIn 的渐变端点），不得再作投影色
+    fun `no Color Black drop shadows survive anywhere under ui`() {
+        // Color.Black 在 ui/ 下只剩封面羽化蒙版（BlendMode.DstIn 的渐变端点）与立绘上的压暗层，
+        // 不得再作投影色
         val shadowish = listOf("ambientColor", "spotColor")
-        pkg3Sources.forEach { path ->
+        uiSources().forEach { path ->
             val source = src(path)
             shadowish.forEach { param ->
                 assertFalse("$path 不得再给 shadow 传 $param", Regex("""$param\s*=""").containsMatchIn(source))

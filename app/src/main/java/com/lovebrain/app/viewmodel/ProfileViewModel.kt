@@ -59,15 +59,17 @@ class ProfileViewModel(private val repository: ProfileRepository) : ViewModel() 
             is ProfileIntent.SelectZodiac -> saveSheet { it.copy(zodiac = intent.zodiac) }
             is ProfileIntent.ToggleChoice -> updateChoice(intent.category, intent.groupKey, intent.option, custom = false)
             is ProfileIntent.AddCustomOption -> updateChoice(intent.category, intent.groupKey, intent.option, custom = true)
+            // 封面对预设头像与自定义照片一视同仁：立绘与照片都铺得满整幅封面，没有「只有照片才配展开」的道理
             is ProfileIntent.SetCoverExpanded -> _uiState.update {
-                it.copy(coverExpanded = intent.expanded && !it.profile.photoPath.isNullOrBlank())
+                it.copy(coverExpanded = intent.expanded)
             }
         }
     }
 
     private fun ProfileUiState.withProfile(next: UserProfile): ProfileUiState = copy(
         profile = next,
-        coverExpanded = coverExpanded && !next.photoPath.isNullOrBlank() && profile.photoPath == next.photoPath
+        // 头像标识（照片或预设序号）变了，展开着的封面就该收回，让人看见新头像
+        coverExpanded = coverExpanded && profile.avatarIndex == next.avatarIndex && profile.photoPath == next.photoPath
     )
 
     private fun openSheet(sheet: ProfileSheetMode) {

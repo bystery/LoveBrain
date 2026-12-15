@@ -261,6 +261,10 @@ class PromptComposer(
         return (streamed + all.values).distinctBy { normalizedReplyText(it.text) }
     }
 
+    /** 01_reply 分支键 → 界面语气标签。分支键只来自词表，出现表外键说明解析器与词表分叉，直接失败。 */
+    fun replyToneLabel(key: String): String =
+        REPLY_TONE_LABELS[key] ?: error("01_reply 流式分支 $key 不在语气词表里")
+
     internal fun replyCandidate(
         key: String,
         text: String,

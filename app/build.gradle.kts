@@ -148,6 +148,8 @@ dependencies {
     // Secure storage & Core
     implementation("androidx.security:security-crypto:1.1.0")
     implementation("androidx.core:core-ktx:1.13.1")
+    // 头像导入按 EXIF 方向校正（PrivateMediaStore 的 JPEG/HEIF 旋转读取）
+    implementation("androidx.exifinterface:exifinterface:1.3.7")
 
     debugImplementation("androidx.compose.ui:ui-tooling")
     debugImplementation("androidx.compose.ui:ui-test-manifest")

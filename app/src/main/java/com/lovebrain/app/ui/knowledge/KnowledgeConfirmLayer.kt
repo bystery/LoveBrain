@@ -4,6 +4,7 @@ import androidx.activity.compose.BackHandler
 import androidx.compose.animation.core.animateFloatAsState
 import androidx.compose.animation.core.tween
 import androidx.compose.foundation.background
+import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.interaction.MutableInteractionSource
 import androidx.compose.foundation.layout.Arrangement
@@ -25,7 +26,6 @@ import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
-import androidx.compose.ui.draw.shadow
 import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.text.style.TextAlign
@@ -79,9 +79,10 @@ internal fun ConfirmLayer(
                     scaleX = scale
                     scaleY = scale
                 }
-                .shadow(KnowledgeSpec.CONFIRM_ELEVATION, shape, clip = false, ambientColor = KnowledgeSpec.CONFIRM_SHADOW, spotColor = KnowledgeSpec.CONFIRM_SHADOW)
                 .clip(shape)
                 .background(palette.paper)
+                // 弹窗浮在遮罩上的层次靠 1dp 主题色细描边承接，不再画硬件阴影
+                .border(1.dp, palette.line.copy(alpha = 0.7f), shape)
                 .clickable(interactionSource = remember { MutableInteractionSource() }, indication = null, onClick = {})
                 .testTag(confirmTag)
                 .padding(horizontal = KnowledgeSpec.CONFIRM_PADDING_H, vertical = KnowledgeSpec.CONFIRM_PADDING_V),

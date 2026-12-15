@@ -164,8 +164,7 @@ internal fun ProfilePortrait(avatarIndex: Int, photoPath: String?, modifier: Mod
 
 @Composable
 internal fun rememberProfilePortrait(avatarIndex: Int, photoPath: String?): ImageBitmap? {
-    val photo = rememberPrivateAvatar(photoPath)
-    if (photo != null) return photo
+    if (!photoPath.isNullOrBlank()) return rememberPrivateAvatar(photoPath)
     val path = AssetRegistry.roleAvatarPath(avatarIndex)
     return key(path) {
         (rememberKnowledgeImage(path).value as? KnowledgeImageState.Ready)?.image

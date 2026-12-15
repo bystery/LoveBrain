@@ -62,7 +62,6 @@ import org.robolectric.annotation.Config
 import org.robolectric.annotation.GraphicsMode
 import org.robolectric.shadows.ShadowContentResolver
 import java.io.ByteArrayOutputStream
-import java.io.File
 
 @RunWith(RobolectricTestRunner::class)
 @Config(application = UiProbeApplication::class)

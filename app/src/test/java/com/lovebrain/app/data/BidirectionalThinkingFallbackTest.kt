@@ -220,30 +220,45 @@ class BidirectionalThinkingFallbackTest {
     fun `compatible thinking shape is reused only for the same ticket and model`() = runBlocking {
         val bodies = stubWire { reqJson, _ ->
             // 模拟仅接受 shape 3 (thinking.type=enabled + reasoning_effort) 的模型：
-            // 一切直出（含显式 disabled）与裸 reasoning_effort / 裸 thinking.type 一律拒收
+            // 一切直出（含显式 disabled）与裸 reasoning_effort / 裸 thinking.type 一律拒收。
+            // shape 3 的 wire 格式是 reasoning_effort 嵌在 thinking 对象里（与 ThinkingWireShapeTest 同一口径）
             val thinkingObj = reqJson["thinking"] as? JsonObject
             when {
                 !reqJson.hasThinkingKeys() ->
                     httpResponse(400, """{"error":{"message":"thinking must be enabled for this model"}}""")
-                reqJson.containsKey("reasoning_effort") && thinkingObj != null ->
+                thinkingObj?.containsKey("reasoning_effort") == true ->
                     httpResponse(200, """{"choices":[{"message":{"content":"ok"},"finish_reason":"stop"}]}""")
                 else ->
                     httpResponse(400, """{"error":{"message":"Invalid parameter: reasoning_effort"}}""")
             }
         }
 
-        assertTrue(repo.generateRawWithMetadata("sys", "usr", config).isSuccess)
+        /** 把一串请求体的 thinking 族字段摘要出来，失败时一眼看清回退链实际走了哪几步。 */
+        fun MutableList<JsonObject>.shapeTrace(): String =
+            mapIndexed { i, b ->
+                "$i:" + listOf("thinking", "reasoning_effort", "enable_thinking")
+                    .filter { b.containsKey(it) }.joinToString("+", "{", "}")
+            }.joinToString(" ")
+
+        val first = repo.generateRawWithMetadata("sys", "usr", config)
+        assertTrue(
+            "首个请求必须收敛成功，实际 bodies=${bodies.shapeTrace()} error=${first.error}",
+            first.isSuccess
+        )
         // 0: explicit disabled -> 1: bare direct -> 2: shape 2 (reasoning_effort) -> 3: shape 3 (thinking+effort) 成功
-        assertEquals(4, bodies.size)
+        assertEquals("回退链应恰好走 4 步，实际 ${bodies.shapeTrace()}", 4, bodies.size)
         assertTrue(repo.generateRawWithMetadata("sys", "usr", config).isSuccess)
         assertEquals("收敛后的形态被同工单复用", bodies[3], bodies[4])
         assertTrue(repo.generateRawWithMetadata("sys", "usr", config.copy(ticketId = "other")).isSuccess)
         // 换工单缓存失效：重新走 disabled -> bare -> reasoning_effort -> thinking+effort
-        assertEquals(9, bodies.size)
+        assertEquals("换工单后应重新走完整条链，实际 ${bodies.shapeTrace()}", 9, bodies.size)
         assertEquals("disabled", (bodies[5]["thinking"] as JsonObject)["type"]!!.toString().trim('"'))
         assertFalse(bodies[6].hasThinkingKeys())
-        assertTrue(bodies[7].containsKey("reasoning_effort"))
-        assertTrue(bodies[8].containsKey("thinking"))
+        assertTrue("shape 2：裸顶层 reasoning_effort", bodies[7].containsKey("reasoning_effort"))
+        val escalated = bodies[8]["thinking"] as JsonObject
+        assertEquals("shape 3：thinking.type=enabled", "enabled", escalated["type"]!!.toString().trim('"'))
+        // 直出被强制思考后升级切入的思考链用 low 档保首字速度
+        assertEquals("升级链 effort 应为 low", "low", escalated["reasoning_effort"]!!.toString().trim('"'))
     }
 
     @Test

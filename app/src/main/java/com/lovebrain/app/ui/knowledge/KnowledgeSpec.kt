@@ -79,10 +79,6 @@ internal object KnowledgeSpec {
     val GRID_RADIUS: Dp = 13.dp
     /** `.grid{gap:10px}`（双列小卡的行列间距）。 */
     val GRID_GAP: Dp = 10.dp
-    /** `.card{box-shadow:0 3px 9px #4f344915}`：y 偏移落为 elevation。 */
-    val CARD_ELEVATION: Dp = 3.dp
-    /** `.card` 投影色。 */
-    val CARD_SHADOW: Color = Color(0xFF4F3449).copy(alpha = 0x15 / 255f)
     /** `.hero .portrait{right:25%}`：大卡立绘只铺左侧 75%，右侧露出人物主色底。 */
     const val HERO_PORTRAIT_END: Float = 0.75f
     /** `.hero .portrait{mask:linear-gradient(90deg,#000 65%,#000b 82%,transparent 100%)}` 的实心段终点。 */
@@ -478,10 +474,6 @@ internal object KnowledgeSpec {
     val CARD_RADIUS: Dp = 15.dp
     /** `.content .card{border:1px solid var(--line)}`。 */
     val CARD_BORDER_WIDTH: Dp = 1.dp
-    /** `.content .card{box-shadow:0 2px 6px #30233306}` 的 y 偏移。 */
-    val CARD_ELEVATION_DETAIL: Dp = 2.dp
-    /** `.content .card{box-shadow:0 2px 6px #30233306!important}`。 */
-    val CARD_LINE_SHADOW: Color = Color(0xFF302333).copy(alpha = 0x06 / 255f)
     /** `.cardHead{margin-bottom:11px!important}`。 */
     val CARD_HEAD_BOTTOM: Dp = 11.dp
     /** `.cardTitle h3{font-size:14px!important}`；`03` 把 `.cardTitle h3` 字重钉为 550。 */
@@ -1148,10 +1140,6 @@ internal object KnowledgeSpec {
     val CONFIRM_BODY_BOTTOM: Dp = 16.dp
     /** `.confirm-actions{display:flex;gap:8px}`。 */
     val CONFIRM_ACTIONS_GAP: Dp = 8.dp
-    /** `.confirmbox{box-shadow:0 10px 40px #30233333}` 的纵向偏移。 */
-    val CONFIRM_ELEVATION: Dp = 10.dp
-    /** `.confirmbox{box-shadow:0 10px 40px #30233333}` 的投影色（30 号暗紫 20% 不透明）。 */
-    val CONFIRM_SHADOW: Color = Color(0xFF302333).copy(alpha = 0x33 / 255f)
 
     // ───────────── 补充互动抽屉 `.suppsheet` ─────────────
     /** `.suppsheet .sheet-head{margin-bottom:7px}`：标题行下间距由 12 收到 7。 */

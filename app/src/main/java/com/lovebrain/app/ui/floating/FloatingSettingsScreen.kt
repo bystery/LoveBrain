@@ -32,6 +32,7 @@ import androidx.compose.foundation.verticalScroll
 import androidx.compose.material3.HorizontalDivider
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.CompositionLocalProvider
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
@@ -52,8 +53,10 @@ import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.semantics.ProgressBarRangeInfo
 import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.semantics.contentDescription
+import androidx.compose.ui.semantics.progressBarRangeInfo
 import androidx.compose.ui.semantics.selected
 import androidx.compose.ui.semantics.semantics
+import androidx.compose.ui.semantics.setProgress
 import androidx.compose.ui.semantics.stateDescription
 import androidx.compose.ui.text.TextStyle
 import androidx.compose.ui.text.font.FontWeight
@@ -66,6 +69,7 @@ import com.lovebrain.app.BubbleSizeTier
 import com.lovebrain.app.PanelBackdropOpacity
 import com.lovebrain.app.ReplyCardLayout
 import com.lovebrain.app.core.designsystem.LbFieldInput
+import com.lovebrain.app.core.designsystem.LocalLoveBrainPalette
 import com.lovebrain.app.core.designsystem.LoveBrainTheme
 import com.lovebrain.app.feature.floating.FloatingIntent
 import com.lovebrain.app.feature.floating.FloatingUiState
@@ -305,6 +309,7 @@ private fun SettingsSwitch(
     onCheckedChange: (Boolean) -> Unit
 ) {
     val palette = LoveBrainTheme.colors
+    val surfaceAlpha = LocalPanelSurfaceAlpha.current
     val interaction = remember { MutableInteractionSource() }
     Box(
         modifier = Modifier.heightIn(min = Dimens.RowMin).widthIn(min = Dimens.RowMin)
@@ -318,7 +323,7 @@ private fun SettingsSwitch(
         Box(
             Modifier.size(Dimens.SwitchTrackWidth, Dimens.SwitchTrackHeight)
                 .testTag(SettingsTags.SWITCH_TRACK)
-                .clip(CircleShape).background(if (checked) palette.action else palette.line)
+                .clip(CircleShape).background((if (checked) palette.action else palette.line).copy(alpha = surfaceAlpha))
         ) {
             Box(
                 Modifier.align(if (checked) Alignment.CenterEnd else Alignment.CenterStart)
@@ -467,15 +472,16 @@ private fun sliderTransparencyAt(x: Float, width: Float, radiusPx: Float, opaque
     return opaqueEnd + (span * fraction).roundToInt()
 }
 
-/** 分段轨道（`.reply-layout-switch` 的皮）：soft 浅底 34dp 高，格子透明，选中才实心。 */
+/** 分段轨道（`.reply-layout-switch` 的皮）：soft 浅底 34dp 高，格子透明，选中才实心；底色跟面板透明度一起淡。 */
 @Composable
 private fun SettingsSegmentedPill(modifier: Modifier = Modifier, content: @Composable RowScope.() -> Unit) {
     val palette = LoveBrainTheme.colors
+    val surfaceAlpha = LocalPanelSurfaceAlpha.current
     Row(
         modifier.heightIn(min = Dimens.RowMin).drawBehind {
             val strip = Dimens.TrackVisible.toPx()
             drawRoundRect(
-                color = palette.soft,
+                color = palette.soft.copy(alpha = surfaceAlpha),
                 topLeft = Offset(0f, (size.height - strip) / 2f),
                 size = Size(size.width, strip),
                 cornerRadius = CornerRadius(Radius.Md.toPx())
@@ -517,7 +523,10 @@ private fun SettingsSegmentCell(
             Modifier.widthIn(min = minWidth).height(SegmentCell.Height).graphicsLayer {
                 scaleX = scale; scaleY = scale
             }.clip(SegmentCell.Shape)
-                .background(if (isSelected) palette.action else Color.Transparent, SegmentCell.Shape)
+                .background(
+                    (if (isSelected) palette.action else Color.Transparent).copy(alpha = LocalPanelSurfaceAlpha.current),
+                    SegmentCell.Shape
+                )
                 .border(1.dp, Color.Transparent, SegmentCell.Shape)
                 .padding(horizontal = Gap.md),
             contentAlignment = Alignment.Center
@@ -638,7 +647,7 @@ private fun PersonPill(name: String, avatarIndex: Int, photoPath: String?, expan
     val palette = LoveBrainTheme.colors
     val pillShape = RoundedCornerShape(Radius.Full)
     Row(
-        Modifier.clip(pillShape).background(palette.soft, pillShape)
+        Modifier.clip(pillShape).background(palette.soft.copy(alpha = LocalPanelSurfaceAlpha.current), pillShape)
             .border(1.dp, palette.line, pillShape)
             .padding(horizontal = Gap.lg, vertical = 3.dp),
         verticalAlignment = Alignment.CenterVertically,
@@ -663,7 +672,10 @@ private fun PersonOptionLine(person: PersonSummary, isCurrent: Boolean, onPick: 
     val interaction = remember { MutableInteractionSource() }
     Row(
         Modifier.fillMaxWidth().heightIn(min = Dimens.RowMin).clip(shape)
-            .background(if (isCurrent) palette.accentSoft else Color.Transparent, shape)
+            .background(
+                (if (isCurrent) palette.accentSoft else Color.Transparent).copy(alpha = LocalPanelSurfaceAlpha.current),
+                shape
+            )
             .border(1.dp, if (isCurrent) palette.accent else Color.Transparent, shape)
             .clickable(
                 enabled = !isCurrent, role = Role.Button,
@@ -719,12 +731,14 @@ private fun SettingsIntentionEntry(
             Modifier.settingsEntryRow(), verticalAlignment = Alignment.CenterVertically,
             horizontalArrangement = Arrangement.spacedBy(Gap.sm)
         ) {
-            LbFieldInput(
-                value = draft, onValueChange = onDraftChange, placeholder = "输入希望军师参考的意图…",
-                onInputIntent = { inputEvents.request("settings_intention") },
-                onFocusChange = { inputEvents.focusChanged("settings_intention", it) },
-                textStyle = Type.LabelMedium, modifier = Modifier.weight(1f)
-            )
+            CompositionLocalProvider(LocalLoveBrainPalette provides panelFieldPalette(LoveBrainTheme.colors)) {
+                LbFieldInput(
+                    value = draft, onValueChange = onDraftChange, placeholder = "输入希望军师参考的意图…",
+                    onInputIntent = { inputEvents.request("settings_intention") },
+                    onFocusChange = { inputEvents.focusChanged("settings_intention", it) },
+                    textStyle = Type.LabelMedium, modifier = Modifier.weight(1f)
+                )
+            }
             SettingsSolidAction(
                 "保存", onClick = onSave, enabled = draft != savedText && !saving,
                 modifier = Modifier.testTag(SettingsTags.INTENT_SAVE)
@@ -762,7 +776,10 @@ private fun SettingsSolidAction(
         Box(
             Modifier.height(Dimens.ActionHeight).graphicsLayer { scaleX = scale; scaleY = scale }
                 .clip(shape)
-                .background(if (!outlined && enabled) palette.action else Color.Transparent, shape)
+                .background(
+                    (if (!outlined && enabled) palette.action else Color.Transparent).copy(alpha = LocalPanelSurfaceAlpha.current),
+                    shape
+                )
                 .border(1.dp, if (outlined || !enabled) palette.line else palette.action, shape)
                 .padding(horizontal = Gap.lg),
             contentAlignment = Alignment.Center

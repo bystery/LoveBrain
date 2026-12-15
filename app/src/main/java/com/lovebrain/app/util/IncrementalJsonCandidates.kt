@@ -7,6 +7,8 @@ import kotlinx.serialization.json.Json
  * - [append] 的 [onCandidate] 在某条已知 key 的字符串**闭合**时触发一次（完整文本）；
  * - [onPartial] 在已知 key 的字符串值内部**每解码出一个字符**时实时触发（当前已解码文本），
  *   供 UI 逐字打字机边收边显。
+ * 两个回调都是 `suspend`：消费方要切回主线程并让取消原样穿透（不吞 CancellationException），
+ * 解析器同步跑在流的 collect 里，挂起回调在这里天然成立。
  *
  * 转义安全：`\n` `\t` `\r` `\b` `\f` `\"` `\\` `/` 即时解码；`\uXXXX` 攒满 4 位十六进制
  * 才解码——半截转义序列绝不吐给 UI。非法十六进制按原样跳过（宽容透传，终态严格解析
@@ -35,10 +37,10 @@ internal class IncrementalJsonCandidates(private val paths: Set<String>) {
     /** `\uXXXX` 攒位缓冲；null 表示当前不在攒 unicode 转义 */
     private var pendingUnicode: StringBuilder? = null
 
-    fun append(
+    suspend fun append(
         chunk: String,
-        onCandidate: (path: String, value: String) -> Unit,
-        onPartial: (path: String, partial: String) -> Unit = { _, _ -> }
+        onCandidate: suspend (path: String, value: String) -> Unit,
+        onPartial: suspend (path: String, partial: String) -> Unit = { _, _ -> }
     ) {
         for (char in chunk) {
             if (finished) return
@@ -119,7 +121,7 @@ internal class IncrementalJsonCandidates(private val paths: Set<String>) {
     }
 
     /** 处理转义符后跟着的那个字符；`u` 开启 4 位十六进制攒位（攒位由 append 的主循环拦截）。 */
-    private fun appendEscaped(char: Char, onPartial: (String, String) -> Unit) {
+    private suspend fun appendEscaped(char: Char, onPartial: suspend (String, String) -> Unit) {
         if (char == 'u') {
             pendingUnicode = StringBuilder()
             return
@@ -129,7 +131,8 @@ internal class IncrementalJsonCandidates(private val paths: Set<String>) {
             't' -> '\t'
             'r' -> '\r'
             'b' -> '\b'
-            'f' -> '\f'
+            // JSON 的 \f 是换页符 U+000C；Kotlin 没有 \f 转义，只能走 \uXXXX
+            'f' -> '\u000C'
             '"', '\\', '/' -> char
             // 未知转义按字面透传；终态严格解析失败即 Parse，partial 侧不吞不猜
             else -> char
@@ -137,7 +140,7 @@ internal class IncrementalJsonCandidates(private val paths: Set<String>) {
         appendDecoded(decodedChar, onPartial)
     }
 
-    private fun appendDecoded(c: Char, onPartial: (String, String) -> Unit) {
+    private suspend fun appendDecoded(c: Char, onPartial: suspend (String, String) -> Unit) {
         val buffer = decoded ?: return
         buffer.append(c)
         candidatePath?.let { onPartial(it, buffer.toString()) }

@@ -28,6 +28,7 @@ import com.lovebrain.app.feature.floating.FloatingWindowSettings
 import com.lovebrain.app.feature.floating.PanelScreen
 import com.lovebrain.app.feature.floating.ReplyGenerationProgress
 import com.lovebrain.app.feature.floating.RoundState
+import com.lovebrain.app.feature.floating.StreamingCandidate
 import com.lovebrain.app.model.CapturedMessage
 import com.lovebrain.app.model.CaptureSettings
 import com.lovebrain.app.model.CommitResult
@@ -958,6 +959,209 @@ class FloatingWindowViewModelPhase2Test {
         assertEquals(PanelScreen.RESULTS, h.vm.uiState.value.screen)
 
         h.close()
+    }
+
+    // ═══════════════════ Wave 2 · 真流式逐字直出 ═══════════════════
+
+    @Test
+    fun `W2 generation jumps to the results screen at once and shows nothing streaming before the first token`() = runBlocking {
+        val entered = CompletableDeferred<Unit>()
+        val gate = CompletableDeferred<Unit>()
+        val h = createHarness(streamProvider = {
+            flow {
+                // 「思考中」：进了流、一个 content chunk 都还没到
+                entered.complete(Unit)
+                gate.await()
+            }
+        })
+        try {
+            h.vm.dispatch(FloatingIntent.CaptureMessage("今天好累"))
+            assertEquals(PanelScreen.MESSAGES, h.vm.uiState.value.screen)
+
+            h.vm.dispatch(FloatingIntent.GenerateReply)
+            entered.await()
+
+            // 用户不该死停在消息页干等：生成就绪的那一刻屏就切过去了
+            assertEquals(PanelScreen.RESULTS, h.vm.uiState.value.screen)
+            assertTrue(h.vm.uiState.value.generating)
+            assertEquals(ReplyGenerationProgress(0, 15), h.vm.uiState.value.replyProgress)
+            assertNull("首字未到：此刻没有任何在吐字的候选", h.vm.uiState.value.streamingCandidate)
+            assertTrue("思考中不提前造结果空壳，round 仍是 Editing", h.vm.uiState.value.round is RoundState.Editing)
+        } finally {
+            gate.complete(Unit)
+            h.close()
+        }
+    }
+
+    @Test
+    fun `W2 the streaming candidate tracks each partial chunk and yields to the closed candidate with the mapped tone`() = runBlocking {
+        val firstChunk = CompletableDeferred<Unit>()
+        val closedChunk = CompletableDeferred<Unit>()
+        val h = createHarness(streamProvider = {
+            flow {
+                emit(StreamEvent.Chunk("{\"tones\":{\"warm\":\"周末"))
+                firstChunk.complete(Unit)
+                closedChunk.await()
+                // 最后一个字解码出来的同一拍字符串闭合：这一条随即成为候选
+                emit(StreamEvent.Chunk("吃寿喜烧？\""))
+                // 完整输出里 warm 的值必须与流式吐出的逐字相同：use case 会硬校验两者一致。
+                // 其余分支只在完整输出里出现，流式阶段不碰
+                emit(StreamEvent.Complete(buildReplyJson("v1").replaceFirst("v1-肯定饿坏了", "周末吃寿喜烧？")))
+            }
+        })
+        try {
+            h.vm.dispatch(FloatingIntent.CaptureMessage("周末有空吗"))
+            h.vm.dispatch(FloatingIntent.GenerateReply)
+
+            // 第一块只解码出两个字符：屏上就该是这两个字
+            firstChunk.await()
+            awaitTrue { h.vm.uiState.value.streamingCandidate != null }
+            assertEquals(StreamingCandidate("tones.warm", "走心", "周末"), h.vm.uiState.value.streamingCandidate)
+            assertEquals(ReplyGenerationProgress(0, 15), h.vm.uiState.value.replyProgress)
+            // 还在吐字、没有任何候选闭合：轮次仍是原来的 Editing（流式字不进候选列表，
+            // 结果轮次等第一条候选闭合才立），但屏已经在结果页上了
+            assertTrue("吐字期间不提前造结果空壳", h.vm.uiState.value.round is RoundState.Editing)
+            assertEquals(PanelScreen.RESULTS, h.vm.uiState.value.screen)
+
+            // 放行到字符串闭合：这一条带着词表映射出的语气标签进候选，同 key 的流式字让位
+            closedChunk.complete(Unit)
+            awaitTrue { !h.vm.uiState.value.generating }
+            val after = h.vm.uiState.value
+            assertTrue(
+                "这一轮必须以完成收口而不是失败，实际 lastError=${after.lastError} round=${after.round}",
+                after.lastError == null && after.round is RoundState.Results
+            )
+            val results = after.round as RoundState.Results
+            val warm = results.candidates.first { it.key == "tones.warm" }
+            assertEquals("周末吃寿喜烧？", warm.text)
+            assertEquals("走心", warm.tone)
+            // 完整 JSON 的 15 张卡一张不少，流式先到的那张排在最前（沿用流式已显示的顺序）
+            assertEquals(15, results.candidates.size)
+            assertEquals("tones.warm", results.candidates.first().key)
+            assertNull("闭合后不留流式尾巴", h.vm.uiState.value.streamingCandidate)
+            assertNull(h.vm.uiState.value.replyProgress)
+        } finally {
+            closedChunk.complete(Unit)
+            h.close()
+        }
+    }
+
+    @Test
+    fun `W2 stopping mid-stream returns to the messages screen the generation was launched from`() = runBlocking {
+        val entered = CompletableDeferred<Unit>()
+        val gate = CompletableDeferred<Unit>()
+        val h = createHarness(streamProvider = {
+            flow {
+                emit(StreamEvent.Chunk("{\"tones\":{\"warm\":\"周末"))
+                entered.complete(Unit)
+                gate.await()
+            }
+        })
+        try {
+            h.vm.dispatch(FloatingIntent.CaptureMessage("周末有空吗"))
+            h.vm.dispatch(FloatingIntent.GenerateReply)
+            entered.await()
+            awaitTrue { h.vm.uiState.value.streamingCandidate != null }
+            assertEquals("吐字期间在结果页", PanelScreen.RESULTS, h.vm.uiState.value.screen)
+
+            // 停止：屏回到发起生成时所在的消息页，而不是被留在结果页干看一张空屏
+            h.vm.dispatch(FloatingIntent.StopGeneration)
+            awaitTrue { !h.vm.uiState.value.generating }
+            assertEquals(PanelScreen.MESSAGES, h.vm.uiState.value.screen)
+            assertTrue(h.vm.uiState.value.round is RoundState.Editing)
+            assertNull(h.vm.uiState.value.streamingCandidate)
+        } finally {
+            gate.complete(Unit)
+            h.close()
+        }
+    }
+
+    @Test
+    fun `W2 a completed generation leaves no streaming candidate behind`() = runBlocking {
+        val h = createHarness()
+        try {
+            h.vm.dispatch(FloatingIntent.CaptureMessage("晚上吃什么"))
+            h.vm.dispatch(FloatingIntent.GenerateReply)
+            awaitTrue { !h.vm.uiState.value.generating && h.vm.uiState.value.round is RoundState.Results }
+            assertEquals(15, (h.vm.uiState.value.round as RoundState.Results).candidates.size)
+            assertNull(h.vm.uiState.value.streamingCandidate)
+            assertNull(h.vm.uiState.value.replyProgress)
+            assertEquals(PanelScreen.RESULTS, h.vm.uiState.value.screen)
+        } finally {
+            h.close()
+        }
+    }
+
+    @Test
+    fun `W2 stop and failure both clear the streaming candidate`() = runBlocking {
+        val entered = CompletableDeferred<Unit>()
+        val gate = CompletableDeferred<Unit>()
+        val h = createHarness(streamProvider = { call ->
+            when (call) {
+                // 第 1 次：卡在半截流式字上等停止
+                1 -> flow {
+                    emit(StreamEvent.Chunk("{\"tones\":{\"warm\":\"周末"))
+                    entered.complete(Unit)
+                    gate.await()
+                }
+                // 第 2 次：半截字之后断流，本轮以失败收口
+                2 -> flow {
+                    emit(StreamEvent.Chunk("{\"tones\":{\"warm\":\"周末"))
+                    emit(StreamEvent.Error(ProviderFailure(ReplyFailureKind.Network), ""))
+                }
+                else -> flow { emit(StreamEvent.Complete(buildReplyJson("ok"))) }
+            }
+        })
+        try {
+            h.vm.dispatch(FloatingIntent.CaptureMessage("周末有空吗"))
+
+            h.vm.dispatch(FloatingIntent.GenerateReply)
+            entered.await()
+            awaitTrue { h.vm.uiState.value.streamingCandidate != null }
+            assertNotNull(h.vm.uiState.value.streamingCandidate)
+
+            h.vm.dispatch(FloatingIntent.StopGeneration)
+            awaitTrue { !h.vm.uiState.value.generating }
+            assertNull("停止后流式字必须清空", h.vm.uiState.value.streamingCandidate)
+            assertTrue("停止回滚预览轮次", h.vm.uiState.value.round is RoundState.Editing)
+
+            h.vm.dispatch(FloatingIntent.GenerateReply)
+            awaitTrue { !h.vm.uiState.value.generating && h.vm.uiState.value.lastError != null }
+            assertNull("失败同样不留半截流式字", h.vm.uiState.value.streamingCandidate)
+        } finally {
+            gate.complete(Unit)
+            h.close()
+        }
+    }
+
+    @Test
+    fun `W2 generating from the settings screen leaves it open and remembers results as the way back`() = runBlocking {
+        val entered = CompletableDeferred<Unit>()
+        val gate = CompletableDeferred<Unit>()
+        val h = createHarness(streamProvider = {
+            flow {
+                emit(StreamEvent.Chunk("{\"recommended\":\"半截"))
+                entered.complete(Unit)
+                gate.await()
+            }
+        })
+        try {
+            h.vm.dispatch(FloatingIntent.CaptureMessage("先发一句"))
+            // 进设置页是从 MESSAGES 进去的：关设置本该回消息页
+            h.vm.dispatch(FloatingIntent.SwitchScreen(PanelScreen.SETTINGS))
+            assertEquals(PanelScreen.SETTINGS, h.vm.uiState.value.screen)
+
+            // 设置页上没有「生成」按钮；这里直接派发，钉的是「若从设置页发起生成」的屏归属
+            h.vm.dispatch(FloatingIntent.GenerateReply)
+            entered.await()
+            assertEquals("设置页不被生成打断", PanelScreen.SETTINGS, h.vm.uiState.value.screen)
+
+            h.vm.dispatch(FloatingIntent.CloseSettings)
+            assertEquals("关设置回到结果屏：流式字正在那儿", PanelScreen.RESULTS, h.vm.uiState.value.screen)
+        } finally {
+            gate.complete(Unit)
+            h.close()
+        }
     }
 
     // ═══════════════════ 13 · 顶部花费统计行（142 UsageStatBar）的聚合 ═══════════════════

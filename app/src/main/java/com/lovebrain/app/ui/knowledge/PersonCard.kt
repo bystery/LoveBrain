@@ -24,7 +24,6 @@ import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.draw.clipToBounds
-import androidx.compose.ui.draw.shadow
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.semantics.Role
@@ -35,6 +34,7 @@ import androidx.compose.ui.unit.dp
 import com.lovebrain.app.core.designsystem.AppDimens
 import com.lovebrain.app.core.designsystem.LbIcons
 import com.lovebrain.app.core.designsystem.LoveBrainDesignTokens
+import com.lovebrain.app.core.designsystem.LoveBrainTheme
 import com.lovebrain.app.core.designsystem.PersonPalette
 import com.lovebrain.app.model.PersonSummary
 
@@ -117,9 +117,10 @@ fun PersonCard(
                 }
             )
             .height(size.height)
-            .shadow(KnowledgeSpec.CARD_ELEVATION, RoundedCornerShape(size.radius), clip = false, ambientColor = KnowledgeSpec.CARD_SHADOW, spotColor = KnowledgeSpec.CARD_SHADOW)
             .clip(RoundedCornerShape(size.radius))
             .background(tone.bg)
+            // 层次靠 1dp 主题色细描边承接，不再画硬件阴影
+            .border(1.dp, LoveBrainTheme.colors.line.copy(alpha = 0.7f), RoundedCornerShape(size.radius))
     ) {
         CardPortrait(summary, hero = size.hero)
         CardShades(hero = size.hero)

@@ -129,9 +129,7 @@ fun FloatingPanelRoot(
                 FloatingIntent.ConfirmAdvisorNote, FloatingIntent.ClearAdvisorNote,
                 FloatingIntent.GenerateReply, FloatingIntent.RegenerateReply,
                 FloatingIntent.GenerateShare, FloatingIntent.NextRound,
-                FloatingIntent.DiscardRound, FloatingIntent.ConfirmDiscardRound,
-                FloatingIntent.CancelDiscardRound, FloatingIntent.CloseSettings,
-                FloatingIntent.BackToMessages,
+                FloatingIntent.CloseSettings,
                 is FloatingIntent.AddManualMessage, is FloatingIntent.SwitchScreen,
                 is FloatingIntent.SetEditingAdvisorNote, is FloatingIntent.Settings ->
                     releaseInput()
@@ -193,14 +191,18 @@ internal fun FloatingPanel(
         val shape = RoundedCornerShape(PANEL_RADIUS_XL)
         // 全窗统一透明体系（方案 A）：浓度读数从根部经 CompositionLocal 供进全树，
         // 按钮 / 输入框 / 卡片 / 提示条 / 渐隐带的大面积底全部读这一颗跟外框一起淡。
-        CompositionLocalProvider(LocalPanelSurfaceAlpha provides opacity) {
-            PanelBody(
-                state, opacity, shape, inputEvents, onIntent, onCopy, onOpenAppPage, onCollapse,
-                onMove, onGeometryGestureStart, onGeometryGestureEnd, onResize, onResizeEnd,
-                onTemporarilyHide, onCloseWindow, notice
-            )
+        // 庆祝层叠在面板内容之上、铺满同一块圆角：matchParentSize 是 BoxScope 的成员扩展，
+        // 必须有 Box 作接收者，所以用它包住主体与庆祝层。
+        Box(Modifier.fillMaxSize()) {
+            CompositionLocalProvider(LocalPanelSurfaceAlpha provides opacity) {
+                PanelBody(
+                    state, opacity, shape, inputEvents, onIntent, onCopy, onOpenAppPage, onCollapse,
+                    onMove, onGeometryGestureStart, onGeometryGestureEnd, onResize, onResizeEnd,
+                    onTemporarilyHide, onCloseWindow, notice
+                )
+            }
+            LoveBrainCelebration(archiveCelebration, palette.accent, Modifier.matchParentSize().clip(shape))
         }
-        LoveBrainCelebration(archiveCelebration, palette.accent, Modifier.matchParentSize().clip(shape))
     }
 }
 

@@ -29,6 +29,7 @@ import com.lovebrain.app.feature.floating.PanelScreen
 import com.lovebrain.app.feature.floating.ReplyGenerationProgress
 import com.lovebrain.app.feature.floating.RoundState
 import com.lovebrain.app.feature.floating.SharePhase
+import com.lovebrain.app.feature.floating.StreamingCandidate
 import com.lovebrain.app.model.CapturedMessage
 import com.lovebrain.app.model.CommitResult
 import com.lovebrain.app.model.GenerationId
@@ -71,7 +72,8 @@ import java.util.UUID
 /**
  * 悬浮窗专属 ViewModel：
  * - 4 屏（INITIAL / MESSAGES / RESULTS / SETTINGS）+ SharePhase（IDLE / TAGS / RESULTS）；
- * - 01_reply 真流式增量 15 卡进度与停止，「换一批」真重调（失败/停止保留旧结果）；
+ * - 01_reply 真流式：一开始生成就切结果屏，正在吐字的那条经 `streamingCandidate` 逐字直出，
+ *   闭合一条进一条候选并带实时进度与停止，「换一批」真重调（失败/停止保留旧结果）；
  * - 单选/复制自动单选（普通点击可取消）、恢复返回消息/放弃本轮、RESULTS/SETTINGS 静默捕获追加；
  * - NextRound 独占持久化且防重入（选中候选归档 + 写入真实对话流水并触发 10/20 轮后台）；
  * - SETTINGS 屏包含独立「持续意图」草稿/开关/保存回执，持久化并透传至 01_reply INTENTION。
@@ -741,12 +743,28 @@ class FloatingWindowViewModel(
                         false
                     } else {
                         activeReplyRequestId = generationId
-                        _uiState.update {
-                            it.copy(
+                        val current = _uiState.value
+                        // 预览轮次要在切屏**之前**立起来：它记的 originalScreen 是「停止/失败后回哪儿」，
+                        // 等首字到达再记，那时屏已经是 RESULTS，停止就回不到消息页了。
+                        // 从设置页发起时屏本身不动，记的是「关设置本该回的那一屏」
+                        replyPreview = ReplyPreview(
+                            id = generationId,
+                            originalRound = current.round,
+                            originalScreen = if (current.screen == PanelScreen.SETTINGS) screenBeforeSettings else current.screen
+                        )
+                        // 生成一开始就切到结果屏：用户不该死停在消息页干等，流式首字直接落在结果屏上。
+                        // 停在设置页时不打断——记下「关设置回结果屏」，与 publishReplyResults 同一口径
+                        if (current.screen == PanelScreen.SETTINGS) {
+                            screenBeforeSettings = PanelScreen.RESULTS
+                        }
+                        _uiState.update { state ->
+                            state.copy(
+                                screen = if (state.screen == PanelScreen.SETTINGS) PanelScreen.SETTINGS else PanelScreen.RESULTS,
                                 replyProgress = ReplyGenerationProgress(
                                     receivedCount = 0,
                                     totalCount = PromptComposer.REPLY_CANDIDATE_COUNT
                                 ),
+                                streamingCandidate = null,
                                 lastError = null
                             )
                         }
@@ -778,30 +796,46 @@ class FloatingWindowViewModel(
                 )
 
                 val streamed = mutableListOf<ReplyCandidate>()
-                val outcome = generateReply(request) { candidate ->
-                    withContext(Dispatchers.Main.immediate) {
-                        if (!coordinator.isCurrent(lease) || _uiState.value.activePerson?.id != context.personId) {
-                            return@withContext
+                val outcome = generateReply(
+                    request,
+                    onPartialCandidate = { key, partialText ->
+                        withContext(Dispatchers.Main.immediate) {
+                            // 与候选回调同一道复核：租约已被顶掉或人物已换，半截文字不许再画到屏上
+                            if (!coordinator.isCurrent(lease) || _uiState.value.activePerson?.id != context.personId) {
+                                return@withContext
+                            }
+                            // 预览轮次在准入时就立好了（originalScreen 记的是切屏前的屏），这里只吐字
+                            _uiState.update {
+                                it.copy(streamingCandidate = StreamingCandidate(
+                                    key = key,
+                                    tone = promptComposer.replyToneLabel(key),
+                                    text = partialText
+                                ))
+                            }
                         }
-                        val current = _uiState.value
-                        if (replyPreview == null) {
-                            val originalScreen = if (current.screen == PanelScreen.SETTINGS) screenBeforeSettings else current.screen
-                            replyPreview = ReplyPreview(request.id, current.round, originalScreen)
-                        }
-                        if (streamed.none { it.id == candidate.id }) {
-                            streamed.add(candidate)
-                        }
-                        _uiState.update {
-                            it.copy(
-                                replyProgress = ReplyGenerationProgress(
-                                    receivedCount = streamed.size,
-                                    totalCount = maxOf(PromptComposer.REPLY_CANDIDATE_COUNT, streamed.size)
+                    },
+                    onCandidate = { candidate ->
+                        withContext(Dispatchers.Main.immediate) {
+                            if (!coordinator.isCurrent(lease) || _uiState.value.activePerson?.id != context.personId) {
+                                return@withContext
+                            }
+                            if (streamed.none { it.id == candidate.id }) {
+                                streamed.add(candidate)
+                            }
+                            _uiState.update {
+                                it.copy(
+                                    replyProgress = ReplyGenerationProgress(
+                                        receivedCount = streamed.size,
+                                        totalCount = maxOf(PromptComposer.REPLY_CANDIDATE_COUNT, streamed.size)
+                                    ),
+                                    // 这一条闭合进候选了：同 key 的流式字随之让位给正式卡
+                                    streamingCandidate = it.streamingCandidate?.takeIf { it.key != candidate.key }
                                 )
-                            )
+                            }
+                            publishReplyResults(request, streamed.toList())
                         }
-                        publishReplyResults(request, streamed.toList())
                     }
-                }
+                )
                 withContext(Dispatchers.Main.immediate) {
                     if (!coordinator.isCurrent(lease) || _uiState.value.activePerson?.id != context.personId) {
                         return@withContext
@@ -812,7 +846,7 @@ class FloatingWindowViewModel(
                             replyPreview = null
                             if (activeReplyRequestId == request.id) {
                                 activeReplyRequestId = null
-                                _uiState.update { it.copy(replyProgress = null) }
+                                _uiState.update { it.copy(replyProgress = null, streamingCandidate = null) }
                             }
                         }
                         is GenerationOutcome.Failure -> {
@@ -823,6 +857,7 @@ class FloatingWindowViewModel(
                             _uiState.update {
                                 it.copy(
                                     replyProgress = if (activeReplyRequestId == null) null else it.replyProgress,
+                                    streamingCandidate = if (activeReplyRequestId == null) null else it.streamingCandidate,
                                     lastError = outcome.message
                                 )
                             }
@@ -841,6 +876,7 @@ class FloatingWindowViewModel(
                         _uiState.update {
                             it.copy(
                                 replyProgress = if (activeReplyRequestId == null) null else it.replyProgress,
+                                streamingCandidate = if (activeReplyRequestId == null) null else it.streamingCandidate,
                                 lastError = e.message ?: "生成回复失败"
                             )
                         }
@@ -851,7 +887,7 @@ class FloatingWindowViewModel(
                     clearReplyPreview(generationId)
                     if (activeReplyRequestId == generationId) {
                         activeReplyRequestId = null
-                        _uiState.update { it.copy(replyProgress = null) }
+                        _uiState.update { it.copy(replyProgress = null, streamingCandidate = null) }
                     }
                 }
             }
@@ -902,9 +938,16 @@ class FloatingWindowViewModel(
         coordinator.stopCurrent(ForegroundOperationCoordinator.OperationType.REPLY)
         replyPreview?.let { clearReplyPreview(it.id) }
         activeReplyRequestId = null
-        _uiState.update { it.copy(replyProgress = null) }
+        _uiState.update { it.copy(replyProgress = null, streamingCandidate = null) }
     }
 
+    /**
+     * 作废一代回复的预览：把它对界面的两处改动分别还原。
+     * - **屏**：这一代在准入时把屏切到了 RESULTS，所以只要屏还停在 RESULTS 就送回 [ReplyPreview.originalScreen]；
+     * - **轮次**：只有当前结果轮次确实是这一代立起来的才回滚到 [ReplyPreview.originalRound]。
+     *   流式吐字期间轮次还是原来的 Editing（没换过，无需回滚），「换一批」时屏上是上一代的旧结果
+     *   （不是本代的，要原样保留）——两种情况都只还屏、不动轮次。
+     */
     private fun clearReplyPreview(id: GenerationId) {
         val preview = replyPreview?.takeIf { it.id == id } ?: return
         replyPreview = null
@@ -912,9 +955,9 @@ class FloatingWindowViewModel(
             screenBeforeSettings = preview.originalScreen
         }
         _uiState.update { state ->
-            if (state.round.previewFor(id) == null) return@update state
+            val ownResults = state.round.previewFor(id) != null
             state.copy(
-                round = preview.originalRound,
+                round = if (ownResults) preview.originalRound else state.round,
                 screen = if (state.screen == PanelScreen.RESULTS) preview.originalScreen else state.screen
             )
         }

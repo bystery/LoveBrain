@@ -199,9 +199,6 @@ object ShellNavTokens {
     val INDICATOR_WIDTH = 84.dp
     val INDICATOR_THICKNESS = 3.dp
     const val SELECTED_OVERLAY_ALPHA = 0.22f
-    /** 底栏阴影（Compose 无独立模糊半径，用淡黑近似 y 偏移）。 */
-    val BAR_SHADOW_ELEVATION = 3.dp
-    val BAR_SHADOW_COLOR = Color.Black.copy(alpha = 0.12f)
     val BAR_BORDER_WIDTH = 1.dp
 }
 
@@ -361,6 +358,9 @@ private object NoIndication : Indication {
         }
     }
 
+    // 覆写签名必须与 foundation 1.6.8 的接口逐字一致：Indication.rememberUpdatedInstance 是 @Composable。
+    // 少了这个注解，K1 会把整个对象判为签名不匹配，并级联拖垮后续大片符号的解析。
+    @Composable
     override fun rememberUpdatedInstance(interactionSource: InteractionSource): IndicationInstance =
         NoIndicationInstance
 }

@@ -29,13 +29,17 @@ object PrivateMediaFormat {
         "image/heif-sequence" to "image/heif"
     )
 
-    /** 规范化已知静态图片 MIME；未知后缀或系统未返回 MIME（null/空/*）返回 null，由解码器最终判定。 */
+    /**
+     * 规范化已知静态图片 MIME；未知后缀或系统未返回 MIME（null、空串或星号通配）返回 null，
+     * 由解码器最终判定。
+     * 注：此处不能写字面的「斜杠+星号」——Kotlin 块注释可嵌套，那会在 KDoc 里再开一层。
+     */
     fun avatarMime(value: String?): String? {
         val normalized = value?.substringBefore(';')?.trim()?.lowercase()?.takeIf { it.isNotEmpty() } ?: return null
         return canonicalMimes[normalized]
     }
 
-    /** 明确的非图片 MIME 直接拒绝；null/空/octet-stream 及 image/* 交由 BitmapFactory 解码验证。 */
+    /** 明确的非图片 MIME 直接拒绝；null、空串、octet-stream 及 image 通配交由 BitmapFactory 解码验证。 */
     fun isSupportedAvatarMime(value: String?): Boolean {
         val normalized = value?.substringBefore(';')?.trim()?.lowercase()?.takeIf { it.isNotEmpty() } ?: return true
         if (normalized == "application/octet-stream" || normalized == "binary/octet-stream") return true

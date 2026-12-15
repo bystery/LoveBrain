@@ -17,6 +17,7 @@ import androidx.compose.ui.test.junit4.createComposeRule
 import androidx.compose.ui.test.onNodeWithTag
 import androidx.compose.ui.test.onRoot
 import androidx.compose.ui.unit.dp
+import androidx.compose.ui.geometry.center
 import com.lovebrain.app.core.designsystem.FloatingSemantics
 import com.lovebrain.app.core.designsystem.LoveBrainTheme
 import com.lovebrain.app.core.testing.UiProbeApplication
@@ -122,7 +123,7 @@ class FloatingMessageBubbleTest {
         // 我方：气泡在左、真实头像贴行尾（最右）；两者都在行的右半边
         assertTrue("我方头像必须贴最右：row=$row avatar=$avatar", avatar.right >= row.right - 0.5f)
         assertTrue("我方气泡在头像左侧", bubble.right <= avatar.left + 0.5f)
-        assertTrue("我方气泡居于行右半边", bubble.center > row.center)
+        assertTrue("我方气泡居于行右半边", bubble.center.x > row.center.x)
     }
 
     @Test
@@ -135,7 +136,7 @@ class FloatingMessageBubbleTest {
         // 对方：头像贴最左，气泡在其右
         assertTrue("对方头像必须贴最左：row=$row avatar=$avatar", avatar.left <= row.left + 0.5f)
         assertTrue("对方气泡在头像右侧", bubble.left >= avatar.right - 0.5f)
-        assertTrue("对方气泡居于行左半边", bubble.center < row.center)
+        assertTrue("对方气泡居于行左半边", bubble.center.x < row.center.x)
     }
 
     @Test
@@ -181,8 +182,8 @@ class FloatingMessageBubbleTest {
         val panelRoot = rule.onRoot().fetchSemanticsNode().boundsInRoot
         assertEquals(
             "消息列表容器必须没有自己的底色",
-            image.getPixel(panelRoot.center.roundToInt(), container.center.roundToInt()),
-            image.getPixel(panelRoot.center.roundToInt(), container.top.roundToInt() - 2)
+            image.getPixel(panelRoot.center.x.roundToInt(), container.center.y.roundToInt()),
+            image.getPixel(panelRoot.center.x.roundToInt(), container.top.roundToInt() - 2)
         )
     }
 

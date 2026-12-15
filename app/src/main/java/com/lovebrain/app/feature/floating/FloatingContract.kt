@@ -40,6 +40,23 @@ data class ReplyGenerationProgress(
     val totalCount: Int = PromptComposer.REPLY_CANDIDATE_COUNT
 )
 
+/**
+ * 正在逐字到达、尚未闭合的那一条候选（01_reply 真流式）。
+ *
+ * 候选的字符串值一闭合，[GenerateReplyUseCase][com.lovebrain.app.domain.usecase.GenerateReplyUseCase]
+ * 就把它作为完整 [ReplyCandidate] 发布并进入 `candidates`，这一份随之清空——同一时刻至多一条，
+ * 且**永远不进候选列表**：没有 id、不可选、不可复制，只供结果屏逐字吐字。
+ *
+ * @param key 01_reply 分支键（如 `tones.warm`），与闭合后候选的 `key` 同值
+ * @param tone [key] 对应的语气标签，由领域词表映射（UI 不认识分支键）
+ * @param text 当前已解码的文本前缀
+ */
+data class StreamingCandidate(
+    val key: String,
+    val tone: String,
+    val text: String
+)
+
 sealed interface RoundState {
     data object Empty : RoundState
     data class Editing(
@@ -85,7 +102,8 @@ data class FloatingUsageStat(
 /**
  * 悬浮窗状态：
  * - SETTINGS 屏包含独立「持续意图（persistentIntention）」草稿、开关与保存回执；
- * - 01_reply 真流式增量 15 卡直出并带实时进度，「换一批」真实重调模型；
+ * - 01_reply 真流式：正在吐字的那一条经 [FloatingUiState.streamingCandidate] 逐字直出，
+ *   闭合一条进一条候选并带实时进度，「换一批」真实重调模型；
  * - 顶栏费用与用量来自同进程 UsageRepository 真源：[usage] 为 null 表示账本尚未加载，
  *   非 null 但未计费同样显示「—」——两种情况都不是 ¥0.00，绝不伪造金额；
  * - 顶部花费统计行同样来自 UsageRepository 真源：[usageStat] 为 null 表示逐条账本尚未加载。
@@ -110,6 +128,8 @@ data class FloatingUiState(
     val round: RoundState = RoundState.Empty,
     val generating: Boolean = false,
     val replyProgress: ReplyGenerationProgress? = null,
+    /** 正在逐字到达、尚未闭合的那一条候选；null = 此刻没有在吐字的候选 */
+    val streamingCandidate: StreamingCandidate? = null,
     val committingRound: Boolean = false,
     val providerReady: Boolean = false,
     val settings: FloatingSettings = FloatingSettings(),

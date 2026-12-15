@@ -1,12 +1,13 @@
 package com.lovebrain.app.util
 
+import kotlinx.coroutines.test.runTest
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertTrue
 import org.junit.Test
 
 class IncrementalJsonCandidatesTest {
     @Test
-    fun `split escape sequences and unknown nested objects never emit premature cards`() {
+    fun `split escape sequences and unknown nested objects never emit premature cards`() = runTest {
         val parser = IncrementalJsonCandidates(setOf("recommended", "tones.playful"))
         val cards = mutableListOf<Pair<String, String>>()
         val record: (String, String) -> Unit = { key, text -> cards.add(key to text) }
@@ -22,7 +23,7 @@ class IncrementalJsonCandidatesTest {
     }
 
     @Test
-    fun `partial callbacks stream decoded text incrementally without half escapes`() {
+    fun `partial callbacks stream decoded text incrementally without half escapes`() = runTest {
         val parser = IncrementalJsonCandidates(setOf("recommended", "tones.playful"))
         val partials = mutableListOf<Pair<String, String>>()
         val onPartial: (String, String) -> Unit = { key, text -> partials.add(key to text) }
@@ -48,7 +49,7 @@ class IncrementalJsonCandidatesTest {
     }
 
     @Test
-    fun `partial never fires for unknown keys and stops after string closes`() {
+    fun `partial never fires for unknown keys and stops after string closes`() = runTest {
         val parser = IncrementalJsonCandidates(setOf("recommended"))
         val partials = mutableListOf<Pair<String, String>>()
         val cards = mutableListOf<Pair<String, String>>()
@@ -68,7 +69,7 @@ class IncrementalJsonCandidatesTest {
     }
 
     @Test
-    fun `partial text always equals the finally completed value`() {
+    fun `partial text always equals the finally completed value`() = runTest {
         val parser = IncrementalJsonCandidates(setOf("tones.warm"))
         val partials = mutableListOf<String>()
         var completed: String? = null

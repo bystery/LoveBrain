@@ -10,7 +10,6 @@ import androidx.compose.runtime.ProvidedValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.ui.test.assertCountEquals
 import androidx.compose.ui.test.assertHasClickAction
-import androidx.compose.ui.test.assertHasNoClickAction
 import androidx.compose.ui.test.assertIsDisplayed
 import androidx.compose.ui.test.hasAnyAncestor
 import androidx.compose.ui.test.hasClickAction
@@ -112,7 +111,8 @@ class ProfileRouteTest {
         mount()
         ThemeId.entries.forEach { themeId ->
             theme.value = themeId
-            rule.onNodeWithTag("profile_cover").assertIsDisplayed().assertHasNoClickAction()
+            // 预设头像同样铺得满封面：没有照片的空资料，封面也必须能点开（与 VM 侧放开后的口径一致）
+            rule.onNodeWithTag("profile_cover").assertIsDisplayed().assertHasClickAction()
             rule.onNodeWithTag("profile_category_tags").assertIsDisplayed()
             rule.onNodeWithText("我的资料").assertIsDisplayed()
             rule.onNodeWithTag("profile_picker_mbti").assertIsDisplayed()
@@ -274,9 +274,38 @@ class ProfileRouteTest {
     }
 
     @Test
-    fun `cover intent cannot expand a profile without a photo`() {
+    fun `cover intent expands and collapses a profile with a preset avatar`() {
         mount()
+        // 预设头像同样铺得满封面：没有照片也必须能展开
         viewModel.dispatch(ProfileIntent.SetCoverExpanded(true))
+        assertTrue(viewModel.uiState.value.coverExpanded)
+        viewModel.dispatch(ProfileIntent.SetCoverExpanded(false))
+        assertFalse(viewModel.uiState.value.coverExpanded)
+    }
+
+    @Test
+    fun `changing the avatar identity collapses an expanded cover`() {
+        // 换成自定义照片那一步会让头像组件去取图：relaxed 桩按「照片读不到」返回 null，
+        // 这是产品本就处理的路径；本用例只验证「头像标识变了 → 封面收回」
+        mount(media = mockk(relaxed = true))
+        viewModel.dispatch(ProfileIntent.SetCoverExpanded(true))
+        assertTrue(viewModel.uiState.value.coverExpanded)
+
+        // 同一头像的资料重发（改名字）不该把展开着的封面收回去
+        repository.state.value = repository.state.value.copy(name = "新名字")
+        drain()
+        assertTrue("只改资料不动头像，封面保持展开", viewModel.uiState.value.coverExpanded)
+
+        // 换预设头像：封面收回，让人看见新头像
+        repository.state.value = repository.state.value.copy(avatarIndex = 3)
+        drain()
+        assertFalse("换了头像，展开着的封面必须收回", viewModel.uiState.value.coverExpanded)
+
+        // 换成自定义照片同理
+        viewModel.dispatch(ProfileIntent.SetCoverExpanded(true))
+        assertTrue(viewModel.uiState.value.coverExpanded)
+        repository.state.value = repository.state.value.copy(photoPath = "self_1.jpg")
+        drain()
         assertFalse(viewModel.uiState.value.coverExpanded)
     }
 

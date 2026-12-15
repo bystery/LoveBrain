@@ -261,7 +261,14 @@ class LbFieldInputGeometryTest {
 
         assertTrue("外层 120dp 最小高度必须生效（actual=${field.height}）", field.height >= expectedMinPx - 1f)
         assertEquals("多行框文字与光标距上边框应为对称 10dp 内边距", with(rule.density) { 10.dp.toPx() }, topGap, 1.5f)
-        assertEquals("多行框上下留白应对称（顶部 10dp，底部填满剩余空间）", topGap + with(rule.density) { 10.dp.toPx() } + editable.height, field.height, 1.5f)
+        // 首行贴顶、行数只向下生长：被外力撑高的多行框里，一行文字之下是整段剩余空白，
+        // 不再是「上下各 10dp、框随内容收缩」的旧居中版式
+        assertEquals(
+            "多行框底部留白应填满剩余空间",
+            field.height - topGap - editable.height,
+            bottomGap, 1.5f
+        )
+        assertTrue("多行框底部留白应大于对称内边距（框确实被撑高了）", bottomGap > with(rule.density) { 10.dp.toPx() })
         assertTrue("多行框不应把首行垂直居中悬空（topGap=$topGap, bottomGap=$bottomGap）", abs(topGap - with(rule.density) { 10.dp.toPx() }) <= 1.5f)
     }
 }

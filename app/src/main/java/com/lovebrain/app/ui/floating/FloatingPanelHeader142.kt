@@ -25,6 +25,7 @@ import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
+import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.sizeIn
 import androidx.compose.foundation.shape.RoundedCornerShape
@@ -47,6 +48,8 @@ import androidx.compose.ui.unit.dp
 import com.lovebrain.app.R
 import com.lovebrain.app.core.designsystem.LbIcons
 import com.lovebrain.app.core.designsystem.LoveBrainTheme
+import com.lovebrain.app.core.designsystem.loveBrainHover
+import com.lovebrain.app.core.designsystem.loveBrainPress
 import com.lovebrain.app.feature.floating.FloatingIntent
 import com.lovebrain.app.feature.floating.FloatingUiState
 import com.lovebrain.app.feature.floating.PanelScreen
@@ -71,7 +74,10 @@ internal fun FloatingPanelHeader142(
 ) {
     val settings = state.screen == PanelScreen.SETTINGS
     Row(
-        Modifier.fillMaxWidth().height(PanelHeaderRowHeight),
+        // 行高取触控下限 40dp 而不是可视行高 36dp：父约束会把子节点的 sizeIn(min = 40) 压回 36，
+        // 热区就真的只有 36。多出的上下各 2dp 是透明热区，可视盒仍 30dp 居中。
+        // 触控下限是红线（fix/ux-chat），顶栏行比参考稿高 4dp 是有意的取舍
+        Modifier.fillMaxWidth().heightIn(min = PanelTouch.MIN),
         verticalAlignment = Alignment.CenterVertically
     ) {
         if (settings) {

@@ -169,6 +169,97 @@ class FloatingPanelTest {
         rule.onNodeWithTag(PanelPagerTags.ROOT, useUnmergedTree = true).assertIsDisplayed()
     }
 
+    // ═══════════ Wave 2 · 三态横滑闭环 ═══════════
+
+    /** 按宿主口径把一条 SwitchScreen 意图写回 state（与真实 VM 的 `else` 分支同一行为）。 */
+    private fun settle(state: FloatingUiState, intent: FloatingIntent): FloatingUiState =
+        when (intent) {
+            is FloatingIntent.SwitchScreen -> state.copy(screen = intent.screen)
+            else -> state
+        }
+
+    @Test
+    fun `swiping into an empty results page stays there instead of bouncing back`() {
+        // 空轮次、没有候选：第 2 页是一片空的结果屏
+        var state by mutableStateOf(FloatingUiState(activePerson = person, providerReady = true, screen = PanelScreen.MESSAGES))
+        mount { state }
+        val distance = with(rule.density) { 160.dp.toPx() }
+
+        // 从消息页左滑进空结果页
+        rule.onNodeWithTag(PanelPagerTags.ROOT, useUnmergedTree = true)
+            .performTouchInput { swipe(center, center + Offset(-distance, 0f), durationMillis = 300) }
+        rule.mainClock.advanceTimeBy(600)
+        rule.runOnIdle { assertEquals(listOf<FloatingIntent>(FloatingIntent.SwitchScreen(PanelScreen.RESULTS)), intents) }
+        rule.runOnIdle { state = settle(state, intents.last()) }
+        rule.mainClock.advanceTimeBy(600)
+        rule.onNodeWithText("暂无候选回复，左右滑动回到消息页添加消息").assertIsDisplayed()
+
+        // 再往回滑：空结果页 ⇄ 消息页双向都走得通，不弹回、不重复派发
+        intents.clear()
+        rule.onNodeWithTag(PanelPagerTags.ROOT, useUnmergedTree = true)
+            .performTouchInput { swipe(center, center + Offset(distance, 0f), durationMillis = 300) }
+        rule.mainClock.advanceTimeBy(600)
+        rule.runOnIdle {
+            assertEquals(listOf<FloatingIntent>(FloatingIntent.SwitchScreen(PanelScreen.MESSAGES)), intents)
+            state = settle(state, intents.last())
+        }
+        rule.mainClock.advanceTimeBy(600)
+        rule.onNodeWithContentDescription("添加消息").assertIsDisplayed()
+        rule.runOnIdle { assertEquals("回声不得二次派发", 1, intents.size) }
+    }
+
+    @Test
+    fun `the three pages can be traversed freely in both directions with an empty round`() {
+        var state by mutableStateOf(FloatingUiState(activePerson = person, providerReady = true, screen = PanelScreen.INITIAL))
+        mount { state }
+        val distance = with(rule.density) { 160.dp.toPx() }
+        val pager = rule.onNodeWithTag(PanelPagerTags.ROOT, useUnmergedTree = true)
+
+        /** 滑一页并按宿主口径把意图写回 state，返回这一下滑出来的屏。 */
+        fun swipeOnce(toRight: Boolean): PanelScreen {
+            intents.clear()
+            val dx = if (toRight) distance else -distance
+            pager.performTouchInput { swipe(center, center + Offset(dx, 0f), durationMillis = 300) }
+            rule.mainClock.advanceTimeBy(600)
+            val screen = (intents.single() as FloatingIntent.SwitchScreen).screen
+            rule.runOnIdle { state = settle(state, intents.single()) }
+            rule.mainClock.advanceTimeBy(600)
+            return screen
+        }
+
+        // INITIAL → MESSAGES → RESULTS：一路左滑到底
+        assertEquals(PanelScreen.MESSAGES, swipeOnce(toRight = false))
+        assertEquals(PanelScreen.RESULTS, swipeOnce(toRight = false))
+        rule.onNodeWithText("暂无候选回复，左右滑动回到消息页添加消息").assertIsDisplayed()
+
+        // RESULTS → MESSAGES → INITIAL：一路右滑回起点
+        assertEquals(PanelScreen.MESSAGES, swipeOnce(toRight = true))
+        assertEquals(PanelScreen.INITIAL, swipeOnce(toRight = true))
+        rule.onNodeWithContentDescription("收起悬浮窗").assertIsDisplayed()
+        rule.onNodeWithText("有事分享").assertIsDisplayed()
+    }
+
+    @Test
+    fun `settings opens over any of the three pages and returns to the page it was opened from`() {
+        var state by mutableStateOf(FloatingUiState(activePerson = person, providerReady = true, screen = PanelScreen.RESULTS))
+        mount { state }
+
+        // 结果页上点 ⚙️：pager 让位给设置页
+        rule.onNodeWithContentDescription("设置").performClick()
+        rule.runOnIdle { assertEquals(FloatingIntent.SwitchScreen(PanelScreen.SETTINGS), intents.last()) }
+        rule.runOnIdle { state = settle(state, intents.last()) }
+        rule.onNodeWithTag(PanelPagerTags.ROOT, useUnmergedTree = true).assertDoesNotExist()
+        rule.onNodeWithContentDescription("返回设置页").assertIsDisplayed()
+
+        // 点返回：pager 回来，仍停在结果页（不是被重置到初始页）
+        rule.onNodeWithContentDescription("返回设置页").performClick()
+        rule.runOnIdle { assertEquals(FloatingIntent.CloseSettings, intents.last()) }
+        rule.runOnIdle { state = state.copy(screen = PanelScreen.RESULTS) }
+        rule.mainClock.advanceTimeBy(600)
+        rule.onNodeWithTag(PanelPagerTags.ROOT, useUnmergedTree = true).assertIsDisplayed()
+        rule.onNodeWithText("暂无候选回复，左右滑动回到消息页添加消息").assertIsDisplayed()
+    }
+
     @Test
     fun `corner drag updates size during the gesture and commits once on release`() {
         mount(FloatingUiState())

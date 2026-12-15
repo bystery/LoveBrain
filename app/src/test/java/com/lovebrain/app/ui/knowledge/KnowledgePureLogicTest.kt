@@ -259,7 +259,11 @@ class KnowledgePureLogicTest {
                 ChatGroup("2026-11-26", listOf(message("2026-11-26", "1", "今天想吃寿喜烧"))),
                 ChatGroup("2026-11-20", listOf(message("2026-11-20", "2", "刚看完一部剧")))
             ),
-            supplements = listOf(supplement("s1", "2026-11-26", "喝咖啡"), supplement("s2", "2026-11-15", "散步"))
+            // s1 是「见面」、s2 是「其他」：下面按种类标签过滤时，两天才分得开
+            supplements = listOf(
+                supplement("s1", "2026-11-26", "喝咖啡", kind = SupplementKind.MEET),
+                supplement("s2", "2026-11-15", "散步", kind = SupplementKind.OTHER)
+            )
         )
         // 关键词同时命中聊天与补充互动，两种类型都保留
         val byQuery = filterTimeline(days, "咖啡", null) { it.kind.label }
@@ -273,9 +277,10 @@ class KnowledgePureLogicTest {
         assertEquals(1, byDay[0].supplements.size)
         // 全不命中 → 整天丢弃
         assertTrue(filterTimeline(days, "不存在的词", null) { it.kind.label }.isEmpty())
-        // 种类标签也能命中
+        // 种类标签也能命中：只有 s1 是「见面」，s2 那天不该被带上
         val byKind = filterTimeline(days, "见面", null) { it.kind.label }
         assertEquals(listOf("2026-11-26"), byKind.map { it.dayKey })
+        assertEquals(listOf("s1"), byKind.single().supplements.map { it.id })
     }
 
     @Test

@@ -7,13 +7,12 @@ import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.semantics.SemanticsActions
-import androidx.compose.ui.semantics.SemanticsProperties
 import androidx.compose.ui.test.assertHasClickAction
-import androidx.compose.ui.test.assertDoesNotExist
 import androidx.compose.ui.test.assertIsDisplayed
 import androidx.compose.ui.test.assertIsEnabled
 import androidx.compose.ui.test.assertIsNotEnabled
-import androidx.compose.ui.test.assertExists
+import androidx.compose.ui.test.assertIsNotSelected
+import androidx.compose.ui.test.assertIsSelected
 import androidx.compose.ui.test.assertHeightIsEqualTo
 import androidx.compose.ui.test.assertWidthIsEqualTo
 import androidx.compose.ui.test.junit4.createComposeRule
@@ -24,6 +23,7 @@ import androidx.compose.ui.test.onRoot
 import androidx.compose.ui.test.performClick
 import androidx.compose.ui.test.performScrollToIndex
 import androidx.compose.ui.unit.dp
+import androidx.compose.ui.geometry.center
 import com.lovebrain.app.ReplyCardLayout
 import com.lovebrain.app.core.designsystem.LoveBrainTheme
 import com.lovebrain.app.core.testing.UiProbeApplication
@@ -32,6 +32,7 @@ import com.lovebrain.app.feature.floating.FloatingUiState
 import com.lovebrain.app.feature.floating.PanelScreen
 import com.lovebrain.app.feature.floating.ReplyGenerationProgress
 import com.lovebrain.app.feature.floating.RoundState
+import com.lovebrain.app.feature.floating.StreamingCandidate
 import com.lovebrain.app.model.CandidateId
 import com.lovebrain.app.model.CapturedMessage
 import com.lovebrain.app.model.FloatingSettings
@@ -175,14 +176,9 @@ class FloatingResultsScreenTest {
 
         val selected = rule.onNodeWithTag(ResultsTags.CARD + items[0].id.value, useUnmergedTree = true)
         val unselected = rule.onNodeWithTag(ResultsTags.CARD + items[1].id.value, useUnmergedTree = true)
-        assertTrue(
-            "选中卡必须带 Selected 语义",
-            selected.fetchSemanticsNode().config.contains(SemanticsProperties.Selected)
-        )
-        assertFalse(
-            "未选卡不得带 Selected 语义",
-            unselected.fetchSemanticsNode().config.contains(SemanticsProperties.Selected)
-        )
+        // selectable(selected = false) 同样会挂 Selected 属性，只是值为 false：断言的是值，不是属性在不在
+        selected.assertIsSelected()
+        unselected.assertIsNotSelected()
     }
 
     @Test
@@ -228,8 +224,8 @@ class FloatingResultsScreenTest {
 
         // 三段式：标签在左、复制在右、两者纵向居中于卡内——谁也不许掉到第二行
         assertTrue("标签必须贴卡片左缘（8dp 内边距）", tag.left >= card.left)
-        assertTrue("标签在左段", tag.center < card.center)
-        assertTrue("复制在右段", copy.center > card.center)
+        assertTrue("标签在左段", tag.center.x < card.center.x)
+        assertTrue("复制在右段", copy.center.x > card.center.x)
         with(rule.density) {
             assertEquals("标签纵向居中", card.center.y, tag.center.y, 1.5f)
             assertEquals("复制钮纵向居中", card.center.y, copy.center.y, 1.5f)
@@ -310,6 +306,74 @@ class FloatingResultsScreenTest {
         )
         rule.onNodeWithText("暂无候选回复，左右滑动回到消息页添加消息").assertIsDisplayed()
         rule.onNodeWithText("返回消息").assertDoesNotExist()
+    }
+
+    // ═══════════ Wave 2 · 真流式逐字直出 ═══════════
+
+    @Test
+    fun `thinking state shows the compact themed hint and nothing else until the first token`() {
+        mount(results(emptyList(), generating = true, layout = ReplyCardLayout.VERTICAL))
+
+        rule.onNodeWithTag(ResultsTags.THINKING).assertIsDisplayed()
+        rule.onNodeWithText("军师正在思考回复…").assertIsDisplayed()
+        rule.onNodeWithTag(ResultsTags.STREAMING + "tones.warm").assertDoesNotExist()
+        // 「暂无候选回复」空态文案与思考卡互斥：生成中不念空态
+        rule.onNodeWithText("暂无候选回复").assertDoesNotExist()
+        // 停止按钮随思考卡一起在场：首字迟迟不来时用户随时能停
+        rule.onNodeWithTag(ResultsTags.STOP).assertIsDisplayed()
+    }
+
+    @Test
+    fun `streaming candidate renders as a single row card with the tone tag and types the text out`() {
+        val state = results(emptyList(), generating = true).copy(
+            streamingCandidate = StreamingCandidate("tones.warm", "走心", "周末吃寿喜烧？")
+        )
+        mount(state)
+
+        val card = rule.onNodeWithTag(ResultsTags.STREAMING + "tones.warm", useUnmergedTree = true)
+        card.assertIsDisplayed()
+        assertFalse("流式卡不是候选，不可点", card.fetchSemanticsNode().config.contains(SemanticsActions.OnClick))
+        // 语气标签与正式卡同一枚胶囊
+        rule.onNodeWithText("走心").assertIsDisplayed()
+        // 它不是候选：没有正式卡的 testTag，也没有复制钮
+        rule.onNodeWithTag(ResultsTags.CARD + "tones.warm").assertDoesNotExist()
+
+        // 打字机逐字吐出：首帧只有前几个字，整句要等时钟推进才凑齐
+        rule.onNodeWithText("周末吃寿喜烧？").assertDoesNotExist()
+        rule.mainClock.advanceTimeBy(2_000)
+        rule.mainClock.advanceTimeByFrame()
+        rule.onNodeWithText("周末吃寿喜烧？").assertIsDisplayed()
+    }
+
+    @Test
+    fun `thinking card is replaced in place by the streaming card once the first token lands`() {
+        var state by mutableStateOf(results(emptyList(), generating = true))
+        mount { state }
+
+        rule.onNodeWithTag(ResultsTags.THINKING).assertIsDisplayed()
+        val thinkingTop = rule.onNodeWithTag(ResultsTags.THINKING).fetchSemanticsNode().boundsInRoot.top
+
+        rule.runOnIdle { state = state.copy(streamingCandidate = StreamingCandidate("recommended", "推荐", "今")) }
+        rule.onNodeWithTag(ResultsTags.THINKING).assertDoesNotExist()
+        val streaming = rule.onNodeWithTag(ResultsTags.STREAMING + "recommended", useUnmergedTree = true)
+        streaming.assertIsDisplayed()
+        // 原位替换：两张卡顶边落在同一处，版面不跳
+        assertEquals(thinkingTop, streaming.fetchSemanticsNode().boundsInRoot.top, 1f)
+    }
+
+    @Test
+    fun `the streaming card gives way to the real card when the candidate closes`() {
+        val closed = ReplyCandidate(CandidateId("c0"), GenerationId("g1"), person.id, "recommended", "推荐", "今天下班有点累")
+        var state by mutableStateOf(
+            results(emptyList(), generating = true).copy(streamingCandidate = StreamingCandidate("recommended", "推荐", "今天下"))
+        )
+        mount { state }
+
+        rule.onNodeWithTag(ResultsTags.STREAMING + "recommended", useUnmergedTree = true).assertIsDisplayed()
+
+        rule.runOnIdle { state = results(listOf(closed), generating = true) }
+        rule.onNodeWithTag(ResultsTags.STREAMING + "recommended", useUnmergedTree = true).assertDoesNotExist()
+        rule.onNodeWithTag(ResultsTags.CARD + "c0", useUnmergedTree = true).assertIsDisplayed()
     }
 
     private fun mount(state: () -> FloatingUiState) {

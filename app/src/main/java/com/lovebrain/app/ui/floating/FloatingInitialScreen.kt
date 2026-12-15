@@ -149,6 +149,9 @@ private fun RelationRing(phase: RelationPhase, average: Double?) {
     val palette = LoveBrainTheme.colors
     val description = if (average == null) "当前阶段 ${phase.wireValue}" else
         "当前阶段 ${phase.wireValue}，关系评分 ${average.toInt()} 分"
+    // 阶段环的底盘是实心渐变：跟面板统一透明度一起淡，否则 90% 透明时它是一块实心圆。
+    // CompositionLocal 只能在组合阶段读，DrawScope 里读不到，所以先在这里取出
+    val surfaceAlpha = LocalPanelSurfaceAlpha.current
     Box(
         Modifier.size(74.dp).semantics { contentDescription = description },
         contentAlignment = Alignment.Center
@@ -157,7 +160,7 @@ private fun RelationRing(phase: RelationPhase, average: Double?) {
             val diameter = size.minDimension
             drawCircle(
                 Brush.radialGradient(
-                    listOf(palette.card, palette.soft),
+                    listOf(palette.card.copy(alpha = surfaceAlpha), palette.soft.copy(alpha = surfaceAlpha)),
                     center = Offset(diameter * 0.35f, diameter * 0.28f),
                     radius = diameter * 0.78f
                 ),
@@ -234,7 +237,10 @@ private fun Advice(advice: GuideAdvice, topic: GuideTopic?) {
             topic.steps.forEachIndexed { index, step ->
                 Row(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
                     Box(
-                        Modifier.size(15.dp).background(palette.soft, RoundedCornerShape(5.dp)),
+                        Modifier.size(15.dp).background(
+                            palette.soft.copy(alpha = LocalPanelSurfaceAlpha.current),
+                            RoundedCornerShape(5.dp)
+                        ),
                         contentAlignment = Alignment.Center
                     ) {
                         Text((index + 1).toString(), style = PanelMicro, color = palette.accentDeep)
