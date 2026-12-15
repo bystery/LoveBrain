@@ -21,6 +21,7 @@ import com.lovebrain.app.model.RoundId
 import com.lovebrain.app.model.SupplementItem
 import com.lovebrain.app.model.SupplementKind
 import com.lovebrain.app.model.TrendPoint
+import androidx.compose.ui.geometry.Offset
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
 import org.junit.Assert.assertNotNull
@@ -613,5 +614,43 @@ class KnowledgePureLogicTest {
         assertTrue("单条消息日不应拉满 100：${calibrated[0].score}", calibrated[0].score < 30)
         assertTrue("单条消息日不应拉满 100：${calibrated[1].score}", calibrated[1].score < 30)
         assertEquals(rawTrend, calibrateTrend(rawTrend, emptyList()))
+    }
+
+    @Test
+    fun `trend nearestPointIndex forgives edge taps and uses 2D radius for steep points`() {
+        val points = listOf(
+            TrendPoint("2026-11-20", 20),
+            TrendPoint("2026-11-21", 80),
+            TrendPoint("2026-11-22", 50)
+        )
+        val pad = 20f
+        val step = 50f
+        val height = 138f
+        val hitRadius = 28f
+        // 点 0 在 x=20，偏右 30px (=0.6*step) 仍直接命中
+        assertEquals(0, TrendLayout.nearestPointIndex(points, tapX = 50f, tapY = 10f, scrollPx = 0f, padPx = pad, stepPx = step, canvasHeightPx = height, hitRadiusPx = hitRadius))
+        // 点 1 在 x=70、score=80 (y≈35.7)，横向偏移 36px (0.72*step) 且纵向接近 → 2D 半径命中
+        assertEquals(1, TrendLayout.nearestPointIndex(points, tapX = 106f, tapY = 38f, scrollPx = 0f, padPx = pad, stepPx = step, canvasHeightPx = height, hitRadiusPx = hitRadius))
+        // 同样的横向偏移 36px 但纵向偏离过大 → 不误触相邻高低点
+        assertNull(TrendLayout.nearestPointIndex(points, tapX = 106f, tapY = 110f, scrollPx = 0f, padPx = pad, stepPx = step, canvasHeightPx = height, hitRadiusPx = hitRadius))
+        // 空列表安全返回 null
+        assertNull(TrendLayout.nearestPointIndex(emptyList(), tapX = 20f, tapY = 20f, scrollPx = 0f, padPx = pad, stepPx = step, canvasHeightPx = height, hitRadiusPx = hitRadius))
+    }
+
+    @Test
+    fun `radar vertex hit test picks closest vertex within threshold and rejects far taps`() {
+        assertTrue(RADAR_HIT_RADIUS_DP >= 24f)
+        val vertices = listOf(
+            Offset(100f, 40f),
+            Offset(150f, 80f),
+            Offset(130f, 140f),
+            Offset(70f, 140f),
+            Offset(50f, 80f)
+        )
+        assertEquals(0, nearestRadarVertexIndex(vertices, tapX = 108f, tapY = 45f, maxDistancePx = 28f))
+        assertEquals(2, nearestRadarVertexIndex(vertices, tapX = 120f, tapY = 132f, maxDistancePx = 28f))
+        assertNull(nearestRadarVertexIndex(vertices, tapX = 100f, tapY = 100f, maxDistancePx = 28f))
+        assertNull(nearestRadarVertexIndex(emptyList(), tapX = 100f, tapY = 100f, maxDistancePx = 28f))
+        assertNull(nearestRadarVertexIndex(vertices, tapX = 100f, tapY = 40f, maxDistancePx = 0f))
     }
 }

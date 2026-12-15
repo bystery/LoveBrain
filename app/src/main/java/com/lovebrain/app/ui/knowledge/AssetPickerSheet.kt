@@ -237,6 +237,7 @@ private fun AssetTile(
     PressScaleBox(
         onClick = onPick,
         role = Role.RadioButton,
+        selected = selected,
         contentDescription = label,
         modifier = tagged
             .heightIn(min = KnowledgeSpec.ASSET_OPTION_MIN_HEIGHT)

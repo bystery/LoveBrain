@@ -20,7 +20,6 @@ import androidx.compose.runtime.Composable
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
-import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.graphics.vector.ImageVector
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.semantics.Role
@@ -34,7 +33,7 @@ import com.lovebrain.app.core.designsystem.LoveBrainTheme
  * 人物管理与迁移两个抽屉共用；[tag] 落在可点节点上，语义测试靠它找「导入知识库」这类入口。
  *
  * [danger] 为真时整行用危险色，小注取其弱化档。
- * 禁用时整体降到 45% 不透明度——[PressScaleBox] 不替调用方决定禁用外观。
+ * 禁用态由 [PressScaleBox] 统一降到 45% 不透明度并拦截点击与震动。
  */
 @Composable
 internal fun ActionRow(
@@ -45,7 +44,8 @@ internal fun ActionRow(
     modifier: Modifier = Modifier,
     enabled: Boolean = true,
     danger: Boolean = false,
-    tag: String? = null
+    tag: String? = null,
+    haptic: Boolean = false
 ) {
     val palette = LoveBrainTheme.colors
     val ink = if (danger) palette.error else palette.dark
@@ -55,9 +55,9 @@ internal fun ActionRow(
             onClick = onClick,
             enabled = enabled,
             role = Role.Button,
+            haptic = haptic,
             modifier = Modifier
                 .fillMaxWidth()
-                .graphicsLayer { alpha = if (enabled) 1f else KnowledgeSpec.ACTION_ROW_DISABLED_ALPHA }
                 .then(tagged),
             contentAlignment = Alignment.CenterStart
         ) {
@@ -71,13 +71,13 @@ internal fun ActionRow(
                 KnowledgeIcon(imageVector = icon, tint = ink, modifier = Modifier.size(KnowledgeSpec.ACTION_ROW_ICON))
                 Spacer(modifier = Modifier.width(KnowledgeSpec.ACTION_ROW_GAP))
                 Column(modifier = Modifier.weight(1f)) {
-                    Text(title, style = KnowledgeText.ActionRow, color = ink, maxLines = 1, overflow = TextOverflow.Ellipsis)
+                    Text(title, style = KnowledgeText.ActionRow, color = ink, maxLines = 2, overflow = TextOverflow.Ellipsis)
                     if (note != null) {
                         Text(
                             text = note,
                             style = KnowledgeText.ActionNote,
                             color = if (danger) KnowledgeSpec.dangerMuted(palette) else KnowledgeInk.ink(palette, KnowledgeInk.MUTED),
-                            maxLines = 1,
+                            maxLines = 2,
                             overflow = TextOverflow.Ellipsis,
                             modifier = Modifier.padding(top = KnowledgeSpec.ACTION_ROW_NOTE_TOP)
                         )

@@ -2,7 +2,7 @@ package com.lovebrain.app.ui.knowledge
 
 import androidx.compose.animation.animateColorAsState
 import androidx.compose.animation.core.animateDpAsState
-import androidx.compose.animation.core.tween
+import androidx.compose.animation.core.spring
 import androidx.compose.foundation.ScrollState
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
@@ -15,6 +15,7 @@ import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
+import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.offset
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
@@ -23,6 +24,7 @@ import androidx.compose.foundation.layout.widthIn
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.derivedStateOf
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.remember
 import androidx.compose.ui.Alignment
@@ -38,9 +40,9 @@ import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.IntOffset
+import androidx.compose.ui.unit.dp
 import androidx.compose.ui.zIndex
 import com.lovebrain.app.core.designsystem.LbIcons
-import com.lovebrain.app.core.designsystem.LoveBrainMotion
 import com.lovebrain.app.core.designsystem.LoveBrainTheme
 import com.lovebrain.app.feature.knowledge.KnowledgeTab
 import kotlin.math.roundToInt
@@ -147,6 +149,8 @@ internal fun DetailTabRail(
     val stickyTop = rememberStickyTop()
     val selectedIndex = DETAIL_TABS.indexOfFirst { it.tab == selected }.coerceAtLeast(0)
     val shape = RoundedCornerShape(KnowledgeSpec.TAB_HEIGHT / 2)
+    // 仅在吸顶状态跨越 0 边界时触发重组，滚动过程零额外重组
+    val scrolled by remember(scrollState) { derivedStateOf { scrollState.value > 0 } }
     Column(
         modifier = modifier
             .zIndex(1f)
@@ -170,9 +174,10 @@ internal fun DetailTabRail(
         ) {
             val gapCount = (DETAIL_TABS.size - 1).coerceAtLeast(0)
             val tabWidth = (maxWidth - KnowledgeSpec.TAB_GAP * gapCount) / DETAIL_TABS.size
+            val slotWidth = tabWidth + KnowledgeSpec.TAB_GAP
             val indicatorOffset by animateDpAsState(
-                targetValue = tabWidth * selectedIndex,
-                animationSpec = LoveBrainMotion.snappySpring(),
+                targetValue = slotWidth * selectedIndex,
+                animationSpec = spring(dampingRatio = 0.85f, stiffness = 520f),
                 label = "detailTabIndicator"
             )
             // 底层未选中槽位
@@ -184,23 +189,23 @@ internal fun DetailTabRail(
                     Box(
                         modifier = Modifier
                             .weight(1f)
-                            .height(KnowledgeSpec.TAB_HEIGHT)
+                            .heightIn(min = KnowledgeSpec.TAB_HEIGHT)
                             .clip(shape)
                             .background(palette.soft)
                             .border(KnowledgeSpec.CARD_BORDER_WIDTH, palette.line, shape)
                     )
                 }
             }
-            // 共享选中药丸滑块
+            // 共享选中药丸滑块（与底层槽位精确 1:1 对齐）
             Box(
                 modifier = Modifier
                     .offset { IntOffset(indicatorOffset.roundToPx(), 0) }
                     .width(tabWidth)
-                    .height(KnowledgeSpec.TAB_HEIGHT)
+                    .heightIn(min = KnowledgeSpec.TAB_HEIGHT)
                     .clip(shape)
                     .background(palette.accent)
             )
-            // 顶层交互与图标文案
+            // 顶层交互与图标文案（Row 默认 IntrinsicSize.Max 会对齐药丸滑块实测高度）
             Row(
                 modifier = Modifier.fillMaxWidth(),
                 horizontalArrangement = Arrangement.spacedBy(KnowledgeSpec.TAB_GAP)
@@ -215,6 +220,14 @@ internal fun DetailTabRail(
                 }
             }
         }
+        if (scrolled) {
+            Box(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .height(KnowledgeSpec.CARD_BORDER_WIDTH)
+                    .background(palette.line.copy(alpha = 0.7f))
+            )
+        }
     }
 }
 
@@ -222,37 +235,41 @@ internal fun DetailTabRail(
 private fun TabPill(chip: DetailTabChip, selected: Boolean, onClick: () -> Unit, modifier: Modifier = Modifier) {
     val palette = LoveBrainTheme.colors
     val shape = RoundedCornerShape(KnowledgeSpec.TAB_HEIGHT / 2)
+    // 色彩与药丸滑块同步快切，避免药丸到位后深底深字出现低对比窗口
     val inkColor by animateColorAsState(
         targetValue = if (selected) KnowledgeSpec.TAB_ACTIVE_INK else palette.accent,
-        animationSpec = tween(
-            durationMillis = LoveBrainMotion.SELECTION_MS,
-            easing = LoveBrainMotion.StandardEasing
-        ),
+        animationSpec = spring(dampingRatio = 0.9f, stiffness = 500f),
         label = "tab ink"
     )
     PressScaleBox(
         onClick = onClick,
         role = Role.Tab,
+        selected = selected,
         modifier = modifier
-            .height(KnowledgeSpec.TAB_HEIGHT)
+            .heightIn(min = KnowledgeSpec.TAB_HEIGHT)
             .clip(shape)
             .testTag("${KnowledgeTags.TAB_CHIP}${chip.tab.name}")
     ) {
         Row(
-            modifier = Modifier.padding(horizontal = KnowledgeSpec.TAB_PADDING_H),
+            modifier = Modifier
+                .fillMaxWidth()
+                .padding(horizontal = KnowledgeSpec.TAB_PADDING_H, vertical = 6.dp),
             verticalAlignment = Alignment.CenterVertically,
-            horizontalArrangement = Arrangement.spacedBy(KnowledgeSpec.TAB_LABEL_GAP)
+            horizontalArrangement = Arrangement.Center
         ) {
             KnowledgeIcon(
                 imageVector = chip.icon,
                 tint = inkColor,
                 modifier = Modifier.size(KnowledgeSpec.TAB_ICON)
             )
+            Box(modifier = Modifier.width(KnowledgeSpec.TAB_LABEL_GAP))
             Text(
                 text = chip.label,
                 style = KnowledgeText.TabLabel,
                 color = inkColor,
-                maxLines = 1
+                maxLines = 1,
+                softWrap = false,
+                overflow = TextOverflow.Ellipsis
             )
         }
     }

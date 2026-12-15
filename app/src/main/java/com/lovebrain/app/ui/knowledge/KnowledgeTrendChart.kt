@@ -16,8 +16,10 @@ import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.platform.testTag
+import androidx.compose.ui.text.style.TextOverflow
 import com.lovebrain.app.core.designsystem.LbIcons
 import com.lovebrain.app.core.designsystem.LoveBrainTheme
+import com.lovebrain.app.core.designsystem.LoveBrainType
 import com.lovebrain.app.model.TrendPoint
 import kotlin.math.roundToInt
 
@@ -42,7 +44,7 @@ internal fun TrendChart(trend: List<TrendPoint>, viewport: TrendViewport, modifi
     }
 }
 
-/** 焦点行：圆点 + 完整日期 + 分值在左，「聊天活跃度」在右（随主题配色）。 */
+/** 焦点行：圆点 + 完整日期 + 等宽分值在左，「聊天活跃度」在右（随主题配色）。 */
 @Composable
 private fun TrendFocusRow(focused: TrendPoint) {
     val palette = LoveBrainTheme.colors
@@ -55,16 +57,38 @@ private fun TrendFocusRow(focused: TrendPoint) {
         horizontalArrangement = Arrangement.SpaceBetween,
         verticalAlignment = Alignment.CenterVertically
     ) {
-        Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(KnowledgeSpec.TREND_FOCUS_DOT_GAP)) {
+        Row(
+            modifier = Modifier.weight(1f, fill = false),
+            verticalAlignment = Alignment.CenterVertically,
+            horizontalArrangement = Arrangement.spacedBy(KnowledgeSpec.TREND_FOCUS_DOT_GAP)
+        ) {
             Box(
                 modifier = Modifier
                     .size(KnowledgeSpec.TREND_FOCUS_DOT_SIZE)
                     .clip(RoundedCornerShape(50))
                     .background(palette.accent)
             )
-            Text(focused.date, style = KnowledgeText.TrendFocus, color = KnowledgeInk.ink(palette, KnowledgeInk.SUB))
-            Text("${focused.score}", style = KnowledgeText.TrendFocus, color = palette.accentDeep)
+            Text(
+                text = focused.date,
+                style = KnowledgeText.TrendFocus.copy(fontFeatureSettings = LoveBrainType.TABULAR_NUMS),
+                color = KnowledgeInk.ink(palette, KnowledgeInk.SUB),
+                maxLines = 1,
+                overflow = TextOverflow.Ellipsis
+            )
+            Text(
+                text = "${focused.score}",
+                style = KnowledgeSpec.TREND_FOCUS_VALUE.copy(fontFeatureSettings = LoveBrainType.TABULAR_NUMS),
+                color = palette.accentDeep,
+                maxLines = 1
+            )
         }
-        Text("聊天活跃度", style = KnowledgeSpec.TREND_FOCUS_RIGHT_STYLE, color = KnowledgeInk.ink(palette, KnowledgeInk.MUTED))
+        Text(
+            text = "聊天活跃度",
+            style = KnowledgeSpec.TREND_FOCUS_RIGHT_STYLE,
+            color = KnowledgeInk.ink(palette, KnowledgeInk.MUTED),
+            maxLines = 1,
+            overflow = TextOverflow.Ellipsis,
+            modifier = Modifier.padding(start = 8.dp)
+        )
     }
 }

@@ -28,12 +28,14 @@ import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.vector.ImageVector
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.semantics.Role
+import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import com.lovebrain.app.core.designsystem.AppDimens
 import com.lovebrain.app.core.designsystem.LoveBrainMotion
 import com.lovebrain.app.core.designsystem.LoveBrainTheme
+import com.lovebrain.app.core.designsystem.LoveBrainType
 
 /**
  * 详情页通用卡：卡片底、细描边、15 圆角、13 内边距，卡与卡之间由父容器的
@@ -90,7 +92,13 @@ internal fun CardHeader(title: String, icon: ImageVector, note: String? = null, 
                 Text("编辑", style = KnowledgeText.CardNote, color = palette.accent, maxLines = 1)
             }
         } else if (note != null) {
-            Text(note, style = KnowledgeText.CardNote, color = KnowledgeInk.ink(palette, KnowledgeInk.SUB), maxLines = 1)
+            Text(
+                note,
+                style = KnowledgeText.CardNote.copy(fontFeatureSettings = LoveBrainType.TABULAR_NUMS),
+                color = KnowledgeInk.ink(palette, KnowledgeInk.SUB),
+                maxLines = 1,
+                overflow = TextOverflow.Ellipsis
+            )
         }
     }
 }
@@ -161,7 +169,11 @@ internal fun ExpandableText(text: String, limit: Int, modifier: Modifier = Modif
                     .heightIn(min = 36.dp)
                     .padding(end = 8.dp)
             ) {
-                Text(if (expanded) "收起" else "展开", style = KnowledgeText.InlineMore, color = palette.accent)
+                Text(
+                    text = if (expanded) "收起" else "展开",
+                    style = KnowledgeText.InlineMore.copy(fontWeight = FontWeight.Medium),
+                    color = palette.accent
+                )
             }
         }
     }

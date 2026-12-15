@@ -25,11 +25,13 @@ import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.text.style.TextAlign
+import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import com.lovebrain.app.core.designsystem.LbFieldInput
 import com.lovebrain.app.core.designsystem.LbIcons
 import com.lovebrain.app.core.designsystem.LoveBrainMotion
 import com.lovebrain.app.core.designsystem.LoveBrainTheme
+import com.lovebrain.app.core.designsystem.LoveBrainType
 import com.lovebrain.app.core.designsystem.PersonPalette
 import com.lovebrain.app.model.PersonDetail
 import com.lovebrain.app.model.PersonSummary
@@ -123,7 +125,7 @@ fun RecordTab(
         }
         Text(
             text = "${countTimelineEntries(visible)} 条记录 · ${if (query.isNotBlank() || selectedDay != null) "筛选结果" else "全部记录"}",
-            style = KnowledgeText.ChatFoot,
+            style = KnowledgeText.ChatFoot.copy(fontFeatureSettings = LoveBrainType.TABULAR_NUMS),
             color = KnowledgeInk.ink(palette, KnowledgeInk.SUB),
             textAlign = TextAlign.Center,
             modifier = Modifier
@@ -252,22 +254,38 @@ private fun ChatToolbar(query: String, days: List<String>, selectedDay: String?,
             .testTag(KnowledgeTags.CHAT_DAY_RAIL),
         horizontalArrangement = Arrangement.spacedBy(KnowledgeSpec.CHAT_DAY_CHIP_GAP)
     ) {
-        DayChip(text = "全部日期", selected = selectedDay == null, onClick = { callbacks.onSelectDay(null) })
+        DayChip(
+            text = "全部日期",
+            selected = selectedDay == null,
+            haptic = selectedDay != null,
+            onClick = { callbacks.onSelectDay(null) }
+        )
         days.forEach { day ->
-            DayChip(text = day, selected = selectedDay == day, onClick = { callbacks.onSelectDay(day) })
+            DayChip(
+                text = day,
+                selected = selectedDay == day,
+                haptic = selectedDay != day,
+                onClick = { callbacks.onSelectDay(day) }
+            )
         }
     }
 }
 
 /** 按天筛选胶囊（横向轨道，保证舒适触控高度）。 */
 @Composable
-private fun DayChip(text: String, selected: Boolean, onClick: () -> Unit) {
+private fun DayChip(
+    text: String,
+    selected: Boolean,
+    haptic: Boolean = false,
+    onClick: () -> Unit
+) {
     val palette = LoveBrainTheme.colors
     val shape = RoundedCornerShape(18.dp)
     PressScaleBox(
         onClick = onClick,
+        haptic = haptic,
         role = Role.Tab,
-        contentDescription = if (selected) "$text，已选中" else text,
+        selected = selected,
         modifier = Modifier
             .heightIn(min = 36.dp)
             .clip(shape)
@@ -279,7 +297,8 @@ private fun DayChip(text: String, selected: Boolean, onClick: () -> Unit) {
             text = text,
             style = KnowledgeText.ChatDayChip,
             color = if (selected) KnowledgeSpec.TAB_ACTIVE_INK else palette.dark,
-            maxLines = 1
+            maxLines = 1,
+            overflow = TextOverflow.Ellipsis
         )
     }
 }

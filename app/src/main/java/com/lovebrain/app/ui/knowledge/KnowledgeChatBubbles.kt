@@ -21,9 +21,11 @@ import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.text.style.TextAlign
+import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import com.lovebrain.app.core.designsystem.LbIcons
 import com.lovebrain.app.core.designsystem.LoveBrainTheme
+import com.lovebrain.app.core.designsystem.LoveBrainType
 import com.lovebrain.app.core.designsystem.PersonPalette
 import com.lovebrain.app.model.ChatRecord
 import com.lovebrain.app.model.PersonSummary
@@ -47,7 +49,11 @@ internal fun ChatDayHeader(day: String, modifier: Modifier = Modifier) {
             style = KnowledgeText.ChatDay,
             color = KnowledgeInk.ink(LoveBrainTheme.colors, KnowledgeInk.SUB),
             textAlign = TextAlign.Center,
-            modifier = Modifier.weight(1f - KnowledgeSpec.CHAT_DAY_RULE_FRACTION * 2f)
+            maxLines = 1,
+            overflow = TextOverflow.Ellipsis,
+            modifier = Modifier
+                .weight(1f - KnowledgeSpec.CHAT_DAY_RULE_FRACTION * 2f)
+                .padding(horizontal = 8.dp)
         )
         Box(modifier = rule.weight(KnowledgeSpec.CHAT_DAY_RULE_FRACTION))
     }

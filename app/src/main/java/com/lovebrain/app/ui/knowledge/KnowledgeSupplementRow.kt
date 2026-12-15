@@ -21,6 +21,7 @@ import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import com.lovebrain.app.core.designsystem.LbIcons
 import com.lovebrain.app.core.designsystem.LoveBrainTheme
+import com.lovebrain.app.core.designsystem.LoveBrainType
 import com.lovebrain.app.model.SupplementItem
 import com.lovebrain.app.model.SupplementKind
 
@@ -66,9 +67,9 @@ internal fun SupplementStrip(
                 )
                 Text(
                     text = "${item.kind.label} · ${item.text}",
-                    style = KnowledgeText.ChatFoot,
+                    style = KnowledgeText.ChatFoot.copy(fontFeatureSettings = LoveBrainType.TABULAR_NUMS),
                     color = KnowledgeInk.ink(palette, KnowledgeInk.SUB),
-                    maxLines = 1,
+                    maxLines = 2,
                     overflow = TextOverflow.Ellipsis
                 )
             }

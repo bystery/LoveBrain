@@ -96,8 +96,29 @@ fun KnowledgeRoute(viewModel: KnowledgeViewModel) {
     val savedForm = state.formSave as? FormSaveState.Saved
     LaunchedEffect(viewModel, savedForm, formRequestId) {
         if (savedForm != null) {
-            if (savedForm.requestId == formRequestId) closeSheet()
+            if (savedForm.requestId == formRequestId) {
+                LoveBrainHaptics.success(haptics)
+                closeSheet()
+            }
             viewModel.dispatch(KnowledgeIntent.AcknowledgeFormSave(savedForm.requestId))
+        }
+    }
+
+    val editorTargetForHaptic = when (val ed = state.editor) {
+        is EditorState.New -> ed
+        is EditorState.Editing -> ed
+        EditorState.Closed -> null
+    }
+    val editorSaveStatus = state.save
+    var pendingEditorSave by rememberSaveable { mutableStateOf(false) }
+    LaunchedEffect(viewModel, editorTargetForHaptic, editorSaveStatus) {
+        if (editorTargetForHaptic != null && editorSaveStatus is SaveStatus.Saving) {
+            pendingEditorSave = true
+        } else if (pendingEditorSave) {
+            pendingEditorSave = false
+            if (editorTargetForHaptic == null && editorSaveStatus == SaveStatus.Idle) {
+                LoveBrainHaptics.success(haptics)
+            }
         }
     }
 
@@ -163,6 +184,7 @@ fun KnowledgeRoute(viewModel: KnowledgeViewModel) {
     }
     /** 详情封面点 MBTI / 星座胶囊：直接弹出图鉴选择器，点图标即时保存。 */
     val pickAssetFromDetail: (PersonId, CatalogKind) -> Unit = { id, kind ->
+        if (state.catalog != kind) LoveBrainHaptics.threshold(haptics)
         sheetPersonId = id.value
         viewModel.dispatch(KnowledgeIntent.SelectCatalog(kind))
         localSheet = LocalSheet.ASSET_PICKER
@@ -209,7 +231,10 @@ fun KnowledgeRoute(viewModel: KnowledgeViewModel) {
                 selfProfile = selfProfile,
                 callbacks = DetailCallbacks(
                     onBack = { viewModel.dispatch(KnowledgeIntent.GoList) },
-                    onSelectTab = { viewModel.dispatch(KnowledgeIntent.SelectTab(it)) },
+                    onSelectTab = { nextTab ->
+                        if (nextTab != screen.tab) LoveBrainHaptics.threshold(haptics)
+                        viewModel.dispatch(KnowledgeIntent.SelectTab(nextTab))
+                    },
                     onManage = { openManage(screen.id) },
                     onPickMbti = { pickAssetFromDetail(screen.id, CatalogKind.MBTI) },
                     onPickZodiac = { pickAssetFromDetail(screen.id, CatalogKind.ZODIAC) },

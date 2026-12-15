@@ -1,12 +1,18 @@
 package com.lovebrain.app.ui.knowledge
 
 import androidx.activity.compose.BackHandler
-import androidx.compose.animation.Crossfade
+import androidx.compose.animation.AnimatedContent
+import androidx.compose.animation.AnimatedVisibility
+import androidx.compose.animation.ContentTransform
+import androidx.compose.animation.EnterTransition
+import androidx.compose.animation.ExitTransition
 import androidx.compose.animation.core.tween
 import androidx.compose.animation.fadeIn
 import androidx.compose.animation.fadeOut
 import androidx.compose.animation.scaleIn
 import androidx.compose.animation.scaleOut
+import androidx.compose.animation.slideInHorizontally
+import androidx.compose.animation.togetherWith
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
 import androidx.compose.foundation.layout.Arrangement
@@ -31,6 +37,8 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.unit.dp
@@ -95,11 +103,22 @@ fun KnowledgeDetailScreen(
     )
 
     val scrollState = rememberScrollState()
+    val context = LocalContext.current
+    val density = LocalDensity.current
     LaunchedEffect(personKey) {
         scrollState.scrollTo(0)
     }
     LaunchedEffect(tab) {
-        scrollState.scrollTo(0)
+        if (scrollState.value > 0 && LoveBrainMotion.durationScale(context) > 0f) {
+            // 平滑回顶避免切 Tab 时滚动位置瞬间跳变
+            scrollState.animateScrollTo(
+                value = 0,
+                animationSpec = tween(
+                    durationMillis = LoveBrainMotion.SELECTION_MS,
+                    easing = LoveBrainMotion.StandardEasing
+                )
+            )
+        }
     }
 
     Box(
@@ -151,12 +170,28 @@ fun KnowledgeDetailScreen(
                             modifier = Modifier.padding(KnowledgeSpec.CONTENT_TOP)
                         )
                     } else {
-                        Crossfade(
+                        val slidePx = with(density) { 14.dp.roundToPx() }
+                        AnimatedContent(
                             targetState = tab,
-                            animationSpec = tween(
-                                durationMillis = LoveBrainMotion.SELECTION_MS,
-                                easing = LoveBrainMotion.StandardEasing
-                            ),
+                            transitionSpec = {
+                                val animationsEnabled = LoveBrainMotion.durationScale(context) > 0f
+                                if (!animationsEnabled) {
+                                    EnterTransition.None togetherWith ExitTransition.None
+                                } else {
+                                    val fromIndex = DETAIL_TABS.indexOfFirst { it.tab == initialState }
+                                    val toIndex = DETAIL_TABS.indexOfFirst { it.tab == targetState }
+                                    val dir = if (toIndex >= fromIndex) 1 else -1
+                                    val enter = fadeIn(
+                                        tween(LoveBrainMotion.SELECTION_MS, easing = LoveBrainMotion.StandardEasing)
+                                    ) + slideInHorizontally(
+                                        tween(LoveBrainMotion.SELECTION_MS, easing = LoveBrainMotion.StandardEasing)
+                                    ) { dir * slidePx }
+                                    val exit = fadeOut(
+                                        tween(LoveBrainMotion.EXIT_MS, easing = LoveBrainMotion.StandardEasing)
+                                    )
+                                    ContentTransform(enter, exit, sizeTransform = null)
+                                }
+                            },
                             label = "detailTabPanel"
                         ) { targetTab ->
                             DetailPanel(
@@ -172,7 +207,7 @@ fun KnowledgeDetailScreen(
                         }
                     }
                 }
-                androidx.compose.animation.AnimatedVisibility(
+                AnimatedVisibility(
                     visible = tab == KnowledgeTab.RECORD && detail != null,
                     enter = fadeIn(tween(LoveBrainMotion.SELECTION_MS, easing = LoveBrainMotion.StandardEasing)) + scaleIn(
                         initialScale = 0.9f,

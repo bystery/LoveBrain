@@ -159,10 +159,7 @@ fun PersonEditorSheet(
         footer = {
             PrimaryButton(
                 text = if (editor is EditorState.Editing) "保存修改" else "创建人物",
-                onClick = {
-                    LoveBrainHaptics.confirm(haptics)
-                    callbacks.dispatch(KnowledgeIntent.SaveDraft)
-                },
+                onClick = { callbacks.dispatch(KnowledgeIntent.SaveDraft) },
                 enabled = draft.name.isNotBlank() && !savingNow && !photoPending,
                 modifier = Modifier.fillMaxWidth().testTag(KnowledgeTags.EDITOR_SAVE)
             )
@@ -197,7 +194,9 @@ fun PersonEditorSheet(
             enabled = !savingNow && !photoPending,
             onSelect = { index ->
                 photoEpoch++
-                LoveBrainHaptics.threshold(haptics)
+                if (!draft.photoPath.isNullOrBlank() || index != draft.avatarIndex) {
+                    LoveBrainHaptics.threshold(haptics)
+                }
                 // 切回默认立绘只清草稿引用；之前暂存的照片由路由层在结算时按引用关系清掉
                 update(draft.copy(avatarIndex = index, photoPath = null))
             },
@@ -210,7 +209,10 @@ fun PersonEditorSheet(
         )
 
         PersonEditorSectionLabel(text = "主题色")
-        PaletteSwatches(selected = draft.paletteIndex, enabled = !savingNow, onSelect = { update(draft.copy(paletteIndex = it)) })
+        PaletteSwatches(selected = draft.paletteIndex, enabled = !savingNow) { index ->
+            if (index != draft.paletteIndex) LoveBrainHaptics.threshold(haptics)
+            update(draft.copy(paletteIndex = index))
+        }
 
         // 「补充基本资料（选填）」始终展开——字段不多，折叠只会增加一次多余点击
         HorizontalRule(modifier = Modifier.padding(top = KnowledgeSpec.MORE_TOP))
@@ -256,16 +258,20 @@ fun PersonEditorSheet(
             title = "MBTI",
             entries = KnowledgeCatalog.mbti,
             selected = draft.mbti,
-            enabled = !savingNow,
-            onSelect = { update(draft.copy(mbti = it)) }
-        )
+            enabled = !savingNow
+        ) { picked ->
+            if (picked != draft.mbti) LoveBrainHaptics.threshold(haptics)
+            update(draft.copy(mbti = picked))
+        }
         CatalogPicker(
             title = "星座",
             entries = KnowledgeCatalog.zodiac,
             selected = draft.zodiac,
-            enabled = !savingNow,
-            onSelect = { update(draft.copy(zodiac = it)) }
-        )
+            enabled = !savingNow
+        ) { picked ->
+            if (picked != draft.zodiac) LoveBrainHaptics.threshold(haptics)
+            update(draft.copy(zodiac = picked))
+        }
     }
 
     // 脏检查确认浮层：盖在抽屉之上，用 Compose 内嵌层而不是 AlertDialog

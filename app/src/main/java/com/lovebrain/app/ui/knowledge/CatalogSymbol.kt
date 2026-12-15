@@ -3,7 +3,6 @@ package com.lovebrain.app.ui.knowledge
 import androidx.compose.foundation.Image
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
-import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.BoxWithConstraints
 import androidx.compose.foundation.layout.Column
@@ -182,61 +181,70 @@ fun CatalogSymbol(
             CatalogSymbolLayout.TEXT_GAP +
             CatalogSymbolSpec.SUBTITLE_STYLE.lineHeight.toDp()
     }
-    BoxWithConstraints(
+    PressScaleBox(
+        onClick = onClick,
+        enabled = enabled,
+        role = Role.Button,
+        contentDescription = catalogPickLabel(kind),
+        contentAlignment = Alignment.TopCenter,
         modifier = modifier
             // 48dp 触控热区是下限：内容不足时撑高展牌底
             .heightIn(min = AppDimens.TOUCH_TARGET_MIN_DP.dp)
             .clip(plateShape)
             .then(skin.plate?.let { Modifier.background(it) } ?: Modifier)
             .then(skin.plateBorder?.let { Modifier.border(1.dp, it, plateShape) } ?: Modifier)
-            .clickable(enabled = enabled, role = Role.Button, onClickLabel = catalogPickLabel(kind), onClick = onClick),
-        contentAlignment = Alignment.TopCenter
     ) {
-        // 图的格子：扣掉内边距与两行文字后的剩余高度，最多 [artSize]、最少 [ART_MIN]
-        val artHeight = catalogArtHeight(artSize, maxHeight, textHeight)
-        // 展牌内宽 = 可用宽 − 左右内边距；调用方给得再窄也不许出现负尺寸
-        val artWidth = (maxWidth - CatalogSymbolLayout.PLATE_PADDING_H * 2).coerceAtLeast(0.dp)
-        Column(
-            modifier = Modifier
-                .fillMaxWidth()
-                .padding(
-                    horizontal = CatalogSymbolLayout.PLATE_PADDING_H,
-                    vertical = CatalogSymbolLayout.PLATE_PADDING_V
-                ),
-            horizontalAlignment = Alignment.CenterHorizontally
+        BoxWithConstraints(
+            modifier = Modifier.fillMaxWidth(),
+            contentAlignment = Alignment.TopCenter
         ) {
-            Box(
-                modifier = Modifier.size(artWidth, artHeight),
-                contentAlignment = Alignment.Center
+            // 图的格子：扣掉内边距与两行文字后的剩余高度，最多 [artSize]、最少 [ART_MIN]
+            val artHeight = catalogArtHeight(artSize, maxHeight, textHeight)
+            // 展牌内宽 = 可用宽 − 左右内边距；调用方给得再窄也不许出现负尺寸
+            val artWidth = (maxWidth - CatalogSymbolLayout.PLATE_PADDING_H * 2).coerceAtLeast(0.dp)
+            Column(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .padding(
+                        horizontal = CatalogSymbolLayout.PLATE_PADDING_H,
+                        vertical = CatalogSymbolLayout.PLATE_PADDING_V
+                    ),
+                horizontalAlignment = Alignment.CenterHorizontally
             ) {
-                if (entry == null) {
-                    Icon(
-                        imageVector = if (kind == CatalogKind.MBTI) LbIcons.BadgeBook else LbIcons.Sun,
-                        contentDescription = null,
-                        // 占位图标取格子高度的 34/56（原《我的》页是 56dp 格子里画 34dp）
-                        modifier = Modifier.size(artHeight * CatalogSymbolLayout.ART_PLACEHOLDER_FRACTION),
-                        tint = skin.ink.copy(alpha = 0.73f)
-                    )
-                } else {
-                    CatalogArt(entry.assetPath, artWidth, artHeight)
+                Box(
+                    modifier = Modifier.size(artWidth, artHeight),
+                    contentAlignment = Alignment.Center
+                ) {
+                    if (entry == null) {
+                        Icon(
+                            imageVector = if (kind == CatalogKind.MBTI) LbIcons.BadgeBook else LbIcons.Sun,
+                            contentDescription = null,
+                            // 占位图标取格子高度的 34/56（原《我的》页是 56dp 格子里画 34dp）
+                            modifier = Modifier.size(artHeight * CatalogSymbolLayout.ART_PLACEHOLDER_FRACTION),
+                            tint = skin.ink.copy(alpha = 0.73f)
+                        )
+                    } else {
+                        CatalogArt(entry.assetPath, artWidth, artHeight)
+                    }
                 }
+                Text(
+                    text = text.title,
+                    style = CatalogSymbolSpec.VALUE_STYLE,
+                    color = skin.ink,
+                    maxLines = 1,
+                    overflow = TextOverflow.Ellipsis,
+                    textAlign = TextAlign.Center,
+                    modifier = Modifier.padding(top = CatalogSymbolLayout.TEXT_GAP)
+                )
+                Text(
+                    text = text.subtitle,
+                    style = CatalogSymbolSpec.SUBTITLE_STYLE,
+                    color = skin.subInk,
+                    maxLines = 1,
+                    overflow = TextOverflow.Ellipsis,
+                    textAlign = TextAlign.Center
+                )
             }
-            Text(
-                text = text.title,
-                style = CatalogSymbolSpec.VALUE_STYLE,
-                color = skin.ink,
-                maxLines = 1,
-                textAlign = TextAlign.Center,
-                modifier = Modifier.padding(top = CatalogSymbolLayout.TEXT_GAP)
-            )
-            Text(
-                text = text.subtitle,
-                style = CatalogSymbolSpec.SUBTITLE_STYLE,
-                color = skin.subInk,
-                maxLines = 1,
-                overflow = TextOverflow.Ellipsis,
-                textAlign = TextAlign.Center
-            )
         }
     }
 }

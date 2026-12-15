@@ -15,16 +15,17 @@ import androidx.compose.runtime.Composable
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
-import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.platform.LocalHapticFeedback
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.semantics.Role
+import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import com.lovebrain.app.core.designsystem.AppDimens
 import com.lovebrain.app.core.designsystem.LbIcons
 import com.lovebrain.app.core.designsystem.LoveBrainHaptics
 import com.lovebrain.app.core.designsystem.LoveBrainTheme
+import com.lovebrain.app.core.designsystem.LoveBrainType
 import com.lovebrain.app.model.TrendPoint
 
 /**
@@ -56,8 +57,10 @@ internal fun TrendHeadingRow(trend: List<TrendPoint>, viewport: TrendViewport, m
             }
             Text(
                 text = TrendLayout.rangeLabel(trend, viewport.scrollPx, stepPx),
-                style = KnowledgeText.TrendDate,
+                style = KnowledgeText.TrendDate.copy(fontFeatureSettings = LoveBrainType.TABULAR_NUMS),
                 color = KnowledgeInk.ink(palette, KnowledgeInk.SUB),
+                maxLines = 1,
+                overflow = TextOverflow.Ellipsis,
                 modifier = Modifier
                     .padding(horizontal = 2.dp)
                     .testTag(KnowledgeTags.TREND_RANGE)
@@ -72,7 +75,7 @@ internal fun TrendHeadingRow(trend: List<TrendPoint>, viewport: TrendViewport, m
     }
 }
 
-/** 翻页钮：48dp 触控热区内嵌 28dp 圆角小方块；禁用时降透明度。 */
+/** 翻页钮：48dp 触控热区内嵌 28dp 圆角小方块；禁用透明度统一由 PressScaleBox 处理。 */
 @Composable
 private fun StepButton(label: String, back: Boolean, enabled: Boolean, onClick: () -> Unit) {
     val palette = LoveBrainTheme.colors
@@ -82,9 +85,7 @@ private fun StepButton(label: String, back: Boolean, enabled: Boolean, onClick: 
         enabled = enabled,
         role = Role.Button,
         contentDescription = label,
-        modifier = Modifier
-            .size(AppDimens.TOUCH_TARGET_MIN_DP.dp)
-            .graphicsLayer { alpha = if (enabled) 1f else KnowledgeSpec.TREND_STEP_DISABLED_ALPHA }
+        modifier = Modifier.size(AppDimens.TOUCH_TARGET_MIN_DP.dp)
     ) {
         Box(
             modifier = Modifier

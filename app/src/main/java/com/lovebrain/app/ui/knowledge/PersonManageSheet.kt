@@ -19,10 +19,8 @@ import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
-import androidx.compose.ui.platform.LocalHapticFeedback
 import androidx.compose.ui.text.style.TextOverflow
 import com.lovebrain.app.core.designsystem.LbIcons
-import com.lovebrain.app.core.designsystem.LoveBrainHaptics
 import com.lovebrain.app.core.designsystem.LoveBrainTheme
 import com.lovebrain.app.model.KnowledgeSnapshot
 import com.lovebrain.app.model.PersonId
@@ -46,7 +44,6 @@ fun PersonManageSheet(
 ) {
     val person: PersonSummary = snapshot.people.firstOrNull { it.id == personId } ?: return
     val palette = LoveBrainTheme.colors
-    val haptics = LocalHapticFeedback.current
     val isPinned = person.id == snapshot.pinnedId
     var confirmDelete by rememberSaveable { mutableStateOf(false) }
 
@@ -112,10 +109,7 @@ fun PersonManageSheet(
             danger = true,
             confirmTag = KnowledgeTags.DELETE_CONFIRM,
             onCancel = { confirmDelete = false },
-            onConfirm = {
-                LoveBrainHaptics.confirm(haptics)
-                onDelete(person.id)
-            }
+            onConfirm = { onDelete(person.id) }
         )
     }
 }

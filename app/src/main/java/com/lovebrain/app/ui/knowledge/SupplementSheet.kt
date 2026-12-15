@@ -11,6 +11,7 @@ import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
+import androidx.compose.foundation.layout.widthIn
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material3.Text
@@ -23,19 +24,19 @@ import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
-import androidx.compose.ui.platform.LocalHapticFeedback
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextAlign
+import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import com.lovebrain.app.core.designsystem.AppDimens
 import com.lovebrain.app.core.designsystem.LbFieldInput
 import com.lovebrain.app.core.designsystem.LbIcons
-import com.lovebrain.app.core.designsystem.LoveBrainHaptics
 import com.lovebrain.app.core.designsystem.LoveBrainMotion
 import com.lovebrain.app.core.designsystem.LoveBrainTheme
+import com.lovebrain.app.core.designsystem.LoveBrainType
 import com.lovebrain.app.model.PersonId
 import com.lovebrain.app.model.SupplementItem
 import com.lovebrain.app.model.SupplementKind
@@ -78,7 +79,6 @@ fun SupplementSheet(
     saving: Boolean = false
 ) {
     val palette = LoveBrainTheme.colors
-    val haptics = LocalHapticFeedback.current
     val today = remember { LocalDate.now() }
     val todayStr = today.toString()
     val yesterdayStr = today.minusDays(1).toString()
@@ -138,7 +138,6 @@ fun SupplementSheet(
                         text.isBlank() -> error = "请输入内容。"
                         else -> {
                             showDatePicker = false
-                            LoveBrainHaptics.confirm(haptics)
                             callbacks.onSave(
                                 SupplementItem(
                                     id = supplementId,
@@ -184,11 +183,11 @@ fun SupplementSheet(
                 label = "今天",
                 enabled = !saving,
                 selected = !showDatePicker && date == todayStr,
+                haptic = showDatePicker || date != todayStr,
                 onClick = {
                     date = todayStr
                     showDatePicker = false
                     error = null
-                    LoveBrainHaptics.threshold(haptics)
                 },
                 modifier = Modifier.weight(1f)
             )
@@ -196,11 +195,11 @@ fun SupplementSheet(
                 label = "昨天",
                 enabled = !saving,
                 selected = !showDatePicker && date == yesterdayStr,
+                haptic = showDatePicker || date != yesterdayStr,
                 onClick = {
                     date = yesterdayStr
                     showDatePicker = false
                     error = null
-                    LoveBrainHaptics.threshold(haptics)
                 },
                 modifier = Modifier.weight(1f)
             )
@@ -208,11 +207,11 @@ fun SupplementSheet(
                 label = "前天",
                 enabled = !saving,
                 selected = !showDatePicker && date == dayBeforeStr,
+                haptic = showDatePicker || date != dayBeforeStr,
                 onClick = {
                     date = dayBeforeStr
                     showDatePicker = false
                     error = null
-                    LoveBrainHaptics.threshold(haptics)
                 },
                 modifier = Modifier.weight(1f)
             )
@@ -221,10 +220,8 @@ fun SupplementSheet(
                 label = "选日期",
                 enabled = !saving,
                 selected = customSelected,
-                onClick = {
-                    showDatePicker = !showDatePicker
-                    LoveBrainHaptics.threshold(haptics)
-                },
+                haptic = true,
+                onClick = { showDatePicker = !showDatePicker },
                 modifier = Modifier.weight(1f)
             )
         }
@@ -241,7 +238,6 @@ fun SupplementSheet(
                 onSelectDate = { picked ->
                     date = picked
                     error = null
-                    LoveBrainHaptics.threshold(haptics)
                 },
                 onManualChange = { typed ->
                     date = typed.take(10)
@@ -254,10 +250,7 @@ fun SupplementSheet(
         KindGrid(
             selected = kind,
             enabled = !saving,
-            onSelect = {
-                kind = it
-                LoveBrainHaptics.threshold(haptics)
-            }
+            onSelect = { kind = it }
         )
 
         PersonEditorFieldLabel(text = "发生了什么？")
@@ -313,6 +306,7 @@ private fun DateQuickChip(
     label: String,
     selected: Boolean,
     enabled: Boolean,
+    haptic: Boolean = false,
     onClick: () -> Unit,
     modifier: Modifier = Modifier
 ) {
@@ -321,7 +315,9 @@ private fun DateQuickChip(
     PressScaleBox(
         onClick = onClick,
         enabled = enabled,
+        haptic = haptic,
         role = Role.RadioButton,
+        selected = selected,
         modifier = modifier
             .heightIn(min = AppDimens.TOUCH_TARGET_MIN_DP.dp)
             .clip(shape)
@@ -333,7 +329,8 @@ private fun DateQuickChip(
             text = label,
             style = KnowledgeText.ChatDayChip,
             color = if (selected) KnowledgeSpec.TAB_ACTIVE_INK else palette.dark,
-            maxLines = 1
+            maxLines = 1,
+            overflow = TextOverflow.Ellipsis
         )
     }
 }
@@ -371,6 +368,7 @@ private fun InlineDatePickerPanel(
             PressScaleBox(
                 onClick = { visibleMonth = visibleMonth.minusMonths(1) },
                 enabled = enabled,
+                haptic = true,
                 role = Role.Button,
                 contentDescription = "上个月",
                 modifier = Modifier.size(AppDimens.TOUCH_TARGET_MIN_DP.dp)
@@ -379,12 +377,14 @@ private fun InlineDatePickerPanel(
             }
             Text(
                 text = "${visibleMonth.year}年${visibleMonth.monthValue}月",
-                style = KnowledgeText.CardTitle,
-                color = palette.dark
+                style = KnowledgeText.CardTitle.copy(fontFeatureSettings = LoveBrainType.TABULAR_NUMS),
+                color = palette.dark,
+                maxLines = 1
             )
             PressScaleBox(
                 onClick = { visibleMonth = visibleMonth.plusMonths(1) },
                 enabled = enabled,
+                haptic = true,
                 role = Role.Button,
                 contentDescription = "下个月",
                 modifier = Modifier.size(AppDimens.TOUCH_TARGET_MIN_DP.dp)
@@ -421,22 +421,27 @@ private fun InlineDatePickerPanel(
                         PressScaleBox(
                             onClick = { onSelectDate(day.toString()) },
                             enabled = enabled,
-                            role = Role.Button,
+                            haptic = !isSelected,
+                            role = Role.RadioButton,
+                            selected = isSelected,
                             contentDescription = day.toString(),
                             modifier = Modifier.weight(1f).heightIn(min = 38.dp)
                         ) {
                             Box(
                                 modifier = Modifier
-                                    .size(32.dp)
+                                    .widthIn(min = 32.dp)
+                                    .heightIn(min = 32.dp)
                                     .clip(CircleShape)
-                                    .background(if (isSelected) palette.accent else palette.card.copy(alpha = 0f)),
+                                    .background(if (isSelected) palette.accent else palette.card.copy(alpha = 0f))
+                                    .padding(horizontal = 4.dp, vertical = 4.dp),
                                 contentAlignment = Alignment.Center
                             ) {
                                 Text(
                                     text = "${day.dayOfMonth}",
                                     fontSize = 12.sp,
                                     fontWeight = if (isSelected) FontWeight.SemiBold else FontWeight.Normal,
-                                    color = if (isSelected) KnowledgeSpec.TAB_ACTIVE_INK else palette.dark
+                                    color = if (isSelected) KnowledgeSpec.TAB_ACTIVE_INK else palette.dark,
+                                    maxLines = 1
                                 )
                             }
                         }
