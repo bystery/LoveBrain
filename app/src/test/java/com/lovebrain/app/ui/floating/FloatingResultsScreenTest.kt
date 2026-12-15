@@ -159,8 +159,10 @@ class FloatingResultsScreenTest {
     @Test
     fun `vertical list wraps short content adaptively and anchors action bar at bottom with inline resize handle`() {
         val handleTag = "test_results_resize_handle"
+        val items = candidates(15)
+        var state by mutableStateOf(results(candidates(1)))
         mount(
-            state = results(candidates(1)),
+            state = { state },
             resizeHandle = { Box(Modifier.size(width = 28.dp, height = 20.dp).testTag(handleTag)) }
         )
 
@@ -180,10 +182,25 @@ class FloatingResultsScreenTest {
         // resizeHandle 同行收纳在「下一轮」右侧，不另起一行
         assertTrue("resizeHandle 应位于下一轮右侧", handle.left >= next.right - 0.5f)
         assertTrue("resizeHandle 与操作栏同行居中", handle.top >= next.top - 1f && handle.bottom <= next.bottom + 1f)
-        // 操作栏贴底
+        // 短内容时操作栏紧贴列表收口，不落到固定测试画布底边
         assertTrue(
-            "操作栏应贴近窗口底部：next=$next root=$root",
-            root.bottom - next.bottom < with(rule.density) { 40.dp.toPx() }
+            "短内容时操作栏应紧贴列表底部：container=$container next=$next",
+            next.top >= container.bottom - 0.5f &&
+                next.top - container.bottom <= with(rule.density) { 8.dp.toPx() }
+        )
+        assertTrue(
+            "短内容时不应在操作栏下方留下 420dp 画布空白：next=$next root=$root",
+            next.bottom < root.bottom * 0.5f
+        )
+
+        // 内容超出窗口上限后，列表占满剩余空间并内部滚动，操作栏重新贴住窗口底边
+        rule.runOnIdle { state = results(items) }
+        val tallContainer = rule.onNodeWithTag(ResultsTags.LIST_CONTAINER).fetchSemanticsNode().boundsInRoot
+        val tallNext = rule.onNodeWithTag(ResultsTags.NEXT_ROUND).fetchSemanticsNode().boundsInRoot
+        assertTrue("长内容应撑满列表视口：tallContainer=$tallContainer", tallContainer.height > container.height)
+        assertTrue(
+            "操作栏应贴近窗口底部：next=$tallNext root=$root",
+            root.bottom - tallNext.bottom < with(rule.density) { 40.dp.toPx() }
         )
     }
 
@@ -361,9 +378,10 @@ class FloatingResultsScreenTest {
 
     @Test
     fun `empty state guides switching to top messages tab without feedback or back buttons`() {
-        mount(
+        var state by mutableStateOf(
             FloatingUiState(screen = PanelScreen.RESULTS, providerReady = true, activePerson = person)
         )
+        mount({ state })
         rule.onNodeWithText("暂无候选回复，可切到顶部「消息」添加对话").assertIsDisplayed()
         rule.onNodeWithText("返回消息").assertDoesNotExist()
         rule.onNodeWithText("放弃本轮").assertDoesNotExist()
@@ -372,7 +390,7 @@ class FloatingResultsScreenTest {
         rule.onNodeWithText("改写", substring = true).assertDoesNotExist()
 
         // RoundState.Results 空列表态同样展示统一空态提示
-        mount(results(emptyList(), layout = ReplyCardLayout.VERTICAL))
+        rule.runOnIdle { state = results(emptyList(), layout = ReplyCardLayout.VERTICAL) }
         rule.onNodeWithText("暂无候选回复，可切到顶部「消息」添加对话").assertIsDisplayed()
     }
 
