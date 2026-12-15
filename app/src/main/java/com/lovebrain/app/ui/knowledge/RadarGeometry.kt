@@ -8,6 +8,38 @@ import kotlin.math.sin
 /** 雷达五维的固定顺序：亲密 / 情绪 / 信任 / 安全 / 主动。 */
 val RADAR_DIMS = listOf("亲密", "情绪", "信任", "安全", "主动")
 
+/** 雷达图交互态的顶点触控命中半径（dp）。 */
+internal const val RADAR_HIT_RADIUS_DP: Float = 28f
+
+/** 雷达图点选命中的维度与分值。 */
+internal data class RadarSelection(val index: Int, val label: String, val score: Int)
+
+/**
+ * 在雷达五维各数据顶点中查找距离点击坐标 `(tapX, tapY)` 最近且不超过 [maxDistancePx] 的顶点下标。
+ * [points] 为空或 [maxDistancePx] 非正时返回 null。
+ */
+internal fun nearestRadarVertexIndex(
+    points: List<Offset>,
+    tapX: Float,
+    tapY: Float,
+    maxDistancePx: Float
+): Int? {
+    if (points.isEmpty() || maxDistancePx <= 0f) return null
+    val maxDistSq = maxDistancePx * maxDistancePx
+    var bestIndex = -1
+    var bestDistSq = maxDistSq
+    points.forEachIndexed { index, point ->
+        val dx = tapX - point.x
+        val dy = tapY - point.y
+        val distSq = dx * dx + dy * dy
+        if (distSq <= bestDistSq) {
+            bestDistSq = distSq
+            bestIndex = index
+        }
+    }
+    return bestIndex.takeIf { it >= 0 }
+}
+
 /** 顶点方向：从正上方起顺时针 5 等分（`i * 2π/5 - π/2`）。 */
 internal fun radarVertex(index: Int, radius: Float, cx: Float, cy: Float): Offset {
     val angle = Math.PI * 2 * index / RADAR_DIMS.size - Math.PI / 2

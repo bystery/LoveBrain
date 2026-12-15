@@ -30,16 +30,15 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.platform.LocalFocusManager
-import androidx.compose.ui.platform.LocalHapticFeedback
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import com.lovebrain.app.core.designsystem.AppDimens
 import com.lovebrain.app.core.designsystem.LbFieldInput
 import com.lovebrain.app.core.designsystem.LbIcons
-import com.lovebrain.app.core.designsystem.LoveBrainHaptics
 import com.lovebrain.app.core.designsystem.LoveBrainTheme
 import com.lovebrain.app.feature.knowledge.ContentEditorSubmission
 import com.lovebrain.app.model.LifeItem
@@ -79,7 +78,6 @@ fun ContentEditorSheet(
     onDismiss: () -> Unit
 ) {
     val palette = LoveBrainTheme.colors
-    val haptics = LocalHapticFeedback.current
     val focusManager = LocalFocusManager.current
     val personKey = detail.summary.id.value
     var keyCounter by rememberSaveable(personKey, kind) { mutableIntStateOf(0) }
@@ -184,32 +182,22 @@ fun ContentEditorSheet(
             ContentEditorKind.OBSERVATION -> {
                 when (val built = ContentEditing.buildStructuredObservation(obsLabel, obsTitle, obsDesc, obsTraits, obsAdvice)) {
                     is StructuredBuildResult.Error -> error = built.message
-                    is StructuredBuildResult.Success -> {
-                        LoveBrainHaptics.confirm(haptics)
-                        onSave(ContentEditorSubmission.ObservationResult(obsTrait, built.value))
-                    }
+                    is StructuredBuildResult.Success -> onSave(ContentEditorSubmission.ObservationResult(obsTrait, built.value))
                 }
             }
             ContentEditorKind.LIFE -> {
                 when (val built = ContentEditing.buildStructuredLife(lifeRows, originalLife)) {
                     is StructuredBuildResult.Error -> error = built.message
-                    is StructuredBuildResult.Success -> {
-                        LoveBrainHaptics.confirm(haptics)
-                        onSave(ContentEditorSubmission.LifeResult(originalLife, built.value))
-                    }
+                    is StructuredBuildResult.Success -> onSave(ContentEditorSubmission.LifeResult(originalLife, built.value))
                 }
             }
             ContentEditorKind.MEMORIES -> {
                 when (val built = ContentEditing.buildStructuredMemories(memoryRows, originalMemories)) {
                     is StructuredBuildResult.Error -> error = built.message
-                    is StructuredBuildResult.Success -> {
-                        LoveBrainHaptics.confirm(haptics)
-                        onSave(ContentEditorSubmission.MemoriesResult(originalMemories, built.value))
-                    }
+                    is StructuredBuildResult.Success -> onSave(ContentEditorSubmission.MemoriesResult(originalMemories, built.value))
                 }
             }
             ContentEditorKind.RECENT -> {
-                LoveBrainHaptics.confirm(haptics)
                 onSave(
                     ContentEditorSubmission.RecentResult(
                         ContentEditing.buildStructuredRecent(
@@ -223,7 +211,6 @@ fun ContentEditorSheet(
                 )
             }
             ContentEditorKind.INSIGHT -> {
-                LoveBrainHaptics.confirm(haptics)
                 onSave(ContentEditorSubmission.InsightResult(ContentEditing.buildInsight(insightTitle, insightDesc)))
             }
         }
@@ -372,6 +359,7 @@ fun ContentEditorSheet(
                                         label = preset,
                                         selected = item.category == preset,
                                         enabled = !saving,
+                                        haptic = item.category != preset,
                                         onClick = {
                                             lifeRows = lifeRows.toMutableList().also { it[index] = item.copy(category = preset) }
                                             error = null
@@ -461,9 +449,9 @@ fun ContentEditorSheet(
                                     selected = item.status == MemoryStatus.PLANNED,
                                     enabled = !saving,
                                     accentColor = palette.warning,
+                                    haptic = item.status != MemoryStatus.PLANNED,
                                     onClick = {
                                         memoryRows = memoryRows.toMutableList().also { it[index] = item.copy(status = MemoryStatus.PLANNED) }
-                                        LoveBrainHaptics.threshold(haptics)
                                     },
                                     modifier = Modifier.weight(1f)
                                 )
@@ -472,9 +460,9 @@ fun ContentEditorSheet(
                                     selected = item.status == MemoryStatus.OCCURRED,
                                     enabled = !saving,
                                     accentColor = palette.success,
+                                    haptic = item.status != MemoryStatus.OCCURRED,
                                     onClick = {
                                         memoryRows = memoryRows.toMutableList().also { it[index] = item.copy(status = MemoryStatus.OCCURRED) }
-                                        LoveBrainHaptics.threshold(haptics)
                                     },
                                     modifier = Modifier.weight(1f)
                                 )
@@ -483,9 +471,9 @@ fun ContentEditorSheet(
                                     selected = item.status == MemoryStatus.CANCELLED,
                                     enabled = !saving,
                                     accentColor = palette.textHint,
+                                    haptic = item.status != MemoryStatus.CANCELLED,
                                     onClick = {
                                         memoryRows = memoryRows.toMutableList().also { it[index] = item.copy(status = MemoryStatus.CANCELLED) }
-                                        LoveBrainHaptics.threshold(haptics)
                                     },
                                     modifier = Modifier.weight(1f)
                                 )
@@ -696,12 +684,19 @@ private fun StructuredItemCard(
 }
 
 @Composable
-private fun MiniFilterChip(label: String, selected: Boolean, enabled: Boolean, onClick: () -> Unit) {
+private fun MiniFilterChip(
+    label: String,
+    selected: Boolean,
+    enabled: Boolean,
+    haptic: Boolean = false,
+    onClick: () -> Unit
+) {
     val palette = LoveBrainTheme.colors
     val shape = RoundedCornerShape(14.dp)
     PressScaleBox(
         onClick = onClick,
         enabled = enabled,
+        haptic = haptic,
         role = Role.RadioButton,
         modifier = Modifier
             .heightIn(min = 36.dp)
@@ -725,6 +720,7 @@ private fun MemoryStatusOptionChip(
     selected: Boolean,
     enabled: Boolean,
     accentColor: Color,
+    haptic: Boolean = false,
     onClick: () -> Unit,
     modifier: Modifier = Modifier
 ) {
@@ -733,6 +729,7 @@ private fun MemoryStatusOptionChip(
     PressScaleBox(
         onClick = onClick,
         enabled = enabled,
+        haptic = haptic,
         role = Role.RadioButton,
         modifier = modifier
             .heightIn(min = AppDimens.TOUCH_TARGET_MIN_DP.dp)
@@ -746,7 +743,8 @@ private fun MemoryStatusOptionChip(
             fontSize = 11.sp,
             fontWeight = if (selected) FontWeight.SemiBold else FontWeight.Normal,
             color = if (selected) accentColor else KnowledgeInk.ink(palette, KnowledgeInk.SUB),
-            maxLines = 1
+            maxLines = 1,
+            overflow = TextOverflow.Ellipsis
         )
     }
 }

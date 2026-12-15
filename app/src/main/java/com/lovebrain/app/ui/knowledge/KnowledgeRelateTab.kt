@@ -4,6 +4,7 @@ import androidx.compose.foundation.background
 import androidx.compose.foundation.border
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
+import androidx.compose.foundation.layout.BoxWithConstraints
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.ExperimentalLayoutApi
 import androidx.compose.foundation.layout.FlowRow
@@ -16,14 +17,22 @@ import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.saveable.rememberSaveable
+import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.vector.ImageVector
+import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.semantics.Role
+import androidx.compose.ui.semantics.contentDescription
+import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextAlign
+import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import com.lovebrain.app.core.designsystem.AppDimens
@@ -32,7 +41,6 @@ import com.lovebrain.app.core.designsystem.LoveBrainTheme
 import com.lovebrain.app.core.designsystem.LoveBrainType
 import com.lovebrain.app.core.designsystem.PersonPalette
 import com.lovebrain.app.model.PersonDetail
-import com.lovebrain.app.model.RadarScores
 import com.lovebrain.app.model.RecentStatus
 
 /**
@@ -54,67 +62,110 @@ fun RelateTab(detail: PersonDetail, tone: PersonPalette, edits: DetailEditCallba
 }
 
 /**
- * 相处顶部概览卡：左侧互动能量环 + 图例，右侧五维雷达图 + 五维分数明细。
+ * 相处顶部概览卡：常规字号下左能量环 + 右五维雷达与分数明细；
+ * 窄屏或系统大字号（fontScale >= 1.3）下自动上下居中排布，防止双图互相挤压裁切。
+ * 点击雷达图顶点可联动高亮对应维度轴线、顶点与分值胶囊。
  */
 @OptIn(ExperimentalLayoutApi::class)
 @Composable
 private fun RelateOverviewCard(detail: PersonDetail, tone: PersonPalette) {
     val palette = LoveBrainTheme.colors
+    val fontScale = LocalDensity.current.fontScale
     val ratio = detail.ratio
     val scores = detail.summary.scores
+    val scoreValues = scores?.toOrderedList()
+    var selectedRadarDim by rememberSaveable(detail.summary.id.value) { mutableStateOf<Int?>(null) }
+    val activeRadarDim = selectedRadarDim?.takeIf { scoreValues != null && it in RADAR_DIMS.indices }
+    val activeSelection = activeRadarDim?.let { idx ->
+        RadarSelection(index = idx, label = RADAR_DIMS[idx], score = scoreValues!![idx])
+    }
 
     DetailCard {
-        CardHeader(title = "关系概览", icon = LbIcons.Heart)
-        Row(
-            modifier = Modifier.fillMaxWidth(),
-            verticalAlignment = Alignment.CenterVertically,
-            horizontalArrangement = Arrangement.spacedBy(12.dp)
-        ) {
-            Column(
-                horizontalAlignment = Alignment.CenterHorizontally,
-                verticalArrangement = Arrangement.spacedBy(8.dp)
-            ) {
-                EnergyRing(
-                    ratio = ratio,
-                    tone = tone,
-                    side = 86.dp,
-                    onDark = false
-                )
-                Row(
-                    horizontalArrangement = Arrangement.spacedBy(8.dp),
-                    verticalAlignment = Alignment.CenterVertically
+        CardHeader(
+            title = "关系概览",
+            icon = LbIcons.Heart,
+            note = activeSelection?.let { "${it.label} ${it.score}" }
+        )
+        BoxWithConstraints(modifier = Modifier.fillMaxWidth()) {
+            val compact = maxWidth < 310.dp || fontScale >= 1.3f
+            val energyBlock: @Composable () -> Unit = {
+                Column(
+                    horizontalAlignment = Alignment.CenterHorizontally,
+                    verticalArrangement = Arrangement.spacedBy(8.dp)
                 ) {
-                    RingLegendItem(
-                        color = palette.accent,
-                        label = if (ratio != null) "我 $ratio%" else "我 —"
+                    EnergyRing(
+                        ratio = ratio,
+                        tone = tone,
+                        side = 86.dp,
+                        onDark = false
                     )
-                    RingLegendItem(
-                        color = tone.ink,
-                        label = if (ratio != null) "对方 ${100 - ratio}%" else "对方 —"
-                    )
+                    FlowRow(
+                        horizontalArrangement = Arrangement.spacedBy(8.dp, Alignment.CenterHorizontally),
+                        verticalArrangement = Arrangement.spacedBy(4.dp)
+                    ) {
+                        RingLegendItem(
+                            color = palette.accent,
+                            label = if (ratio != null) "我 $ratio%" else "我 —"
+                        )
+                        RingLegendItem(
+                            color = tone.ink,
+                            label = if (ratio != null) "对方 ${100 - ratio}%" else "对方 —"
+                        )
+                    }
                 }
             }
-            Column(
-                modifier = Modifier.weight(1f),
-                horizontalAlignment = Alignment.CenterHorizontally,
-                verticalArrangement = Arrangement.spacedBy(8.dp)
-            ) {
-                RadarChart(
-                    scores = scores,
-                    tint = tone.tone,
-                    frame = RadarFrame.HERO,
-                    side = 128.dp,
-                    onDark = false
-                )
-                if (scores != null) {
-                    ScoreChips(scores = scores, tone = tone)
-                } else {
-                    Text(
-                        text = "积累对话后生成五维评分",
-                        style = KnowledgeText.CardNote,
-                        color = KnowledgeInk.ink(palette, KnowledgeInk.MUTED),
-                        textAlign = TextAlign.Center
+            val radarBlock: @Composable (Modifier) -> Unit = { blockModifier ->
+                Column(
+                    modifier = blockModifier,
+                    horizontalAlignment = Alignment.CenterHorizontally,
+                    verticalArrangement = Arrangement.spacedBy(8.dp)
+                ) {
+                    RadarChart(
+                        scores = scores,
+                        tint = tone.tone,
+                        frame = RadarFrame.HERO,
+                        side = 132.dp,
+                        onDark = false,
+                        interactive = true,
+                        selectedIndex = activeRadarDim,
+                        onSelectDimension = { tapped ->
+                            selectedRadarDim = if (selectedRadarDim == tapped) null else tapped
+                        }
                     )
+                    if (scoreValues != null) {
+                        ScoreChips(
+                            scoreValues = scoreValues,
+                            tone = tone,
+                            selectedIndex = activeRadarDim
+                        )
+                    } else {
+                        Text(
+                            text = "积累对话后生成五维评分",
+                            style = KnowledgeText.CardNote,
+                            color = KnowledgeInk.ink(palette, KnowledgeInk.MUTED),
+                            textAlign = TextAlign.Center
+                        )
+                    }
+                }
+            }
+
+            if (compact) {
+                Column(
+                    modifier = Modifier.fillMaxWidth(),
+                    horizontalAlignment = Alignment.CenterHorizontally,
+                    verticalArrangement = Arrangement.spacedBy(12.dp)
+                ) {
+                    energyBlock()
+                    radarBlock(Modifier.fillMaxWidth())
+                }
+            } else {
+                Row(
+                    modifier = Modifier.fillMaxWidth(),
+                    verticalAlignment = Alignment.CenterVertically,
+                    horizontalArrangement = Arrangement.spacedBy(12.dp)
+                ) {
+                    energyBlock()
+                    radarBlock(Modifier.weight(1f))
                 }
             }
         }
@@ -136,7 +187,7 @@ private fun RingLegendItem(color: Color, label: String) {
         )
         Text(
             text = label,
-            style = KnowledgeText.CardNote,
+            style = KnowledgeText.CardNote.copy(fontFeatureSettings = LoveBrainType.TABULAR_NUMS),
             color = KnowledgeInk.ink(palette, KnowledgeInk.SUB),
             maxLines = 1
         )
@@ -145,7 +196,11 @@ private fun RingLegendItem(color: Color, label: String) {
 
 @OptIn(ExperimentalLayoutApi::class)
 @Composable
-private fun ScoreChips(scores: RadarScores, tone: PersonPalette) {
+private fun ScoreChips(
+    scoreValues: List<Int>,
+    tone: PersonPalette,
+    selectedIndex: Int?
+) {
     val palette = LoveBrainTheme.colors
     val shape = RoundedCornerShape(8.dp)
     FlowRow(
@@ -153,27 +208,36 @@ private fun ScoreChips(scores: RadarScores, tone: PersonPalette) {
         horizontalArrangement = Arrangement.spacedBy(4.dp, Alignment.CenterHorizontally),
         verticalArrangement = Arrangement.spacedBy(4.dp)
     ) {
-        RADAR_DIMS.zip(scores.toOrderedList()).forEach { (dim, value) ->
+        RADAR_DIMS.zip(scoreValues).forEachIndexed { index, (dim, value) ->
+            val active = index == selectedIndex
             Row(
                 modifier = Modifier
                     .clip(shape)
-                    .background(KnowledgeSpec.tile(palette))
-                    .border(KnowledgeSpec.CARD_BORDER_WIDTH, palette.line, shape)
-                    .padding(horizontal = 6.dp, vertical = 3.dp),
+                    .background(if (active) palette.selected else KnowledgeSpec.tile(palette))
+                    .border(
+                        if (active) 1.2.dp else KnowledgeSpec.CARD_BORDER_WIDTH,
+                        if (active) palette.accent else palette.line,
+                        shape
+                    )
+                    .padding(horizontal = 6.dp, vertical = 3.dp)
+                    .semantics { contentDescription = "$dim $value 分" },
                 verticalAlignment = Alignment.CenterVertically,
                 horizontalArrangement = Arrangement.spacedBy(3.dp)
             ) {
                 Text(
                     text = dim,
                     fontSize = 10.sp,
-                    color = KnowledgeInk.ink(palette, KnowledgeInk.SUB)
+                    fontWeight = if (active) FontWeight.SemiBold else FontWeight.Normal,
+                    color = if (active) palette.accentDeep else KnowledgeInk.ink(palette, KnowledgeInk.SUB),
+                    maxLines = 1
                 )
                 Text(
                     text = "$value",
                     fontSize = 11.sp,
                     fontWeight = FontWeight.SemiBold,
                     style = LoveBrainType.Body13.copy(fontFeatureSettings = LoveBrainType.TABULAR_NUMS),
-                    color = tone.ink
+                    color = if (active) palette.accentDeep else tone.ink,
+                    maxLines = 1
                 )
             }
         }
@@ -217,9 +281,10 @@ private fun TrendCard(detail: PersonDetail, edits: DetailEditCallbacks) {
             PressScaleBox(
                 onClick = edits.onEditInsight,
                 role = Role.Button,
-                modifier = Modifier.heightIn(min = AppDimens.TOUCH_TARGET_MIN_DP.dp).padding(horizontal = 6.dp)
+                contentDescription = "编辑近期观察",
+                modifier = Modifier.heightIn(min = AppDimens.TOUCH_TARGET_MIN_DP.dp).padding(horizontal = 8.dp)
             ) {
-                Text("编辑", style = KnowledgeText.CardNote, color = palette.accent)
+                Text("编辑", style = KnowledgeText.CardNote, color = palette.accent, maxLines = 1)
             }
         }
         if (insight == null) {

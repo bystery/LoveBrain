@@ -44,6 +44,7 @@ internal fun KindGrid(selected: SupplementKind, enabled: Boolean, onSelect: (Sup
                         label = option.label,
                         selected = option == selected,
                         enabled = enabled,
+                        haptic = option != selected,
                         onClick = { onSelect(option) },
                         modifier = Modifier.weight(1f)
                     )
@@ -60,6 +61,7 @@ private fun KindTile(
     label: String,
     selected: Boolean,
     enabled: Boolean,
+    haptic: Boolean,
     onClick: () -> Unit,
     modifier: Modifier = Modifier
 ) {
@@ -68,6 +70,7 @@ private fun KindTile(
     PressScaleBox(
         onClick = onClick,
         enabled = enabled,
+        haptic = haptic,
         role = Role.RadioButton,
         modifier = modifier
             .heightIn(min = AppDimens.TOUCH_TARGET_MIN_DP.dp)

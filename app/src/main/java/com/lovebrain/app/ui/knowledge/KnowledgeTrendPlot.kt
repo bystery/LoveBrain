@@ -31,10 +31,13 @@ import androidx.compose.ui.semantics.contentDescription
 import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.text.TextStyle
 import androidx.compose.ui.text.drawText
+import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.rememberTextMeasurer
+import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import com.lovebrain.app.core.designsystem.LoveBrainHaptics
 import com.lovebrain.app.core.designsystem.LoveBrainTheme
+import com.lovebrain.app.core.designsystem.LoveBrainType
 import com.lovebrain.app.model.TrendPoint
 import kotlin.math.abs
 import kotlin.math.roundToInt
@@ -44,7 +47,8 @@ import kotlin.math.roundToInt
  */
 @Composable
 internal fun rememberTrendViewport(initialSelected: Int, personKey: String? = null): TrendViewport {
-    val selected = rememberSaveable(personKey, initialSelected) { mutableFloatStateOf(initialSelected.coerceAtLeast(0).toFloat()) }
+    val safeInitial = initialSelected.coerceAtLeast(0)
+    val selected = rememberSaveable(personKey, safeInitial) { mutableFloatStateOf(safeInitial.toFloat()) }
     return remember(personKey, selected) { TrendViewport(selected = selected) }
 }
 
@@ -77,6 +81,7 @@ internal fun TrendPlot(trend: List<TrendPoint>, viewport: TrendViewport, modifie
     val density = LocalDensity.current
     val padPx = with(density) { KnowledgeSpec.TREND_PAD.toPx() }
     val dragSlopPx = with(density) { KnowledgeSpec.TREND_DRAG_SLOP.toPx() }
+    val tapHitRadiusPx = with(density) { 28.dp.toPx() }
     val stepPx = TrendLayout.step(viewport.widthPx, padPx)
     val maxScrollPx = TrendLayout.maxScroll(viewport.widthPx, padPx, trend.size, stepPx)
 
@@ -88,7 +93,7 @@ internal fun TrendPlot(trend: List<TrendPoint>, viewport: TrendViewport, modifie
             .fillMaxWidth()
             .height(KnowledgeSpec.TREND_PLOT_HEIGHT)
             .testTag(KnowledgeTags.TREND_CHART)
-            .semantics { contentDescription = "互动变化折线图，共 ${trend.size} 个数据点，可左右拖动查看" }
+            .semantics { contentDescription = "互动变化折线图，共 ${trend.size} 个数据点，可左右拖动或点选查看" }
             .onSizeChanged { measured ->
                 val measuredStep = TrendLayout.step(measured.width.toFloat(), padPx)
                 viewport.onMeasured(
@@ -108,10 +113,12 @@ internal fun TrendPlot(trend: List<TrendPoint>, viewport: TrendViewport, modifie
                             },
                             onDragEnd = {
                                 if (dragging) {
-                                    viewport.selected.floatValue = TrendLayout.syncFocusOnScroll(
+                                    val prevIndex = viewport.selected.floatValue.roundToInt()
+                                    val nextIndex = TrendLayout.syncFocusOnScroll(
                                         viewport.scrollPx, stepPx, trend.size
-                                    ).toFloat()
-                                    LoveBrainHaptics.threshold(haptics)
+                                    )
+                                    viewport.selected.floatValue = nextIndex.toFloat()
+                                    if (nextIndex != prevIndex) LoveBrainHaptics.threshold(haptics)
                                 }
                             },
                             onHorizontalDrag = { change, dragAmount ->
@@ -126,12 +133,22 @@ internal fun TrendPlot(trend: List<TrendPoint>, viewport: TrendViewport, modifie
                     Modifier
                 }
             )
-            .pointerInput(trend.size, stepPx, maxScrollPx) {
+            .pointerInput(trend, stepPx, maxScrollPx, tapHitRadiusPx) {
                 detectTapGestures { offset ->
-                    val index = ((offset.x + viewport.scrollPx - padPx) / stepPx).roundToInt()
-                    if (index in trend.indices && abs(offset.x + viewport.scrollPx - xOf(index)) < stepPx / 2f) {
-                        viewport.selected.floatValue = index.toFloat()
-                        LoveBrainHaptics.threshold(haptics)
+                    val hit = TrendLayout.nearestPointIndex(
+                        points = trend,
+                        tapX = offset.x,
+                        tapY = offset.y,
+                        scrollPx = viewport.scrollPx,
+                        padPx = padPx,
+                        stepPx = stepPx,
+                        canvasHeightPx = size.height.toFloat(),
+                        hitRadiusPx = tapHitRadiusPx
+                    )
+                    if (hit != null) {
+                        val prevIndex = viewport.selected.floatValue.roundToInt()
+                        viewport.selected.floatValue = hit.toFloat()
+                        if (hit != prevIndex) LoveBrainHaptics.threshold(haptics)
                     }
                 }
             }
@@ -178,33 +195,67 @@ internal fun TrendPlot(trend: List<TrendPoint>, viewport: TrendViewport, modifie
 
             val selectedIndex = viewport.selected.floatValue.roundToInt().coerceIn(0, trend.size - 1)
             val lastIndex = trend.size - 1
+            // 选中节点纵向虚线基准线：直观连接折线节点与日期轴
+            val selectedX = xOf(selectedIndex) - scroll
+            val selectedY = TrendLayout.yOf(trend[selectedIndex].score, size.height)
+            if (selectedX in -stepPx..(size.width + stepPx)) {
+                val guideDash = PathEffect.dashPathEffect(floatArrayOf(3f * scaleY, 3f * scaleY))
+                drawLine(
+                    color = palette.accent.copy(alpha = 0.34f),
+                    start = Offset(selectedX, selectedY),
+                    end = Offset(selectedX, baseline),
+                    strokeWidth = 1.dp.toPx(),
+                    pathEffect = guideDash
+                )
+            }
+
             trend.forEachIndexed { index, point ->
                 val x = xOf(index) - scroll
                 if (x < -stepPx || x > size.width + stepPx) return@forEachIndexed
                 val y = TrendLayout.yOf(point.score, size.height)
                 val center = Offset(x, y)
-                val radius = (if (index == lastIndex) KnowledgeSpec.TREND_DOT_LAST else KnowledgeSpec.TREND_DOT) * scaleY
-                if (index == selectedIndex) {
+                val isSelected = index == selectedIndex
+                val radius = when {
+                    isSelected -> maxOf(KnowledgeSpec.TREND_DOT_LAST, KnowledgeSpec.TREND_DOT + 1.0f) * scaleY
+                    index == lastIndex -> KnowledgeSpec.TREND_DOT_LAST * scaleY
+                    else -> KnowledgeSpec.TREND_DOT * scaleY
+                }
+                if (isSelected) {
                     drawCircle(
-                        palette.accent.copy(alpha = 0.22f),
+                        palette.accent.copy(alpha = 0.14f),
+                        radius = KnowledgeSpec.TREND_HALO_RADIUS * 1.35f * scaleY,
+                        center = center
+                    )
+                    drawCircle(
+                        palette.accent.copy(alpha = 0.28f),
                         radius = KnowledgeSpec.TREND_HALO_RADIUS * scaleY,
                         center = center
                     )
                 }
-                drawCircle(palette.card, radius = radius + KnowledgeSpec.TREND_DOT_RING * scaleY, center = center)
-                drawCircle(palette.accent, radius = radius, center = center)
+                val ring = if (isSelected) KnowledgeSpec.TREND_DOT_RING * 1.2f else KnowledgeSpec.TREND_DOT_RING
+                drawCircle(palette.card, radius = radius + ring * scaleY, center = center)
+                drawCircle(if (isSelected) palette.accentDeep else palette.accent, radius = radius, center = center)
             }
 
-            val labelStyle = TextStyle(
+            val normalLabelStyle = TextStyle(
                 fontSize = KnowledgeSpec.TREND_AXIS_LABEL_SIZE.sp,
-                color = KnowledgeInk.ink(palette, KnowledgeInk.SUB)
+                color = KnowledgeInk.ink(palette, KnowledgeInk.SUB),
+                fontFeatureSettings = LoveBrainType.TABULAR_NUMS
+            )
+            val selectedLabelStyle = TextStyle(
+                fontSize = KnowledgeSpec.TREND_AXIS_LABEL_SIZE.sp,
+                color = palette.accentDeep,
+                fontWeight = FontWeight.SemiBold,
+                fontFeatureSettings = LoveBrainType.TABULAR_NUMS
             )
             val labelBaseline = KnowledgeSpec.TREND_AXIS_Y * scaleY
             trend.forEachIndexed { index, point ->
                 val x = xOf(index) - scroll
                 if (x < -stepPx || x > size.width + stepPx) return@forEachIndexed
-                val measured = measurer.measure(shortDate(point.date), labelStyle)
-                drawText(measured, topLeft = Offset(x - measured.size.width / 2f, labelBaseline - measured.size.height))
+                val style = if (index == selectedIndex) selectedLabelStyle else normalLabelStyle
+                val measured = measurer.measure(shortDate(point.date), style)
+                val left = (x - measured.size.width / 2f).coerceIn(0f, (size.width - measured.size.width).coerceAtLeast(0f))
+                drawText(measured, topLeft = Offset(left, labelBaseline - measured.size.height))
             }
         }
     }

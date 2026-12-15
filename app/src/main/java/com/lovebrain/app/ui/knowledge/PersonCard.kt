@@ -25,6 +25,7 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.draw.clipToBounds
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.text.TextStyle
@@ -236,10 +237,13 @@ private fun CardIdentity(summary: PersonSummary, metrics: PersonCardSize, modifi
             )
         }
         if (summary.tags.isNotEmpty()) {
+            val maxTagsHeight = with(LocalDensity.current) {
+                (KnowledgeSpec.TAGS_MAX_HEIGHT.value * fontScale.coerceIn(1f, 1.8f)).dp
+            }
             FlowRow(
                 modifier = Modifier
                     .padding(top = KnowledgeSpec.TAGS_TOP)
-                    .heightIn(max = KnowledgeSpec.TAGS_MAX_HEIGHT)
+                    .heightIn(max = maxTagsHeight)
                     .clipToBounds(),
                 horizontalArrangement = Arrangement.spacedBy(KnowledgeSpec.TAG_GAP),
                 verticalArrangement = Arrangement.spacedBy(KnowledgeSpec.TAG_GAP)

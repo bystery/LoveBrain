@@ -25,9 +25,11 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.draw.clipToBounds
 import androidx.compose.ui.layout.ContentScale
+import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
+import androidx.compose.ui.unit.sp
 import com.lovebrain.app.core.designsystem.LoveBrainTheme
 import com.lovebrain.app.feature.knowledge.CatalogKind
 import com.lovebrain.app.model.PersonDetail
@@ -44,12 +46,18 @@ import com.lovebrain.app.model.PersonSummary
 internal fun DetailCover(detail: PersonDetail?, callbacks: DetailCallbacks) {
     val palette = LoveBrainTheme.colors
     val summary = detail?.summary
+    val density = LocalDensity.current
+    // 正常字号维持 177dp 视觉密度；系统大字号下按比例增高，避免左侧姓名/标签与底部图鉴展牌重叠裁切
+    val coverHeight = maxOf(
+        KnowledgeSpec.COVER_HEIGHT,
+        with(density) { (96.sp).toDp() + 74.dp }
+    )
     BoxWithConstraints(
         modifier = Modifier
             .fillMaxWidth()
             .padding(top = KnowledgeSpec.COVER_TOP, start = KnowledgeSpec.COVER_HORIZONTAL, end = KnowledgeSpec.COVER_HORIZONTAL)
-            .heightIn(min = KnowledgeSpec.COVER_HEIGHT)
-            .height(KnowledgeSpec.COVER_HEIGHT)
+            .heightIn(min = coverHeight)
+            .height(coverHeight)
             .clip(RoundedCornerShape(KnowledgeSpec.COVER_RADIUS))
             .testTag(KnowledgeTags.COVER)
     ) {

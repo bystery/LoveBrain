@@ -1,6 +1,7 @@
 package com.lovebrain.app.ui.knowledge
 
 import com.lovebrain.app.model.TrendPoint
+import kotlin.math.abs
 import kotlin.math.roundToInt
 
 /**
@@ -51,6 +52,33 @@ internal object TrendLayout {
     /** 最大可滚动距离：画布总宽减去视口宽，不为负。 */
     fun maxScroll(viewportPx: Float, padPx: Float, count: Int, stepPx: Float): Float =
         (totalWidth(viewportPx, padPx, count, stepPx) - viewportPx).coerceAtLeast(0f)
+
+    /**
+     * 点击命中检测：在内容坐标系（已加回 scrollPx）里定位目标数据点。
+     * 优先匹配横向距离 `<= stepPx * 0.65f` 的最近点；若略偏但在 [hitRadiusPx] 欧氏距离内，
+     * 再放宽到 `stepPx * 0.85f` 并结合纵坐标防相邻高低点误判。
+     */
+    fun nearestPointIndex(
+        points: List<TrendPoint>,
+        tapX: Float,
+        tapY: Float?,
+        scrollPx: Float,
+        padPx: Float,
+        stepPx: Float,
+        canvasHeightPx: Float,
+        hitRadiusPx: Float
+    ): Int? {
+        if (points.isEmpty() || stepPx <= 0f) return null
+        val contentX = tapX + scrollPx
+        val rawIndex = ((contentX - padPx) / stepPx).roundToInt().coerceIn(0, points.lastIndex)
+        val dx = abs(contentX - (padPx + rawIndex * stepPx))
+        if (dx <= stepPx * 0.65f) return rawIndex
+        if (tapY != null && canvasHeightPx > 0f && hitRadiusPx > 0f) {
+            val dy = abs(tapY - yOf(points[rawIndex].score, canvasHeightPx))
+            if (dx <= stepPx * 0.85f && dx * dx + dy * dy <= hitRadiusPx * hitRadiusPx) return rawIndex
+        }
+        return null
+    }
 }
 
 /** 低于这个点数时趋势图没有意义，显空态。 */

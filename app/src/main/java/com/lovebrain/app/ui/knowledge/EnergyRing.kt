@@ -18,6 +18,7 @@ import androidx.compose.ui.semantics.contentDescription
 import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.unit.Dp
 import com.lovebrain.app.core.designsystem.LoveBrainTheme
+import com.lovebrain.app.core.designsystem.LoveBrainType
 import com.lovebrain.app.core.designsystem.PersonPalette
 
 /**
@@ -38,7 +39,8 @@ fun EnergyRing(
     val palette = LoveBrainTheme.colors
     // 环带占半径最外侧的 16.5%（直径的 8.25%）
     val ringWidth = side * (1f - KnowledgeSpec.RING_INNER_FRACTION) / 2f
-    val valueStyle = if (onDark) KnowledgeSpec.RING_VALUE else KnowledgeSpec.RING_VALUE.copy(shadow = null)
+    val valueStyle = (if (onDark) KnowledgeSpec.RING_VALUE else KnowledgeSpec.RING_VALUE.copy(shadow = null))
+        .copy(fontFeatureSettings = LoveBrainType.TABULAR_NUMS)
     val noteStyle = if (onDark) KnowledgeSpec.RING_NOTE else KnowledgeSpec.RING_NOTE.copy(shadow = null)
     val valueColor = if (onDark) KnowledgeSpec.RING_INK else palette.dark
     val noteColor = if (onDark) KnowledgeSpec.RING_INK else KnowledgeInk.ink(palette, KnowledgeInk.SUB)

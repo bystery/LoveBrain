@@ -27,9 +27,11 @@ import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.graphicsLayer
+import androidx.compose.ui.platform.LocalHapticFeedback
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.unit.dp
+import com.lovebrain.app.core.designsystem.LoveBrainHaptics
 import com.lovebrain.app.core.designsystem.LoveBrainMotion
 import com.lovebrain.app.core.designsystem.LoveBrainTheme
 
@@ -49,6 +51,7 @@ internal fun ConfirmLayer(
 ) {
     BackHandler(enabled = true, onBack = onCancel)
     val palette = LoveBrainTheme.colors
+    val haptics = LocalHapticFeedback.current
     val shape = RoundedCornerShape(KnowledgeSpec.CONFIRM_RADIUS)
     var entered by remember { mutableStateOf(false) }
     val alpha by animateFloatAsState(
@@ -62,6 +65,10 @@ internal fun ConfirmLayer(
         label = "confirm scale"
     )
     LaunchedEffect(Unit) { entered = true }
+    val handleConfirm = {
+        LoveBrainHaptics.confirm(haptics)
+        onConfirm()
+    }
 
     Box(
         modifier = Modifier
@@ -102,9 +109,9 @@ internal fun ConfirmLayer(
             ) {
                 SecondaryButton(text = cancelText, onClick = onCancel, modifier = Modifier.weight(1f))
                 if (danger) {
-                    DangerButton(text = confirmText, onClick = onConfirm, modifier = Modifier.weight(1f))
+                    DangerButton(text = confirmText, onClick = handleConfirm, modifier = Modifier.weight(1f))
                 } else {
-                    PrimaryButton(text = confirmText, onClick = onConfirm, modifier = Modifier.weight(1f))
+                    PrimaryButton(text = confirmText, onClick = handleConfirm, modifier = Modifier.weight(1f))
                 }
             }
         }

@@ -23,6 +23,8 @@ import com.lovebrain.app.core.designsystem.PersonPalette
  */
 internal object KnowledgeSpec {
     // ───────────── 页面留白与安全区 ─────────────
+    /** 禁用态交互控件统一降透明度（与 ActionRow / StepButton / Button 一致）。 */
+    const val DISABLED_ALPHA: Float = 0.45f
     /** 大屏内容最大宽度约束。 */
     val CONTENT_MAX_WIDTH: Dp = 640.dp
     /** 抽屉大屏最大宽度约束。 */
@@ -66,7 +68,13 @@ internal object KnowledgeSpec {
     /** `.section{font-size:10px;letter-spacing:.7px}`。 */
     val SECTION: TextStyle = TextStyle(fontSize = 10.sp, lineHeight = 14.sp, letterSpacing = 0.7.sp)
     /** `.count{font-size:9px;letter-spacing:1.2px;font-family:Georgia,serif}`。 */
-    val SECTION_COUNT: TextStyle = TextStyle(fontFamily = LoveBrainType.DisplaySerif, fontSize = 9.sp, lineHeight = 12.sp, letterSpacing = 1.2.sp)
+    val SECTION_COUNT: TextStyle = TextStyle(
+        fontFamily = LoveBrainType.DisplaySerif,
+        fontSize = 9.sp,
+        lineHeight = 12.sp,
+        letterSpacing = 1.2.sp,
+        fontFeatureSettings = LoveBrainType.TABULAR_NUMS
+    )
 
     // ───────────── 人物海报卡 `.card` ─────────────
     /** `.hero{height:232px}`（置顶大卡）。 */
@@ -484,8 +492,8 @@ internal object KnowledgeSpec {
     val CARD_TITLE_GAP: Dp = 6.dp
     /** `.cardSub{font-size:10px}`，可点时为 accent。 */
     val CARD_NOTE: TextStyle = TextStyle(fontSize = 10.sp, lineHeight = 14.sp)
-    /** `.brief,.insightshort,.lifevalue{font-size:12px;line-height:1.75}`（`03`）。 */
-    val BODY: TextStyle = TextStyle(fontSize = 12.sp, lineHeight = 21.sp)
+    /** `.brief,.insightshort,.lifevalue{font-size:12px;line-height:1.83}`（长文本舒适行高）。 */
+    val BODY: TextStyle = TextStyle(fontSize = 12.sp, lineHeight = 22.sp)
     /** `.inline-more{font-size:11px;color:var(--accent)}`。 */
     val INLINE_MORE: TextStyle = TextStyle(fontSize = 11.sp, lineHeight = 19.sp)
     /** 展开/收起按钮另起一行时保留的最小顶距。 */
@@ -594,8 +602,8 @@ internal object KnowledgeSpec {
     val MEMORY_LEAD: Dp = 9.dp
     /** `.memoryList{display:grid;gap:10px}`。 */
     val MEMORY_LIST_GAP: Dp = 10.dp
-    /** `.card .memoryDate{font-size:10px}`，颜色 `var(--sub)`。 */
-    val MEMORY_DATE: TextStyle = TextStyle(fontSize = 10.sp, lineHeight = 14.sp)
+    /** `.card .memoryDate{font-size:10px}`，颜色 `var(--sub)`，等宽数字防日期列抖动。 */
+    val MEMORY_DATE: TextStyle = TextStyle(fontSize = 10.sp, lineHeight = 14.sp, fontFeatureSettings = LoveBrainType.TABULAR_NUMS)
     /** `.memoryList .memoryDate{padding-top:10px!important}`。 */
     val MEMORY_DATE_TOP: Dp = 10.dp
     /** `.memoryCard{padding:9px 10px}`。 */
@@ -606,8 +614,8 @@ internal object KnowledgeSpec {
     val MEMORY_CARD_RADIUS: Dp = 9.dp
     /** `.memoryCard details summary strong{font-size:12px;line-height:1.4}`。 */
     val MEMORY_TITLE: TextStyle = TextStyle(fontSize = 12.sp, lineHeight = 17.sp)
-    /** `.card .memoryCard p{font-size:11px;line-height:1.7}`。 */
-    val MEMORY_BODY: TextStyle = TextStyle(fontSize = 11.sp, lineHeight = 19.sp)
+    /** `.card .memoryCard p{font-size:12px;line-height:1.67}`（长记忆正文舒适阅读）。 */
+    val MEMORY_BODY: TextStyle = TextStyle(fontSize = 12.sp, lineHeight = 20.sp)
     /** `.memoryCard details p{margin:6px 0 0!important}`。 */
     val MEMORY_BODY_TOP: Dp = 6.dp
     /** `.memoryCard details summary .icon{width:13px;height:13px;color:var(--accent)}`，展开时 `rotate(90deg)`。 */
@@ -658,8 +666,14 @@ internal object KnowledgeSpec {
     val TREND_FOCUS_DOT: Color = Color(0xFFA288BE)
     /** 焦点行右侧「聊天活跃度」`color:#917e97`，10px。 */
     val TREND_FOCUS_RIGHT: Color = Color(0xFF917E97)
-    /** `font:600 14px Georgia,serif`。 */
-    val TREND_FOCUS_VALUE: TextStyle = TextStyle(fontFamily = LoveBrainType.DisplaySerif, fontSize = 14.sp, lineHeight = 17.sp, fontWeight = FontWeight.SemiBold)
+    /** `font:600 14px Georgia,serif` + 等宽数字防焦点切换抖动。 */
+    val TREND_FOCUS_VALUE: TextStyle = TextStyle(
+        fontFamily = LoveBrainType.DisplaySerif,
+        fontSize = 14.sp,
+        lineHeight = 17.sp,
+        fontWeight = FontWeight.SemiBold,
+        fontFeatureSettings = LoveBrainType.TABULAR_NUMS
+    )
     /** `.trendFocus .quietdate{font-size:10px}`。 */
     val TREND_FOCUS_RIGHT_STYLE: TextStyle = TextStyle(fontSize = 10.sp, lineHeight = 13.sp)
     /** 翻页钮箭头 `color:#8e74ac`。 */
@@ -713,7 +727,7 @@ internal object KnowledgeSpec {
     /** `.trendControls button:disabled{opacity:.35}`。 */
     const val TREND_STEP_DISABLED_ALPHA: Float = 0.35f
     /** `.trendDate{font:10px var(--sans);white-space:nowrap}`。 */
-    val TREND_DATE: TextStyle = TextStyle(fontSize = 10.sp, lineHeight = 13.sp)
+    val TREND_DATE: TextStyle = TextStyle(fontSize = 10.sp, lineHeight = 13.sp, fontFeatureSettings = LoveBrainType.TABULAR_NUMS)
     /** `.trendViewport svg{height:138px}`。 */
     val TREND_PLOT_HEIGHT: Dp = 138.dp
     /** `.trendFocus{padding-top:8px;min-height:23px}`。 */
@@ -721,7 +735,7 @@ internal object KnowledgeSpec {
     /** `.trendFocus{min-height:23px}`。 */
     val TREND_FOCUS_MIN_HEIGHT: Dp = 23.dp
     /** `.trendFocus{font-size:11px}`。 */
-    val TREND_FOCUS: TextStyle = TextStyle(fontSize = 11.sp, lineHeight = 15.sp)
+    val TREND_FOCUS: TextStyle = TextStyle(fontSize = 11.sp, lineHeight = 15.sp, fontFeatureSettings = LoveBrainType.TABULAR_NUMS)
     /** `.trendEmpty{padding:22px 4px;text-align:center}`。 */
     val TREND_EMPTY_VERTICAL: Dp = 22.dp
     /** `.trendEmpty{padding:22px 4px}`。 */
@@ -757,7 +771,7 @@ internal object KnowledgeSpec {
     /** `.chatSearch{font-size:12px}`。 */
     val CHAT_FIELD_TEXT: TextStyle = TextStyle(fontSize = 12.sp, lineHeight = 16.sp)
     /** `.chatDay{font-size:11px;color:var(--sub);text-align:center;margin:12px 0 10px}`。 */
-    val CHAT_DAY: TextStyle = TextStyle(fontSize = 11.sp, lineHeight = 15.sp)
+    val CHAT_DAY: TextStyle = TextStyle(fontSize = 11.sp, lineHeight = 15.sp, fontFeatureSettings = LoveBrainType.TABULAR_NUMS)
     /** `.chatDay{margin-top:12px}`。 */
     val CHAT_DAY_TOP: Dp = 12.dp
     /** `.chatDay{margin-bottom:10px}`。 */
@@ -786,10 +800,10 @@ internal object KnowledgeSpec {
     val CHAT_BUBBLE_PADDING_V: Dp = 8.dp
     /** `.bubble{border-radius:0 10px 10px 10px}`，我方 `10px 0 10px 10px`。 */
     val CHAT_BUBBLE_RADIUS: Dp = 10.dp
-    /** `.bubble{font-size:12px;line-height:1.6}`。 */
-    val CHAT_BUBBLE: TextStyle = TextStyle(fontSize = 12.sp, lineHeight = 19.sp)
-    /** `.msgTime{font-size:9px;margin-top:4px}`。 */
-    val CHAT_TIME: TextStyle = TextStyle(fontSize = 9.sp, lineHeight = 12.sp)
+    /** `.bubble{font-size:13px;line-height:1.62}`（长消息舒适阅读行高与字号）。 */
+    val CHAT_BUBBLE: TextStyle = TextStyle(fontSize = 13.sp, lineHeight = 21.sp)
+    /** `.msgTime{font-size:10px;margin-top:4px}`（等宽数字防时间列抖动）。 */
+    val CHAT_TIME: TextStyle = TextStyle(fontSize = 10.sp, lineHeight = 13.sp, fontFeatureSettings = LoveBrainType.TABULAR_NUMS)
     /** `.msgTime{margin-top:4px}`。 */
     val CHAT_TIME_TOP: Dp = 4.dp
     /** `.chatend{font-size:10px;text-align:center;padding:13px 0}`。 */
@@ -878,8 +892,8 @@ internal object KnowledgeSpec {
     val FOCUS_LEADING_HEIGHT: Dp = 160.dp
     /** 定位滚动在底部预留的空间，避免目标被「补充互动」浮条盖住（工程既有行为值）。 */
     val FOCUS_BOTTOM_RESERVE: Dp = 76.dp
-    /** `.suppitem p{font-size:12px;line-height:1.65;margin:6px 0 2px}`。 */
-    val SUPP_ITEM_BODY: TextStyle = TextStyle(fontSize = 12.sp, lineHeight = 20.sp)
+    /** `.suppitem p{font-size:12px;line-height:1.75;margin:6px 0 2px}`。 */
+    val SUPP_ITEM_BODY: TextStyle = TextStyle(fontSize = 12.sp, lineHeight = 21.sp)
     /** `.suppitem p{margin-top:6px}`。 */
     val SUPP_ITEM_BODY_TOP: Dp = 6.dp
     /** `.suppitem .source{font-size:9px;margin-top:7px}`。 */

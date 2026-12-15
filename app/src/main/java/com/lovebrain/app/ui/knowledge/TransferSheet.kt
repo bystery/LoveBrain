@@ -19,8 +19,10 @@ import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.platform.LocalHapticFeedback
 import androidx.compose.ui.platform.testTag
 import com.lovebrain.app.core.designsystem.LbIcons
+import com.lovebrain.app.core.designsystem.LoveBrainHaptics
 import com.lovebrain.app.core.designsystem.LoveBrainTheme
 import com.lovebrain.app.model.CommitResult
 import com.lovebrain.app.model.KnowledgeExportEnvelope
@@ -78,6 +80,7 @@ fun TransferSheet(
     onDismiss: () -> Unit
 ) {
     val context = LocalContext.current
+    val haptics = LocalHapticFeedback.current
     val scope = rememberCoroutineScope()
     val palette = LoveBrainTheme.colors
 
@@ -100,7 +103,10 @@ fun TransferSheet(
         }
         pendingExportUri = null
         exporting = false
-        if (message != null) Toast.makeText(context, message, Toast.LENGTH_SHORT).show()
+        if (message != null) {
+            LoveBrainHaptics.success(haptics)
+            Toast.makeText(context, message, Toast.LENGTH_SHORT).show()
+        }
     }
 
     val exportLauncher = rememberLauncherForActivityResult(
@@ -175,6 +181,7 @@ fun TransferSheet(
                         try {
                             when (val result = viewModel.importBackup(current.source, current.envelope)) {
                                 CommitResult.Success -> {
+                                    LoveBrainHaptics.success(haptics)
                                     Toast.makeText(context, "增量导入成功", Toast.LENGTH_SHORT).show()
                                     onDismiss()
                                 }

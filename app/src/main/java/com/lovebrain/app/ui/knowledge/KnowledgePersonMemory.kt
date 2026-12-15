@@ -13,11 +13,11 @@ import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.fillMaxHeight
 import androidx.compose.foundation.layout.fillMaxWidth
-import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
+import androidx.compose.foundation.layout.widthIn
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material3.Text
@@ -91,7 +91,7 @@ internal fun GuideTitleRow(title: String, icon: ImageVector, modifier: Modifier 
     }
 }
 
-/** 生活切片：1 条时全宽展示，多条时两列等高网格。 */
+/** 生活切片：1 条时全宽展示，多条时两列等高网格（使用 heightIn 适配大字号，避免固定高度截断）。 */
 @Composable
 internal fun LifeGrid(life: List<LifeItem>) {
     if (life.size == 1) {
@@ -107,13 +107,18 @@ internal fun LifeGrid(life: List<LifeItem>) {
     ) {
         life.chunked(2).forEach { rowItems ->
             Row(
-                modifier = Modifier.fillMaxWidth(),
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .height(IntrinsicSize.Min),
                 horizontalArrangement = Arrangement.spacedBy(KnowledgeSpec.LIFE_GRID_GAP)
             ) {
                 rowItems.forEach { item ->
                     LifeTile(
                         item = item,
-                        modifier = Modifier.weight(1f).height(KnowledgeSpec.LIFE_TILE_HEIGHT)
+                        modifier = Modifier
+                            .weight(1f)
+                            .fillMaxHeight()
+                            .heightIn(min = KnowledgeSpec.LIFE_TILE_HEIGHT)
                     )
                 }
                 if (rowItems.size == 1) Spacer(modifier = Modifier.weight(1f))
@@ -191,7 +196,7 @@ private fun MemoryRow(memory: MemoryItem) {
     ) {
         Box(
             modifier = Modifier
-                .width(KnowledgeSpec.MEMORY_DATE_WIDTH + KnowledgeSpec.MEMORY_LEAD + 4.dp)
+                .widthIn(min = KnowledgeSpec.MEMORY_DATE_WIDTH + KnowledgeSpec.MEMORY_LEAD + 4.dp)
                 .fillMaxHeight()
         ) {
             Box(
@@ -205,7 +210,9 @@ private fun MemoryRow(memory: MemoryItem) {
                 text = memory.shortDate,
                 style = KnowledgeText.MemoryDate,
                 color = KnowledgeInk.ink(palette, KnowledgeInk.SUB),
-                modifier = Modifier.padding(start = KnowledgeSpec.MEMORY_LEAD + 4.dp, top = KnowledgeSpec.MEMORY_DATE_TOP)
+                maxLines = 1,
+                softWrap = false,
+                modifier = Modifier.padding(start = KnowledgeSpec.MEMORY_LEAD + 4.dp, top = KnowledgeSpec.MEMORY_DATE_TOP, end = 2.dp)
             )
         }
         PressScaleBox(
@@ -225,7 +232,7 @@ private fun MemoryRow(memory: MemoryItem) {
                         style = KnowledgeText.MemoryTitle,
                         color = palette.dark,
                         modifier = Modifier.weight(1f),
-                        maxLines = 1,
+                        maxLines = 2,
                         overflow = TextOverflow.Ellipsis
                     )
                     memory.status?.let { MemoryStatusPill(it) }

@@ -25,9 +25,10 @@ import com.lovebrain.app.core.designsystem.LoveBrainMotion
 import com.lovebrain.app.core.designsystem.LoveBrainTheme
 
 /**
- * 轻快缩放射压的唯一实现：按下缩至 [LoveBrainMotion.SCALE_PRESS]（0.96f）并弹簧回弹，不叠涟漪；
- * 仅在可点击且触发点击时给一次离散轻触感；禁用时只摘掉点击与语义，不改外观——
- * 禁用外观（换底色、降透明度）由各调用方自行声明，这里不替它们决定。
+ * 轻快缩放按压的唯一实现：按下缩至 [LoveBrainMotion.SCALE_PRESS]（0.96f）并弹簧回弹，不叠涟漪；
+ * 方案 B 触觉收敛：默认 [haptic] 为 false，普通按钮/返回/列表点击仅做物理视觉按压不震动，
+ * 仅关键状态切换按需显式开启或由业务回调触发离散触觉（threshold / confirm / success）。
+ * 禁用态统一降到 [KnowledgeSpec.DISABLED_ALPHA]（0.45f）且不吃点击、不缩放、不震动。
  *
  * 与首页 `PressScaleBox` 同形但独立成一份：跨任务包 import 会制造 home 与 knowledge 的横向耦合。
  * [contentDescription] 落在可点节点自身上，读屏与语义测试定位的都是这块可点区域。
@@ -40,14 +41,16 @@ fun PressScaleBox(
     role: Role? = null,
     contentDescription: String? = null,
     contentAlignment: Alignment = Alignment.Center,
+    haptic: Boolean = false,
     content: @Composable () -> Unit
 ) {
     val view = LocalView.current
     val interaction = remember { MutableInteractionSource() }
     val pressed by interaction.collectIsPressedAsState()
+    val activePress = enabled && pressed
     val scale by animateFloatAsState(
-        targetValue = if (pressed) LoveBrainMotion.SCALE_PRESS else 1f,
-        animationSpec = if (pressed) LoveBrainMotion.snappySpring() else LoveBrainMotion.pressReleaseSpring(),
+        targetValue = if (activePress) LoveBrainMotion.SCALE_PRESS else 1f,
+        animationSpec = if (activePress) LoveBrainMotion.snappySpring() else LoveBrainMotion.pressReleaseSpring(),
         label = "pressScale"
     )
     Box(
@@ -55,6 +58,7 @@ fun PressScaleBox(
             .graphicsLayer {
                 scaleX = scale
                 scaleY = scale
+                alpha = if (enabled) 1f else KnowledgeSpec.DISABLED_ALPHA
             }
             .clickable(
                 interactionSource = interaction,
@@ -62,7 +66,7 @@ fun PressScaleBox(
                 enabled = enabled,
                 role = role,
                 onClick = {
-                    LoveBrainHaptics.threshold(view)
+                    if (haptic) LoveBrainHaptics.threshold(view)
                     onClick()
                 }
             )

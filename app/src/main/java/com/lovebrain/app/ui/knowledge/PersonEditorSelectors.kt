@@ -30,6 +30,7 @@ import androidx.compose.ui.layout.ContentScale
 import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.semantics.contentDescription
 import androidx.compose.ui.semantics.semantics
+import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import com.lovebrain.app.core.designsystem.LbIcons
@@ -209,6 +210,7 @@ internal fun PaletteSwatches(selected: Int, enabled: Boolean, onSelect: (Int) ->
             PressScaleBox(
                 onClick = { onSelect(item.index) },
                 enabled = enabled,
+                haptic = !isSelected,
                 role = Role.RadioButton,
                 contentDescription = item.name,
                 modifier = Modifier.weight(1f).heightIn(min = 48.dp)
@@ -287,6 +289,7 @@ private fun PickerChip(text: String, selected: Boolean, enabled: Boolean, onClic
     PressScaleBox(
         onClick = onClick,
         enabled = enabled,
+        haptic = !selected,
         role = Role.RadioButton,
         modifier = modifier
             .heightIn(min = 36.dp)
@@ -299,7 +302,8 @@ private fun PickerChip(text: String, selected: Boolean, enabled: Boolean, onClic
             text = text,
             style = KnowledgeText.ChatDayChip,
             color = if (selected) KnowledgeSpec.TAB_ACTIVE_INK else palette.dark,
-            maxLines = 1
+            maxLines = 1,
+            overflow = TextOverflow.Ellipsis
         )
     }
 }
