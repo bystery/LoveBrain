@@ -607,7 +607,7 @@ internal class OverlayPanelWindow(
         p.x = x
         p.y = y
         host.updateLayout(cv, p)
-        // 方案 B 触觉：仅在刚触及屏幕边界时触发一次极轻离散反馈，绝不逐像素震动
+        // 离散触觉：仅在刚触及屏幕边界时触发一次极轻离散反馈，绝不逐像素震动
         val edge = panelMoveBoundaryEdge(x, y, cv.width, cv.height, screenW, screenH)
         if (moveBoundaryTracker.update(edge)) {
             LoveBrainHaptics.threshold(cv)

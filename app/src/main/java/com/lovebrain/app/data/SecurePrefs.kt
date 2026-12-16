@@ -113,7 +113,10 @@ class SecurePrefs(context: Context) : SettingsStorePort {
         get() {
             val raw = prefs.getString(KEY_PERSISTENT_INTENTION, null) ?: return PersistentIntention()
             return runCatching { json.decodeFromString<PersistentIntention>(raw) }
-                .getOrDefault(PersistentIntention())
+                .getOrElse { e ->
+                    L.w("解析持续意图失败：${e.javaClass.simpleName}")
+                    PersistentIntention()
+                }
         }
         set(value) {
             prefs.edit().putString(KEY_PERSISTENT_INTENTION, json.encodeToString(value)).apply()

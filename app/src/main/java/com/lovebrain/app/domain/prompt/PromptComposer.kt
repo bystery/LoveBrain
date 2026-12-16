@@ -426,7 +426,6 @@ class PromptComposer(
         const val BG_PROFILE_INTERVAL_ROUNDS = 20
         const val MIN_SHARE_RESULTS = 8
         const val REPLY_CANDIDATE_COUNT = 15
-        const val REPLY_BATCH_SIZE = 3
         const val PARTNER_PROFILE_MEMORY_LIMIT = 12
         private const val PARTNER_SUPPLEMENT_LIMIT = 8
         /** 05_bg_profile 评估关系阶段时参考的共同记忆条数上限 */

@@ -185,7 +185,9 @@ data class FloatingUiState(
      */
     val confirmDiscardRoundId: RoundId? = null,
     /** 顶部花费统计行；null = 逐条账本尚未加载 */
-    val usageStat: FloatingUsageStat? = null
+    val usageStat: FloatingUsageStat? = null,
+    /** 气泡态下捕获被拒（如未选人物）时的待展示提示，打开面板后消费展示 */
+    val pendingCaptureNotice: String? = null
 ) {
     /** 当前结果屏上是否正挂着「确认放弃」条 */
     val confirmDiscardRound: Boolean
@@ -266,6 +268,7 @@ sealed interface FloatingIntent {
     /** 清空持续意图草稿并静默落盘：不弹任何提示 */
     data object ClearPersistentIntentionSilent : Settings
     data object DismissError : FloatingIntent
+    data object ConsumeCaptureNotice : FloatingIntent
 }
 
 sealed interface FloatingEffect {

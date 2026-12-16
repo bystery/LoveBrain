@@ -43,7 +43,7 @@ class EventBusCaptureTest {
     @Test
     fun late_subscriber_can_receive_last_capture() {
         val anchor = "wlk10-replay-anchor"
-        EventBus.emitCapturedMessage(anchor)
+        EventBus.emitCapturedMessage(anchor, 1_000L)
         // replay = 1：未订阅时发出的最近一条仍在重放缓存内，迟订阅可消费
         assertEquals(anchor, EventBus.capturedMessages.replayCache.lastOrNull()?.text)
     }
@@ -54,7 +54,7 @@ class EventBusCaptureTest {
         val msg = slot<String>()
         every { Log.w(any(), capture(msg)) } returns 0
 
-        EventBus.emitCapturedMessage(secret) // 测试全程无订阅者 → 日志应报告 replay 保留
+        EventBus.emitCapturedMessage(secret, 2_000L) // 测试全程无订阅者 → 日志应报告 replay 保留
 
         assertTrue(msg.isCaptured, "无订阅者应记日志")
         assertTrue(msg.captured.contains("长度=${secret.length}"), "日志应含长度")
@@ -64,7 +64,7 @@ class EventBusCaptureTest {
 
     @Test
     fun emitCapturedMessage_returns_true_when_replay_accepts_event() {
-        val accepted = EventBus.emitCapturedMessage("wlk10-accept-test")
+        val accepted = EventBus.emitCapturedMessage("wlk10-accept-test", 3_000L)
         assertTrue(accepted, "replay 缓冲可用时 tryEmit 应成功返回 true")
     }
 

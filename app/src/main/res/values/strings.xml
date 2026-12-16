@@ -11,10 +11,6 @@
 
     <string name="cost_unknown">—</string>
 
-    <!-- 悬浮窗顶栏用量胶囊：口径与首页用量页一致（回复 / 记忆更新），数据来自同进程 UsageRepository -->
-    <string name="floating_metric_replies">回复 %1$d 次</string>
-    <string name="floating_metric_memory">记忆 %1$d 次</string>
-
     <string name="capture_apps_search">搜索应用</string>
     <string name="capture_apps_no_results">没有匹配的应用</string>
 

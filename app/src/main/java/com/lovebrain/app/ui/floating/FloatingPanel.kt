@@ -167,6 +167,12 @@ fun FloatingPanelRoot(
             notice = null
         }
     }
+    LaunchedEffect(state.pendingCaptureNotice) {
+        val pending = state.pendingCaptureNotice ?: return@LaunchedEffect
+        notice = pending
+        noticeVersion++
+        viewModel.dispatch(FloatingIntent.ConsumeCaptureNotice)
+    }
     LaunchedEffect(viewModel) {
         viewModel.effects.collect { effect ->
             when (effect) {
@@ -533,7 +539,7 @@ internal fun PanelResizeHandle(
                         verticalResize = verticalResize,
                         bounds = bounds.copy(maxHeightCapPx = limit)
                     )
-                    // 方案 B 触觉：仅在刚触及宽/高边界那一刻给单次轻震，绝不每像素触发
+                    // 离散触觉：仅在刚触及宽/高边界那一刻给单次轻震，绝不每像素触发
                     if (boundaryTracker.update(edge)) {
                         LoveBrainHaptics.threshold(view)
                     }

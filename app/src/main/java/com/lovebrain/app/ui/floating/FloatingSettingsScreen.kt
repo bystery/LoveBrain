@@ -463,7 +463,7 @@ private fun SettingsSwitch(
  * 透明度滑杆（自绘）：label + 细轨滑杆 + 百分比读数。
  *
  * 屏上是真透明度（0% = 完全不透明），盘上与回调仍是不透明度；换算走 [PanelBackdropOpacity]。
- * 跨过离散 5% 刻度时给单次极轻离散反馈（方案 B），绝不逐像素触发。
+ * 跨过离散 5% 刻度时给单次极轻离散反馈，绝不逐像素触发。
  */
 @Composable
 private fun SettingsOpacityEntry(opacityPercent: Int, onOpacityChange: (Int) -> Unit) {
@@ -665,7 +665,7 @@ internal fun settingsSegmentColors(
 
 /**
  * 分段的一格：可见 28dp，外盒垫到 48 只买热区；按压缩放统一走 [panelPressScale]，
- * 仅切换到新档位时触发一次轻离散触觉（方案 B）。
+ * 仅切换到新档位时触发一次轻离散触觉。
  */
 @Composable
 private fun SettingsSegmentCell(

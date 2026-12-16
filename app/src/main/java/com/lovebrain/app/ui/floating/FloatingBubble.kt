@@ -93,7 +93,7 @@ fun FloatingBubbleView(
                     interactionSource = remember { MutableInteractionSource() },
                     indication = null,
                     role = Role.Button,
-                    // 方案 B 触觉：普通展开/收起只做视觉按压，不额外震动
+                    // 离散触觉：普通展开/收起只做视觉按压，不额外震动
                     onClick = { latestOnBubbleClick() }
                 )
                 .semantics { contentDescription = "打开 LoveBrain 悬浮面板" }

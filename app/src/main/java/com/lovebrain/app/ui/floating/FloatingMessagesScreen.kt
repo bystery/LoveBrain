@@ -239,7 +239,7 @@ internal fun FloatingMessagesScreen(
                     ?: if (scrollPx != 0) requestedScrollPx else 0f
                 reorderTo?.let { to ->
                     onIntent(FloatingIntent.MoveMessage(id, to))
-                    // 方案 B 触觉：仅跨过相邻行交换阈值时给单次最轻离散反馈，绝不逐帧震动
+                    // 离散触觉：仅跨过相邻行交换阈值时给单次最轻离散反馈，绝不逐帧震动
                     LoveBrainHaptics.threshold(haptics)
                 }
                 scrollPx

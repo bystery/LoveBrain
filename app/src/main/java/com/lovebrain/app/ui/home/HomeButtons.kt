@@ -47,7 +47,7 @@ import com.lovebrain.app.ui.home.HomeSpec as Spec
 
 /**
  * 轻按微缩反馈：`scale(0.96)` 物理弹簧，不叠涟漪；禁用时整体降透明且不吃点击。
- * 方案 B 触觉策略：默认 `haptic = false`（普通按钮、入口卡、返回钮仅视觉按压），
+ * 离散触觉策略：默认 `haptic = false`（普通按钮、入口卡、返回钮仅视觉按压），
  * 仅关键确认/切换/保存/同意动作显式传 `haptic = true` 触发确认档轻震。
  */
 @Composable

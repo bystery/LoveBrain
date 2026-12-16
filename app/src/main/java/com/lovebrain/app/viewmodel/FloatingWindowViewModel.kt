@@ -48,6 +48,7 @@ import com.lovebrain.app.model.ShareGenerationRequest
 import com.lovebrain.app.model.UsageEntry
 import com.lovebrain.app.model.UsageFilter
 import com.lovebrain.app.model.UsageKind
+import com.lovebrain.app.util.L
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
@@ -186,7 +187,8 @@ class FloatingWindowViewModel(
                         inputDraft = if (personChanged) "" else state.inputDraft,
                         selectedTopicId = if (personChanged) null else state.selectedTopicId,
                         // 同理：旧人物的「放弃本轮」确认态不带到新人物身上
-                        confirmDiscardRoundId = if (roundValid && !personChanged) state.confirmDiscardRoundId else null
+                        confirmDiscardRoundId = if (roundValid && !personChanged) state.confirmDiscardRoundId else null,
+                        pendingCaptureNotice = if (resolved != null) null else state.pendingCaptureNotice
                     )
                 }
                 if (resolved?.id != prevId) {
@@ -264,7 +266,10 @@ class FloatingWindowViewModel(
 
     fun onCapturedMessage(text: String): Boolean {
         val trimmed = text.trim()
-        if (trimmed.isEmpty()) return false
+        if (trimmed.isEmpty()) {
+            L.w("capture dropped: blank text")
+            return false
+        }
         return captureMessage(trimmed, MessageRole.OTHER)
     }
 
@@ -519,6 +524,7 @@ class FloatingWindowViewModel(
             }
             is FloatingIntent.Settings -> settings.dispatch(intent)
             FloatingIntent.DismissError -> _uiState.update { it.copy(lastError = null) }
+            FloatingIntent.ConsumeCaptureNotice -> _uiState.update { it.copy(pendingCaptureNotice = null) }
         }
     }
 
@@ -595,6 +601,8 @@ class FloatingWindowViewModel(
     private fun captureMessage(text: String, role: MessageRole): Boolean {
         val person = _uiState.value.activePerson
         if (person == null) {
+            L.w("capture dropped: no active person len=${text.length}")
+            _uiState.update { it.copy(pendingCaptureNotice = NO_ACTIVE_PERSON_NOTICE) }
             _effects.tryEmit(FloatingEffect.ShowMessage(NO_ACTIVE_PERSON_NOTICE))
             return false
         }
@@ -790,6 +798,7 @@ class FloatingWindowViewModel(
             try {
                 val shouldProceed = withContext(Dispatchers.Main.immediate) {
                     if (!coordinator.isCurrent(lease) || _uiState.value.activePerson?.id != context.personId) {
+                        L.w("reply dropped before start: leaseStale=${!coordinator.isCurrent(lease)} personChanged=${_uiState.value.activePerson?.id != context.personId}")
                         false
                     } else {
                         activeReplyRequestId = generationId
@@ -888,6 +897,7 @@ class FloatingWindowViewModel(
                 )
                 withContext(Dispatchers.Main.immediate) {
                     if (!coordinator.isCurrent(lease) || _uiState.value.activePerson?.id != context.personId) {
+                        L.w("reply outcome dropped: leaseStale=${!coordinator.isCurrent(lease)} personChanged=${_uiState.value.activePerson?.id != context.personId}")
                         return@withContext
                     }
                     when (outcome) {
@@ -1049,7 +1059,10 @@ class FloatingWindowViewModel(
                 )
                 val outcome = generateShare(request)
                 // 与回复生成同一道复核：租约有效之外，人物也必须还是发起时的那一个
-                if (!coordinator.isCurrent(lease) || _uiState.value.activePerson?.id != personId) return@start
+                if (!coordinator.isCurrent(lease) || _uiState.value.activePerson?.id != personId) {
+                    L.w("share outcome dropped: leaseStale=${!coordinator.isCurrent(lease)} personChanged=${_uiState.value.activePerson?.id != personId}")
+                    return@start
+                }
 
                 when (outcome) {
                     is ShareGenerationOutcome.Completed -> {

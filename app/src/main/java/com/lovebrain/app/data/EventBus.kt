@@ -1,6 +1,5 @@
 package com.lovebrain.app.data
 
-import android.os.SystemClock
 import com.lovebrain.app.domain.port.CaptureMessageBusPort
 import com.lovebrain.app.domain.port.CapturedBusEvent
 import com.lovebrain.app.util.L
@@ -26,7 +25,4 @@ object EventBus : CaptureMessageBusPort {
         }
         return accepted
     }
-
-    fun emitCapturedMessage(text: String): Boolean =
-        emitCapturedMessage(text, SystemClock.uptimeMillis())
 }

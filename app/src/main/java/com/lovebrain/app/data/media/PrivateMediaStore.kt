@@ -13,6 +13,7 @@ import com.lovebrain.app.domain.port.PrivateMediaFormat
 import com.lovebrain.app.domain.port.PrivateMediaFormat.AVATAR_LIMIT
 import com.lovebrain.app.domain.port.PrivateMediaKey
 import com.lovebrain.app.domain.port.PrivateMediaStorePort
+import com.lovebrain.app.util.L
 import java.io.ByteArrayInputStream
 import java.io.ByteArrayOutputStream
 import java.io.File
@@ -92,16 +93,34 @@ class PrivateMediaStore(
         val avatars = keys.filter(PrivateMediaKey::isAvatar).distinct()
         if (avatars.isEmpty()) return
         withContext(Dispatchers.IO) {
-            db.withTransaction {
-                val self = db.userProfileDao().getSelf()?.photoPath
-                val keep = avatars.chunked(500).flatMap { db.personDao().referencedPhotoKeys(it) }.toSet() +
-                    listOfNotNull(self)
-                (avatars - keep).forEach { key ->
-                    delete(canonical(key))
-                    delete(child(root, key))
-                }
-            }
+            deleteUnreferencedKeys(avatars)
         }
+    }
+
+    override suspend fun sweepOrphanAvatars(gracePeriodMs: Long): Int = withContext(Dispatchers.IO) {
+        val dir = child(child(root, "media"), "avatars")
+        if (!dir.isDirectory) return@withContext 0
+        val cutoff = System.currentTimeMillis() - gracePeriodMs.coerceAtLeast(0L)
+        val candidates = dir.listFiles()
+            ?.filter { it.isFile && PrivateMediaKey.isAvatar(it.name) && it.lastModified() <= cutoff }
+            ?.map { it.name }
+            .orEmpty()
+        if (candidates.isEmpty()) return@withContext 0
+        val deleted = deleteUnreferencedKeys(candidates)
+        if (deleted > 0) L.w("swept $deleted orphan avatar(s)")
+        deleted
+    }
+
+    private suspend fun deleteUnreferencedKeys(avatars: List<String>): Int = db.withTransaction {
+        val self = db.userProfileDao().getSelf()?.photoPath
+        val keep = avatars.chunked(500).flatMap { db.personDao().referencedPhotoKeys(it) }.toSet() +
+            listOfNotNull(self)
+        val orphans = avatars - keep
+        orphans.forEach { key ->
+            delete(canonical(key))
+            delete(child(root, key))
+        }
+        orphans.size
     }
 
     private suspend fun importFile(import: suspend () -> String): String {

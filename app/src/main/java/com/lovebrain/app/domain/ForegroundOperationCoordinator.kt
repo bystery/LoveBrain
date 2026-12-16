@@ -12,18 +12,15 @@ import java.util.concurrent.locks.ReentrantLock
 import kotlin.concurrent.withLock
 
 /**
- * 前台与后台任务协调器（单一 owner + ReentrantLock + requestId 租约绑定）。
- * v1.5 覆盖五类操作：REPLY / SHARE（前台互斥）与 GUIDE_REFRESH / BG_FACTS / BG_PROFILE（后台按类单飞）。
+ * 前台任务协调器（单一 owner + ReentrantLock + requestId 租约绑定）。
+ * 覆盖两类前台互斥操作：REPLY / SHARE（后台任务由 BackgroundKnowledgeCoordinator 按人加锁串行）。
  */
 class ForegroundOperationCoordinator(
     private val scope: CoroutineScope
 ) {
     enum class OperationType {
         REPLY,
-        SHARE,
-        GUIDE_REFRESH,
-        BG_FACTS,
-        BG_PROFILE
+        SHARE
     }
 
     data class Lease(
@@ -49,10 +46,7 @@ class ForegroundOperationCoordinator(
 
     private val mutuallyExclusiveWith = mapOf(
         OperationType.REPLY to setOf(OperationType.REPLY, OperationType.SHARE),
-        OperationType.SHARE to setOf(OperationType.REPLY, OperationType.SHARE),
-        OperationType.GUIDE_REFRESH to setOf(OperationType.GUIDE_REFRESH),
-        OperationType.BG_FACTS to setOf(OperationType.BG_FACTS),
-        OperationType.BG_PROFILE to setOf(OperationType.BG_PROFILE)
+        OperationType.SHARE to setOf(OperationType.REPLY, OperationType.SHARE)
     )
 
     private fun canAcceptLocked(type: OperationType): Boolean {

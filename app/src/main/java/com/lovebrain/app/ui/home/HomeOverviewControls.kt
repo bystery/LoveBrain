@@ -85,7 +85,7 @@ internal fun LaunchCard(state: HomeUiState, onIntent: (HomeIntent) -> Unit) {
     val needsProvider = ResolveContext.model(state.providers) == null
     PressScaleBoxScope(
         onClick = {
-            // 方案 B：启动/停止助手属关键确认，走 PressScaleBoxScope 单次 confirm 轻震（不叠双震）；
+            // 启动/停止助手属关键确认，走 PressScaleBoxScope 单次 confirm 轻震（不叠双震）；
             // 庆祝粒子仅在 Idle 启动时触发，取消或停止时不放庆祝动效。
             if (state.assistant == AssistantState.Idle) celebration++
             onIntent(HomeIntent.ToggleAssistant)

@@ -602,7 +602,13 @@ class CopyCaptureService : AccessibilityService() {
                             appendDiag("CAPTURE_OK|len=${pending.content.length}")
                             val accepted = messageBus.emitCapturedMessage(pending.content, SystemClock.uptimeMillis())
                             appendDiag("CAPTURE_EVENTBUS|accepted=$accepted|len=${pending.content.length}")
-                            clearPending("capture_finished")
+                            if (!accepted) {
+                                recordCaptureReject("eventbus_full")
+                                L.w("EventBus buffer busy, capture dropped len=${pending.content.length}")
+                                clearPending("eventbus_full")
+                            } else {
+                                clearPending("capture_finished")
+                            }
                         }
                     } else if (!pkgOk) {
                         // 跨 App 的复制菜单不是这次长按的确认——不消费，保留 pending 等原 App 的菜单

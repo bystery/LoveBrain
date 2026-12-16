@@ -18,8 +18,6 @@
 
 ---
 
-> <sub>P.S. v1.5.0 测试得比较少，有bug直接提 [Issues](https://github.com/bystery/LoveBrain/issues) 每一条我都会看，有时间都会改！后面也会继续往里加新功能，比如引入图片和表情包的解析（毕竟现在聊天一半的信息都在表情包里）。</sub>
-
 ### 晚上 23:15，她突然发来一句「好无聊啊」
 
 回一句“早点睡”太把天聊死，发个表情包又接不下去，想顺势约点什么又怕显得太刻意。
@@ -69,23 +67,6 @@
 1. 去 **[Releases](https://github.com/bystery/LoveBrain/releases/latest)** 下载最新 APK 安装（支持 Android 8.0+）；
 2. 填入你自己的 **API Key**
 3. 打开悬浮窗权限就能直接输入或粘贴使用；嫌复制麻烦的话，也可以按需开启「消息捕获」，在聊天界面长按消息直接带入上下文。
-
-
-
-<details>
-<summary><b>📊 评测数据与对比图表（整理中，即将上线）</b></summary>
-
-<br />
-
-后续将在此补充基于自建多轮对话与关系记忆评测集的实测折线图与对比结果。
-
-<!-- 占位：待 /research 评测图就绪后替换为实际图片路径
-<p align="center">
-  <img src="images/benchmark_curve.png" width="85%" alt="评测对比折线图" />
-</p>
--->
-
-</details>
 
 ## 从源码构建
 

@@ -1,7 +1,7 @@
 package com.lovebrain.app.ui.floating
 
 /*
- * 紧凑单行顶栏（方案 B 三态点击切换）：
+ * 紧凑单行顶栏（三态点击切换）：
  *
  *   [8dp 极细拖动手柄 —— 挂在 FloatingPanel.kt，整条可拖动移动悬浮窗]
  *   [⚙ 设置 / < 返回]  [ 建议 | 消息 | 回复 ] 或 「设置」  [⌄ 收起]
@@ -277,7 +277,7 @@ private fun PanelHeaderSegmentedTabs(
                         }
                     },
                     onClick = {
-                        // 方案 B 触觉：普通切 Tab 只做视觉按压，不额外震动
+                        // 离散触觉：普通切 Tab 只做视觉按压，不额外震动
                         if (!isTabSelected) {
                             latestOnSelect(tab.screen)
                         }
@@ -362,7 +362,7 @@ private fun PanelHeaderSegment(
 }
 
 /**
- * ⚙ / 返回 / 收起：无底色透明紧凑图标按钮（按压缩放，方案 B 普通展开/收起不震动）。
+ * ⚙ / 返回 / 收起：无底色透明紧凑图标按钮（按压缩放，普通展开/收起不震动）。
  */
 @Composable
 private fun PanelHeadButton(

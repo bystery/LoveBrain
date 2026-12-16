@@ -22,26 +22,8 @@ sealed interface KnowledgeImageState {
 }
 
 /**
- * assets 图片的进程内内存缓存。
- *
- * Why 进程级而不是组合级：列表要解码 12 张立绘，图鉴另有 16 张 MBTI 与 12 张星座图。
- * 每次进入组合都重新解码，冷启动时几十次磁盘读会挤占主线程之后的帧；更糟的是这些解码跑在真实
- * [Dispatchers.IO] 上，Robolectric 的 Espresso IdlingResource 等不到它们，直接抛 AppNotIdleException。
- * 缓存命中后重组零 IO，用例也不再依赖真线程池的时序。
- *
- * Why 委托给 [AssetImageCache]：它与首页封面共用同一份缓存，同一路径（房间图、立绘）两边只解码一次。
- * 本对象只保留既有公开 API（`get`/`put`），不再自带 LRU——容量与淘汰策略统一由 [AssetImageCache] 决定。
- *
- * 不捕获任何异常：资产随包发且由 PromptComposerTest 逐个核对存在性，读不出即是程序错误，让它当场崩。
+ * assets 图片的进程级内存缓存委托给 [AssetImageCache]（24 MiB LRU + 驻留层，与首页封面共用同一份解码结果）。
  */
-object KnowledgeImageCache {
-    fun get(assetPath: String): ImageBitmap? = AssetImageCache.get(assetPath)
-
-    fun put(assetPath: String, image: ImageBitmap) {
-        AssetImageCache.put(assetPath, image)
-    }
-}
-
 /** 解码调度器：生产恒为 [Dispatchers.IO]，测试经 [LocalKnowledgeImageDispatcher] 注入测试调度器。 */
 val LocalKnowledgeImageDispatcher = staticCompositionLocalOf<CoroutineDispatcher> { Dispatchers.IO }
 
@@ -54,7 +36,7 @@ val LocalKnowledgeImageDispatcher = staticCompositionLocalOf<CoroutineDispatcher
 fun rememberKnowledgeImage(assetPath: String): State<KnowledgeImageState> {
     val context = LocalContext.current.applicationContext
     val dispatcher = LocalKnowledgeImageDispatcher.current
-    val cached = remember(assetPath) { KnowledgeImageCache.get(assetPath) }
+    val cached = remember(assetPath) { AssetImageCache.get(assetPath) }
     return produceState<KnowledgeImageState>(
         initialValue = cached?.let(KnowledgeImageState::Ready) ?: KnowledgeImageState.Loading,
         key1 = assetPath

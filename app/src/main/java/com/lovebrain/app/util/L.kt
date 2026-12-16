@@ -38,8 +38,14 @@ object L {
         if (!com.lovebrain.app.BuildConfig.DEBUG) return
         runCatching {
             val f = logFile ?: return
-            // 控制文件大小：超过 512KB 就清空重写
-            if (f.exists() && f.length() > 512 * 1024) f.writeText("")
+            // 控制文件大小：超过 512KB 滚动保留一份上一代日志，避免事故现场被整份抹掉
+            if (f.exists() && f.length() > 512 * 1024) {
+                val backup = File(f.parentFile, "lb_log.prev.txt")
+                backup.delete()
+                if (!f.renameTo(backup)) {
+                    f.writeText("")
+                }
+            }
             f.appendText("${timeFmt.format(Date())} $msg\n")
         }
     }

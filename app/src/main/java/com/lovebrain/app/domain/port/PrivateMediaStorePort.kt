@@ -58,4 +58,5 @@ interface PrivateMediaStorePort {
     suspend fun saveAvatar(sourceUri: String): String
     fun openAvatar(key: String): InputStream?
     suspend fun discardUnreferenced(keys: Collection<String>)
+    suspend fun sweepOrphanAvatars(gracePeriodMs: Long = 5 * 60_000L): Int = 0
 }

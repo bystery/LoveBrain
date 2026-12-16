@@ -175,7 +175,7 @@ private fun ProfileChoiceOption(
         option, enabled, selected = selected, icon = LbIcons.Check.takeIf { selected },
         role = if (group.single) Role.RadioButton else Role.Checkbox
     ) {
-        // 方案 B：切换选中项给 1 次轻触感；取消已选多项不重复震动。
+        // 切换选中项给 1 次轻触感；取消已选多项不重复震动。
         if (group.single || !selected) {
             profileSelectionHaptic(haptics)
         }

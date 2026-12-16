@@ -96,7 +96,7 @@ fun ProfileRoute(
     val animationsEnabled = LoveBrainMotion.durationScale(LocalContext.current) > 0f
     val maxSlidePx = with(density) { PROFILE_SHEET_MAX_SLIDE.roundToPx() }
 
-    // 方案 B：仅在编辑器保存成功并收起抽屉时给 1 次成功触感；失败留页不误震，选择器由选中事件单独给 1 次轻触感。
+    // 仅在编辑器保存成功并收起抽屉时给 1 次成功触感；失败留页不误震，选择器由选中事件单独给 1 次轻触感。
     val isEditorSheet = state.sheet is ProfileSheetMode.BaseEditor || state.sheet is ProfileSheetMode.CategoryEditor
     var wasSavingEditor by rememberSaveable { mutableStateOf(false) }
     LaunchedEffect(state.saving, isEditorSheet, state.sheet) {

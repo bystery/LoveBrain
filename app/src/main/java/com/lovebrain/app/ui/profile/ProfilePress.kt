@@ -25,7 +25,7 @@ import com.lovebrain.app.core.designsystem.LoveBrainHaptics
 import com.lovebrain.app.core.designsystem.LoveBrainMotion
 
 /**
- * 个人资料页「方案 B」触觉策略：
+ * 个人资料页离散触觉策略：
  * - 仅在保存成功、放弃修改确认、切换选中项（MBTI / 星座 / 分类标签 / 简介预设 / 头像）等关键状态变更给 1 次离散触感；
  * - 普通点开编辑、关闭、取消、继续编辑、展开封面、打开自定义输入框均不震动。
  */
@@ -80,7 +80,7 @@ internal fun Modifier.profileSelectablePress(
         .hoverable(interactionSource = interactionSource, enabled = enabled)
 }
 
-/** 无自带震动的 `clickable` 封装：0.96f 弹簧按压 + 无波纹，触感由关键事件调用点按方案 B 显式决定。 */
+/** 无自带震动的 `clickable` 封装：0.96f 弹簧按压 + 无波纹，触感由关键事件调用点显式决定。 */
 internal fun Modifier.profileClickable(
     enabled: Boolean,
     role: Role? = null,
@@ -100,7 +100,7 @@ internal fun Modifier.profileClickable(
         )
 }
 
-/** 无自带震动的 `selectable` 封装：视觉微缩 + 无波纹，触感由关键事件调用点按方案 B 显式决定。 */
+/** 无自带震动的 `selectable` 封装：视觉微缩 + 无波纹，触感由关键事件调用点显式决定。 */
 internal fun Modifier.profileSelectable(
     selected: Boolean,
     enabled: Boolean,

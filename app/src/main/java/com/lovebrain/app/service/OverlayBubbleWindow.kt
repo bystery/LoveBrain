@@ -479,7 +479,7 @@ internal class OverlayBubbleWindow(
             p.y = y
             host.updateLayout(cv, p)
             velocityTracker.record(actualDx, actualDy, SystemClock.uptimeMillis())
-            // 方案 B 触觉：仅在刚触及屏幕边界时触发一次极轻离散反馈，绝不逐像素震动
+            // 离散触觉：仅在刚触及屏幕边界时触发一次极轻离散反馈，绝不逐像素震动
             val edge = bubbleBoundaryEdge(x, y, screenW, screenH, mainSize)
             if (boundaryTracker.update(edge)) {
                 LoveBrainHaptics.threshold(cv)
@@ -523,7 +523,7 @@ internal class OverlayBubbleWindow(
         // 同步红点偏移方向（朝屏幕中心侧）
         bubbleUi.value = bubbleUi.value.copy(snapLeft = targetX + mainSize / 2 < screenW / 2)
         animateBubbleTo(targetX, targetY) { _, _ ->
-            // 方案 B 触觉：仅在自然吸附贴边完成那一刻给一次离散轻震，绝不逐帧触发
+            // 离散触觉：仅在自然吸附贴边完成那一刻给一次离散轻震，绝不逐帧触发
             bubbleView?.let { LoveBrainHaptics.threshold(it) }
             onUserInteraction()
         }

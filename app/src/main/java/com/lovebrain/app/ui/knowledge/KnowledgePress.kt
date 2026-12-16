@@ -27,7 +27,7 @@ import com.lovebrain.app.core.designsystem.LoveBrainTheme
 
 /**
  * 轻快缩放按压的唯一实现：按下缩至 [LoveBrainMotion.SCALE_PRESS]（0.96f）并弹簧回弹，不叠涟漪；
- * 方案 B 触觉收敛：默认 [haptic] 为 false，普通按钮/返回/列表点击仅做物理视觉按压不震动，
+ * 触觉收敛：默认 [haptic] 为 false，普通按钮/返回/列表点击仅做物理视觉按压不震动，
  * 仅关键状态切换按需显式开启或由业务回调触发离散触觉（threshold / confirm / success）。
  * 禁用态统一降到 [KnowledgeSpec.DISABLED_ALPHA]（0.45f）且不吃点击、不缩放、不震动。
  *

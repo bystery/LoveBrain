@@ -9,7 +9,7 @@ import com.lovebrain.app.util.UsagePricer
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.serialization.json.JsonNull
 import kotlinx.serialization.json.JsonObject
-import kotlinx.serialization.json.int
+import kotlinx.serialization.json.intOrNull
 import kotlinx.serialization.json.jsonObject
 import kotlinx.serialization.json.jsonPrimitive
 import java.time.Instant
@@ -130,10 +130,10 @@ internal class ApiUsageTracker(private val securePrefs: SecurePrefs) {
         val rawUsage = root["usage"] ?: return null
         if (rawUsage == JsonNull) return null
         val usage = rawUsage.jsonObject
-        val hit = usage["prompt_cache_hit_tokens"]?.jsonPrimitive?.int ?: 0
-        val miss = usage["prompt_cache_miss_tokens"]?.jsonPrimitive?.int ?: 0
-        val prompt = usage["prompt_tokens"]?.jsonPrimitive?.int ?: 0
-        val completion = usage["completion_tokens"]?.jsonPrimitive?.int ?: 0
+        val hit = usage.intOrZero("prompt_cache_hit_tokens")
+        val miss = usage.intOrZero("prompt_cache_miss_tokens")
+        val prompt = usage.intOrZero("prompt_tokens")
+        val completion = usage.intOrZero("completion_tokens")
         // 更新统计计数器
         _totalPromptTokens.addAndGet(prompt.toLong())
         _totalCompletionTokens.addAndGet(completion.toLong())
@@ -159,4 +159,7 @@ internal class ApiUsageTracker(private val securePrefs: SecurePrefs) {
             costYuan = costYuan
         )
     }
+
+    private fun JsonObject.intOrZero(key: String): Int =
+        this[key]?.takeUnless { it is JsonNull }?.jsonPrimitive?.intOrNull ?: 0
 }

@@ -97,7 +97,7 @@ private fun TodayInspiration(item: InspirationItem?, savedIds: Set<String>, artP
         return
     }
     QuoteCard(artPath = artPath) {
-        // 阶段2 换一条动效：引语按 id 切换，旧条淡出上移、新条淡入下移，时长取 Motion 的组件/退出档。
+        // 换一条动效：引语按 id 切换，旧条淡出上移、新条淡入下移，时长取 Motion 的组件/退出档。
         AnimatedContent(
             targetState = item,
             contentKey = { it.id },

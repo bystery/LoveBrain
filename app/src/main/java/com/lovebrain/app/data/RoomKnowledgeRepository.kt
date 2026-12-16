@@ -77,7 +77,7 @@ class RoomKnowledgeRepository(
     private val media: PrivateMediaStorePort? = null
 ) : KnowledgeRepository {
 
-    private val json = Json { ignoreUnknownKeys = true; encodeDefaults = true }
+    private val json = roomStorageJson
     private val dayFmt = DateTimeFormatter.ofPattern("yyyy-MM-dd").withZone(ZoneId.systemDefault())
     private val candidateRetentionMillis = Duration.ofDays(1).toMillis()
 
@@ -1266,14 +1266,8 @@ class RoomKnowledgeRepository(
         }
     }
 
-    private suspend fun safeCommit(block: suspend () -> Unit): CommitResult = try {
-        block()
-        CommitResult.Success
-    } catch (e: CancellationException) {
-        throw e
-    } catch (e: Exception) {
-        CommitResult.Failure(e.message ?: "保存失败，请重试")
-    }
+    private suspend fun safeCommit(block: suspend () -> Unit): CommitResult =
+        safeRoomCommit("保存失败，请重试", block)
 
     private fun buildBio(age: String, city: String, job: String): String =
         listOfNotNull(
@@ -1368,35 +1362,14 @@ class RoomKnowledgeRepository(
         )
     }
 
-    private fun UsageEntry.toEntity(personName: String): UsageEventEntity = UsageEventEntity(
-        id = id,
-        personId = personId?.value,
-        personDisplayLabel = personDisplayLabel.ifBlank { personName },
-        providerId = providerId?.value,
-        providerName = providerName,
-        modelName = modelName,
-        kind = kind.name,
-        source = source.name,
-        epochMillis = epochMillis,
-        amountMicros = amountMicros,
-        currency = currency,
-        firstTokenMillis = firstTokenMillis
-    )
+    private fun UsageEntry.toEntity(personName: String): UsageEventEntity =
+        toRoomEntity(personName)
 
     private fun nextSequence(ids: List<String>, prefix: String): Int =
         (ids.maxOfOrNull { (it.removePrefix(prefix).toIntOrNull() ?: 0).coerceAtLeast(0) } ?: 0) + 1
 
-    private inline fun <reified T> decodeOrNull(field: String, raw: String?): T? {
-        if (raw == null) return null
-        return try {
-            json.decodeFromString<T>(raw)
-        } catch (e: CancellationException) {
-            throw e
-        } catch (e: Exception) {
-            L.w("decode DB JSON failed field=$field cause=${e.javaClass.simpleName} rawLen=${raw.length}")
-            null
-        }
-    }
+    private inline fun <reified T> decodeOrNull(field: String, raw: String?): T? =
+        decodeRoomJsonOrNull(field, raw)
 
     private inline fun <reified T> decodeList(field: String, raw: String): List<T> =
         decodeOrNull<List<T>>(field, raw) ?: emptyList()

@@ -73,7 +73,12 @@ class DeepSeekRepository(securePrefs: SecurePrefs) : AiGateway {
      * 返回 null = 配置不完整（调用方负责处理）。
      */
     override fun snapshotProviderConfig(): ProviderRequestConfig? =
-        try { configResolver.resolveActive() } catch (e: IllegalArgumentException) { null }
+        try {
+            configResolver.resolveActive()
+        } catch (e: IllegalArgumentException) {
+            L.w("snapshotProviderConfig rejected: ${e.javaClass.simpleName}")
+            null
+        }
 
     /**
      * 按 GenerationInput 里冻结的 ticketId 取请求配置。
@@ -83,7 +88,12 @@ class DeepSeekRepository(securePrefs: SecurePrefs) : AiGateway {
      * Engine 再用非敏感字段比对，任何一项对不上就失败，而不是悄悄换供应商发请求。
      */
     override fun configForTicket(ticketId: String): ProviderRequestConfig? =
-        try { configResolver.resolveFor(ticketId) } catch (e: IllegalArgumentException) { null }
+        try {
+            configResolver.resolveFor(ticketId)
+        } catch (e: IllegalArgumentException) {
+            L.w("configForTicket rejected ticket=${ticketId.take(8)} cause=${e.javaClass.simpleName}")
+            null
+        }
 
     /** 输出统计摘要到日志（每次生成后调用） */
     private fun logStatsSummary() = usageTracker.logStatsSummary()
@@ -202,15 +212,16 @@ class DeepSeekRepository(securePrefs: SecurePrefs) : AiGateway {
             stream = true, enableThinking, thinkingShapeIndex, escalatedFromDirect
         )
         val call = CancellableHttpTransport.streamClient(config.streamReadTimeoutSec).newCall(request)
+        val reqTag = "${config.ticketId.take(8)}/${config.model}"
         val accumulated = StringBuilder()
         val t2 = System.currentTimeMillis()
-        L.w("PERF t2 request enqueued")
+        L.w("[$reqTag] PERF t2 request enqueued")
 
         call.enqueue(object : Callback {
             override fun onFailure(call: Call, e: IOException) {
                 if (call.isCanceled()) return // 主动取消，不报错
                 // 日志脱敏，只记 host 和消息长度
-                L.w("API onFailure host=${request.url.host} msgLen=${e.message?.length}")
+                L.w("[$reqTag] API onFailure host=${request.url.host} msgLen=${e.message?.length}")
                 trySend(StreamEvent.Error(OpenAiChatWire.classifyApiError(e.message ?: ""), accumulated.toString()))
                 close()
             }
@@ -219,19 +230,20 @@ class DeepSeekRepository(securePrefs: SecurePrefs) : AiGateway {
                 response.use { resp ->
                     when {
                         resp.code == 401 -> {
+                            L.w("[$reqTag] API error code=401")
                             trySend(StreamEvent.Error(ProviderFailure(ReplyFailureKind.Auth), ""))
                             close()
                             return
                         }
                         resp.code == 429 -> {
+                            L.w("[$reqTag] API error code=429")
                             trySend(StreamEvent.Error(ProviderFailure(ReplyFailureKind.RateLimited), ""))
                             close()
                             return
                         }
                         !resp.isSuccessful -> {
                             val errBody = resp.body?.string()?.take(500) ?: ""
-                            // 日志脱敏，响应体只记长度
-                            L.w("API error code=${resp.code} bodyLen=${errBody.length}")
+                            L.w("[$reqTag] API error code=${resp.code} bodyLen=${errBody.length}")
                             trySend(StreamEvent.Error(OpenAiChatWire.classifyApiError(errBody, resp.code), ""))
                             close()
                             return
@@ -243,16 +255,22 @@ class DeepSeekRepository(securePrefs: SecurePrefs) : AiGateway {
                         val source = resp.body?.source()
                             ?: throw IllegalStateException("响应体为空")
                         var firstChunkLogged = false
+                        var sawDone = false
+                        var chunkParseFailed = false
                         while (!call.isCanceled()) {
                             val line = source.readUtf8Line() ?: break
 
                             val payload = OpenAiChatWire.sseDataPayload(line) ?: continue
-                            if (payload == OpenAiChatWire.SSE_DONE) break
+                            if (payload == OpenAiChatWire.SSE_DONE) {
+                                sawDone = true
+                                break
+                            }
 
                             val frame = try {
                                 OpenAiChatWire.parseChunk(payload)
                             } catch (e: Exception) {
-                                L.w("API stream chunk parse failed: ${e.javaClass.simpleName} payloadLen=${payload.length}")
+                                chunkParseFailed = true
+                                L.w("[$reqTag] API stream chunk parse failed: ${e.javaClass.simpleName} payloadLen=${payload.length}")
                                 continue
                             }
                             // 流式末尾带 usage 的 chunk（include_usage=true 时最后一条）
@@ -264,7 +282,7 @@ class DeepSeekRepository(securePrefs: SecurePrefs) : AiGateway {
                                         usageRoot, config, CostScope.FOREGROUND
                                     )
                                 } catch (e: Exception) {
-                                    L.w("API stream usage log failed: ${e.javaClass.simpleName}")
+                                    L.w("[$reqTag] API stream usage log failed: ${e.javaClass.simpleName}")
                                 }
                             }
                             val chunkContent = frame.content
@@ -272,7 +290,7 @@ class DeepSeekRepository(securePrefs: SecurePrefs) : AiGateway {
                             if (!chunkContent.isNullOrEmpty()) {
                                 if (!firstChunkLogged) {
                                     firstChunkLogged = true
-                                    L.w("PERF t3 first chunk (+${System.currentTimeMillis() - t2}ms)")
+                                    L.w("[$reqTag] PERF t3 first chunk (+${System.currentTimeMillis() - t2}ms)")
                                 }
                                 accumulated.append(chunkContent)
                                 // 高频逐 token 发射，trySend 在 channel 满时静默丢弃导致丢字；
@@ -282,12 +300,22 @@ class DeepSeekRepository(securePrefs: SecurePrefs) : AiGateway {
                         }
 
                         if (!call.isCanceled()) {
-                            usageTracker.recordSuccess()
-                            L.w("PERF t4 stream complete (+${System.currentTimeMillis() - t2}ms, ${accumulated.length} chars)")
-                            L.w("API stats: ${usageTracker.stats}")
-                            logStatsSummary()
-                            // 流结束发射完整文本和 usage，同样用 trySendBlocking 防背压丢字
-                            trySendBlocking(StreamEvent.Complete(accumulated.toString(), streamUsage))
+                            if (!sawDone && chunkParseFailed) {
+                                L.w("[$reqTag] API stream truncated before [DONE] with parse failure")
+                                trySendBlocking(
+                                    StreamEvent.Error(
+                                        ProviderFailure(ReplyFailureKind.Network),
+                                        accumulated.toString()
+                                    )
+                                )
+                            } else {
+                                usageTracker.recordSuccess()
+                                L.w("[$reqTag] PERF t4 stream complete (+${System.currentTimeMillis() - t2}ms, ${accumulated.length} chars)")
+                                L.w("API stats: ${usageTracker.stats}")
+                                logStatsSummary()
+                                // 流结束发射完整文本和 usage，同样用 trySendBlocking 防背压丢字
+                                trySendBlocking(StreamEvent.Complete(accumulated.toString(), streamUsage))
+                            }
                         }
                     } catch (e: CancellationException) {
                         close(e)
@@ -295,7 +323,7 @@ class DeepSeekRepository(securePrefs: SecurePrefs) : AiGateway {
                     } catch (e: Exception) {
                         if (!call.isCanceled()) {
                             // 日志脱敏，只记消息长度
-                            L.w("API stream error msgLen=${e.message?.length}")
+                            L.w("[$reqTag] API stream error cause=${e.javaClass.simpleName} msgLen=${e.message?.length}")
                             trySendBlocking(StreamEvent.Error(
                                 OpenAiChatWire.classifyApiError(e.message ?: ""),
                                 accumulated.toString()
@@ -323,6 +351,7 @@ class DeepSeekRepository(securePrefs: SecurePrefs) : AiGateway {
         enableThinking: Boolean
     ): RawGenerationResult {
         // 降级/切换重试是同一次生成内的续发，不是一次新的用户请求：只记一次请求
+        val reqTag = "${config.ticketId.take(8)}/${config.model}"
         usageTracker.countRequest()
         val shape = thinkingShapes.session(config, enableThinking, stream = false)
         while (true) {
@@ -367,6 +396,7 @@ class DeepSeekRepository(securePrefs: SecurePrefs) : AiGateway {
             }
             // 所有可切换形态均已尝试完毕或无需切换：记一次失败并把分类后的失败原样交给调用方
             if (!shape.advance(attemptFailure)) {
+                L.w("[$reqTag] raw request failed kind=${attemptFailure.kind::class.simpleName}")
                 usageTracker.recordFailure()
                 return RawGenerationResult(
                     content = "",
@@ -374,7 +404,7 @@ class DeepSeekRepository(securePrefs: SecurePrefs) : AiGateway {
                     error = ProviderFailureException(attemptFailure)
                 )
             }
-            L.w("请求形态不兼容，自动切换重试: thinking=${shape.current.enableThinking} shape=${shape.current.shapeIndex}")
+            L.w("[$reqTag] 请求形态不兼容，自动切换重试: thinking=${shape.current.enableThinking} shape=${shape.current.shapeIndex}")
         }
     }
 

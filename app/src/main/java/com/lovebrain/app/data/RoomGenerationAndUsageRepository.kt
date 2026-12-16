@@ -66,7 +66,7 @@ class RoomGenerationAndUsageRepository(
     private val media: PrivateMediaStorePort? = null
 ) : GenerationCommitRepository, ReplyCandidateRepository, GuideCacheRepository, UsageRepository, ProfileRepository {
 
-    private val json = Json { ignoreUnknownKeys = true; encodeDefaults = true }
+    private val json = roomStorageJson
     private val zone = ZoneId.systemDefault()
     private val dayFmt = DateTimeFormatter.ofPattern("yyyy-MM-dd").withZone(zone)
     private val labelFmt = DateTimeFormatter.ofPattern("MM/dd")
@@ -121,7 +121,7 @@ class RoomGenerationAndUsageRepository(
                     tone = e.tone,
                     text = e.text,
                     createdAtMillis = e.createdAtMillis,
-                    feedback = decodeEnumOrDefault("reply_candidates.feedback", e.feedback, CandidateFeedback.NONE)
+                    feedback = decodeRoomEnumOrDefault("reply_candidates.feedback", e.feedback, CandidateFeedback.NONE)
                 )
             }
         }
@@ -169,7 +169,7 @@ class RoomGenerationAndUsageRepository(
             var currency: String? = null
 
             rows.forEach { r ->
-                when (decodeEnumOrNull<UsageKind>("usage_events.kind", r.kind)) {
+                when (decodeRoomEnumOrNull<UsageKind>("usage_events.kind", r.kind)) {
                     UsageKind.REPLY -> replyCount++
                     UsageKind.MEMORY -> memoryCount++
                     UsageKind.SHARE -> shareCount++
@@ -321,23 +321,8 @@ class RoomGenerationAndUsageRepository(
         providerId = providerId?.let(::ProviderId),
         providerName = providerName,
         modelName = modelName,
-        kind = decodeEnumOrDefault("usage_events.kind", kind, UsageKind.REPLY),
-        source = decodeEnumOrDefault("usage_events.source", source, UsageSource.MODEL_RESPONSE),
-        epochMillis = epochMillis,
-        amountMicros = amountMicros,
-        currency = currency,
-        firstTokenMillis = firstTokenMillis
-    )
-
-    private fun UsageEntry.toEntity(defaultPersonLabel: String): UsageEventEntity = UsageEventEntity(
-        id = id,
-        personId = personId?.value,
-        personDisplayLabel = personDisplayLabel.ifBlank { defaultPersonLabel },
-        providerId = providerId?.value,
-        providerName = providerName,
-        modelName = modelName,
-        kind = kind.name,
-        source = source.name,
+        kind = decodeRoomEnumOrDefault("usage_events.kind", kind, UsageKind.REPLY),
+        source = decodeRoomEnumOrDefault("usage_events.source", source, UsageSource.MODEL_RESPONSE),
         epochMillis = epochMillis,
         amountMicros = amountMicros,
         currency = currency,
@@ -354,35 +339,13 @@ class RoomGenerationAndUsageRepository(
         intro = intro,
         photoPath = photoPath,
         avatarIndex = avatarIndex,
-        customOptions = decodeOrDefault("customOptionsJson", customOptionsJson, emptyMap()),
-        choices = decodeOrDefault("choicesJson", choicesJson, emptyMap())
+        customOptions = decodeRoomJsonOrDefault("customOptionsJson", customOptionsJson, emptyMap()),
+        choices = decodeRoomJsonOrDefault("choicesJson", choicesJson, emptyMap())
     )
 
-    private inline fun <reified T> decodeOrDefault(field: String, raw: String, default: T): T = try {
-        json.decodeFromString<T>(raw)
-    } catch (e: CancellationException) {
-        throw e
-    } catch (e: Exception) {
-        L.w("decode DB JSON failed field=$field cause=${e.javaClass.simpleName} rawLen=${raw.length}")
-        default
-    }
+    private fun UsageEntry.toEntity(defaultPersonLabel: String): UsageEventEntity =
+        toRoomEntity(defaultPersonLabel)
 
-    private inline fun <reified E : Enum<E>> decodeEnumOrNull(field: String, raw: String): E? = try {
-        enumValueOf<E>(raw)
-    } catch (e: IllegalArgumentException) {
-        L.w("decode DB enum failed field=$field cause=${e.javaClass.simpleName}")
-        null
-    }
-
-    private inline fun <reified E : Enum<E>> decodeEnumOrDefault(field: String, raw: String, default: E): E =
-        decodeEnumOrNull<E>(field, raw) ?: default
-
-    private suspend fun safeCommit(block: suspend () -> Unit): CommitResult = try {
-        block()
-        CommitResult.Success
-    } catch (e: CancellationException) {
-        throw e
-    } catch (e: Exception) {
-        CommitResult.Failure(e.message ?: "存储失败，请重试")
-    }
+    private suspend fun safeCommit(block: suspend () -> Unit): CommitResult =
+        safeRoomCommit("存储失败，请重试", block)
 }

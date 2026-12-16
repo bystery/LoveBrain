@@ -317,9 +317,20 @@ internal object OpenAiChatWire {
      * 不再从字符串前缀或异常 message 反推类型。
      * 英文原文保留在 logcat（L.w）供排查，不作为 UI 输入。
      */
+    private val BEARER_TOKEN_REGEX = Regex("""Bearer\s+\S+""", RegexOption.IGNORE_CASE)
+    private val SK_KEY_REGEX = Regex("""sk-[A-Za-z0-9_-]{6,}""")
+
+    private fun redactErrorSnippet(raw: String): String =
+        raw.replace('\r', ' ')
+            .replace('\n', ' ')
+            .replace(BEARER_TOKEN_REGEX, "Bearer [REDACTED]")
+            .replace(SK_KEY_REGEX, "sk-[REDACTED]")
+            .trim()
+            .take(160)
+
     internal fun classifyApiError(raw: String, code: Int = 0): ProviderFailure {
         val s = raw.lowercase()
-        L.w("provider error classified: code=$code rawLen=${raw.length}")
+        val snippet = redactErrorSnippet(raw)
         val field = when {
             s.contains("enable_thinking") -> "enable_thinking"
             s.contains("reasoning_effort") -> "reasoning_effort"
@@ -358,6 +369,7 @@ internal object OpenAiChatWire {
                 !s.contains("must") &&
                 !s.contains("only")
             val directModeRejected = mentionsThinkingOrDirect && !rejectsUnknownField && !rejectsThinkingOnly
+            L.w("provider error classified: code=$code kind=ParamUnsupported field=${field ?: "none"} directRejected=$directModeRejected snippet=$snippet")
             return ProviderFailure(
                 kind = ReplyFailureKind.ParamUnsupported,
                 thinkingParamRejected = true,
@@ -393,6 +405,7 @@ internal object OpenAiChatWire {
                 !s.contains("server_error") && code != 503 -> "服务暂时开小差，稍后再试"
             else -> kind.userMessage
         }
+        L.w("provider error classified: code=$code kind=${kind::class.simpleName} snippet=$snippet")
         return ProviderFailure(kind, message)
     }
 }

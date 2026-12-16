@@ -3,6 +3,7 @@ package com.lovebrain.app
 import android.app.Application
 import com.lovebrain.app.data.LegacyV142Migrator
 import com.lovebrain.app.di.appModule
+import com.lovebrain.app.domain.port.PrivateMediaStorePort
 import com.lovebrain.app.domain.prompt.AssetRegistry
 import com.lovebrain.app.util.L
 import kotlinx.coroutines.CancellationException
@@ -45,9 +46,11 @@ class LoveBrainApp : Application() {
         }
 
         // 后台一次性老库迁移（v1.4.2 -> v1.5 Room，不阻塞启动，保留 SecurePrefs 凭据）
+        // 迁移完成后顺带清理孤儿头像文件（保留宽限期防止误删在途选图）
         applicationScope.launch(Dispatchers.IO) {
             try {
                 getKoin().get<LegacyV142Migrator>().migrateIfNeeded()
+                getKoin().get<PrivateMediaStorePort>().sweepOrphanAvatars()
             } catch (e: CancellationException) {
                 throw e
             } catch (e: Exception) {

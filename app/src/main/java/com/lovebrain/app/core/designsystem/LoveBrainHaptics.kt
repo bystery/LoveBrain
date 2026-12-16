@@ -4,7 +4,7 @@ import androidx.compose.ui.hapticfeedback.HapticFeedback
 import androidx.compose.ui.hapticfeedback.HapticFeedbackType
 
 /**
- * LoveBrain 三档触觉反馈（阶段2 dev_2）：阈值 / 确认 / 完成。
+ * LoveBrain 三档触觉反馈：阈值 / 确认 / 完成。
  *
  * 两条出口：
  * - Compose 路径（[threshold]/[confirm]/[success] 接收 [HapticFeedback]）：设计系统内部统一用这条，

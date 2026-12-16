@@ -41,7 +41,7 @@ class ForegroundOperationCoordinatorTest {
     }
 
     @Test
-    fun `reply and share are mutually exclusive while background tasks can run alongside`() = runTest {
+    fun `reply and share are mutually exclusive and stopping one frees the foreground slot`() = runTest {
         val s = scope()
         val c = ForegroundOperationCoordinator(s)
         try {
@@ -52,18 +52,16 @@ class ForegroundOperationCoordinatorTest {
             val rejectedShare = AtomicInteger(0)
             assertNull(c.start(OperationType.SHARE) { rejectedShare.incrementAndGet() })
             assertEquals(0, rejectedShare.get())
-
-            val bgFacts = startHanging(c, OperationType.BG_FACTS)
-            assertNotNull("BG_FACTS should run alongside REPLY", bgFacts)
-            bgFacts!!.started.await()
-
-            assertNull("duplicate BG_FACTS must be rejected", c.start(OperationType.BG_FACTS) {})
             assertTrue(c.isForegroundBusy)
 
             assertTrue(c.stopCurrent(OperationType.REPLY))
             assertFalse(c.isBusy(OperationType.REPLY))
-            assertTrue("BG_FACTS must survive stopping REPLY", c.isBusy(OperationType.BG_FACTS))
-            assertFalse(bgFacts.cancelled.isCompleted)
+            assertFalse(c.isForegroundBusy)
+
+            val share = startHanging(c, OperationType.SHARE)
+            assertNotNull("SHARE should start once REPLY stopped", share)
+            share!!.started.await()
+            assertTrue(c.isForegroundBusy)
         } finally {
             c.shutdownAll()
             s.cancel()
