@@ -97,7 +97,7 @@ class CopyCaptureService : AccessibilityService() {
             var visited = 0
             try {
                 while (queue.isNotEmpty()) {
-                    check(visited++ < CREDENTIAL_SCAN_MAX_NODES) { "Credential scan exceeded its node budget" }
+                    if (visited++ >= CREDENTIAL_SCAN_MAX_NODES) break
                     val node = queue.removeFirst()
                     try {
                         val inputType = node.inputType
@@ -124,7 +124,7 @@ class CopyCaptureService : AccessibilityService() {
                 }
                 return CredentialNodeFlags(false, false)
             } finally {
-                queue.forEach { it.recycle() }
+                queue.forEach { if (it !== root) it.recycle() }
             }
         }
 
