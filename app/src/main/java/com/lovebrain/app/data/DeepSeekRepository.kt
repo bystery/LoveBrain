@@ -14,13 +14,17 @@ import com.lovebrain.app.model.StreamEvent
 import com.lovebrain.app.model.StreamUsage
 import com.lovebrain.app.util.L
 import kotlinx.coroutines.CancellationException
+import kotlinx.coroutines.CompletableDeferred
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.channels.awaitClose
 import kotlinx.coroutines.channels.trySendBlocking
+import kotlinx.coroutines.currentCoroutineContext
 import kotlinx.coroutines.flow.Flow
 import kotlinx.coroutines.flow.callbackFlow
 import kotlinx.coroutines.flow.flow
 import kotlinx.coroutines.flow.flowOn
+import kotlinx.coroutines.isActive
+import kotlinx.serialization.SerializationException
 import kotlinx.serialization.json.Json
 import kotlinx.serialization.json.JsonArray
 import kotlinx.serialization.json.JsonNull
@@ -163,14 +167,15 @@ class DeepSeekRepository(securePrefs: SecurePrefs) : AiGateway {
 
         val shape = thinkingShapes.session(resolvedConfig, enableThinking, stream = true)
         var firstAttempt = true
-        while (true) {
+        var shouldRetry = true
+        while (shouldRetry) {
+            shouldRetry = false
             // 降级/切换重试是同一次生成内的续发，不是一次新的用户请求：只记一次请求
             if (firstAttempt) {
                 usageTracker.startRequest()
                 firstAttempt = false
             }
             val attempt = shape.current
-            var retry = false
             streamOnce(
                 config = resolvedConfig,
                 systemPrompt = systemPrompt,
@@ -182,20 +187,24 @@ class DeepSeekRepository(securePrefs: SecurePrefs) : AiGateway {
                 imageBase64Chars = imageBase64Chars,
                 imageAttachments = imageAttachments
             ).collect { event ->
-                retry = (event as? StreamEvent.Error)
-                    ?.takeIf { it.partialText.isEmpty() }
-                    ?.failure
-                    ?.let(shape::advance) == true
-                if (!retry) {
-                    if (event is StreamEvent.Error) {
+                val failure = (event as? StreamEvent.Error)?.failure
+                val canRetry = event is StreamEvent.Error &&
+                    event.partialText.isEmpty() &&
+                    failure != null &&
+                    shape.advance(failure)
+                if (canRetry) {
+                    shouldRetry = true
+                } else {
+                    if (event is StreamEvent.Error && currentCoroutineContext().isActive) {
                         usageTracker.recordFailure()
                     }
                     if (event is StreamEvent.Complete) shape.accepted()
                     emit(event)
                 }
             }
-            if (!retry) return@flow
-            L.w("请求形态不兼容，自动切换重试: thinking=${shape.current.enableThinking} shape=${shape.current.shapeIndex} images=$imageCount")
+            if (shouldRetry) {
+                L.w("请求形态不兼容，自动切换重试: thinking=${shape.current.enableThinking} shape=${shape.current.shapeIndex} images=$imageCount")
+            }
         }
     }.flowOn(Dispatchers.IO)
 
@@ -233,130 +242,328 @@ class DeepSeekRepository(securePrefs: SecurePrefs) : AiGateway {
         val call = CancellableHttpTransport.streamClient(config.streamReadTimeoutSec).newCall(request)
         val reqTag = "${config.ticketId.take(8)}/${config.model}"
         val accumulated = StringBuilder()
+        val streamClosed = CompletableDeferred<Throwable?>()
         val t2 = System.currentTimeMillis()
         // 脱敏日志：只记图片张数与 base64 字符数，严禁落盘正文或 base64 内容
         L.w("[$reqTag] PERF t2 request enqueued images=$imageCount base64Chars=$imageBase64Chars")
 
         call.enqueue(object : Callback {
             override fun onFailure(call: Call, e: IOException) {
-                if (call.isCanceled()) return // 主动取消，不报错
-                // 日志脱敏，只记 host 和消息长度
-                L.w("[$reqTag] API onFailure host=${request.url.host} msgLen=${e.message?.length}")
-                trySend(StreamEvent.Error(OpenAiChatWire.classifyApiError(e.message ?: ""), accumulated.toString()))
-                close()
+                var terminalError: Throwable? = null
+                try {
+                    if (call.isCanceled()) return // 主动取消，不报错
+                    // 日志脱敏，只记 host 和消息长度
+                    L.w("[$reqTag] API onFailure host=${request.url.host} msgLen=${e.message?.length}")
+                    trySend(StreamEvent.Error(OpenAiChatWire.classifyApiError(e.message ?: ""), accumulated.toString()))
+                    close()
+                } catch (ce: CancellationException) {
+                    terminalError = ce
+                    close(ce)
+                } catch (ex: Exception) {
+                    terminalError = ex
+                    close(ex)
+                } finally {
+                    streamClosed.complete(terminalError)
+                }
             }
 
             override fun onResponse(call: Call, response: Response) {
-                response.use { resp ->
-                    when {
-                        resp.code == 401 -> {
-                            L.w("[$reqTag] API error code=401")
-                            trySend(StreamEvent.Error(ProviderFailure(ReplyFailureKind.Auth), ""))
-                            close()
-                            return
-                        }
-                        resp.code == 429 -> {
-                            L.w("[$reqTag] API error code=429")
-                            trySend(StreamEvent.Error(ProviderFailure(ReplyFailureKind.RateLimited), ""))
-                            close()
-                            return
-                        }
-                        !resp.isSuccessful -> {
-                            val errBody = resp.body?.string()?.take(500) ?: ""
-                            L.w("[$reqTag] API error code=${resp.code} bodyLen=${errBody.length}")
-                            trySend(StreamEvent.Error(OpenAiChatWire.classifyApiError(errBody, resp.code), ""))
-                            close()
-                            return
-                        }
-                    }
-
-                    var streamUsage: StreamUsage? = null
-                    try {
-                        val source = resp.body?.source()
-                            ?: throw IllegalStateException("响应体为空")
-                        var firstChunkLogged = false
-                        var sawDone = false
-                        var chunkParseFailed = false
-                        while (!call.isCanceled()) {
-                            val line = source.readUtf8Line() ?: break
-
-                            val payload = OpenAiChatWire.sseDataPayload(line) ?: continue
-                            if (payload == OpenAiChatWire.SSE_DONE) {
-                                sawDone = true
-                                break
+                var terminalError: Throwable? = null
+                try {
+                    response.use { resp ->
+                        when {
+                            resp.code == 401 -> {
+                                L.w("[$reqTag] API error code=401")
+                                trySend(StreamEvent.Error(ProviderFailure(ReplyFailureKind.Auth), ""))
+                                close()
+                                return
                             }
-
-                            val frame = try {
-                                OpenAiChatWire.parseChunk(payload)
-                            } catch (e: Exception) {
-                                chunkParseFailed = true
-                                L.w("[$reqTag] API stream chunk parse failed: ${e.javaClass.simpleName} payloadLen=${payload.length}")
-                                continue
+                            resp.code == 429 -> {
+                                L.w("[$reqTag] API error code=429")
+                                trySend(StreamEvent.Error(ProviderFailure(ReplyFailureKind.RateLimited), ""))
+                                close()
+                                return
                             }
-                            // 流式末尾带 usage 的 chunk（include_usage=true 时最后一条）
-                            // logUsage 使用请求开始时冻结的 config + FOREGROUND scope
-                            val usageRoot = frame.usageRoot
-                            if (usageRoot != null) {
-                                try {
-                                    streamUsage = usageTracker.logUsage(
-                                        usageRoot, config, CostScope.FOREGROUND
-                                    )
+                            !resp.isSuccessful -> {
+                                val errBody = resp.body?.string()?.take(500) ?: ""
+                                L.w("[$reqTag] API error code=${resp.code} bodyLen=${errBody.length}")
+                                trySend(StreamEvent.Error(OpenAiChatWire.classifyApiError(errBody, resp.code), ""))
+                                close()
+                                return
+                            }
+                        }
+
+                        var streamUsage: StreamUsage? = null
+                        try {
+                            val source = resp.body?.source()
+                                ?: throw IllegalStateException("响应体为空")
+                            var firstChunkLogged = false
+                            var sawDone = false
+                            var chunkParseFailed = false
+                            var lastFinishReason: String? = null
+                            var receivedCharCount = 0
+                            var accumulatedNullByte = false
+                            var sawNonSseContent = false
+                            val nonSseBuffer = StringBuilder()
+                            while (!call.isCanceled()) {
+                                val line = source.readUtf8Line() ?: break
+
+                                val payload = OpenAiChatWire.sseDataPayload(line)
+                                if (payload == null) {
+                                    if (line.isNotBlank()) {
+                                        sawNonSseContent = true
+                                        if (nonSseBuffer.length < MAX_NON_SSE_PROBE_CHARS) {
+                                            nonSseBuffer.append(line)
+                                        }
+                                    }
+                                    continue
+                                }
+                                if (payload == OpenAiChatWire.SSE_DONE) {
+                                    sawDone = true
+                                    break
+                                }
+
+                                val frame = try {
+                                    OpenAiChatWire.parseChunk(payload)
                                 } catch (e: Exception) {
-                                    L.w("[$reqTag] API stream usage log failed: ${e.javaClass.simpleName}")
+                                    chunkParseFailed = true
+                                    L.w("[$reqTag] API stream chunk parse failed: ${e.javaClass.simpleName} payloadLen=${payload.length}")
+                                    continue
                                 }
-                            }
-                            val chunkContent = frame.content
-
-                            if (!chunkContent.isNullOrEmpty()) {
-                                if (!firstChunkLogged) {
-                                    firstChunkLogged = true
-                                    L.w("[$reqTag] PERF t3 first chunk (+${System.currentTimeMillis() - t2}ms)")
-                                }
-                                accumulated.append(chunkContent)
-                                // 高频逐 token 发射，trySend 在 channel 满时静默丢弃导致丢字；
-                                // trySendBlocking 在 IO 线程阻塞等待消费者，背压正确传导
-                                trySendBlocking(StreamEvent.Chunk(chunkContent))
-                            }
-                        }
-
-                        if (!call.isCanceled()) {
-                            if (!sawDone && chunkParseFailed) {
-                                L.w("[$reqTag] API stream truncated before [DONE] with parse failure")
-                                trySendBlocking(
-                                    StreamEvent.Error(
-                                        ProviderFailure(ReplyFailureKind.Network),
-                                        accumulated.toString()
+                                frame.finishReason?.let { lastFinishReason = it }
+                                val errorRoot = frame.errorRoot
+                                if (errorRoot != null) {
+                                    L.w("[$reqTag] API stream inline error payloadLen=${errorRoot.toString().length}")
+                                    trySendBlocking(
+                                        StreamEvent.Error(
+                                            OpenAiChatWire.classifyStreamError(errorRoot),
+                                            accumulated.toString()
+                                        )
                                     )
-                                )
-                            } else {
-                                usageTracker.recordSuccess()
-                                L.w("[$reqTag] PERF t4 stream complete (+${System.currentTimeMillis() - t2}ms, ${accumulated.length} chars)")
-                                L.w("API stats: ${usageTracker.stats}")
-                                logStatsSummary()
-                                // 流结束发射完整文本和 usage，同样用 trySendBlocking 防背压丢字
-                                trySendBlocking(StreamEvent.Complete(accumulated.toString(), streamUsage))
+                                    return
+                                }
+                                // 流式末尾带 usage 的 chunk（include_usage=true 时最后一条）
+                                // logUsage 使用请求开始时冻结的 config + FOREGROUND scope
+                                val usageRoot = frame.usageRoot
+                                if (usageRoot != null) {
+                                    try {
+                                        streamUsage = usageTracker.logUsage(
+                                            usageRoot, config, CostScope.FOREGROUND
+                                        )
+                                    } catch (e: Exception) {
+                                        L.w("[$reqTag] API stream usage log failed: ${e.javaClass.simpleName}")
+                                    }
+                                }
+                                val chunkContent = frame.content
+
+                                if (!chunkContent.isNullOrEmpty()) {
+                                    if (!firstChunkLogged) {
+                                        firstChunkLogged = true
+                                        L.w("[$reqTag] PERF t3 first chunk (+${System.currentTimeMillis() - t2}ms)")
+                                    }
+                                    receivedCharCount += chunkContent.length
+                                    if ('\u0000' in chunkContent) accumulatedNullByte = true
+                                    accumulated.append(chunkContent)
+                                    // 高频逐 token 发射，trySend 在 channel 满时静默丢弃导致丢字；
+                                    // trySendBlocking 在 IO 线程阻塞等待消费者，背压正确传导
+                                    trySendBlocking(StreamEvent.Chunk(chunkContent))
+                                }
+                            }
+
+                            if (!call.isCanceled()) {
+                                if (!sawDone && lastFinishReason == null && sawNonSseContent) {
+                                    val nonSseText = nonSseBuffer.toString().trim()
+                                    if (nonSseText.startsWith("{")) {
+                                        val nonSseFailure = tryHandleNonSseJsonPayload(
+                                            rawJson = nonSseText,
+                                            reqTag = reqTag,
+                                            onUsage = { streamUsage = it }
+                                        )
+                                        if (nonSseFailure != null) {
+                                            trySendBlocking(
+                                                StreamEvent.Error(nonSseFailure, accumulated.toString())
+                                            )
+                                            return
+                                        }
+                                    }
+                                }
+                                when {
+                                    lastFinishReason == "content_filter" -> {
+                                        L.w("[$reqTag] API stream filtered finish_reason=content_filter")
+                                        trySendBlocking(
+                                            StreamEvent.Error(
+                                                ProviderFailure(ReplyFailureKind.ContentFiltered),
+                                                accumulated.toString()
+                                            )
+                                        )
+                                    }
+                                    lastFinishReason == "length" -> {
+                                        L.w("[$reqTag] API stream truncated finish_reason=length")
+                                        trySendBlocking(
+                                            StreamEvent.Error(
+                                                ProviderFailure(
+                                                    ReplyFailureKind.ContextTooLong,
+                                                    OpenAiChatWire.STREAM_LENGTH_TRUNCATED_MESSAGE
+                                                ),
+                                                accumulated.toString()
+                                            )
+                                        )
+                                    }
+                                    !sawDone &&
+                                        lastFinishReason != "stop" &&
+                                        !isCompleteJson(accumulated, accumulatedNullByte, receivedCharCount) -> {
+                                        L.w("[$reqTag] API stream truncated EOF before [DONE] finish_reason=${lastFinishReason ?: "none"} parseFailed=$chunkParseFailed")
+                                        trySendBlocking(
+                                            StreamEvent.Error(
+                                                ProviderFailure(ReplyFailureKind.Network),
+                                                accumulated.toString()
+                                            )
+                                        )
+                                    }
+                                    else -> {
+                                        usageTracker.recordSuccess()
+                                        L.w("[$reqTag] PERF t4 stream complete (+${System.currentTimeMillis() - t2}ms, ${accumulated.length} chars)")
+                                        L.w("API stats: ${usageTracker.stats}")
+                                        logStatsSummary()
+                                        // 流结束发射完整文本和 usage，同样用 trySendBlocking 防背压丢字
+                                        trySendBlocking(StreamEvent.Complete(accumulated.toString(), streamUsage))
+                                    }
+                                }
+                            }
+                        } catch (e: CancellationException) {
+                            close(e)
+                            return
+                        } catch (e: Exception) {
+                            if (!call.isCanceled()) {
+                                // 日志脱敏，只记消息长度
+                                L.w("[$reqTag] API stream error cause=${e.javaClass.simpleName} msgLen=${e.message?.length}")
+                                trySendBlocking(StreamEvent.Error(
+                                    OpenAiChatWire.classifyApiError(e.message ?: ""),
+                                    accumulated.toString()
+                                ))
                             }
                         }
-                    } catch (e: CancellationException) {
-                        close(e)
-                        return
-                    } catch (e: Exception) {
-                        if (!call.isCanceled()) {
-                            // 日志脱敏，只记消息长度
-                            L.w("[$reqTag] API stream error cause=${e.javaClass.simpleName} msgLen=${e.message?.length}")
-                            trySendBlocking(StreamEvent.Error(
-                                OpenAiChatWire.classifyApiError(e.message ?: ""),
-                                accumulated.toString()
-                            ))
-                        }
+                        close()
                     }
-                    close()
+                } catch (ce: CancellationException) {
+                    terminalError = ce
+                    close(ce)
+                } catch (ex: Exception) {
+                    terminalError = ex
+                    close(ex)
+                } finally {
+                    streamClosed.complete(terminalError)
                 }
             }
         })
 
-        // 必须放在 callbackFlow 最后一行：挂起直到 flow 被取消，取消时中断网络请求
-        awaitClose { call.cancel() }
+        // 必须放在 callbackFlow 最后一行：挂起直到 flow 被取消，取消时中断网络请求；
+        // 正常响应结束时等 onResponse 完成写入并 close()，避免误判为取消死循环
+        awaitClose {
+            call.cancel()
+            streamClosed.invokeOnCompletion { cause ->
+                if (cause != null) close(cause) else close()
+            }
+        }
+    }
+
+    /**
+     * 校验流式累积文本是否为完整 JSON 值（支持顶层 `{...}` 与 `[...]`）：
+     * 正向扫描字符串/转义/嵌套深度，且末尾不得残留未闭合或额外尾随字符，避免半截 JSON 被误判为完整。
+     */
+    private fun isCompleteJson(
+        text: CharSequence,
+        hasNullByte: Boolean,
+        receivedCharCount: Int
+    ): Boolean {
+        if (hasNullByte || text.isEmpty() || text.length != receivedCharCount) return false
+        val len = text.length
+        var i = 0
+        while (i < len && text[i].isWhitespace()) i++
+        if (i >= len) return false
+
+        val first = text[i]
+        if (first != '{' && first != '[') return false
+
+        val stack = ArrayDeque<Char>()
+        var inString = false
+        var escaped = false
+        while (i < len) {
+            val c = text[i]
+            if (inString) {
+                if (escaped) {
+                    escaped = false
+                } else if (c == '\\') {
+                    escaped = true
+                } else if (c == '"') {
+                    inString = false
+                }
+            } else {
+                when (c) {
+                    '"' -> inString = true
+                    '{' -> stack.addLast('}')
+                    '[' -> stack.addLast(']')
+                    '}', ']' -> {
+                        if (stack.isEmpty() || stack.removeLast() != c) return false
+                        if (stack.isEmpty()) {
+                            while (i + 1 < len && text[i + 1].isWhitespace()) i++
+                            return i == len - 1
+                        }
+                    }
+                }
+            }
+            i++
+        }
+        return false
+    }
+
+    /**
+     * HTTP 200 非 SSE JSON 响应兜底解析：
+     * - 若为完整 JSON 且含 `error` 载荷，返回分类后的 [ProviderFailure]；
+     * - 若含 `usage`，通过 [onUsage] 入账；
+     * - 若含 `choices[0].finish_reason` 为 `content_filter` 或 `length`，返回对应 [ProviderFailure]；
+     * - 否则返回 null，由调用方继续按完整 JSON / 截断 EOF 判定。
+     */
+    private fun tryHandleNonSseJsonPayload(
+        rawJson: String,
+        reqTag: String,
+        onUsage: (StreamUsage?) -> Unit
+    ): ProviderFailure? {
+        val trimmed = rawJson.trim()
+        if (!trimmed.startsWith("{")) return null
+        val root = try {
+            json.parseToJsonElement(trimmed).jsonObject
+        } catch (_: SerializationException) {
+            return null
+        }
+        val errorElement = root["error"]?.takeIf { it !is JsonNull }
+        if (errorElement != null) {
+            L.w("[$reqTag] API 200 JSON error bodyLen=${trimmed.length}")
+            return OpenAiChatWire.classifyStreamError(root)
+        }
+        try {
+            onUsage(this.usageTracker.logUsage(root, this.config, CostScope.FOREGROUND))
+        } catch (e: Exception) {
+            L.w("[$reqTag] API stream usage log failed: ${e.javaClass.simpleName}")
+        }
+        val firstChoice = (root["choices"] as? JsonArray)
+            ?.firstOrNull()
+            ?.takeIf { it !is JsonNull } as? JsonObject
+        val finishReason = (firstChoice?.get("finish_reason") as? JsonPrimitive)
+            ?.takeUnless { it is JsonNull }
+            ?.content
+            ?.takeIf { it.isNotBlank() }
+        return when (finishReason) {
+            "content_filter" -> {
+                L.w("[$reqTag] API 200 JSON filtered finish_reason=content_filter")
+                ProviderFailure(ReplyFailureKind.ContentFiltered)
+            }
+            "length" -> {
+                L.w("[$reqTag] API 200 JSON truncated finish_reason=length")
+                ProviderFailure(ReplyFailureKind.ContextTooLong, OpenAiChatWire.STREAM_LENGTH_TRUNCATED_MESSAGE)
+            }
+            else -> null
+        }
     }
 
     // ═══════════ 非流式生成（辅助任务用） ═══════════
@@ -526,5 +733,10 @@ class DeepSeekRepository(securePrefs: SecurePrefs) : AiGateway {
                 imageAttachments = imageAttachments
             )
         )
+    }
+
+    companion object {
+        /** HTTP 200 非 SSE JSON 响应探测缓冲上限，防止异常大响应撑爆内存 */
+        private const val MAX_NON_SSE_PROBE_CHARS = 65_536
     }
 }

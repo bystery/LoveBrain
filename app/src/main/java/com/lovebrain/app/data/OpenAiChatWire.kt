@@ -10,6 +10,7 @@ import kotlinx.serialization.json.JsonNull
 import kotlinx.serialization.json.JsonObject
 import kotlinx.serialization.json.buildJsonArray
 import kotlinx.serialization.json.buildJsonObject
+import kotlinx.serialization.json.intOrNull
 import kotlinx.serialization.json.jsonArray
 import kotlinx.serialization.json.jsonObject
 import kotlinx.serialization.json.jsonPrimitive
@@ -44,6 +45,9 @@ internal object OpenAiChatWire {
 
     /** HTTP 413 的用户话术：kind 仍是 ContextTooLong，但点明是图片体积而非对话条数 */
     private const val PAYLOAD_TOO_LARGE_MESSAGE = "图片或内容过大，请减少截图张数或压缩后再试"
+
+    /** 流式 finish_reason == "length" 截断的用户话术：kind 仍是 ContextTooLong，但点明是输出截断 */
+    internal const val STREAM_LENGTH_TRUNCATED_MESSAGE = "生成内容过长被截断，请减少截图数量或重试"
 
     /**
      * thinking 参数 wire shape 降级候选列表（严格单向推进，绝不重复已失败的形态）。
@@ -89,9 +93,16 @@ internal object OpenAiChatWire {
      * 一条帧的解析结果。
      * [content] 为该帧的文本增量（没有则 null）；
      * [usageRoot] 非 null 表示这条帧带 usage，需要按整颗 chunk 入账——
-     * 计费口径要求把「带 usage 的那条 chunk」整颗传给入账方。
+     * 计费口径要求把「带 usage 的那条 chunk」整颗传给入账方；
+     * [finishReason] 为该帧 `choices[0].finish_reason`（如 `"stop"`/`"length"`/`"content_filter"`，无或为 null 时为 null）；
+     * [errorRoot] 非 null 表示 HTTP 200 流内嵌 `{"error":...}` 载荷，保留整颗对象供错误分类。
      */
-    class SseFrame(val content: String?, val usageRoot: JsonObject?)
+    class SseFrame(
+        val content: String?,
+        val usageRoot: JsonObject?,
+        val finishReason: String? = null,
+        val errorRoot: JsonObject? = null
+    )
 
     /**
      * 用冻结的 [config] 构建请求体，禁止再读取实时工单。
@@ -316,13 +327,31 @@ internal object OpenAiChatWire {
     val SSE_DATA_PREFIX = "data:"
 
     /**
-     * 解析一条 data 载荷：文本增量 + 是否带 usage。
-     * 载荷不是合法 JSON 或缺少有效 `choices`（非 usage 尾帧）时抛出异常，由流式循环记录并跳过坏帧。
+     * 解析一条 data 载荷：文本增量 + 是否带 usage + `finish_reason` + 流内嵌 `error` 载荷。
+     * 载荷不是合法 JSON 或缺少有效 `choices`（非 usage 尾帧且非流内嵌 error 帧）时抛出异常，由流式循环记录并跳过坏帧。
      *
+     * HTTP 200 流内嵌 `{"error":...}` 载荷优先识别并保留整颗对象到 [SseFrame.errorRoot]；
      * 带 usage 的尾帧 `choices` 常为空数组或缺失，此时保留整颗 chunk 以便入账。
      */
     fun parseChunk(payload: String): SseFrame {
         val chunk = json.parseToJsonElement(payload).jsonObject
+        val errorElement = chunk["error"]?.takeIf { it !is JsonNull }
+        if (errorElement != null) {
+            val errorObj = errorElement as? JsonObject
+            val hasErrorPayload = when {
+                errorObj != null -> errorObj.isNotEmpty() && errorObj.values.any { it !is JsonNull }
+                errorElement is JsonPrimitive -> errorElement.isString && errorElement.content.isNotBlank()
+                else -> true
+            }
+            if (hasErrorPayload) {
+                return SseFrame(
+                    content = null,
+                    usageRoot = null,
+                    finishReason = null,
+                    errorRoot = chunk
+                )
+            }
+        }
         val usageElement = chunk["usage"]
         val usageRoot = if (usageElement != null && usageElement !is JsonNull) chunk else null
         val choicesElement = chunk["choices"]?.takeIf { it !is JsonNull }?.jsonArray
@@ -342,7 +371,31 @@ internal object OpenAiChatWire {
         } else {
             contentElement.jsonPrimitive.content
         }
-        return SseFrame(content = content, usageRoot = usageRoot)
+        val finishReasonElement = firstChoice["finish_reason"]
+        val finishReason = if (finishReasonElement == null || finishReasonElement is JsonNull) {
+            null
+        } else {
+            finishReasonElement.jsonPrimitive.content.takeIf { it.isNotBlank() }
+        }
+        return SseFrame(
+            content = content,
+            usageRoot = usageRoot,
+            finishReason = finishReason
+        )
+    }
+
+    /**
+     * 将 HTTP 200 流内嵌 `{"error":...}` 载荷翻成 typed [ProviderFailure]。
+     * 若 `error.code` 携带合法 HTTP 状态码（400..599），按该状态码分类；否则按 code=0 分类。
+     */
+    fun classifyStreamError(errorRoot: JsonObject): ProviderFailure {
+        val raw = errorRoot.toString()
+        val errorObj = errorRoot["error"] as? JsonObject
+        val errorCode = (errorObj?.get("code") as? JsonPrimitive)
+            ?.takeUnless { it is JsonNull }
+            ?.intOrNull
+        val code = if (errorCode != null && errorCode in 400..599) errorCode else 0
+        return if (code != 0) classifyApiError(raw, code) else classifyApiError(raw)
     }
 
     /**

@@ -20,6 +20,7 @@ import kotlinx.serialization.json.Json
 import kotlinx.serialization.json.JsonArray
 import kotlinx.serialization.json.JsonObject
 import kotlinx.serialization.json.JsonPrimitive
+import kotlinx.serialization.json.int
 import kotlinx.serialization.json.jsonArray
 import kotlinx.serialization.json.jsonObject
 import kotlinx.serialization.json.jsonPrimitive
@@ -375,5 +376,197 @@ class OpenAiMultimodalWireTest {
             "data:image/jpeg;base64,QUJDREVGRw==",
             parts[1].jsonObject["image_url"]!!.jsonObject["url"]!!.jsonPrimitive.content
         )
+    }
+
+    // ═══════════ 流式 finish_reason、流内 error 帧与截断 EOF 契约 ═══════════
+
+    private fun captureSavedStats(): () -> JsonObject? {
+        var latestStats: JsonObject? = null
+        every { prefs.saveApiStats(any()) } answers {
+            latestStats = Json.parseToJsonElement(firstArg<String>()).jsonObject
+        }
+        return { latestStats }
+    }
+
+    @Test
+    fun `generateStream maps finish_reason length to ContextTooLong without recording success`() = runBlocking {
+        val latestStats = captureSavedStats()
+        val seenBodies = stubStreamWire { _, _ ->
+            httpResponse(
+                200,
+                "data: {\"choices\":[{\"delta\":{\"content\":\"{\\\"candidates\\\":[{\\\"text\\\":\\\"半截\"},\"finish_reason\":null}]}}\n\n" +
+                    "data: {\"choices\":[{\"delta\":{},\"finish_reason\":\"length\"}]}\n\n" +
+                    "data: {\"choices\":[],\"usage\":{\"prompt_tokens\":20,\"completion_tokens\":100}}\n\n" +
+                    "data: [DONE]\n\n",
+                "text/event-stream"
+            )
+        }
+
+        val events = repo.generateStream(
+            systemPrompt = "sys",
+            userPrompt = "usr",
+            enableThinking = false,
+            config = config
+        ).toList()
+
+        assertEquals("finish_reason=length 不得触发 thinking 重试", 1, seenBodies.size)
+        assertTrue(events.any { it is StreamEvent.Chunk })
+        assertTrue("不得发射 Complete", events.none { it is StreamEvent.Complete })
+        val err = events.last() as StreamEvent.Error
+        assertEquals(ReplyFailureKind.ContextTooLong, err.failure.kind)
+        assertEquals("生成内容过长被截断，请减少截图数量或重试", err.failure.message)
+        assertEquals("{\"candidates\":[{\"text\":\"半截", err.partialText)
+        assertEquals("截断绝不得记为 successCount", 0, latestStats()?.get("successCount")?.jsonPrimitive?.int)
+        assertEquals("截断必须记为 failCount", 1, latestStats()?.get("failCount")?.jsonPrimitive?.int)
+    }
+
+    @Test
+    fun `generateStream maps finish_reason content_filter to ContentFiltered without recording success`() = runBlocking {
+        val latestStats = captureSavedStats()
+        val seenBodies = stubStreamWire { _, _ ->
+            httpResponse(
+                200,
+                "data: {\"choices\":[{\"delta\":{\"content\":\"敏感片段\"},\"finish_reason\":null}]}\n\n" +
+                    "data: {\"choices\":[{\"delta\":{},\"finish_reason\":\"content_filter\"}]}\n\n" +
+                    "data: [DONE]\n\n",
+                "text/event-stream"
+            )
+        }
+
+        val events = repo.generateStream(
+            systemPrompt = "sys",
+            userPrompt = "usr",
+            enableThinking = false,
+            config = config
+        ).toList()
+
+        assertEquals("finish_reason=content_filter 不得触发 thinking 重试", 1, seenBodies.size)
+        assertTrue(events.none { it is StreamEvent.Complete })
+        val err = events.last() as StreamEvent.Error
+        assertEquals(ReplyFailureKind.ContentFiltered, err.failure.kind)
+        assertEquals(ReplyFailureKind.ContentFiltered.userMessage, err.failure.message)
+        assertEquals("敏感片段", err.partialText)
+        assertEquals(0, latestStats()?.get("successCount")?.jsonPrimitive?.int)
+        assertEquals(1, latestStats()?.get("failCount")?.jsonPrimitive?.int)
+    }
+
+    @Test
+    fun `generateStream surfaces HTTP 200 inline SSE error frame without recording success`() = runBlocking {
+        val latestStats = captureSavedStats()
+        val seenBodies = stubStreamWire { _, _ ->
+            httpResponse(
+                200,
+                "data: {\"choices\":[{\"delta\":{\"content\":\"部分输出\"},\"finish_reason\":null}]}\n\n" +
+                    "data: {\"error\":{\"code\":429,\"message\":\"Rate limit exceeded\"}}\n\n" +
+                    "data: [DONE]\n\n",
+                "text/event-stream"
+            )
+        }
+
+        val events = repo.generateStream(
+            systemPrompt = "sys",
+            userPrompt = "usr",
+            enableThinking = false,
+            config = config
+        ).toList()
+
+        assertEquals("流内限流错误不得触发 thinking 重试", 1, seenBodies.size)
+        assertTrue(events.none { it is StreamEvent.Complete })
+        val err = events.last() as StreamEvent.Error
+        assertEquals(ReplyFailureKind.RateLimited, err.failure.kind)
+        assertEquals("部分输出", err.partialText)
+        assertEquals(0, latestStats()?.get("successCount")?.jsonPrimitive?.int)
+        assertEquals(1, latestStats()?.get("failCount")?.jsonPrimitive?.int)
+    }
+
+    @Test
+    fun `generateStream treats truncated EOF without DONE or finish_reason stop as Network error`() = runBlocking {
+        val stats = captureSavedStats()
+        stubStreamWire { _, _ ->
+            httpResponse(
+                200,
+                "data: {\"choices\":[{\"delta\":{\"content\":\"{\\\"candidates\\\":[{\\\"text\\\":\\\"半截\"},\"finish_reason\":null}]}}\n\n",
+                "text/event-stream"
+            )
+        }
+        val truncatedEvents = repo.generateStream("sys", "usr", enableThinking = false, config = config).toList()
+        assertTrue(truncatedEvents.none { it is StreamEvent.Complete })
+        val truncatedErr = truncatedEvents.last() as StreamEvent.Error
+        assertEquals(ReplyFailureKind.Network, truncatedErr.failure.kind)
+        assertEquals(0, stats()?.get("successCount")?.jsonPrimitive?.int)
+        assertEquals(1, stats()?.get("failCount")?.jsonPrimitive?.int)
+    }
+
+    @Test
+    fun `generateStream tracks last non-null finish_reason so trailing null does not mask truncated EOF`() = runBlocking {
+        val stats = captureSavedStats()
+        stubStreamWire { _, _ ->
+            httpResponse(
+                200,
+                "data: {\"choices\":[{\"delta\":{\"content\":\"{\\\"a\\\":\"},\"finish_reason\":\"stop\"}]}\n\n" +
+                    "data: {\"choices\":[{\"delta\":{},\"finish_reason\":null}]}\n\n",
+                "text/event-stream"
+            )
+        }
+        val events = repo.generateStream("sys", "usr", enableThinking = false, config = config).toList()
+        assertTrue(events.none { it is StreamEvent.Complete })
+        val err = events.last() as StreamEvent.Error
+        assertEquals(ReplyFailureKind.Network, err.failure.kind)
+        assertEquals(0, stats()?.get("successCount")?.jsonPrimitive?.int)
+        assertEquals(1, stats()?.get("failCount")?.jsonPrimitive?.int)
+    }
+
+    @Test
+    fun `generateStream accepts clean EOF without DONE when finish_reason is stop`() = runBlocking {
+        val stats = captureSavedStats()
+        stubStreamWire { _, _ ->
+            httpResponse(
+                200,
+                "data: {\"choices\":[{\"delta\":{\"content\":\"纯文本回复\"},\"finish_reason\":null}]}\n\n" +
+                    "data: {\"choices\":[{\"delta\":{},\"finish_reason\":\"stop\"}]}\n\n",
+                "text/event-stream"
+            )
+        }
+        val events = repo.generateStream("sys", "usr", enableThinking = false, config = config).toList()
+        val complete = events.last() as StreamEvent.Complete
+        assertEquals("纯文本回复", complete.fullText)
+        assertEquals(1, stats()?.get("successCount")?.jsonPrimitive?.int)
+        assertEquals(0, stats()?.get("failCount")?.jsonPrimitive?.int)
+    }
+
+    @Test
+    fun `generateStream accepts clean EOF without DONE when payload is complete JSON`() = runBlocking {
+        val stats = captureSavedStats()
+        stubStreamWire { _, _ ->
+            httpResponse(
+                200,
+                "data: {\"choices\":[{\"delta\":{\"content\":\"{\\\"candidates\\\":[{\\\"text\\\":\\\"完整\\\"}]}\"},\"finish_reason\":null}]}\n\n",
+                "text/event-stream"
+            )
+        }
+        val events = repo.generateStream("sys", "usr", enableThinking = false, config = config).toList()
+        val complete = events.last() as StreamEvent.Complete
+        assertEquals("{\"candidates\":[{\"text\":\"完整\"}]}", complete.fullText)
+        assertEquals(1, stats()?.get("successCount")?.jsonPrimitive?.int)
+        assertEquals(0, stats()?.get("failCount")?.jsonPrimitive?.int)
+    }
+
+    @Test
+    fun `generateStream rejects HTTP 200 non-SSE JSON error body without recording success`() = runBlocking {
+        val latestStats = captureSavedStats()
+        stubStreamWire { _, _ ->
+            httpResponse(
+                200,
+                """{"error":{"code":503,"message":"server is busy"}}""",
+                "application/json"
+            )
+        }
+
+        val events = repo.generateStream("sys", "usr", enableThinking = false, config = config).toList()
+        assertTrue(events.none { it is StreamEvent.Complete })
+        val err = events.single() as StreamEvent.Error
+        assertEquals(ReplyFailureKind.ServerBusy, err.failure.kind)
+        assertEquals(0, latestStats()?.get("successCount")?.jsonPrimitive?.int)
+        assertEquals(1, latestStats()?.get("failCount")?.jsonPrimitive?.int)
     }
 }

@@ -3,6 +3,7 @@ package com.lovebrain.app.data
 import com.lovebrain.app.model.ReplyFailureKind
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
+import org.junit.Assert.assertNotNull
 import org.junit.Assert.assertNull
 import org.junit.Assert.assertTrue
 import org.junit.Test
@@ -395,5 +396,109 @@ class ProviderFailureClassificationTest {
             com.lovebrain.app.model.ProviderFailureException(original)
         )
         assertEquals(original, failure)
+    }
+
+    // ═══ SSE 帧解析：finish_reason 透传与 HTTP 200 流内嵌 error 载荷 ═══
+
+    @Test
+    fun `parseChunk propagates finish_reason excluding JsonNull and preserves usage tail`() {
+        val nullFinish = OpenAiChatWire.parseChunk(
+            """{"choices":[{"delta":{"content":"你好"},"finish_reason":null}]}"""
+        )
+        assertEquals("你好", nullFinish.content)
+        assertNull("JsonNull finish_reason 必须排除为 null", nullFinish.finishReason)
+        assertNull(nullFinish.usageRoot)
+        assertNull(nullFinish.errorRoot)
+
+        val stopFrame = OpenAiChatWire.parseChunk(
+            """{"choices":[{"delta":{},"finish_reason":"stop"}]}"""
+        )
+        assertNull(stopFrame.content)
+        assertEquals("stop", stopFrame.finishReason)
+        assertNull(stopFrame.errorRoot)
+
+        val lengthFrame = OpenAiChatWire.parseChunk(
+            """{"choices":[{"delta":{},"finish_reason":"length"}]}"""
+        )
+        assertEquals("length", lengthFrame.finishReason)
+
+        val filterFrame = OpenAiChatWire.parseChunk(
+            """{"choices":[{"delta":{},"finish_reason":"content_filter"}]}"""
+        )
+        assertEquals("content_filter", filterFrame.finishReason)
+
+        val usageOnly = OpenAiChatWire.parseChunk(
+            """{"choices":[],"usage":{"prompt_tokens":12,"completion_tokens":34}}"""
+        )
+        assertNull(usageOnly.content)
+        assertNull(usageOnly.finishReason)
+        assertNotNull("usage 尾帧必须保留整颗 usageRoot", usageOnly.usageRoot)
+        assertNull(usageOnly.errorRoot)
+    }
+
+    @Test
+    fun `parseChunk detects HTTP 200 inline error frames and classifies them`() {
+        val rateLimitFrame = OpenAiChatWire.parseChunk(
+            """{"error":{"code":429,"message":"Rate limit exceeded"}}"""
+        )
+        assertNotNull("流内嵌 error 对象必须被识别", rateLimitFrame.errorRoot)
+        assertNull(rateLimitFrame.content)
+        assertNull(rateLimitFrame.finishReason)
+        assertEquals(
+            ReplyFailureKind.RateLimited,
+            OpenAiChatWire.classifyStreamError(rateLimitFrame.errorRoot!!).kind
+        )
+
+        val contentFilterFrame = OpenAiChatWire.parseChunk(
+            """{"error":{"code":"content_filter","message":"blocked by content_filter"}}"""
+        )
+        assertNotNull(contentFilterFrame.errorRoot)
+        assertEquals(
+            ReplyFailureKind.ContentFiltered,
+            OpenAiChatWire.classifyStreamError(contentFilterFrame.errorRoot!!).kind
+        )
+
+        val authFrame = OpenAiChatWire.parseChunk(
+            """{"error":{"code":401,"message":"Invalid API key"}}"""
+        )
+        assertEquals(
+            ReplyFailureKind.Auth,
+            OpenAiChatWire.classifyStreamError(authFrame.errorRoot!!).kind
+        )
+
+        val stringErrorFrame = OpenAiChatWire.parseChunk(
+            """{"error":"server is busy"}"""
+        )
+        assertNotNull("字符串型流内嵌 error 必须被识别", stringErrorFrame.errorRoot)
+        assertEquals(
+            ReplyFailureKind.ServerBusy,
+            OpenAiChatWire.classifyStreamError(stringErrorFrame.errorRoot!!).kind
+        )
+
+        // error:null 或空 error 对象不得误报，仍按正常增量帧解析
+        val benignNullError = OpenAiChatWire.parseChunk(
+            """{"error":null,"choices":[{"delta":{"content":"正常"},"finish_reason":null}]}"""
+        )
+        assertNull(benignNullError.errorRoot)
+        assertEquals("正常", benignNullError.content)
+
+        val benignEmptyError = OpenAiChatWire.parseChunk(
+            """{"error":{},"choices":[{"delta":{"content":"继续"},"finish_reason":"stop"}]}"""
+        )
+        assertNull(benignEmptyError.errorRoot)
+        assertEquals("继续", benignEmptyError.content)
+        assertEquals("stop", benignEmptyError.finishReason)
+    }
+
+    @Test
+    fun `classifyApiError maps finish_reason length and content_filter payloads`() {
+        assertEquals(
+            ReplyFailureKind.ContentFiltered,
+            classify("""{"choices":[{"delta":{},"finish_reason":"content_filter"}]}""", 0).kind
+        )
+        assertEquals(
+            ReplyFailureKind.ContextTooLong,
+            classify("""{"choices":[{"delta":{},"finish_reason":"length"}]}""", 0).kind
+        )
     }
 }
