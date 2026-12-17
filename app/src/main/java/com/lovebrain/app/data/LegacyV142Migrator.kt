@@ -21,6 +21,7 @@ import java.io.File
 import java.io.IOException
 import java.io.InputStreamReader
 import java.time.format.DateTimeParseException
+import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.sync.Mutex
 import kotlinx.coroutines.sync.withLock
 import kotlinx.serialization.Serializable
@@ -91,6 +92,8 @@ class LegacyV142Migrator(
 
     private suspend fun <T> attempt(index: Int, block: suspend () -> T): T? = try {
         block()
+    } catch (e: CancellationException) {
+        throw e
     } catch (e: Exception) {
         if (e !is IOException && e !is IllegalArgumentException &&
             e !is DateTimeParseException && e !is SQLiteConstraintException
