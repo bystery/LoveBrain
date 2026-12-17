@@ -137,4 +137,138 @@ class IncrementalJsonCandidatesTest {
         parserEmptyTrailing.append(trailingRaw, { k, v -> trailingCards.add(k to v) })
         assertEquals(15, trailingCards.size)
     }
+
+    @Test
+    fun `trailing image_summaries with unpaired brackets braces escapes fences and emoji never finishes early`() = runTest {
+        val trailingRaw = """
+            {
+              "recommended": "终于解放了😂",
+              "tones": {"bad_boy": "这么拼", "playful": "渡劫成功", "warm": "辛苦啦", "calm": "早点歇"},
+              "social_moves": {"courtesy": "赶紧吃晚饭", "share_self": "我昨天也加班"},
+              "escalation": {"flirt": "周末补偿我", "invite": "周末吃火锅？", "boundary": "先顾好身体", "pull_back": "先忙吧晚点聊"},
+              "directions": {"follow": "吃的啥", "expand": "项目上线了吗", "express": "真佩服你", "pivot": "对了周末看展吗"},
+              "image_summaries": [
+                "对方：}",
+                "对方：]",
+                "对方：[捂脸\n我：哈哈哈😂\n对方：{别笑}",
+                "聊天含\"引号\"和```代码块```与\\路径\\",
+                "结尾转义引号\""
+              ]
+            }
+        """.trimIndent()
+
+        for (step in listOf(1, 3)) {
+            val parser = IncrementalJsonCandidates(PromptComposer.REPLY_TONE_LABELS.keys)
+            val cards = mutableListOf<Pair<String, String>>()
+            val partials = mutableListOf<Pair<String, String>>()
+
+            trailingRaw.chunked(step).forEach { chunk ->
+                parser.append(
+                    chunk = chunk,
+                    onCandidate = { key, value -> cards.add(key to value) },
+                    onPartial = { key, partial -> partials.add(key to partial) }
+                )
+            }
+
+            assertEquals("chunk size $step", PromptComposer.REPLY_TONE_LABELS.keys.toList(), cards.map { it.first })
+            assertEquals("终于解放了😂", cards.first().second)
+            assertEquals("对了周末看展吗", cards.last().second)
+            assertTrue(partials.all { it.first in PromptComposer.REPLY_TONE_LABELS.keys })
+        }
+    }
+
+    @Test
+    fun `mid-object image_summaries with unpaired closing braces and brackets preserves later candidates`() = runTest {
+        val parser = IncrementalJsonCandidates(setOf("recommended", "tones.playful", "tones.warm"))
+        val cards = mutableListOf<Pair<String, String>>()
+        val partials = mutableListOf<Pair<String, String>>()
+        val raw = """
+            {
+              "image_summaries": [
+                "对方：}",
+                "对方：]",
+                "对方：[捂脸\n我：{笑死] \"引号\" \\",
+                "我：```kotlin\nval x = \"}\" \n```😂"
+              ],
+              "recommended": "主推回复👍",
+              "tones": {"playful": "接梗", "warm": "暖心"}
+            }
+        """.trimIndent()
+
+        raw.chunked(1).forEach { chunk ->
+            parser.append(
+                chunk = chunk,
+                onCandidate = { key, value -> cards.add(key to value) },
+                onPartial = { key, partial -> partials.add(key to partial) }
+            )
+        }
+
+        assertEquals(
+            listOf("recommended" to "主推回复👍", "tones.playful" to "接梗", "tones.warm" to "暖心"),
+            cards
+        )
+        assertTrue(partials.all { it.first != "recommended" || !it.second.contains("捂脸") })
+        assertTrue(partials.none { it.second.contains("捂脸") || it.second.contains("笑死") })
+    }
+
+    @Test
+    fun `skipped object and null image_summaries with unpaired brackets and braces keep subsequent fields intact`() = runTest {
+        val parser = IncrementalJsonCandidates(setOf("recommended", "tones.playful"))
+        val cards = mutableListOf<Pair<String, String>>()
+        val raw = """
+            {
+              "image_summaries": {"dialogue": "对方：}\n我：[捂脸] {\"k\":1} ```code``` 😂"},
+              "recommended": "对象形式也没问题",
+              "extra_skipped": {"note": "对方：}}]]"},
+              "tones": {"playful": "继续聊"}
+            }
+        """.trimIndent()
+
+        raw.chunked(2).forEach { chunk ->
+            parser.append(chunk) { key, value -> cards.add(key to value) }
+        }
+
+        assertEquals(
+            listOf("recommended" to "对象形式也没问题", "tones.playful" to "继续聊"),
+            cards
+        )
+
+        val nullParser = IncrementalJsonCandidates(setOf("recommended", "tones.playful"))
+        val nullCards = mutableListOf<Pair<String, String>>()
+        val nullRaw = """{"image_summaries": null, "recommended": "空摘要", "tones": {"playful": "接上"}}"""
+        nullRaw.chunked(1).forEach { chunk ->
+            nullParser.append(chunk) { key, value -> nullCards.add(key to value) }
+        }
+        assertEquals(listOf("recommended" to "空摘要", "tones.playful" to "接上"), nullCards)
+    }
+
+    @Test
+    fun `tracked candidates with triple backticks unpaired brackets multiline escapes and emoji stream accurately`() = runTest {
+        val parser = IncrementalJsonCandidates(setOf("recommended", "tones.playful"))
+        val cards = mutableListOf<Pair<String, String>>()
+        val partials = mutableListOf<Pair<String, String>>()
+        val raw =
+            """{"recommended":"看看这段：```json\n{\"a\":1}\n```\n对方：[捂脸😂","tones":{"playful":"哈哈\uD83D\uDE02\n未闭合{和\\""}}"""
+
+        raw.chunked(2).forEach { chunk ->
+            parser.append(
+                chunk = chunk,
+                onCandidate = { key, value -> cards.add(key to value) },
+                onPartial = { key, partial -> partials.add(key to partial) }
+            )
+        }
+
+        val expectedRecommended = "看看这段：```json\n{\"a\":1}\n```\n对方：[捂脸😂"
+        val expectedPlayful = "哈哈😂\n未闭合{和\\"
+        assertEquals(
+            listOf("recommended" to expectedRecommended, "tones.playful" to expectedPlayful),
+            cards
+        )
+        for ((index, entry) in partials.withIndex()) {
+            val prev = partials.take(index).lastOrNull { it.first == entry.first }?.second.orEmpty()
+            assertTrue(entry.second.length >= prev.length && entry.second.startsWith(prev))
+        }
+        assertEquals(expectedRecommended, partials.last { it.first == "recommended" }.second)
+        assertEquals(expectedPlayful, partials.last { it.first == "tones.playful" }.second)
+    }
 }

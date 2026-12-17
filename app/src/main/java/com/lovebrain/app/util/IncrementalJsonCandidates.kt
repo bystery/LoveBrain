@@ -21,7 +21,8 @@ internal class IncrementalJsonCandidates(private val paths: Set<String>) {
     private class Container(
         val closing: Char,
         val section: String?,
-        val skipping: Boolean = false
+        val skipping: Boolean = false,
+        val skipDelimited: Boolean = false
     ) {
         var key: String? = null
         var arrayIndex: Int = -1
@@ -37,6 +38,8 @@ internal class IncrementalJsonCandidates(private val paths: Set<String>) {
     private var escaped = false
     private var readingKey = false
     private var skippingValue = false
+    private var skipScalarString = false
+    private var expectingValue = false
     private var candidatePath: String? = null
     private var token: StringBuilder? = null
 
@@ -61,6 +64,18 @@ internal class IncrementalJsonCandidates(private val paths: Set<String>) {
                 continue
             }
             if (insideString) {
+                if (skipScalarString) {
+                    when {
+                        escaped -> escaped = false
+                        char == '\\' -> escaped = true
+                        char == '"' -> {
+                            insideString = false
+                            skipScalarString = false
+                            previous = '"'
+                        }
+                    }
+                    continue
+                }
                 if (readingKey || candidatePath != null) {
                     token?.append(char)
                 }
@@ -89,6 +104,7 @@ internal class IncrementalJsonCandidates(private val paths: Set<String>) {
                         readingKey = false
                         candidatePath = null
                         skippingValue = false
+                        expectingValue = false
                         token = null
                         decoded = null
                         pendingUnicode = null
@@ -110,17 +126,57 @@ internal class IncrementalJsonCandidates(private val paths: Set<String>) {
 
             if (skippingValue) {
                 when (char) {
-                    '{' -> nesting.addLast(Container('}', section = null, skipping = true))
-                    '[' -> nesting.addLast(Container(']', section = null, skipping = true))
+                    '"' -> {
+                        insideString = true
+                        skipScalarString = true
+                        escaped = false
+                    }
+                    ':' -> {
+                        expectingValue = false
+                        if (!nesting.last().skipping) {
+                            nesting.last().key = null
+                        }
+                    }
+                    '{' -> {
+                        if (nesting.last().skipping || expectingValue) {
+                            nesting.addLast(
+                                Container(
+                                    closing = '}',
+                                    section = null,
+                                    skipping = true,
+                                    skipDelimited = !nesting.last().skipping
+                                )
+                            )
+                        }
+                    }
+                    '[' -> {
+                        if (nesting.last().skipping || expectingValue) {
+                            nesting.addLast(
+                                Container(
+                                    closing = ']',
+                                    section = null,
+                                    skipping = true,
+                                    skipDelimited = !nesting.last().skipping
+                                )
+                            )
+                        }
+                    }
                     '}', ']' -> {
                         val popped = nesting.removeLast()
                         if (nesting.isEmpty() || char != popped.closing) {
                             finished = true
                         } else if (!nesting.last().skipping) {
                             skippingValue = false
+                            expectingValue = false
                         }
                     }
-                    ',' -> skippingValue = false
+                    ',' -> {
+                        skippingValue = false
+                        expectingValue = false
+                        if (!nesting.last().skipping) {
+                            nesting.last().key = null
+                        }
+                    }
                 }
                 previous = char
                 continue
@@ -138,6 +194,7 @@ internal class IncrementalJsonCandidates(private val paths: Set<String>) {
                     }
                 }
                 ':' -> {
+                    expectingValue = true
                     val inActiveObject = !container.skipping && container.section != null
                     if (inActiveObject && container.key in SKIPPED_FIELDS) {
                         skippingValue = true
@@ -146,6 +203,7 @@ internal class IncrementalJsonCandidates(private val paths: Set<String>) {
                     }
                 }
                 '{' -> {
+                    expectingValue = false
                     val section = container.key?.takeIf {
                         !container.skipping && previous == ':' && container.section == "" &&
                             it !in SKIPPED_FIELDS && it in sections
@@ -155,16 +213,18 @@ internal class IncrementalJsonCandidates(private val paths: Set<String>) {
                     candidatePath = null
                 }
                 '[' -> {
-                    val parent = nesting.lastOrNull()
-                    val isTrackedArray = parent != null &&
-                        !parent.skipping &&
-                        parent.closing == '{' &&
-                        parent.section == "" &&
-                        parent.key != SKIPPED_ARRAY_FIELD
+                    expectingValue = false
+                    val isValuedArray = container.skipping || previous in ":,[{"
+                    val isTrackedArray = isValuedArray &&
+                        !container.skipping &&
+                        container.closing == '}' &&
+                        container.section == "" &&
+                        container.key != SKIPPED_ARRAY_FIELD
                     nesting.addLast(Container(']', section = null, skipping = !isTrackedArray))
                     candidatePath = null
                 }
                 '}', ']' -> {
+                    expectingValue = false
                     val popped = nesting.removeLast()
                     candidatePath = null
                     if (nesting.isEmpty() || char != popped.closing) {
@@ -174,10 +234,14 @@ internal class IncrementalJsonCandidates(private val paths: Set<String>) {
                     }
                 }
                 ',' -> {
+                    expectingValue = false
                     candidatePath = null
                     val top = nesting.last()
                     if (top.closing == ']' && !top.skipping) {
                         top.arrayIndex++
+                    } else if (top.closing == '{' && top.section != null && top.key in SKIPPED_FIELDS) {
+                        skippingValue = true
+                        top.key = null
                     }
                 }
             }

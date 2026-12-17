@@ -76,4 +76,49 @@ class JsonsTest {
     fun `a closing brace before any opening brace returns null`() {
         assertNull(Jsons.extractJsonObject("} text {"))
     }
+
+    @Test
+    fun `json string value containing triple backtick fence is not truncated`() {
+        val raw = """{"summary":"对方：```kotlin\nprintln(\"hi\")\n```","ok":true}"""
+        assertEquals(raw, Jsons.extractJsonObject(raw))
+    }
+
+    @Test
+    fun `outer json fence does not truncate inner triple backticks brackets multiline or emoji`() {
+        val innerJson =
+            """{"recommended":"哈哈😂","image_summaries":["对方：[捂脸\n我：```code```\n对方：}别笑{\"ok\":1}👍🏽","路径\\\\"]}"""
+        val raw = "```json\n$innerJson\n```\n trailing"
+        assertEquals(innerJson, Jsons.extractJsonObject(raw))
+    }
+
+    @Test
+    fun `leading prose before uppercase json fence with inner triple backticks is handled`() {
+        val inner = """{"summary":"含```代码块```与[未闭合括号\n和😂"}"""
+        val raw = "这是解析结果：\n```JSON\n$inner\n```\n后续说明"
+        assertEquals(inner, Jsons.extractJsonObject(raw))
+    }
+
+    @Test
+    fun `unclosed outer fence still extracts complete json object`() {
+        val raw = "```json\n{\"recommended\":\"好的😂\",\"extra\":\"[未闭合\"}"
+        assertEquals("""{"recommended":"好的😂","extra":"[未闭合"}""", Jsons.extractJsonObject(raw))
+    }
+
+    @Test
+    fun `compact single line fence with inner triple backticks in string extracts full object`() {
+        val raw = """```json{"a":"```inner```","b":"{未闭合"}```"""
+        assertEquals("""{"a":"```inner```","b":"{未闭合"}""", Jsons.extractJsonObject(raw))
+    }
+
+    @Test
+    fun `leading fence line containing prose brace still extracts json object on next line`() {
+        val raw = "```json {not json}\n{\"a\":1}\n```"
+        assertEquals("""{"a":1}""", Jsons.extractJsonObject(raw))
+    }
+
+    @Test
+    fun `truncated json inside outer fence with inner triple backticks returns null`() {
+        val raw = "```json\n{\"summary\":\"```code```\",\"tail\":\"unterminated\"\n```"
+        assertNull(Jsons.extractJsonObject(raw))
+    }
 }
