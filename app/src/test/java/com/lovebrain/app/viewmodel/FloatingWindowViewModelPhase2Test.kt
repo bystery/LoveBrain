@@ -11,6 +11,7 @@ import com.lovebrain.app.domain.port.GenerationCommitRepository
 import com.lovebrain.app.domain.port.GuideCacheRepository
 import com.lovebrain.app.domain.port.KnowledgeRepository
 import com.lovebrain.app.domain.port.PersonContextRepository
+import com.lovebrain.app.domain.port.PrivateMediaStorePort
 import com.lovebrain.app.domain.port.ProfileRepository
 import com.lovebrain.app.domain.port.PromptSourcePort
 import com.lovebrain.app.domain.port.ProviderRepository
@@ -31,6 +32,7 @@ import com.lovebrain.app.feature.floating.RoundState
 import com.lovebrain.app.feature.floating.SharePhase
 import com.lovebrain.app.feature.floating.StreamingCandidate
 import com.lovebrain.app.feature.floating.roundAdvisorNote
+import com.lovebrain.app.feature.floating.roundFingerprint
 import com.lovebrain.app.feature.floating.roundMessages
 import com.lovebrain.app.model.CapturedMessage
 import com.lovebrain.app.model.CaptureSettings
@@ -61,6 +63,7 @@ import io.mockk.coEvery
 import io.mockk.coVerify
 import io.mockk.every
 import io.mockk.mockk
+import io.mockk.slot
 import io.mockk.verify
 import kotlinx.coroutines.CompletableDeferred
 import kotlinx.coroutines.CoroutineScope
@@ -81,11 +84,13 @@ import kotlinx.coroutines.withTimeout
 import org.junit.After
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
+import org.junit.Assert.assertNotEquals
 import org.junit.Assert.assertNotNull
 import org.junit.Assert.assertNull
 import org.junit.Assert.assertTrue
 import org.junit.Before
 import org.junit.Test
+import java.io.InputStream
 import java.util.concurrent.CopyOnWriteArrayList
 
 @OptIn(ExperimentalCoroutinesApi::class)
@@ -184,11 +189,37 @@ class FloatingWindowViewModelPhase2Test {
         private val effectJob: kotlinx.coroutines.Job,
         /** 逐条用量账本：推进它就是往「顶部花费统计行」喂真实数据 */
         val usageEntries: MutableStateFlow<List<UsageEntry>> = MutableStateFlow(emptyList()),
-        val shareRequests: List<Pair<String, com.lovebrain.app.model.ShareGenerationRequest>> = emptyList()
+        val shareRequests: List<Pair<String, com.lovebrain.app.model.ShareGenerationRequest>> = emptyList(),
+        /** 媒体库桩：记录每次「孤儿回收」交出去的 key，供截图回收用例断言 */
+        val media: PrivateMediaStorePort,
+        /** 知识库快照：清空它的人物列表才能造出「没有任何人物」 */
+        val knowledgeSnapshot: MutableStateFlow<KnowledgeSnapshot>
     ) {
         fun close() {
             effectJob.cancel()
             vm.dispose()
+        }
+    }
+
+    /** 往轮次里加一条手打消息：走 UI 实际使用的那条 Intent 路径 */
+    private fun say(h: Harness, text: String, role: MessageRole = MessageRole.OTHER) {
+        h.vm.dispatch(FloatingIntent.UpdateInputDraft(text))
+        h.vm.dispatch(FloatingIntent.AddManualMessage(role))
+    }
+
+    /** 模拟一次成功截屏的回传：图已落盘，mediaKey 交到 ViewModel 手上 */
+    private fun screenshot(h: Harness, mediaKey: String): Boolean = h.vm.onCapturedScreenshot(mediaKey)
+
+    /** 交给孤儿回收的 key 都记在这里（按调用顺序）；其余成员本组用例用不到，调到即失败 */
+    private class RecordingMediaStore : PrivateMediaStorePort {
+        val discarded = mutableListOf<Collection<String>>()
+        override suspend fun saveAvatar(sourceUri: String): String = error("not used")
+        override fun openAvatar(key: String): InputStream? = null
+        override suspend fun saveChatImageBytes(jpegOrPngBytes: ByteArray): String = error("not used")
+        override fun openChatMedia(key: String): InputStream? = null
+        override suspend fun readChatMediaBytes(key: String): ByteArray? = null
+        override suspend fun discardUnreferenced(keys: Collection<String>) {
+            discarded += keys
         }
     }
 
@@ -232,8 +263,11 @@ class FloatingWindowViewModelPhase2Test {
             PersonSummary(personA, "安安", ""),
             PersonSummary(personB, "小鹿", "")
         )
+        // 知识库快照挂在一颗可推进的流上：要造「没有任何人物」得连 people 一起清空——
+        // ResolveContext.person 有 recent → pinned → 第一个人物 的三级回落，只清选择是空不掉的
+        val knowledgeSnapshot = MutableStateFlow(KnowledgeSnapshot(people, personA))
         val knowledge = mockk<KnowledgeRepository>(relaxed = true)
-        every { knowledge.observeSnapshot() } returns flowOf(KnowledgeSnapshot(people, personA))
+        every { knowledge.observeSnapshot() } returns knowledgeSnapshot
         every { knowledge.observeDetail(any()) } returns flowOf(null)
         coEvery { knowledge.getDetail(any()) } returns null
         coEvery { knowledge.getRecentHistoryLines(any(), any()) } returns emptyList()
@@ -290,6 +324,7 @@ class FloatingWindowViewModelPhase2Test {
         }
         val backgroundCoordinator = mockk<BackgroundKnowledgeCoordinator>(relaxed = true)
         val coordinator = ForegroundOperationCoordinator(CoroutineScope(SupervisorJob() + Dispatchers.Default))
+        val media = RecordingMediaStore()
         val shareRequests = mutableListOf<Pair<String, com.lovebrain.app.model.ShareGenerationRequest>>()
         val generateShare = mockk<GenerateShareUseCase>()
         var shareCalls = 0
@@ -326,7 +361,8 @@ class FloatingWindowViewModelPhase2Test {
             generateReply = GenerateReplyUseCase(gateway, promptComposer, commits, clock, usageRepo),
             generateShare = generateShare,
             backgroundCoordinator = backgroundCoordinator,
-            coordinator = coordinator
+            coordinator = coordinator,
+            media = media
         )
 
         val effects = CopyOnWriteArrayList<FloatingEffect>()
@@ -345,7 +381,9 @@ class FloatingWindowViewModelPhase2Test {
             streamCallCount = { calls },
             effectJob = effectJob,
             usageEntries = usageEntries,
-            shareRequests = shareRequests
+            shareRequests = shareRequests,
+            media = media,
+            knowledgeSnapshot = knowledgeSnapshot
         )
     }
 
@@ -360,9 +398,9 @@ class FloatingWindowViewModelPhase2Test {
     @Test
     fun `removing a message can be undone back into its original slot`() {
         val h = createHarness()
-        h.vm.dispatch(FloatingIntent.CaptureMessage("第一句", MessageRole.OTHER))
-        h.vm.dispatch(FloatingIntent.CaptureMessage("第二句", MessageRole.SELF))
-        h.vm.dispatch(FloatingIntent.CaptureMessage("第三句", MessageRole.OTHER))
+        say(h, "第一句", MessageRole.OTHER)
+        say(h, "第二句", MessageRole.SELF)
+        say(h, "第三句", MessageRole.OTHER)
         val before = (h.vm.uiState.value.round as RoundState.Editing).messages
         val round = h.vm.uiState.value.round
 
@@ -388,7 +426,7 @@ class FloatingWindowViewModelPhase2Test {
     @Test
     fun `10A advisorNoteDraft never leaks across person switch empty removal or cancel`() {
         val h = createHarness()
-        h.vm.dispatch(FloatingIntent.CaptureMessage("刚加完班"))
+        say(h, "刚加完班")
         h.vm.dispatch(FloatingIntent.SetEditingAdvisorNote(true))
         h.vm.dispatch(FloatingIntent.UpdateAdvisorNoteDraft("仅针对安安的草稿"))
         h.vm.dispatch(FloatingIntent.UpdateShareMaterial("只属于安安的分享草稿"))
@@ -406,7 +444,7 @@ class FloatingWindowViewModelPhase2Test {
         assertTrue(h.vm.uiState.value.selectedShareGoals.isEmpty())
 
         // 新人物新捕获消息不得继承旧草稿
-        h.vm.dispatch(FloatingIntent.CaptureMessage("小鹿发来消息"))
+        say(h, "小鹿发来消息")
         val roundB = h.vm.uiState.value.round as RoundState.Editing
         assertEquals("", roundB.advisorNote)
 
@@ -419,7 +457,7 @@ class FloatingWindowViewModelPhase2Test {
         assertFalse(h.vm.uiState.value.editingAdvisorNote)
 
         // 取消编辑清空未确认草稿，重新打开编辑回填已确认备注
-        h.vm.dispatch(FloatingIntent.CaptureMessage("再聊一句"))
+        say(h, "再聊一句")
         h.vm.dispatch(FloatingIntent.UpdateAdvisorNoteDraft("已确认备注"))
         h.vm.dispatch(FloatingIntent.ConfirmAdvisorNote)
         assertEquals("", h.vm.uiState.value.advisorNoteDraft)
@@ -451,7 +489,7 @@ class FloatingWindowViewModelPhase2Test {
             }
         })
 
-        h.vm.dispatch(FloatingIntent.CaptureMessage("今天好累"))
+        say(h, "今天好累")
         h.vm.dispatch(FloatingIntent.GenerateReply)
         entered.await()
 
@@ -498,7 +536,7 @@ class FloatingWindowViewModelPhase2Test {
             }
         })
 
-        h.vm.dispatch(FloatingIntent.CaptureMessage("刚下班"))
+        say(h, "刚下班")
         h.vm.dispatch(FloatingIntent.GenerateReply)
         awaitTrue { h.vm.uiState.value.round is RoundState.Results && !h.vm.uiState.value.generating }
         val oldResults = h.vm.uiState.value.round as RoundState.Results
@@ -510,7 +548,6 @@ class FloatingWindowViewModelPhase2Test {
         h.vm.dispatch(FloatingIntent.RegenerateReply)
         enteredRegen.await()
         assertEquals("半截新卡", (h.vm.uiState.value.round as RoundState.Results).candidates.single().text)
-        assertTrue(h.vm.onCapturedMessage("生成期间收到的新消息"))
         h.vm.dispatch(FloatingIntent.StopGeneration)
         regenGate.complete(Unit)
         awaitTrue { !h.vm.uiState.value.generating }
@@ -519,8 +556,13 @@ class FloatingWindowViewModelPhase2Test {
         assertEquals(15, afterStop.candidates.size)
         assertTrue(afterStop.candidates.first().text.startsWith("old-"))
         assertEquals(oldSelected, afterStop.selectedId)
-        assertEquals(listOf("刚下班", "生成期间收到的新消息"), afterStop.capturedMessages.map { it.text })
-        assertEquals(PanelScreen.RESULTS, h.vm.uiState.value.screen)
+        // 停止后回到消息屏再追加一条：轮次里的消息随之增长，旧 15 卡与旧选中原样保留（指纹失配 ⇒ 过期）
+        say(h, "停止后补充的消息")
+        val afterAppend = h.vm.uiState.value.round as RoundState.Results
+        assertEquals(listOf("刚下班", "停止后补充的消息"), afterAppend.capturedMessages.map { it.text })
+        assertEquals(PanelScreen.MESSAGES, h.vm.uiState.value.screen)
+        assertTrue(afterAppend.isStale)
+        assertEquals(oldSelected, afterAppend.selectedId)
 
         // 换一批失败：也必须保留旧结果并给出错误提示
         h.vm.dispatch(FloatingIntent.RegenerateReply)
@@ -544,7 +586,7 @@ class FloatingWindowViewModelPhase2Test {
     @Test
     fun `11A single-select toggles on click while CopyCandidate auto-selects without toggling off`() = runBlocking {
         val h = createHarness()
-        h.vm.dispatch(FloatingIntent.CaptureMessage("晚上吃什么"))
+        say(h, "晚上吃什么")
         h.vm.dispatch(FloatingIntent.GenerateReply)
         awaitTrue { h.vm.uiState.value.round is RoundState.Results && !h.vm.uiState.value.generating }
 
@@ -583,7 +625,7 @@ class FloatingWindowViewModelPhase2Test {
             CommitResult.Success
         })
 
-        h.vm.dispatch(FloatingIntent.CaptureMessage("周末有空吗"))
+        say(h, "周末有空吗")
         h.vm.dispatch(FloatingIntent.GenerateReply)
         awaitTrue { h.vm.uiState.value.round is RoundState.Results && !h.vm.uiState.value.generating }
         val c0 = (h.vm.uiState.value.round as RoundState.Results).candidates[0]
@@ -611,32 +653,30 @@ class FloatingWindowViewModelPhase2Test {
     @Test
     fun `12A BackToMessages keeps results with captured messages and DiscardRound clears`() = runBlocking {
         val h = createHarness()
-        h.vm.dispatch(FloatingIntent.CaptureMessage("消息一"))
+        say(h, "消息一")
         h.vm.dispatch(FloatingIntent.UpdateAdvisorNoteDraft("温柔点"))
         h.vm.dispatch(FloatingIntent.ConfirmAdvisorNote)
         h.vm.dispatch(FloatingIntent.GenerateReply)
         awaitTrue { h.vm.uiState.value.round is RoundState.Results && !h.vm.uiState.value.generating }
         val results = h.vm.uiState.value.round as RoundState.Results
 
-        // RESULTS 下捕获新消息：静默追加并给轻提示，保留 RESULTS 与结果
-        assertTrue(h.vm.onCapturedMessage("消息二"))
-        assertEquals(PanelScreen.RESULTS, h.vm.uiState.value.screen)
+        // RESULTS 下截屏回传：带图消息追加进轮次（输入变了 ⇒ 过期），候选与选中原样保留
+        assertTrue(screenshot(h, "lb_chat_first.jpg"))
         val resultsAfterCapture = h.vm.uiState.value.round as RoundState.Results
         assertEquals(15, resultsAfterCapture.candidates.size)
         assertTrue(resultsAfterCapture.isStale)
-        assertEquals(listOf("消息一", "消息二"), resultsAfterCapture.capturedMessages.map { it.text })
-        assertEquals(
-            FloatingEffect.ShowMessage(FloatingWindowViewModel.CAPTURE_APPENDED_NOTICE),
-            h.effects.last()
-        )
+        assertEquals(listOf("消息一", "[图片]"), resultsAfterCapture.capturedMessages.map { it.text })
+        assertEquals("lb_chat_first.jpg", resultsAfterCapture.capturedMessages[1].mediaKey)
+        assertTrue(resultsAfterCapture.capturedMessages[1].hasMedia)
+        assertFalse(resultsAfterCapture.capturedMessages[0].hasMedia)
 
-        // 恢复返回消息：只切屏不降级——候选、选中、备注与消息全部原样留在 Results 里
+        // 返回消息：候选、选中、备注与消息全部原样留在 Results 里
         h.vm.dispatch(FloatingIntent.BackToMessages)
         assertEquals(PanelScreen.MESSAGES, h.vm.uiState.value.screen)
         val kept = h.vm.uiState.value.round as RoundState.Results
         assertEquals(resultsAfterCapture.candidates, kept.candidates)
         assertEquals("温柔点", kept.advisorNote)
-        assertEquals(listOf("消息一", "消息二"), kept.capturedMessages.map { it.text })
+        assertEquals(listOf("消息一", "[图片]"), kept.capturedMessages.map { it.text })
 
         // 结果候选是花钱生成的：回到消息屏后放弃仍要走一次确认
         h.vm.dispatch(FloatingIntent.DiscardRound)
@@ -649,15 +689,15 @@ class FloatingWindowViewModelPhase2Test {
     }
 
     @Test
-    fun `12A silent capture marks results stale and blocks next round until regenerated`() = runBlocking {
+    fun `12A a new screenshot marks results stale and blocks next round until regenerated`() = runBlocking {
         val h = createHarness()
-        h.vm.dispatch(FloatingIntent.CaptureMessage("消息一"))
+        say(h, "消息一")
         h.vm.dispatch(FloatingIntent.GenerateReply)
         awaitTrue { h.vm.uiState.value.round is RoundState.Results && !h.vm.uiState.value.generating }
         val first = h.vm.uiState.value.round as RoundState.Results
         h.vm.dispatch(FloatingIntent.ToggleSelectCandidate(first.candidates[0].id))
 
-        assertTrue(h.vm.onCapturedMessage("消息二"))
+        assertTrue(screenshot(h, "lb_chat_second.jpg"))
         val stale = h.vm.uiState.value.round as RoundState.Results
         assertTrue(stale.isStale)
         assertEquals(first.candidates[0].id, stale.selectedId)
@@ -668,7 +708,7 @@ class FloatingWindowViewModelPhase2Test {
         h.vm.dispatch(FloatingIntent.RegenerateReply)
         awaitTrue { h.vm.uiState.value.generating.not() && (h.vm.uiState.value.round as? RoundState.Results)?.isStale == false }
         val fresh = h.vm.uiState.value.round as RoundState.Results
-        assertEquals(listOf("消息一", "消息二"), fresh.capturedMessages.map { it.text })
+        assertEquals(listOf("消息一", "[图片]"), fresh.capturedMessages.map { it.text })
         assertEquals(2, h.streamCallCount())
 
         h.close()
@@ -693,7 +733,7 @@ class FloatingWindowViewModelPhase2Test {
             }
         })
         try {
-            h.vm.dispatch(FloatingIntent.CaptureMessage("周末有空吗"))
+            say(h, "周末有空吗")
             h.vm.dispatch(FloatingIntent.GenerateReply)
 
             // 第一块只解码出两个字符：屏上就该是这两个字
@@ -785,8 +825,8 @@ class FloatingWindowViewModelPhase2Test {
     @Test
     fun `editing messages in results keeps candidates and marks stale`() = runBlocking {
         val h = createHarness()
-        h.vm.dispatch(FloatingIntent.CaptureMessage("第一句", MessageRole.OTHER))
-        h.vm.dispatch(FloatingIntent.CaptureMessage("第二句", MessageRole.SELF))
+        say(h, "第一句", MessageRole.OTHER)
+        say(h, "第二句", MessageRole.SELF)
         h.vm.dispatch(FloatingIntent.GenerateReply)
         awaitTrue { h.vm.uiState.value.round is RoundState.Results && !h.vm.uiState.value.generating }
         val before = h.vm.uiState.value.round as RoundState.Results
@@ -831,7 +871,7 @@ class FloatingWindowViewModelPhase2Test {
     @Test
     fun `tap candidate selects and copies on first tap and only deselects on second tap`() = runBlocking {
         val h = createHarness()
-        h.vm.dispatch(FloatingIntent.CaptureMessage("晚上吃什么"))
+        say(h, "晚上吃什么")
         h.vm.dispatch(FloatingIntent.GenerateReply)
         awaitTrue { h.vm.uiState.value.round is RoundState.Results && !h.vm.uiState.value.generating }
         val c0 = (h.vm.uiState.value.round as RoundState.Results).candidates[0]
@@ -860,7 +900,7 @@ class FloatingWindowViewModelPhase2Test {
     @Test
     fun `next round commits the first candidate when nothing was selected`() = runBlocking {
         val h = createHarness()
-        h.vm.dispatch(FloatingIntent.CaptureMessage("周末有空吗"))
+        say(h, "周末有空吗")
         h.vm.dispatch(FloatingIntent.GenerateReply)
         awaitTrue { h.vm.uiState.value.round is RoundState.Results && !h.vm.uiState.value.generating }
         val first = (h.vm.uiState.value.round as RoundState.Results).candidates[0]
@@ -871,6 +911,217 @@ class FloatingWindowViewModelPhase2Test {
         coVerify(exactly = 1) { h.knowledge.commitRoundAndArchive(any(), any(), listOf(first.id)) }
 
         h.close()
+    }
+
+    // ═══════════════════ 一键截屏：带图消息增删撤销 / 孤儿回收 / 摘要回填 ═══════════════════
+
+    @Test
+    fun `screenshot appends an image message and toggles capturingScreenshot while in flight`() {
+        val h = createHarness()
+        try {
+            assertFalse("空闲时不在截屏中", h.vm.uiState.value.capturingScreenshot)
+
+            h.vm.onScreenshotCaptureStateChanged(true)
+            assertTrue(h.vm.uiState.value.capturingScreenshot)
+
+            assertTrue(screenshot(h, "lb_chat_a.jpg"))
+            val round = h.vm.uiState.value.round as RoundState.Editing
+            assertEquals(FloatingWindowViewModel.SCREENSHOT_MESSAGE_TEXT, round.messages.single().text)
+            assertEquals("lb_chat_a.jpg", round.messages.single().mediaKey)
+            assertNull("摘要要等模型生成后才有", round.messages.single().mediaSummary)
+            assertEquals(MessageRole.OTHER, round.messages.single().role)
+            assertEquals(PanelScreen.MESSAGES, h.vm.uiState.value.screen)
+
+            h.vm.onScreenshotCaptureStateChanged(false)
+            assertFalse(h.vm.uiState.value.capturingScreenshot)
+        } finally {
+            h.close()
+        }
+    }
+
+    @Test
+    fun `screenshot failure clears capturing state and surfaces the message`() {
+        val h = createHarness()
+        try {
+            h.vm.onScreenshotCaptureStateChanged(true)
+            h.vm.onScreenshotCaptureFailed("截屏采集需要 Android 11 及以上系统")
+            assertFalse(h.vm.uiState.value.capturingScreenshot)
+            assertEquals("截屏采集需要 Android 11 及以上系统", h.vm.uiState.value.lastError)
+            assertEquals("失败的截屏不往轮次里塞消息", RoundState.Empty, h.vm.uiState.value.round)
+        } finally {
+            h.close()
+        }
+    }
+
+    @Test
+    fun `screenshot without an active person is rejected and the image is recycled immediately`() = runBlocking {
+        val h = createHarness()
+        try {
+            // 知识库里一个人都不剩：选择再怎么回落也解析不出人物
+            h.selectedPersonFlow.value = null
+            h.knowledgeSnapshot.value = KnowledgeSnapshot(emptyList(), null)
+            awaitTrue { h.vm.uiState.value.activePerson == null }
+            h.vm.onScreenshotCaptureStateChanged(true)
+            assertFalse(screenshot(h, "lb_chat_orphan.jpg"))
+            assertEquals(FloatingWindowViewModel.NO_ACTIVE_PERSON_NOTICE, h.vm.uiState.value.pendingCaptureNotice)
+            assertEquals(RoundState.Empty, h.vm.uiState.value.round)
+            // 图在取屏时已落盘：没人认领就必须立刻回收，不等周期清理的 5 分钟宽限
+            awaitTrue { (h.media as RecordingMediaStore).discarded.isNotEmpty() }
+            assertEquals(listOf(listOf("lb_chat_orphan.jpg")), (h.media as RecordingMediaStore).discarded)
+        } finally {
+            h.close()
+        }
+    }
+
+    @Test
+    fun `round fingerprint changes when a message gains loses or swaps its media`() {
+        val base = CapturedMessage(id = "m1", role = MessageRole.OTHER, text = "[图片]")
+        val withoutImage = roundFingerprint(listOf(base), "")
+        assertEquals(withoutImage, roundFingerprint(listOf(base.copy(mediaKey = null)), ""))
+        val withImage = roundFingerprint(listOf(base.copy(mediaKey = "lb_chat_1.jpg")), "")
+        assertNotEquals("带图与否必须改变指纹", withoutImage, withImage)
+        assertNotEquals("换一张图必须改变指纹", withImage, roundFingerprint(listOf(base.copy(mediaKey = "lb_chat_2.jpg")), ""))
+        // mediaSummary 不参与指纹：摘要回填发生在归档那一刻，不该把刚生成的候选判成过期
+        assertEquals(withImage, roundFingerprint(listOf(base.copy(mediaKey = "lb_chat_1.jpg", mediaSummary = "摘要")), ""))
+    }
+
+    @Test
+    fun `removing an image message keeps the file until the undo window expires then recycles it`() = runBlocking {
+        val h = createHarness()
+        try {
+            assertTrue(screenshot(h, "lb_chat_undo.jpg"))
+            val image = (h.vm.uiState.value.round as RoundState.Editing).messages.single()
+
+            h.vm.dispatch(FloatingIntent.RemoveMessage(image.id))
+            assertEquals(RoundState.Empty, h.vm.uiState.value.round)
+            assertEquals("撤销窗口内不回收", 0, (h.media as RecordingMediaStore).discarded.size)
+
+            // 撤销：消息原样回到轮次，图始终没被回收
+            h.vm.dispatch(FloatingIntent.UndoRemoveMessage)
+            assertEquals(listOf(image), (h.vm.uiState.value.round as RoundState.Editing).messages)
+            assertNull(h.vm.uiState.value.pendingMessageRemoval)
+
+            // 再删一次并等撤销窗口过期：这张图再无人引用，交给媒体库回收
+            h.vm.dispatch(FloatingIntent.RemoveMessage(image.id))
+            awaitTrue { (h.media as RecordingMediaStore).discarded.isNotEmpty() }
+            assertEquals(listOf(listOf("lb_chat_undo.jpg")), (h.media as RecordingMediaStore).discarded)
+            assertNull(h.vm.uiState.value.pendingMessageRemoval)
+        } finally {
+            h.close()
+        }
+    }
+
+    @Test
+    fun `discarding a round recycles every image it still holds`() = runBlocking {
+        val h = createHarness()
+        try {
+            assertTrue(screenshot(h, "lb_chat_d1.jpg"))
+            assertTrue(screenshot(h, "lb_chat_d2.jpg"))
+            assertEquals(2, (h.vm.uiState.value.round as RoundState.Editing).messages.size)
+
+            h.vm.dispatch(FloatingIntent.DiscardRound)
+            assertEquals(RoundState.Empty, h.vm.uiState.value.round)
+            awaitTrue { (h.media as RecordingMediaStore).discarded.isNotEmpty() }
+            assertEquals(
+                listOf(listOf("lb_chat_d1.jpg", "lb_chat_d2.jpg")),
+                (h.media as RecordingMediaStore).discarded
+            )
+        } finally {
+            h.close()
+        }
+    }
+
+    @Test
+    fun `deleting one image does not recycle an image still used by a sibling message`() = runBlocking {
+        val h = createHarness()
+        try {
+            // 两条消息共用同一张图（删了又撤销再截同一 key 的极端情形）：删掉其一不应回收
+            assertTrue(screenshot(h, "lb_chat_shared.jpg"))
+            assertTrue(screenshot(h, "lb_chat_shared.jpg"))
+            val messages = (h.vm.uiState.value.round as RoundState.Editing).messages
+
+            h.vm.dispatch(FloatingIntent.RemoveMessage(messages[0].id))
+            awaitTrue { h.vm.uiState.value.pendingMessageRemoval == null }
+            // 给异步回收一个执行机会；共用图仍在轮次里，不应有任何回收
+            delay(50)
+            assertTrue("仍有消息引用这张图，不许回收", (h.media as RecordingMediaStore).discarded.isEmpty())
+            assertEquals(listOf(messages[1]), (h.vm.uiState.value.round as RoundState.Editing).messages)
+        } finally {
+            h.close()
+        }
+    }
+
+    @Test
+    fun `switching person recycles the images of the round that no longer belongs to anyone`() = runBlocking {
+        val h = createHarness()
+        try {
+            assertTrue(screenshot(h, "lb_chat_p1.jpg"))
+            assertTrue(screenshot(h, "lb_chat_p2.jpg"))
+            assertEquals(2, (h.vm.uiState.value.round as RoundState.Editing).messages.size)
+
+            h.selectedPersonFlow.value = personB
+            awaitTrue { h.vm.uiState.value.activePerson?.id == personB }
+            assertEquals(RoundState.Empty, h.vm.uiState.value.round)
+            awaitTrue { (h.media as RecordingMediaStore).discarded.isNotEmpty() }
+            assertEquals(listOf(listOf("lb_chat_p1.jpg", "lb_chat_p2.jpg")), (h.media as RecordingMediaStore).discarded)
+        } finally {
+            h.close()
+        }
+    }
+
+    @Test
+    fun `next round backfills image summaries onto image messages in order before archiving`() = runBlocking {
+        val replyWithSummaries = buildReplyJson("sum").trim().trimEnd('}') +
+            ",\"image_summaries\":[\"第一张图的摘要\",\"第二张图的摘要\"]}"
+        val h = createHarness(streamProvider = { flow { emit(StreamEvent.Complete(replyWithSummaries)) } })
+        try {
+            say(h, "先聊一句")
+            assertTrue(screenshot(h, "lb_chat_s1.jpg"))
+            assertTrue(screenshot(h, "lb_chat_s2.jpg"))
+            val texts = (h.vm.uiState.value.round as RoundState.Editing).messages.map { it.text }
+            assertEquals(listOf("先聊一句", "[图片]", "[图片]"), texts)
+
+            h.vm.dispatch(FloatingIntent.GenerateReply)
+            awaitTrue { h.vm.uiState.value.round is RoundState.Results && !h.vm.uiState.value.generating }
+            val results = h.vm.uiState.value.round as RoundState.Results
+            assertNull("本轮必须以完成收口，lastError=${h.vm.uiState.value.lastError}", h.vm.uiState.value.lastError)
+            assertEquals(listOf("第一张图的摘要", "第二张图的摘要"), results.imageSummaries)
+            assertNull("摘要只回填在归档那份拷贝上，屏上消息不变", results.capturedMessages[1].mediaSummary)
+
+            h.vm.dispatch(FloatingIntent.NextRound)
+            awaitTrue { !h.vm.uiState.value.committingRound && h.vm.uiState.value.round == RoundState.Empty }
+
+            val archived = slot<List<CapturedMessage>>()
+            coVerify(exactly = 1) { h.knowledge.commitRoundAndArchive(any(), capture(archived), any()) }
+            assertEquals(null, archived.captured[0].mediaSummary)
+            assertEquals("第一张图的摘要", archived.captured[1].mediaSummary)
+            assertEquals("第二张图的摘要", archived.captured[2].mediaSummary)
+            assertEquals("lb_chat_s1.jpg", archived.captured[1].mediaKey)
+            assertEquals("lb_chat_s2.jpg", archived.captured[2].mediaKey)
+        } finally {
+            h.close()
+        }
+    }
+
+    @Test
+    fun `fewer summaries than images leaves the extra images without a summary`() = runBlocking {
+        val replyWithOneSummary = buildReplyJson("one").trim().trimEnd('}') + ",\"image_summaries\":[\"只有第一张\"]}"
+        val h = createHarness(streamProvider = { flow { emit(StreamEvent.Complete(replyWithOneSummary)) } })
+        try {
+            assertTrue(screenshot(h, "lb_chat_x1.jpg"))
+            assertTrue(screenshot(h, "lb_chat_x2.jpg"))
+            h.vm.dispatch(FloatingIntent.GenerateReply)
+            awaitTrue { h.vm.uiState.value.round is RoundState.Results && !h.vm.uiState.value.generating }
+            h.vm.dispatch(FloatingIntent.NextRound)
+            awaitTrue { !h.vm.uiState.value.committingRound && h.vm.uiState.value.round == RoundState.Empty }
+
+            val archived = slot<List<CapturedMessage>>()
+            coVerify(exactly = 1) { h.knowledge.commitRoundAndArchive(any(), capture(archived), any()) }
+            assertEquals("只有第一张", archived.captured[0].mediaSummary)
+            assertNull("没有第二条摘要可挂", archived.captured[1].mediaSummary)
+        } finally {
+            h.close()
+        }
     }
 
     // ═══════════════════ 有事分享：立即进结果面板 / 中途返回标签页 ═══════════════════

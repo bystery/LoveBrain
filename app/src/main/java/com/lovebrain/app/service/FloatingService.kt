@@ -9,7 +9,6 @@ import android.content.Intent
 import android.os.Build
 import android.os.IBinder
 import android.os.PersistableBundle
-import android.os.SystemClock
 import android.widget.Toast
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.DisposableEffect
@@ -24,12 +23,15 @@ import androidx.savedstate.SavedStateRegistryOwner
 import com.lovebrain.app.AppConfig
 import com.lovebrain.app.core.designsystem.OverlayTextToolbarHost
 import com.lovebrain.app.core.designsystem.rememberOverlayTextToolbar
-import com.lovebrain.app.domain.port.CaptureMessageBusPort
+import com.lovebrain.app.domain.port.ScreenshotCapturePort
+import com.lovebrain.app.domain.port.ScreenshotCaptureResult
 import com.lovebrain.app.domain.port.SettingsStorePort
 import com.lovebrain.app.util.L
+import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.Job
+import kotlinx.coroutines.NonCancellable
 import kotlinx.coroutines.SupervisorJob
 import kotlinx.coroutines.cancel
 import kotlinx.coroutines.delay
@@ -37,20 +39,8 @@ import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asStateFlow
 import kotlinx.coroutines.launch
+import kotlinx.coroutines.withContext
 import org.koin.android.ext.android.inject
-
-/** 捕获洪峰去重纯函数：仅拦截 <=300ms 内同一文本的系统连发，不同文本一律放行 */
-internal object ClipBurstDedup {
-    val windowMs: Long get() = AppConfig.BURST_DEDUP_WINDOW_MS
-
-    fun isBurstDuplicate(
-        text: String,
-        previousText: String?,
-        nowMs: Long,
-        previousMs: Long,
-        windowMs: Long = AppConfig.BURST_DEDUP_WINDOW_MS
-    ): Boolean = text == previousText && nowMs - previousMs <= windowMs
-}
 
 /**
  * 把一条军师回复写进剪贴板，并标成敏感内容（抑制系统自己的剪贴板预览提示）。
@@ -76,7 +66,7 @@ internal fun copyReplyToClipboard(context: Context, text: String) {
  *
  * 通过端口与外围协作，避免与 ui/viewmodel/data 循环依赖：
  * - 偏好读写走 [SettingsStorePort]
- * - 消息订阅走 [CaptureMessageBusPort]
+ * - 一键截屏走 [ScreenshotCapturePort]（隐藏→取屏→恢复由本服务编排，见 [captureScreenshot]）
  * - Compose 渲染与事件分发走 [OverlayContentRenderer]（由 DI 装配注入）
  */
 class FloatingService : Service(), LifecycleOwner, ViewModelStoreOwner, SavedStateRegistryOwner {
@@ -92,6 +82,9 @@ class FloatingService : Service(), LifecycleOwner, ViewModelStoreOwner, SavedSta
         const val ACTION_STOP = "com.lovebrain.app.action.STOP_FLOATING"
         const val ACTION_TEMP_HIDE = "com.lovebrain.app.action.TEMP_HIDE"
         const val ACTION_RESTORE = "com.lovebrain.app.action.RESTORE"
+
+        /** 截屏前悬浮窗瞬隐后，留给系统把「窗口已移除」这一帧提交出去的时间 */
+        private const val SCREENSHOT_HIDE_SETTLE_MS = 120L
 
         @Volatile
         var instance: FloatingService? = null
@@ -129,7 +122,7 @@ class FloatingService : Service(), LifecycleOwner, ViewModelStoreOwner, SavedSta
     }
 
     private val settings: SettingsStorePort by inject()
-    private val messageBus: CaptureMessageBusPort by inject()
+    private val screenshotCapture: ScreenshotCapturePort by inject()
     private val renderer: OverlayContentRenderer by inject()
 
     private val lifecycleRegistry = LifecycleRegistry(this)
@@ -148,11 +141,10 @@ class FloatingService : Service(), LifecycleOwner, ViewModelStoreOwner, SavedSta
     private lateinit var panel: OverlayPanelWindow
 
     private var idleJob: Job? = null
-    private var lastClipText: String? = null
-    private var lastClipTime = 0L
+    /** 在途的那一次截屏；非空即「截屏进行中」，同时是防重入闸与取消句柄 */
+    private var screenshotJob: Job? = null
 
     override fun onBind(intent: Intent?): IBinder? = null
-
     override fun onStartCommand(intent: Intent?, flags: Int, startId: Int): Int {
         when (intent?.action) {
             ACTION_STOP -> {
@@ -178,7 +170,6 @@ class FloatingService : Service(), LifecycleOwner, ViewModelStoreOwner, SavedSta
 
     override fun onCreate() {
         super.onCreate()
-        val sessionStart = SystemClock.uptimeMillis()
         instance = this
         L.init(this)
         L.w("=== FloatingService onCreate ===")
@@ -219,16 +210,6 @@ class FloatingService : Service(), LifecycleOwner, ViewModelStoreOwner, SavedSta
             }
         )
 
-        scope.launch {
-            messageBus.capturedMessages.collect { event ->
-                if (event.uptimeMillis < sessionStart) return@collect
-                val stored = addClipIfNew(event.text)
-                if (stored && bubble.isPresent) {
-                    bubble.markCaptured()
-                }
-            }
-        }
-
         showBubble()
         lifecycleRegistry.currentState = Lifecycle.State.STARTED
         lifecycleRegistry.currentState = Lifecycle.State.RESUMED
@@ -242,6 +223,9 @@ class FloatingService : Service(), LifecycleOwner, ViewModelStoreOwner, SavedSta
         L.w("=== FloatingService onDestroy ===")
         instance = null
         setWindowState(WindowState.STOPPED)
+        // 截屏在途时服务被销毁：取消在途任务。窗口状态已置 STOPPED，协程稍后在 finally 里据此跳过恢复
+        screenshotJob?.cancel()
+        screenshotJob = null
         bubble.cancelAnimation()
         panel.cancelExitAnimation()
         bubble.remove()
@@ -265,16 +249,70 @@ class FloatingService : Service(), LifecycleOwner, ViewModelStoreOwner, SavedSta
         }
     }
 
-    private fun addClipIfNew(text: String?): Boolean {
-        if (text.isNullOrEmpty()) return false
-        val now = SystemClock.uptimeMillis()
-        if (ClipBurstDedup.isBurstDuplicate(text, lastClipText, now, lastClipTime)) return false
-        val accepted = renderer.onCapturedMessage(text)
-        if (accepted) {
-            lastClipText = text
-            lastClipTime = now
+    /**
+     * 一键截屏编排：瞬隐 → 等一帧提交 → 取屏落盘 → **无论成败都恢复** → 回传。
+     *
+     * 防重入靠 [screenshotJob]：上一次还没走完时再次点击直接忽略，不会叠出两次取屏、
+     * 也不会让两次恢复互相把对方刚立起来的窗口状态盖掉。
+     *
+     * 瞬隐**不复用**用户主动的「临时隐藏」（[WindowState.TEMP_HIDDEN]）：那是个会停留的稳态，
+     * 而这里只是取屏期间的一瞬。窗口状态在瞬隐期间保持不动（对 [windowStateFlow] 的订阅者来说
+     * 悬浮窗没有「消失」过），只把窗口设为不可见；恢复时以**当下**的窗口状态为准，
+     * 取屏期间若用户经外部 Intent 临时隐藏了悬浮窗，不会被这里强行亮回。
+     *
+     * CancellationException 必须原样抛出，但恢复动作放在 `finally` 里，取消路径同样会把面板还回去。
+     */
+    private fun captureScreenshot() {
+        if (screenshotJob?.isActive == true) {
+            L.w("screenshot ignored: capture already in flight")
+            return
         }
-        return accepted
+        // 截屏由面板上的按键发起，所以面板此刻一定在屏上、窗口状态一定是 VISIBLE_PANEL
+        renderer.onScreenshotCaptureStateChanged(true)
+        screenshotJob = scope.launch {
+            try {
+                // 先释放输入：面板带着焦点/IME 消失会让宿主 App 的输入法悬空
+                panel.releaseInput("screenshot")
+                panel.hideInstantly()
+                bubble.hideForTempHidden()
+                // 等约 120ms 让「窗口已移除」这一帧真正提交，否则截屏会把悬浮窗自己拍进去
+                delay(SCREENSHOT_HIDE_SETTLE_MS)
+                when (val result = screenshotCapture.captureScreen()) {
+                    is ScreenshotCaptureResult.Success -> renderer.onCapturedScreenshot(result.mediaKey)
+                    is ScreenshotCaptureResult.Failure -> {
+                        L.w("screenshot failed: reason=${result.reason}")
+                        renderer.onScreenshotCaptureFailed(result.userMessage)
+                    }
+                }
+            } catch (e: CancellationException) {
+                throw e
+            } catch (e: Exception) {
+                L.w("screenshot capture threw: ${e::class.simpleName}")
+                renderer.onScreenshotCaptureFailed("截屏失败，请重试")
+            } finally {
+                withContext(NonCancellable) {
+                    screenshotJob = null
+                    restoreAfterScreenshot()
+                }
+            }
+        }
+    }
+
+    /**
+     * 截屏收尾：把瞬隐掉的面板还回去，并解除「截屏中」标记（成、败、取消三条路都走这里）。
+     * 以当下的窗口状态为准：取屏期间用户若已把面板收起成球、或临时隐藏，就尊重那个结果。
+     * 调用方已把 [screenshotJob] 置空（防重入闸随之打开），这里只管窗口。
+     */
+    private suspend fun restoreAfterScreenshot() {
+        when (windowState) {
+            // 面板被瞬隐时 isShowing 已置 false，球却仍让位给面板（GONE）：必须把面板真正 present 回来
+            WindowState.VISIBLE_PANEL -> if (panel.isPresent) panel.present(restorePosition = true)
+            WindowState.VISIBLE_BUBBLE -> if (bubble.isPresent) bubble.restoreAfterTempHidden()
+            // 用户已临时隐藏 / 服务已停：不替用户把窗亮回来
+            WindowState.TEMP_HIDDEN, WindowState.STOPPED -> Unit
+        }
+        renderer.onScreenshotCaptureStateChanged(false)
+        resetIdleTimer()
     }
 
     private fun tempHide() {
@@ -359,6 +397,7 @@ class FloatingService : Service(), LifecycleOwner, ViewModelStoreOwner, SavedSta
                         panel.releaseInput("close_window")
                         stopSelf()
                     },
+                    onCaptureScreenshot = ::captureScreenshot,
                     maxHeightCapPx = { panel.currentMaxHeightCapPx }
                 )
             )

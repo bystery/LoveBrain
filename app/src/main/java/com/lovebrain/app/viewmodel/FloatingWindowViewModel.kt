@@ -7,6 +7,7 @@ import com.lovebrain.app.domain.port.CaptureRuntimePort
 import com.lovebrain.app.domain.port.GuideCacheRepository
 import com.lovebrain.app.domain.port.KnowledgeRepository
 import com.lovebrain.app.domain.port.PersonContextRepository
+import com.lovebrain.app.domain.port.PrivateMediaStorePort
 import com.lovebrain.app.domain.port.ProfileRepository
 import com.lovebrain.app.domain.port.ProviderRepository
 import com.lovebrain.app.domain.port.ReplyCandidateRepository
@@ -77,8 +78,9 @@ import java.util.UUID
  * - 4 屏（INITIAL / MESSAGES / RESULTS / SETTINGS）+ SharePhase（IDLE / TAGS / RESULTS）；
  * - 01_reply 真流式：一开始生成就切结果屏，正在吐字的那条经 `streamingCandidate` 逐字直出，
  *   闭合一条进一条候选并带实时进度与停止，「换一批」真重调（失败/停止保留旧结果）；
- * - 单选/复制自动单选（普通点击可取消）、恢复返回消息/放弃本轮、RESULTS/SETTINGS 静默捕获追加；
- * - NextRound 独占持久化且防重入（选中候选归档 + 写入真实对话流水并触发 10/20 轮后台）；
+ * - 单选/复制自动单选（普通点击可取消）、恢复返回消息/放弃本轮；
+ * - 一键截屏：带图消息增删撤销，删掉且撤销窗口过期/放弃轮次/换人时回收这张图（孤儿回收）；
+ * - NextRound 独占持久化且防重入（选中候选归档 + 把 `imageSummaries` 按序回填到带图消息 + 写入真实对话流水并触发 10/20 轮后台）；
  * - SETTINGS 屏包含独立「持续意图」草稿/开关/保存回执，持久化并透传至 01_reply INTENTION。
  */
 class FloatingWindowViewModel(
@@ -99,6 +101,7 @@ class FloatingWindowViewModel(
     private val generateShare: GenerateShareUseCase,
     private val backgroundCoordinator: BackgroundKnowledgeCoordinator,
     private val coordinator: ForegroundOperationCoordinator,
+    private val media: PrivateMediaStorePort,
     appScope: CoroutineScope? = null
 ) {
     private val scope = CoroutineScope(SupervisorJob() + Dispatchers.Main.immediate)
@@ -123,7 +126,6 @@ class FloatingWindowViewModel(
     private var screenBeforeSettings = PanelScreen.INITIAL
     private var replyPreview: ReplyPreview? = null
     private var activeReplyRequestId: GenerationId? = null
-    private val pendingCapturedDuringCommit = mutableListOf<PendingCaptured>()
     /** 撤销条的超时任务：换一条待撤销记录时取消旧的，人物/轮次作废时也取消 */
     private var removalExpiryJob: Job? = null
 
@@ -131,11 +133,6 @@ class FloatingWindowViewModel(
         val id: GenerationId,
         val originalRound: RoundState,
         val originalScreen: PanelScreen
-    )
-
-    private data class PendingCaptured(
-        val personId: PersonId,
-        val message: CapturedMessage
     )
 
     init {
@@ -160,6 +157,13 @@ class FloatingWindowViewModel(
                 snap to ResolveContext.person(snap, recent)
             }.collect { (snap, resolved) ->
                 val prevId = _uiState.value.activePerson?.id
+                // 旧轮次若不属于即将登场的人物就会被整体清空：趁它还在，先把它的图记下来待回收
+                val roundDropped = when (val r = _uiState.value.round) {
+                    RoundState.Empty -> false
+                    is RoundState.Editing -> !ResolveContext.roundCanAccept(r.context, resolved?.id)
+                    is RoundState.Results -> !ResolveContext.roundCanAccept(r.context, resolved?.id)
+                }
+                val imagesOfDroppedRound = if (roundDropped) _uiState.value.round.roundMessages else emptyList()
                 _uiState.update { state ->
                     // 换人物后若原轮次不属于当前人物则自动清空，防跨人污染（含 advisorNoteDraft）
                     val roundValid = when (val r = state.round) {
@@ -194,7 +198,7 @@ class FloatingWindowViewModel(
                 if (resolved?.id != prevId) {
                     // 换人 = 旧人物身上的一切在途生成都作废：不取消的话回包仍是「当前租约」，
                     // 会把旧人物的候选/分享建议盖到新人物脸上
-                    pendingCapturedDuringCommit.clear()
+                    recycleImages(emptyList(), imagesOfDroppedRound)
                     removalExpiryJob?.cancel()
                     stopForegroundOperations()
                     observePersonArtifacts(resolved?.id)
@@ -264,13 +268,43 @@ class FloatingWindowViewModel(
 
     fun onPanelOpened() = settings.refresh()
 
-    fun onCapturedMessage(text: String): Boolean {
-        val trimmed = text.trim()
-        if (trimmed.isEmpty()) {
-            L.w("capture dropped: blank text")
+    /**
+     * 截屏成功回传：把这张图作为本轮的带图消息追加进去。
+     *
+     * 面板是用户点「截屏」的那一屏，取屏期间界面没换过屏，所以这里**不是**静默追加：
+     * 停掉在途回复（输入变了，旧候选作废），落到消息屏，与手打输入走同一条追加路径。
+     *
+     * 被拒绝时返回 false 并**立刻回收这张图**：图在取屏那一刻就已落盘，而它拍的很可能是
+     * 别人的聊天画面——没人认领就不许在私密目录里多留一秒，不等周期清理。
+     */
+    fun onCapturedScreenshot(mediaKey: String): Boolean {
+        val person = _uiState.value.activePerson
+        if (person == null) {
+            L.w("screenshot dropped: no active person")
+            recycleImages(emptyList(), listOf(capturedImage(mediaKey)))
+            _uiState.update { it.copy(pendingCaptureNotice = NO_ACTIVE_PERSON_NOTICE) }
+            _effects.tryEmit(FloatingEffect.ShowMessage(NO_ACTIVE_PERSON_NOTICE))
             return false
         }
-        return captureMessage(trimmed, MessageRole.OTHER)
+        if (_uiState.value.committingRound) {
+            L.w("screenshot dropped: round is committing")
+            recycleImages(emptyList(), listOf(capturedImage(mediaKey)))
+            _effects.tryEmit(FloatingEffect.ShowMessage(CAPTURE_BLOCKED_NOTICE))
+            return false
+        }
+        appendMessage(SCREENSHOT_MESSAGE_TEXT, MessageRole.OTHER, mediaKey)
+        return true
+    }
+
+    private fun capturedImage(mediaKey: String): CapturedMessage =
+        CapturedMessage(id = "", role = MessageRole.OTHER, text = SCREENSHOT_MESSAGE_TEXT, mediaKey = mediaKey)
+
+    fun onScreenshotCaptureStateChanged(capturing: Boolean) {
+        _uiState.update { it.copy(capturingScreenshot = capturing) }
+    }
+
+    fun onScreenshotCaptureFailed(message: String) {
+        _uiState.update { it.copy(capturingScreenshot = false, lastError = message) }
     }
 
     fun dispose() {
@@ -304,11 +338,7 @@ class FloatingWindowViewModel(
                 if (_uiState.value.committingRound) return
                 val text = _uiState.value.inputDraft.trim()
                 if (text.isEmpty()) _effects.tryEmit(FloatingEffect.ShowMessage("请输入一条消息。"))
-                else appendManualMessage(text, intent.role)
-            }
-            is FloatingIntent.CaptureMessage -> {
-                val text = intent.text.trim()
-                if (text.isNotEmpty()) captureMessage(text, intent.role)
+                else appendMessage(text, intent.role, mediaKey = null)
             }
             is FloatingIntent.ToggleMessageRole -> {
                 if (_uiState.value.committingRound || coordinator.isBusy(ForegroundOperationCoordinator.OperationType.REPLY)) {
@@ -327,7 +357,8 @@ class FloatingWindowViewModel(
                 val index = messages.indexOfFirst { it.id == intent.messageId }
                 if (index < 0) return
                 // 先记下这一条与它的位置，撤销时原样放回；删掉最后一条会让轮次归 Empty，
-                // 所以待撤销记录放在 UiState 而不是轮次里
+                // 所以待撤销记录放在 UiState 而不是轮次里。
+                // 带图消息：图不随「删」立刻回收——撤销窗口（[REMOVAL_UNDO_WINDOW_MS]）过了才回收
                 scheduleRemovalExpiry(messages[index], index)
                 updateRoundMessages { list ->
                     list.filterNot { it.id == intent.messageId }
@@ -531,6 +562,7 @@ class FloatingWindowViewModel(
     /** 真正执行「放弃本轮」：清空候选与消息、作废在途生成、回到初始屏 */
     private fun discardRoundNow() {
         stopReplyGeneration()
+        recycleImages(emptyList(), _uiState.value.round.roundMessages)
         clearPendingRemoval()
         if (_uiState.value.screen == PanelScreen.SETTINGS) {
             screenBeforeSettings = PanelScreen.INITIAL
@@ -577,14 +609,26 @@ class FloatingWindowViewModel(
         }
     }
 
-    private fun appendManualMessage(text: String, role: MessageRole) {
+    /**
+     * 往本轮追加一条消息——手打输入与截屏图片共用这一条路。
+     * 输入变了，在途的回复作废；消息落到消息屏上，与它来自哪一屏无关。
+     * [mediaKey] 非空即带图消息，[text] 是它在对话里的占位文案。
+     */
+    private fun appendMessage(text: String, role: MessageRole, mediaKey: String?) {
         val person = _uiState.value.activePerson
         if (person == null) {
+            // 没有当前人物就没人认领这条消息；带图的那张已落盘，同样立刻回收
+            mediaKey?.let { recycleImages(emptyList(), listOf(capturedImage(it))) }
             _effects.tryEmit(FloatingEffect.ShowMessage(NO_ACTIVE_PERSON_NOTICE))
             return
         }
         stopReplyGeneration()
-        val msg = newCapturedMessage(text, role)
+        val msg = CapturedMessage(
+            id = "msg_${UUID.randomUUID().toString().take(8)}",
+            role = role,
+            text = text,
+            mediaKey = mediaKey
+        )
         _uiState.update { state ->
             val nextRound = appendIntoRound(state.round, person.id, msg)
             state.copy(
@@ -596,71 +640,6 @@ class FloatingWindowViewModel(
                 lastError = null
             )
         }
-    }
-
-    private fun captureMessage(text: String, role: MessageRole): Boolean {
-        val person = _uiState.value.activePerson
-        if (person == null) {
-            L.w("capture dropped: no active person len=${text.length}")
-            _uiState.update { it.copy(pendingCaptureNotice = NO_ACTIVE_PERSON_NOTICE) }
-            _effects.tryEmit(FloatingEffect.ShowMessage(NO_ACTIVE_PERSON_NOTICE))
-            return false
-        }
-        val msg = newCapturedMessage(text, role)
-        val currentState = _uiState.value
-        if (currentState.committingRound) {
-            pendingCapturedDuringCommit.add(PendingCaptured(person.id, msg))
-            _effects.tryEmit(FloatingEffect.ShowMessage(CAPTURE_APPENDED_NOTICE))
-            return true
-        }
-
-        val silentScreen = currentState.screen == PanelScreen.RESULTS || currentState.screen == PanelScreen.SETTINGS
-        if (!silentScreen) {
-            stopReplyGeneration()
-        }
-        if (currentState.screen == PanelScreen.SETTINGS && currentState.round == RoundState.Empty && screenBeforeSettings == PanelScreen.INITIAL) {
-            screenBeforeSettings = PanelScreen.MESSAGES
-        }
-        _uiState.update { state ->
-            val nextRound = if (silentScreen) {
-                when (val r = state.round) {
-                    is RoundState.Results -> {
-                        if (ResolveContext.roundCanAccept(r.context, person.id)) {
-                            r.copy(capturedMessages = r.capturedMessages + msg)
-                        } else {
-                            newEditingRound(person.id, msg)
-                        }
-                    }
-                    is RoundState.Editing -> appendIntoRound(r, person.id, msg)
-                    RoundState.Empty -> newEditingRound(person.id, msg)
-                }
-            } else {
-                appendIntoRound(state.round, person.id, msg)
-            }
-            state.copy(
-                round = nextRound,
-                screen = if (silentScreen) state.screen else PanelScreen.MESSAGES,
-                advisorNoteDraft = if (silentScreen && state.round !is RoundState.Empty) state.advisorNoteDraft else "",
-                editingAdvisorNote = if (silentScreen && state.round !is RoundState.Empty) state.editingAdvisorNote else false,
-                lastError = if (silentScreen) state.lastError else null
-            )
-        }
-        if (silentScreen) {
-            replyPreview = replyPreview?.let { preview ->
-                val updatedOriginal = when (val orig = preview.originalRound) {
-                    is RoundState.Results -> if (ResolveContext.roundCanAccept(orig.context, person.id)) {
-                        orig.copy(capturedMessages = orig.capturedMessages + msg)
-                    } else orig
-                    is RoundState.Editing -> if (ResolveContext.roundCanAccept(orig.context, person.id)) {
-                        orig.copy(messages = orig.messages + msg)
-                    } else orig
-                    RoundState.Empty -> orig
-                }
-                preview.copy(originalRound = updatedOriginal)
-            }
-            _effects.tryEmit(FloatingEffect.ShowMessage(CAPTURE_APPENDED_NOTICE))
-        }
-        return true
     }
 
     /**
@@ -692,9 +671,6 @@ class FloatingWindowViewModel(
             messages = listOf(msg),
             advisorNote = ""
         )
-
-    private fun newCapturedMessage(text: String, role: MessageRole): CapturedMessage =
-        CapturedMessage(id = "msg_${UUID.randomUUID().toString().take(8)}", role = role, text = text)
 
     /**
      * 就地改轮次的消息列表：Editing 改 `messages`，Results 改 `capturedMessages` 且**保留候选与选中**
@@ -742,27 +718,55 @@ class FloatingWindowViewModel(
 
     /**
      * 记下一条待撤销的删除，[REMOVAL_UNDO_WINDOW_MS] 后自动作废。
-     * 只保留最近一条：连删两条时，前一条的撤销机会让给后一条。
+     * 只保留最近一条：连删两条时，前一条的撤销机会让给后一条，它的图也在此刻回收。
      */
     private fun scheduleRemovalExpiry(message: CapturedMessage, index: Int) {
         removalExpiryJob?.cancel()
+        // 被顶掉的那条待撤销记录从此再也回不来：它的图若没人再用，现在就是回收时机
+        _uiState.value.pendingMessageRemoval?.message?.let { superseded ->
+            recycleImages(_uiState.value.roundMessages + superseded, listOf(superseded))
+        }
         _uiState.update { it.copy(pendingMessageRemoval = PendingMessageRemoval(message, index)) }
         removalExpiryJob = scope.launch {
             delay(REMOVAL_UNDO_WINDOW_MS)
             // 只清自己这一条：取消与醒来之间若已换上更新的待撤销记录，不许把它一并抹掉
+            // （那条记录的图已在它被顶掉时回收过，这里不能再回收一次）
+            var expired = false
             _uiState.update { state ->
                 if (state.pendingMessageRemoval?.message?.id == message.id) {
+                    expired = true
                     state.copy(pendingMessageRemoval = null)
                 } else state
             }
+            if (expired) recycleImages(_uiState.value.roundMessages, listOf(message))
         }
     }
 
-    /** 轮次被整体放弃或提交：那条待撤销的删除随之作废 */
+    /** 轮次被整体放弃或提交：那条待撤销的删除随之作废（图同样作废） */
     private fun clearPendingRemoval() {
         removalExpiryJob?.cancel()
-        if (_uiState.value.pendingMessageRemoval != null) {
+        _uiState.value.pendingMessageRemoval?.let { pending ->
             _uiState.update { it.copy(pendingMessageRemoval = null) }
+            recycleImages(_uiState.value.round.roundMessages, listOf(pending.message))
+        }
+    }
+
+    /**
+     * 孤儿回收：[candidates] 里每一张图，若 [stillReferenced] 中没有任何一条消息还在用，就交给媒体库删掉。
+     * 媒体库内部还会再查一遍 Room 引用（已归档入库的图不会被误删），这里只是把「本轮不再需要」的候选交出去。
+     */
+    private fun recycleImages(stillReferenced: List<CapturedMessage>, candidates: List<CapturedMessage>) {
+        val referenced = stillReferenced.flatMapTo(mutableSetOf()) { listOfNotNull(it.mediaKey) }
+        val orphans = candidates.mapNotNull { it.mediaKey }.filter { it.isNotBlank() && it !in referenced }.distinct()
+        if (orphans.isEmpty()) return
+        scope.launch {
+            try {
+                media.discardUnreferenced(orphans)
+            } catch (e: CancellationException) {
+                throw e
+            } catch (e: Exception) {
+                L.w("screenshot orphan recycle failed: ${e::class.simpleName}")
+            }
         }
     }
 
@@ -902,7 +906,7 @@ class FloatingWindowViewModel(
                     }
                     when (outcome) {
                         is GenerationOutcome.Completed -> {
-                            publishReplyResults(request, outcome.result.candidates)
+                            publishReplyResults(request, outcome.result.candidates, outcome.result.imageSummaries)
                             replyPreview = null
                             if (activeReplyRequestId == request.id) {
                                 activeReplyRequestId = null
@@ -954,7 +958,16 @@ class FloatingWindowViewModel(
         }
     }
 
-    private fun publishReplyResults(request: GenerationRequest, candidates: List<ReplyCandidate>) {
+    /**
+     * @param imageSummaries 模型对本轮图片的摘要，只在整轮**完成**那一刻才有。流式中途发布时传 null：
+     *        候选还在逐条闭合、摘要要等 JSON 尾部才到，此时摘要必须为空——摘要与候选必须同代，
+     *        不能把上一代的摘要挂在正在被替换的候选上
+     */
+    private fun publishReplyResults(
+        request: GenerationRequest,
+        candidates: List<ReplyCandidate>,
+        imageSummaries: List<String>? = null
+    ) {
         if (_uiState.value.screen == PanelScreen.SETTINGS) screenBeforeSettings = PanelScreen.RESULTS
         _uiState.update { state ->
             val current = state.round.previewFor(request.id)
@@ -978,7 +991,8 @@ class FloatingWindowViewModel(
                     selectedId = preservedSelectedId,
                     advisorNote = latestAdvisorNote,
                     generatedMessageIds = generatedMessageIds,
-                    generatedFingerprint = fingerprint
+                    generatedFingerprint = fingerprint,
+                    imageSummaries = imageSummaries.orEmpty()
                 ) ?: RoundState.Results(
                     context = request.round,
                     capturedMessages = latestMessages,
@@ -986,7 +1000,8 @@ class FloatingWindowViewModel(
                     selectedId = preservedSelectedId,
                     advisorNote = latestAdvisorNote,
                     generatedMessageIds = generatedMessageIds,
-                    generatedFingerprint = fingerprint
+                    generatedFingerprint = fingerprint,
+                    imageSummaries = imageSummaries.orEmpty()
                 ),
                 screen = if (state.screen == PanelScreen.SETTINGS) state.screen else PanelScreen.RESULTS,
                 lastError = null
@@ -1098,10 +1113,12 @@ class FloatingWindowViewModel(
         if (r.isStale) return
         // 没显式选中时默认记入第 1 条：下一轮不该因为没有点选就什么都没落库
         val selected = r.effectiveSelectedId ?: return
+        // 模型给的图片摘要按出现顺序回填到每条带图消息上，随本轮一起落库
+        val archivedMessages = backfillImageSummaries(r.capturedMessages, r.imageSummaries)
         _uiState.update { it.copy(committingRound = true, lastError = null) }
         scope.launch {
             try {
-                when (val res = knowledge.commitRoundAndArchive(r.context, r.capturedMessages, listOf(selected))) {
+                when (val res = knowledge.commitRoundAndArchive(r.context, archivedMessages, listOf(selected))) {
                     CommitResult.Success -> {
                         if (_uiState.value.activePerson?.id == r.context.personId) {
                             _effects.tryEmit(FloatingEffect.RoundArchived)
@@ -1111,40 +1128,17 @@ class FloatingWindowViewModel(
                             if (current?.context != r.context || state.activePerson?.id != r.context.personId) {
                                 return@update state.copy(committingRound = false)
                             }
-                            val pending = pendingCapturedDuringCommit
-                                .filter { it.personId == r.context.personId }
-                                .map { it.message }
-                            pendingCapturedDuringCommit.clear()
-                            if (pending.isNotEmpty()) {
-                                val nextRound = RoundState.Editing(
-                                    context = RoundContext(RoundId("rnd_${UUID.randomUUID().toString().take(8)}"), r.context.personId),
-                                    messages = pending,
-                                    advisorNote = ""
-                                )
-                                if (state.screen == PanelScreen.SETTINGS) {
-                                    screenBeforeSettings = PanelScreen.MESSAGES
-                                }
-                                state.copy(
-                                    round = nextRound,
-                                    screen = if (state.screen == PanelScreen.SETTINGS) PanelScreen.SETTINGS else PanelScreen.MESSAGES,
-                                    advisorNoteDraft = "",
-                                    editingAdvisorNote = false,
-                                    committingRound = false,
-                                    lastError = null
-                                )
-                            } else {
-                                if (state.screen == PanelScreen.SETTINGS) {
-                                    screenBeforeSettings = PanelScreen.INITIAL
-                                }
-                                state.copy(
-                                    round = RoundState.Empty,
-                                    screen = if (state.screen == PanelScreen.SETTINGS) PanelScreen.SETTINGS else PanelScreen.INITIAL,
-                                    advisorNoteDraft = "",
-                                    editingAdvisorNote = false,
-                                    committingRound = false,
-                                    lastError = null
-                                )
+                            if (state.screen == PanelScreen.SETTINGS) {
+                                screenBeforeSettings = PanelScreen.INITIAL
                             }
+                            state.copy(
+                                round = RoundState.Empty,
+                                screen = if (state.screen == PanelScreen.SETTINGS) PanelScreen.SETTINGS else PanelScreen.INITIAL,
+                                advisorNoteDraft = "",
+                                editingAdvisorNote = false,
+                                committingRound = false,
+                                lastError = null
+                            )
                         }
                         // 后台异步检测 10 轮 facts / 20 轮 profile 触发；走应用级作用域，避免悬浮窗关闭取消后台抽取
                         backgroundScope.launch {
@@ -1157,17 +1151,9 @@ class FloatingWindowViewModel(
                     }
                     is CommitResult.Failure -> {
                         _uiState.update { state ->
-                            val pending = pendingCapturedDuringCommit
-                                .filter { it.personId == r.context.personId }
-                                .map { it.message }
-                            pendingCapturedDuringCommit.clear()
                             val current = state.round as? RoundState.Results
                             if (current?.context == r.context) {
-                                state.copy(
-                                    round = if (pending.isEmpty()) current else current.copy(capturedMessages = current.capturedMessages + pending),
-                                    committingRound = false,
-                                    lastError = res.message
-                                )
+                                state.copy(committingRound = false, lastError = res.message)
                             } else {
                                 state.copy(committingRound = false)
                             }
@@ -1178,17 +1164,9 @@ class FloatingWindowViewModel(
                 throw e
             } catch (e: Exception) {
                 _uiState.update { state ->
-                    val pending = pendingCapturedDuringCommit
-                        .filter { it.personId == r.context.personId }
-                        .map { it.message }
-                    pendingCapturedDuringCommit.clear()
                     val current = state.round as? RoundState.Results
                     if (current?.context == r.context) {
-                        state.copy(
-                            round = if (pending.isEmpty()) current else current.copy(capturedMessages = current.capturedMessages + pending),
-                            committingRound = false,
-                            lastError = e.message ?: "保存本轮对话失败"
-                        )
+                        state.copy(committingRound = false, lastError = e.message ?: "保存本轮对话失败")
                     } else {
                         state.copy(committingRound = false)
                     }
@@ -1201,11 +1179,28 @@ class FloatingWindowViewModel(
         }
     }
 
+    /**
+     * 把模型的图片摘要按顺序回填到带图消息：第 n 条带图消息拿第 n 条摘要。
+     * 摘要比带图消息少时，多出来的图不带摘要；摘要多了则多余部分丢弃（没有图可挂）。
+     */
+    private fun backfillImageSummaries(
+        messages: List<CapturedMessage>,
+        summaries: List<String>
+    ): List<CapturedMessage> {
+        if (summaries.isEmpty()) return messages
+        var next = 0
+        return messages.map { msg ->
+            if (!msg.hasMedia || next >= summaries.size) msg else msg.copy(mediaSummary = summaries[next++])
+        }
+    }
+
     private fun toggleSet(source: Set<String>, item: String): Set<String> =
         if (item in source) source - item else source + item
 
     companion object {
-        internal const val CAPTURE_APPENDED_NOTICE = "已捕获新消息，可点重生成"
+        /** 带图消息在对话列表里的占位文案：图本身经 mediaKey 送多模态模型，文字只给人看 */
+        internal const val SCREENSHOT_MESSAGE_TEXT = "[图片]"
+        internal const val CAPTURE_BLOCKED_NOTICE = "正在保存本轮对话，请稍后再截屏"
         internal const val NO_ACTIVE_PERSON_NOTICE = "请先在知识库中创建或选择人物"
         /** 横滑删掉一条消息后，「撤销」条停留的时长 */
         internal const val REMOVAL_UNDO_WINDOW_MS = 4_000L

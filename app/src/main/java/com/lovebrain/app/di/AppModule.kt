@@ -7,7 +7,6 @@ import androidx.compose.runtime.CompositionLocalProvider
 import com.lovebrain.app.LoveBrainApp
 import com.lovebrain.app.data.AssetPromptSource
 import com.lovebrain.app.data.DeepSeekRepository
-import com.lovebrain.app.data.EventBus
 import com.lovebrain.app.data.LegacyV142Migrator
 import com.lovebrain.app.data.LocalInspirationRepository
 import com.lovebrain.app.data.RoomGenerationAndUsageRepository
@@ -23,7 +22,6 @@ import com.lovebrain.app.data.media.PortableKnowledgeArchive
 import com.lovebrain.app.domain.ForegroundOperationCoordinator
 import com.lovebrain.app.domain.port.AiGateway
 import com.lovebrain.app.domain.port.AssistantServicePort
-import com.lovebrain.app.domain.port.CaptureMessageBusPort
 import com.lovebrain.app.domain.port.CaptureRepository
 import com.lovebrain.app.domain.port.CaptureRuntimePort
 import com.lovebrain.app.domain.port.Clock
@@ -38,6 +36,7 @@ import com.lovebrain.app.domain.port.PrivateMediaStorePort
 import com.lovebrain.app.domain.port.PromptSourcePort
 import com.lovebrain.app.domain.port.ProviderRepository
 import com.lovebrain.app.domain.port.ReplyCandidateRepository
+import com.lovebrain.app.domain.port.ScreenshotCapturePort
 import com.lovebrain.app.domain.port.SettingsStorePort
 import com.lovebrain.app.domain.port.SystemClock
 import com.lovebrain.app.domain.port.ThemeRepository
@@ -54,6 +53,7 @@ import com.lovebrain.app.model.BubbleUiState
 import com.lovebrain.app.model.ProfileCategory
 import com.lovebrain.app.service.AndroidAssistantServicePort
 import com.lovebrain.app.service.AndroidCaptureRuntimePort
+import com.lovebrain.app.service.AndroidScreenshotCapturePort
 import com.lovebrain.app.service.OverlayContentRenderer
 import com.lovebrain.app.service.OverlayPanelCallbacks
 import com.lovebrain.app.ui.MainActivity
@@ -88,10 +88,9 @@ val appModule = module {
     }
     single<Clock> { SystemClock }
 
-    // ═══ 加密偏好、事件总线与 Prompt 资产源 ═══
+    // ═══ 加密偏好与 Prompt 资产源 ═══
     single { SecurePrefs(androidContext()) }
     single<SettingsStorePort> { get<SecurePrefs>() }
-    single<CaptureMessageBusPort> { EventBus }
     single<PromptSourcePort> { AssetPromptSource { path -> androidContext().assets.open(path) } }
 
     // ═══ 网络 AI 网关 ═══
@@ -137,13 +136,15 @@ val appModule = module {
     // ═══ Android 系统服务端口适配器 ═══
     single<AssistantServicePort> { AndroidAssistantServicePort(androidContext(), get()) }
     single<CaptureRuntimePort> { AndroidCaptureRuntimePort() }
+    single<ScreenshotCapturePort> { AndroidScreenshotCapturePort(privateMediaStore = get(), settings = get()) }
 
     // ═══ 领域层 Prompt 组装、协调器与用例 ═══
     single { PromptComposer(get()) }
     single { ForegroundOperationCoordinator(get()) }
     single { SelectThemeUseCase(get()) }
     single { SavePersonUseCase(get()) }
-    single { GenerateReplyUseCase(get(), get(), get(), get(), get()) }
+    // 带图消息经 PrivateMediaStorePort 读成 base64 内联图喂多模态模型
+    single { GenerateReplyUseCase(get(), get(), get(), get(), get(), get()) }
     single { GenerateShareUseCase(get(), get(), get(), get(), get()) }
     single { RefreshGuideUseCase(get(), get(), get(), get(), get(), get(), get()) }
     single { BackgroundKnowledgeCoordinator(get(), get(), get(), get(), get(), get()) }
@@ -173,6 +174,7 @@ val appModule = module {
             generateShare = get(),
             backgroundCoordinator = get(),
             coordinator = get(),
+            media = get(),
             appScope = get()
         )
     }
@@ -211,12 +213,18 @@ val appModule = module {
                         onCollapse = callbacks.onCollapse,
                         onTemporarilyHide = callbacks.onTemporarilyHide,
                         onCloseWindow = callbacks.onCloseWindow,
+                        onCaptureScreenshot = callbacks.onCaptureScreenshot,
                         maxHeightCapPx = callbacks.maxHeightCapPx
                     )
                 }
             }
 
-            override fun onCapturedMessage(text: String): Boolean = vm.onCapturedMessage(text)
+            override fun onCapturedScreenshot(mediaKey: String): Boolean = vm.onCapturedScreenshot(mediaKey)
+
+            override fun onScreenshotCaptureStateChanged(capturing: Boolean) =
+                vm.onScreenshotCaptureStateChanged(capturing)
+
+            override fun onScreenshotCaptureFailed(message: String) = vm.onScreenshotCaptureFailed(message)
 
             override fun onPanelOpened() = vm.onPanelOpened()
 

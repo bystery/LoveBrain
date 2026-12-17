@@ -24,6 +24,8 @@ data class OverlayPanelCallbacks(
     val onReleaseInput: () -> Unit,
     val onTemporarilyHide: () -> Unit,
     val onCloseWindow: () -> Unit,
+    /** 面板「截屏」键：宿主负责瞬隐→截屏→恢复→回传，面板自身不碰无障碍 */
+    val onCaptureScreenshot: () -> Unit = {},
     val maxHeightCapPx: () -> Int = { 0 }
 )
 
@@ -42,7 +44,9 @@ interface OverlayContentRenderer {
     @Composable
     fun PanelContent(callbacks: OverlayPanelCallbacks)
 
-    fun onCapturedMessage(text: String): Boolean
+    fun onCapturedScreenshot(mediaKey: String): Boolean
+    fun onScreenshotCaptureStateChanged(capturing: Boolean)
+    fun onScreenshotCaptureFailed(message: String)
     fun onPanelOpened()
     fun onServiceDestroyed()
     fun mainActivityIntent(context: Context): Intent
