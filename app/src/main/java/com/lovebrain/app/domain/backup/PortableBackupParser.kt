@@ -1,6 +1,10 @@
 package com.lovebrain.app.domain.backup
 
+import com.lovebrain.app.domain.port.PrivateMediaFormat
+import com.lovebrain.app.domain.port.PrivateMediaKey
 import com.lovebrain.app.model.KnowledgeExportEnvelope
+import java.io.IOException
+import kotlinx.serialization.SerializationException
 import kotlinx.serialization.json.Json
 
 /** 导入校验失败的原因，文案直接面向用户。 */
@@ -25,30 +29,125 @@ const val LEGACY_ARCHIVE_VERSION: Int = 2
 const val ARCHIVE_VERSION: Int = 3
 
 /**
- * 解析并校验一份便携备份的 JSON 文本。
+ * 解析并校验便携备份与完整归档的 JSON 文本。
  *
- * 只回答「这份文件能不能交给 [com.lovebrain.app.domain.port.KnowledgeRepository.importPortable]」：
- * 格式标识、版本、至少一条昵称非空的人物。逐行的长度截断与去重由仓库负责，避免双份校验规则漂移。
- * 解析失败返回 [ImportRejection.NotJson]，由调用方内联提示。
+ * - [parse]：校验单文件便携备份（version = 1），只回答「这份文件能不能交给
+ *   [com.lovebrain.app.domain.port.KnowledgeRepository.importPortable]」：
+ *   格式标识、版本、至少一条昵称非空的人物且不含本地媒体或扩展归档字段。
+ * - [parseArchiveManifest]：解析 ZIP 归档首项 `manifest.json`（version = 2/3），
+ *   校验格式、版本、人物列表非空及全部头像/聊天图片附件键合法性。
+ * - [archiveAttachmentKeys]：收集完整归档清单引用的全部媒体附件键（人物头像、个人头像、聊天图片）。
+ * - [remapArchiveMedia]：将暂存后的新附件键回填到头像与 [com.lovebrain.app.model.ChatRecord.mediaKey]。
  */
 object PortableBackupParser {
 
     private val json = Json { ignoreUnknownKeys = true }
+    private val archiveJson = Json { ignoreUnknownKeys = true; encodeDefaults = true }
 
     fun parse(text: String): ImportParseResult {
         val envelope = try {
             json.decodeFromString<KnowledgeExportEnvelope>(text)
-        } catch (e: kotlinx.serialization.SerializationException) {
+        } catch (e: SerializationException) {
             return ImportParseResult.Rejected(ImportRejection.NotJson)
         }
         if (envelope.format != PORTABLE_FORMAT || envelope.version != PORTABLE_VERSION) {
             return ImportParseResult.Rejected(ImportRejection.UnsupportedFormat)
         }
         val importable = envelope.records.isNotEmpty() && envelope.records.all { it.name.isNotBlank() } &&
-            envelope.records.none { it.photoPath != null || it.supplements.isNotEmpty() }
+            envelope.records.none {
+                it.photoPath != null || it.supplements.isNotEmpty() || it.chatMessages.isNotEmpty()
+            }
         if (!importable) {
             return ImportParseResult.Rejected(ImportRejection.UnsupportedFormat)
         }
         return ImportParseResult.Ready(envelope)
     }
+
+    /**
+     * 解析 ZIP 归档中的 `manifest.json`（兼容旧版无聊天图片 v2 与新版含 `lb_chat_*` v3）。
+     * 校验失败时抛出 [IOException]。
+     */
+    fun parseArchiveManifest(manifestJson: String): KnowledgeExportEnvelope {
+        val manifest = try {
+            archiveJson.decodeFromString<KnowledgeExportEnvelope>(manifestJson)
+        } catch (e: SerializationException) {
+            throw IOException("文件不是有效的知识库备份", e)
+        }
+        if (manifest.format != PORTABLE_FORMAT ||
+            (manifest.version != LEGACY_ARCHIVE_VERSION && manifest.version != ARCHIVE_VERSION) ||
+            (manifest.records.isEmpty() && manifest.userProfile == null) ||
+            manifest.records.any { it.name.isBlank() } ||
+            (manifest.version == LEGACY_ARCHIVE_VERSION && manifest.userProfile != null)
+        ) {
+            throw IOException("备份格式或人物列表无效")
+        }
+        manifest.archiveAttachmentKeys()
+        return manifest
+    }
+
+    /**
+     * 收集并校验归档清单引用的全部本地媒体附件键（人物头像、个人头像与聊天图片 `lb_chat_*`）。
+     * 任意附件键不合法时立即抛出 [IOException]。
+     */
+    fun KnowledgeExportEnvelope.archiveAttachmentKeys(): Set<String> {
+        val avatarKeys = buildSet {
+            records.forEach { record ->
+                record.photoPath?.let(::add)
+                if (version == LEGACY_ARCHIVE_VERSION) {
+                    record.chatMessages.forEach { it.mediaKey?.let(::add) }
+                }
+            }
+            userProfile?.profile?.photoPath?.let(::add)
+        }
+        if (avatarKeys.any { !PrivateMediaKey.isAvatar(it) }) {
+            throw IOException("备份头像标识无效")
+        }
+        val chatKeys = if (version == ARCHIVE_VERSION) {
+            buildSet {
+                records.forEach { record ->
+                    record.chatMessages.forEach { it.mediaKey?.let(::add) }
+                }
+            }
+        } else {
+            emptySet()
+        }
+        if (chatKeys.any { !PrivateMediaKey.isChatMedia(it) }) {
+            throw IOException("备份聊天图片标识无效")
+        }
+        return avatarKeys + chatKeys
+    }
+
+    /**
+     * 将暂存后的新附件键回填到人物头像、个人头像与 [com.lovebrain.app.model.ChatRecord.mediaKey]。
+     * 头像维持缺失回退默认头像的兼容行为；聊天图片严格要求 ZIP 中存在对应条目。
+     */
+    fun KnowledgeExportEnvelope.remapArchiveMedia(stagedMedia: Map<String, String>): KnowledgeExportEnvelope {
+        val missingChatMedia = records.any { record ->
+            record.chatMessages.any { it.mediaKey != null && it.mediaKey !in stagedMedia }
+        }
+        if (missingChatMedia) {
+            throw IOException("备份缺少引用的聊天图片附件")
+        }
+        return copy(
+            records = records.map { record ->
+                record.copy(
+                    photoPath = record.photoPath?.let(stagedMedia::get),
+                    chatMessages = record.chatMessages.map { message ->
+                        val key = message.mediaKey ?: return@map message
+                        message.copy(mediaKey = stagedMedia.getValue(key))
+                    }
+                )
+            },
+            userProfile = userProfile?.let { self ->
+                self.copy(profile = self.profile.copy(photoPath = self.profile.photoPath?.let(stagedMedia::get)))
+            }
+        )
+    }
+}
+
+/** 按附件类别返回单文件字节上限：聊天图片 4 MB，头像 8 MB。 */
+fun PrivateMediaFormat.limitFor(key: String): Long = when {
+    PrivateMediaKey.isChatMedia(key) -> CHAT_IMAGE_LIMIT
+    PrivateMediaKey.isAvatar(key) -> AVATAR_LIMIT
+    else -> throw IOException("不支持的媒体附件类型")
 }
