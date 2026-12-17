@@ -2,6 +2,7 @@ package com.lovebrain.app.viewmodel
 
 import androidx.lifecycle.ViewModel
 import androidx.lifecycle.viewModelScope
+import com.lovebrain.app.AppConfig
 import com.lovebrain.app.domain.port.AssistantServicePort
 import com.lovebrain.app.domain.port.CaptureRepository
 import com.lovebrain.app.domain.port.CaptureRuntimePort
@@ -21,7 +22,6 @@ import com.lovebrain.app.feature.home.ProviderEditorState
 import com.lovebrain.app.model.AssistantBlocker
 import com.lovebrain.app.model.AssistantState
 import com.lovebrain.app.model.AssistantWindowState
-import com.lovebrain.app.model.CaptureTab
 import com.lovebrain.app.model.CommitResult
 import com.lovebrain.app.model.ConnectionTestResult
 import com.lovebrain.app.model.ConnectionVerification
@@ -112,11 +112,16 @@ class HomeViewModel(
             }
         }
         viewModelScope.launch {
-            combine(capture.settings, assistantService.permissions) { settings, perms ->
+            combine(
+                capture.settings,
+                assistantService.permissions,
+                assistantService.windowState
+            ) { settings, perms, _ ->
                 CaptureUiState(
                     settings = settings,
                     permissions = perms,
-                    diagnostics = captureRuntime.diagnostics()
+                    diagnostics = captureRuntime.diagnostics(),
+                    supportsScreenshotCapture = captureRuntime.supportsScreenshotCapture()
                 )
             }.collect { captureUi ->
                 val before = _uiState.value
@@ -253,15 +258,9 @@ class HomeViewModel(
             HomeIntent.ToggleCapture -> toggleCapture()
             is HomeIntent.AcceptCaptureConsent -> viewModelScope.launch {
                 val cur = _uiState.value.capture.settings
-                capture.save(cur.copy(consentVersion = intent.version))
+                val result = capture.save(cur.copy(consentVersion = intent.version))
+                if (result is CommitResult.Failure) _effects.tryEmit(HomeEffect.ShowMessage(result.message))
             }
-            is HomeIntent.SetCaptureScope -> viewModelScope.launch {
-                val cur = _uiState.value.capture.settings
-                val next = if (intent.allowed) cur.allowedPackageNames + intent.packageName
-                else cur.allowedPackageNames - intent.packageName
-                capture.save(cur.copy(allowedPackageNames = next))
-            }
-            is HomeIntent.UpdateCaptureSearch -> _uiState.update { it.copy(captureSearch = intent.query) }
             is HomeIntent.SelectPerson -> selectPerson(intent.id)
             HomeIntent.NavigateToKnowledgeList -> {
                 personNavigationRequestId++
@@ -283,7 +282,6 @@ class HomeViewModel(
                 inspiration.toggleFavorite(id)
             }
             is HomeIntent.SelectProviderTab -> _uiState.update { it.copy(providerTab = intent.tab) }
-            is HomeIntent.SelectCaptureTab -> _uiState.update { it.copy(captureTab = intent.tab) }
             is HomeIntent.SelectInspirationTab -> _uiState.update { it.copy(inspirationTab = intent.tab) }
             is HomeIntent.SelectWeekTab -> _uiState.update { it.copy(weekTab = intent.tab) }
             is HomeIntent.FilterUsage -> observeUsageEntries(intent.filter)
@@ -343,23 +341,51 @@ class HomeViewModel(
     }
 
     private fun toggleCapture() {
-        viewModelScope.launch {
-            val captureUi = _uiState.value.capture
-            val cur = captureUi.settings
-            val nextEnabled = !captureUi.effectiveEnabled
-            if (!nextEnabled) {
-                captureRuntime.discardPendingCapture()
-            } else if (!captureUi.effectiveEnabled) {
-                // 打开但还差授权/范围：直接定位到第一处缺口所在 Tab，不让用户在一堆读数里自己找。
-                val gapTab = if (!captureUi.consentAgreed || !captureUi.permissions.accessibilityGranted) {
-                    CaptureTab.PERMISSIONS
-                } else if (cur.allowedPackageNames.isEmpty()) {
-                    CaptureTab.SCOPE
-                } else null
-                if (gapTab != null) _uiState.update { it.copy(captureTab = gapTab) }
+        val captureUi = _uiState.value.capture
+        if (!captureRuntime.supportsScreenshotCapture()) {
+            _uiState.update { it.copy(capture = captureUi.copy(supportsScreenshotCapture = false)) }
+            _effects.tryEmit(HomeEffect.ShowMessage("截屏采集需要 Android 11 及以上系统"))
+            return
+        }
+        val nextEnabled = !captureUi.effectiveEnabled
+        val cur = captureUi.settings
+        if (nextEnabled) {
+            val updated = cur.copy(
+                requestedEnabled = true,
+                consentVersion = if (captureUi.consentAgreed) cur.consentVersion else AppConfig.CAPTURE_DISCLOSURE_VERSION
+            )
+            val changed = updated != cur
+            // 先同步反映目标状态，避免流异步回写前二次连点按旧 effectiveEnabled 反复判定
+            _uiState.update {
+                it.copy(
+                    capture = it.capture.copy(
+                        settings = updated,
+                        diagnostics = captureRuntime.diagnostics()
+                    )
+                )
             }
-            if (cur.requestedEnabled != nextEnabled) {
-                val result = capture.save(cur.copy(requestedEnabled = nextEnabled))
+            if (changed) {
+                viewModelScope.launch {
+                    val result = capture.save(updated)
+                    if (result is CommitResult.Failure) _effects.tryEmit(HomeEffect.ShowMessage(result.message))
+                }
+            }
+            if (!captureUi.permissions.accessibilityGranted) {
+                _effects.tryEmit(HomeEffect.RequestAccessibilityPermission)
+            }
+            return
+        }
+        _uiState.update {
+            it.copy(
+                capture = it.capture.copy(
+                    settings = cur.copy(requestedEnabled = false),
+                    diagnostics = captureRuntime.diagnostics()
+                )
+            )
+        }
+        if (cur.requestedEnabled) {
+            viewModelScope.launch {
+                val result = capture.save(cur.copy(requestedEnabled = false))
                 if (result is CommitResult.Failure) _effects.tryEmit(HomeEffect.ShowMessage(result.message))
             }
         }
