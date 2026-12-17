@@ -75,6 +75,16 @@ private data class StreamOutcome(
     val streamFailure: ProviderFailure?
 )
 
+/**
+ * 01_reply 预算块（读图 + 拼装 + 收流）的三种结局。[StreamOutcome] 只覆盖「收流完成」；
+ * 读图失败与 Prompt 资产/入参失败原先靠块外提前 return，纳入预算后必须作为值交出来，
+ * 否则会被 withTimeoutOrNull 的 null（专属「超时」）吞掉。
+ */
+private sealed interface ReplyPreparation {
+    data class Streamed(val outcome: StreamOutcome) : ReplyPreparation
+    data class Failed(val message: String, val kind: ReplyFailureKind) : ReplyPreparation
+}
+
 private sealed interface RawAiTaskOutcome<out T> {
     data class Success<T>(val value: T, val usage: UsageEntry) : RawAiTaskOutcome<T>
     data class Failure(val message: String, val kind: ReplyFailureKind) : RawAiTaskOutcome<Nothing>
@@ -285,33 +295,6 @@ class GenerateReplyUseCase(
         val imageNumbers = assignImageNumbers(request.messages)
         val mediaMessages = request.messages.zip(imageNumbers)
             .filter { (msg, _) -> msg.hasMedia && msg.mediaKey != null }
-        val imageAttachments = if (mediaMessages.isEmpty()) {
-            emptyList()
-        } else {
-            loadInlineImages(mediaMessages)
-                ?: return GenerationOutcome.Failure(
-                    MEDIA_READ_FAILED_MESSAGE,
-                    ReplyFailureKind.Storage
-                )
-        }
-
-        val payload = try {
-            promptComposer.buildReplyPayload(
-                chatMessages = request.messages.map(::formatChatMessageForPrompt),
-                selfProfile = request.selfProfileSummary,
-                partnerProfile = request.partnerProfileSummary,
-                recentContext = request.recentContextSummary,
-                historyLines = request.historyLines,
-                remark = request.advisorNote,
-                intention = request.persistentIntention,
-                supplementLines = request.supplementLines,
-                messageImageNumbers = imageNumbers
-            )
-        } catch (e: PromptAssetMissingException) {
-            return GenerationOutcome.Failure(ReplyFailureKind.PromptRead.userMessage, ReplyFailureKind.PromptRead)
-        } catch (e: IllegalArgumentException) {
-            return GenerationOutcome.Failure(e.message ?: ReplyFailureKind.Parse.userMessage, ReplyFailureKind.Parse)
-        }
 
         val startedMs = clock.epochMs()
         val parser = IncrementalJsonCandidates(PromptComposer.REPLY_TONE_LABELS.keys)
@@ -325,8 +308,40 @@ class GenerateReplyUseCase(
         // 外部 CancellationException 原样穿透 collect，不会被误报成超时。
         // 读超时只管断流，管不住慢滴水（每隔几十秒来一个字符的 SSE 永远不触发 OkHttp readTimeout），
         // 整轮必须另有一次总时长封顶，否则前台槽位会被一条慢流永久占住。
-        val collected = try {
+        // 读图编码与 Prompt 拼装同在这一次预算内：它们发生在请求之前，不封顶的话慢存储
+        // （加密媒体解码、磁盘 IO）同样能把前台槽位占满，用户却只看到转圈。
+        val collected: ReplyPreparation? = try {
             withTimeoutOrNull(config.generateTimeoutMs) {
+                val imageAttachments = if (mediaMessages.isEmpty()) {
+                    emptyList()
+                } else {
+                    loadInlineImages(mediaMessages)
+                        ?: return@withTimeoutOrNull ReplyPreparation.Failed(
+                            MEDIA_READ_FAILED_MESSAGE,
+                            ReplyFailureKind.Storage
+                        )
+                }
+                val payload = try {
+                    promptComposer.buildReplyPayload(
+                        chatMessages = request.messages.map(::formatChatMessageForPrompt),
+                        selfProfile = request.selfProfileSummary,
+                        partnerProfile = request.partnerProfileSummary,
+                        recentContext = request.recentContextSummary,
+                        historyLines = request.historyLines,
+                        remark = request.advisorNote,
+                        intention = request.persistentIntention,
+                        supplementLines = request.supplementLines,
+                        messageImageNumbers = imageNumbers
+                    )
+                } catch (e: PromptAssetMissingException) {
+                    return@withTimeoutOrNull ReplyPreparation.Failed(
+                        ReplyFailureKind.PromptRead.userMessage, ReplyFailureKind.PromptRead
+                    )
+                } catch (e: IllegalArgumentException) {
+                    return@withTimeoutOrNull ReplyPreparation.Failed(
+                        e.message ?: ReplyFailureKind.Parse.userMessage, ReplyFailureKind.Parse
+                    )
+                }
                 var firstTokenMs: Long? = null
                 var fullText = ""
                 var usage: StreamUsage? = null
@@ -394,7 +409,7 @@ class GenerateReplyUseCase(
                         }
                     }
                 }
-                StreamOutcome(firstTokenMs, fullText, usage, streamFailure)
+                StreamOutcome(firstTokenMs, fullText, usage, streamFailure).let(ReplyPreparation::Streamed)
             }
         } catch (e: CancellationException) {
             throw e
@@ -402,10 +417,13 @@ class GenerateReplyUseCase(
             val failure = ProviderFailure.fromThrowable(e)
             return GenerationOutcome.Failure(failure.message, failure.kind)
         }
-        if (collected == null) {
-            return GenerationOutcome.Failure(ReplyFailureKind.Timeout.userMessage, ReplyFailureKind.Timeout)
+        // null 专属「整轮超时」；读图 / Prompt 失败作为值带出，与超时、外部取消三者分得开
+        val streamedOutcome = when (val prepared = collected) {
+            null -> return GenerationOutcome.Failure(ReplyFailureKind.Timeout.userMessage, ReplyFailureKind.Timeout)
+            is ReplyPreparation.Failed -> return GenerationOutcome.Failure(prepared.message, prepared.kind)
+            is ReplyPreparation.Streamed -> prepared.outcome
         }
-        val (firstTokenMs, fullText, streamUsage, streamFailure) = collected
+        val (firstTokenMs, fullText, streamUsage, streamFailure) = streamedOutcome
 
         streamFailure?.let { return GenerationOutcome.Failure(it.message, it.kind) }
 

@@ -39,11 +39,11 @@ internal object OpenAiChatWire {
 
     private val JSON_MEDIA_TYPE = "application/json; charset=utf-8".toMediaType()
 
-    /** 一条 SSE data 帧前缀 */
-    val SSE_DATA_PREFIX = "data: "
-
     /** 流结束标记 */
     const val SSE_DONE = "[DONE]"
+
+    /** HTTP 413 的用户话术：kind 仍是 ContextTooLong，但点明是图片体积而非对话条数 */
+    private const val PAYLOAD_TOO_LARGE_MESSAGE = "图片或内容过大，请减少截图张数或压缩后再试"
 
     /**
      * thinking 参数 wire shape 降级候选列表（严格单向推进，绝不重复已失败的形态）。
@@ -302,7 +302,8 @@ internal object OpenAiChatWire {
     }.toString()
 
     /**
-     * SSE 的一行里取出 data 载荷：空行、非 `data: ` 行都返回 null（调用方跳过本行）。
+     * SSE 的一行里取出 data 载荷：空行、非 `data:` 行都返回 null（调用方跳过本行）。
+     * 兼容 `data: {...}`（标准空格）与 `data:{...}`（部分兼容网关省略空格）两种帧；
      * 返回 "[DONE]" 表示流结束，由调用方负责收尾。
      */
     fun sseDataPayload(line: String): String? {
@@ -310,6 +311,9 @@ internal object OpenAiChatWire {
         if (!line.startsWith(SSE_DATA_PREFIX)) return null
         return line.removePrefix(SSE_DATA_PREFIX).trim()
     }
+
+    /** 一条 SSE data 帧前缀；冒号后的空格可省略，载荷统一 trim */
+    val SSE_DATA_PREFIX = "data:"
 
     /**
      * 解析一条 data 载荷：文本增量 + 是否带 usage。
@@ -364,21 +368,55 @@ internal object OpenAiChatWire {
             .trim()
             .take(160)
 
+    /**
+     * 供应商错误码：只有「模型/接口不支持视觉」这一族才认。
+     * `invalid_image_*` / `unsupported_image_*` 一律不认——那是图片资源本身坏了（格式、数据、URL），
+     * 真多模态模型遇到坏图同样会回，误报成「不支持视觉」会把用户支去换模型。
+     */
     private val VISION_ERROR_CODE_REGEX = Regex(
-        """(?:invalid_image(?:_url|_format|_data|_type|_input)?|unsupported_image(?:_url|_format|_type|_input)?|image_url_not_supported|image_not_supported|vision_not_supported|multimodal_not_supported|image_unsupported|vision_unsupported)"""
+        """(?:image_url_not_supported|image_not_supported|vision_not_supported|multimodal_not_supported|image_unsupported|vision_unsupported)"""
     )
 
+    /**
+     * 英文话术：只认「模型/端点不支持图片输入」与「纯文本模型拒收 content 数组」两类。
+     * 图片自身的下载失败、过大、损坏、解码失败一律不在此列，交给通用分类。
+     */
     private val VISION_UNSUPPORTED_EN_REGEX = Regex(
-        """\b(?:does not|doesn't|do not|don't|cannot|can't|unable to|not|no)\s+(?:currently\s+)?(?:support|accept|process|handle)\s+(?:the\s+)?(?:image_url\.url|image_url|images|image|vision|visual|multimodal|multi-modal|multi_modal)(?:\s+(?:inputs?|content|messages?|urls?|data|attachments?))?\b|\b(?:unsupported|invalid|unrecognized|unexpected|disallowed|unknown)\s+(?:(?:content|variant|value|field|item|part)(?:\s*[:=]\s*['"`]?|\s+['"`]?)?|(?:(?:content|input)\s+)?type\s*[:=]\s*['"`]?)?(?:image_urls|image_url|input_image|vision(?:\s+input)?|multimodal(?:\s+input)?)\b|\b(?:image_urls|image_url|images|image|vision|visual|multimodal|multi-modal|multi_modal)\s+(?:inputs?\s+|content\s+|understanding\s+|messages?\s+|urls?\s+)?(?:is|are)\s+(?:not supported|unsupported|not allowed|disabled|not enabled)\b|\b(?:expected\s+`?image_url\.url`?\s+to\s+be\s+a\s+supported\s+format|invalid\s+image\s+url|image_url\s+is\s+only\s+supported\s+by\s+vision\s+models|only\s+supported\s+(?:by|for|on)\s+vision\s+models|no\s+endpoints?\s+found\s+that\s+support\s+(?:images|image|vision|multimodal))\b|\b(?:text[- ]only|non[- ]vision|non[- ]multimodal)\s+(?:model|models|endpoint)\b|\b(?:messages\[\d+\]\.content|messages\.\d+\.content)(?:\[\d+\])?['"`]?\s*(?::|(?:must be a string|should be a string|input should be a valid string)\b)|\bmessages\[\d+\]\s*:\s*content:\s*invalid type:\s*sequence,\s*expected a string\b|\bcontent:\s*invalid type:\s*sequence,\s*expected a string\b"""
+        """\b(?:does not|doesn't|do not|don't|cannot|can't|not|no)\s+(?:currently\s+)?(?:support|accept)\s+(?:the\s+)?(?:image_url\.url|image_url|images|image|vision|visual|multimodal|multi-modal|multi_modal)(?:\s+(?:inputs?|content|messages?|urls?|attachments?))?\b|\b(?:unsupported|invalid|unrecognized|unexpected|disallowed|unknown)\s+(?:(?:content|variant|value|field|item|part)(?:\s*[:=]\s*['"`]?|\s+['"`]?)?|(?:(?:content|input)\s+)?type\s*[:=]\s*['"`]?)?(?:image_urls|image_url|input_image|vision(?:\s+input)?|multimodal(?:\s+input)?)\b|\b(?:image_urls|image_url|images|image|vision|visual|multimodal|multi-modal|multi_modal)\s+(?:inputs?\s+|content\s+|understanding\s+|messages?\s+|urls?\s+)?(?:is|are)\s+(?:not supported|not allowed|disabled|not enabled)\b|\b(?:image_url\s+is\s+only\s+supported\s+by\s+vision\s+models|only\s+supported\s+(?:by|for|on)\s+vision\s+models|no\s+endpoints?\s+found\s+that\s+support\s+(?:images|image|vision|multimodal))\b|\b(?:text[- ]only|non[- ]vision|non[- ]multimodal)\s+(?:model|models|endpoint)\b|\b(?:messages\[\d+\]\.content|messages\.\d+\.content)(?:\[\d+\])?['"`]?\s*(?::|(?:must be a string|should be a string|input should be a valid string)\b)|\bmessages\[\d+\]\s*:\s*content:\s*invalid type:\s*sequence,\s*expected a string\b|\bcontent:\s*invalid type:\s*sequence,\s*expected a string\b"""
     )
 
     private val VISION_UNSUPPORTED_ZH_REGEX = Regex(
         """(?:不支持\s*(?:(?:输入|发送|处理|理解|解析|识别|接收|使用)\s*)?(?:图片|图像|视觉|多模态|image_url|识图|看图|图文)|(?:图片|图像|视觉|多模态)\s*(?:输入|理解|识别|消息|功能)?\s*(?:不支持|不可用|未支持|未开启)|仅支持\s*(?:纯)?文本|纯文本模型)"""
     )
 
+    /**
+     * 图片资源自身的问题：下载失败、体积过大、数据损坏、格式不支持、解码失败。
+     * 真多模态模型遇到坏图同样会回这些话术，与「模型不支持视觉」是两件事，必须先排除。
+     */
+    private val IMAGE_ASSET_FAULT_REGEX = Regex(
+        """(?:invalid_image(?:_url|_format|_data|_type|_input)?|unsupported_image(?:_url|_format|_type|_input)?|failed\s+to\s+(?:download|fetch|retrieve)\s+(?:the\s+)?image|image\s+(?:download|fetch)\s+(?:failed|timed\s+out|error)|could\s+not\s+(?:download|fetch)\s+image|download\s+image\s+(?:failed|error)|image\s+(?:is\s+|was\s+)?(?:too\s+(?:large|big)|exceeds|larger\s+than)|max(?:imum)?\s+(?:image\s+)?(?:size|pixels|dimension)|file\s+too\s+large|payload\s+too\s+large|request\s+entity\s+too\s+large|invalid\s+image\s+(?:url|data|format|file)|unsupported\s+image\s+(?:format|type)|image\s+(?:format|type)\s+(?:is\s+)?(?:not\s+supported|unsupported)|could\s+not\s+(?:process|parse|decode|read)\s+image|image\s+(?:could\s+not\s+be\s+(?:decoded|parsed|processed)|parsing\s+failed|decoding\s+failed|is\s+(?:corrupt|damaged|broken))|unable\s+to\s+(?:process|decode|parse)\s+(?:the\s+)?image|not\s+a\s+valid\s+image|corrupted?\s+image|下载图片失败|获取图片失败|拉取图片失败|图片下载超时|图片?(?:格式|类型)(?:不支持|错误|有误)|不支持的图片(?:格式|类型)|图片?(?:过大|太大|超限|超过(?:了)?(?:大小|体积|尺寸)限制)|(?:大小|体积)超过限制的图片|图片?(?:损坏|解析失败|解码失败|无法解析|无法解码|无法识别|不是有效的图片))"""
+    )
+
+    /**
+     * 是否「图片资源本身出了问题」（下载失败 / 过大 / 损坏 / 格式或解码失败）。
+     * 与 [isVisionUnsupportedError] 共用同一组候选码：413 与 5xx 各有归宿，不走这里。
+     */
+    private fun isImageAssetFault(s: String, code: Int): Boolean {
+        val isVisionCandidateCode = code == 0 || code == 400 || code == 422 || code == 403
+        return isVisionCandidateCode && IMAGE_ASSET_FAULT_REGEX.containsMatchIn(s)
+    }
+
+    /**
+     * 是否「当前模型/端点不支持图片输入」。
+     *
+     * 先剔图片资源故障（坏图、过大、下载失败）——真多模态模型遇坏图也回这些，不能误报成不支持视觉；
+     * 再按码表与话术判「模型不支持」。`code=0` 是流式 onFailure / 异常文本的唯一通道，予以保留。
+     */
     private fun isVisionUnsupportedError(s: String, code: Int): Boolean {
         val isVisionCandidateCode = code == 0 || code == 400 || code == 422 || code == 403
         if (!isVisionCandidateCode) return false
+        if (isImageAssetFault(s, code)) return false
+
         // 排除鉴权/余额/限流/安全过滤与生图接口等非视觉输入理解的误判
         val hasNonVisionProtocolError =
             s.contains("invalid api key") ||
@@ -412,6 +450,20 @@ internal object OpenAiChatWire {
             val kind = ReplyFailureKind.VisionUnsupported
             L.w("provider error classified: code=$code kind=${kind::class.simpleName} snippet=$snippet")
             return ProviderFailure(kind)
+        }
+        // 图片资源故障（坏图 / 过大 / 下载失败）：被拒的是图片本身，不是 thinking 参数——
+        // 必须先于参数拒收分支短路，否则报文里的 "unsupported"/"invalid" 会被当成参数拒收，
+        // 触发 thinking 降级把同一包坏图整包重传
+        if (isImageAssetFault(s, code)) {
+            val kind = ReplyFailureKind.Unknown(raw.take(200))
+            L.w("provider error classified: code=$code kind=image_asset_fault snippet=$snippet")
+            return ProviderFailure(kind)
+        }
+        // 413 Payload Too Large：图片或上下文超出供应商请求体上限。必须先于参数拒收分支短路——
+        // 报文常带 "unsupported"/"too large" 字样，落进 ParamUnsupported 会触发 thinking 降级把整包大图重传
+        if (code == 413) {
+            L.w("provider error classified: code=$code kind=ContextTooLong snippet=$snippet")
+            return ProviderFailure(ReplyFailureKind.ContextTooLong, PAYLOAD_TOO_LARGE_MESSAGE)
         }
         val field = when {
             s.contains("enable_thinking") -> "enable_thinking"
