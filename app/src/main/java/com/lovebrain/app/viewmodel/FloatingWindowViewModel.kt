@@ -724,7 +724,7 @@ class FloatingWindowViewModel(
         removalExpiryJob?.cancel()
         // 被顶掉的那条待撤销记录从此再也回不来：它的图若没人再用，现在就是回收时机
         _uiState.value.pendingMessageRemoval?.message?.let { superseded ->
-            recycleImages(_uiState.value.round.roundMessages + superseded, listOf(superseded))
+            recycleImages(_uiState.value.round.roundMessages, listOf(superseded))
         }
         _uiState.update { it.copy(pendingMessageRemoval = PendingMessageRemoval(message, index)) }
         removalExpiryJob = scope.launch {
