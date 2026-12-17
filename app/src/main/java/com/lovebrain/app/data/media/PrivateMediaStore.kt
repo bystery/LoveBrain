@@ -11,6 +11,7 @@ import com.lovebrain.app.data.db.LoveBrainDatabase
 import com.lovebrain.app.domain.port.MediaImportException
 import com.lovebrain.app.domain.port.PrivateMediaFormat
 import com.lovebrain.app.domain.port.PrivateMediaFormat.AVATAR_LIMIT
+import com.lovebrain.app.domain.port.PrivateMediaFormat.CHAT_IMAGE_LIMIT
 import com.lovebrain.app.domain.port.PrivateMediaKey
 import com.lovebrain.app.domain.port.PrivateMediaStorePort
 import com.lovebrain.app.util.L
@@ -62,26 +63,91 @@ class PrivateMediaStore(
         }
     }
 
+    override suspend fun saveChatImageBytes(jpegOrPngBytes: ByteArray): String {
+        if (jpegOrPngBytes.isEmpty()) throw MediaImportException("图片数据为空，无法保存。")
+        if (jpegOrPngBytes.size > CHAT_IMAGE_LIMIT) {
+            throw MediaImportException("图片超过 4MB 大小限制，无法保存。")
+        }
+        return importFile {
+            val compressed = compressChatImage(jpegOrPngBytes)
+            val key = PrivateMediaKey.chatMedia("jpg")
+            write(key, CHAT_IMAGE_LIMIT) { stream ->
+                stream.write(compressed)
+            }
+            key
+        }
+    }
+
     override fun openAvatar(key: String): InputStream? {
         if (!PrivateMediaKey.isAvatar(key)) return null
         val file = find(key) ?: return null
         return file.takeIf { it.length() <= AVATAR_LIMIT }?.inputStream()
     }
 
+    override fun openChatMedia(key: String): InputStream? {
+        if (!PrivateMediaKey.isChatMedia(key)) return null
+        val file = find(key) ?: return null
+        return file.takeIf { it.length() <= CHAT_IMAGE_LIMIT }?.inputStream()
+    }
+
+    override suspend fun readChatMediaBytes(key: String): ByteArray? = withContext(Dispatchers.IO) {
+        if (!PrivateMediaKey.isChatMedia(key)) return@withContext null
+        val file = find(key) ?: return@withContext null
+        if (!file.isFile) return@withContext null
+        val initialLength = file.length()
+        if (initialLength > CHAT_IMAGE_LIMIT) {
+            L.w("chat media exceeds size limit: $initialLength bytes")
+            return@withContext null
+        }
+        try {
+            currentCoroutineContext().ensureActive()
+            file.inputStream().use { input ->
+                val initialCapacity = if (initialLength in 1..CHAT_IMAGE_LIMIT) {
+                    initialLength.toInt()
+                } else {
+                    DEFAULT_BUFFER_SIZE
+                }
+                val out = ByteArrayOutputStream(initialCapacity)
+                val buffer = ByteArray(DEFAULT_BUFFER_SIZE)
+                var total = 0L
+                while (true) {
+                    currentCoroutineContext().ensureActive()
+                    val read = input.read(buffer)
+                    if (read < 0) break
+                    total += read
+                    if (total > CHAT_IMAGE_LIMIT) {
+                        L.w("chat media exceeded size limit while reading")
+                        return@withContext null
+                    }
+                    out.write(buffer, 0, read)
+                }
+                if (total == 0L) null else out.toByteArray()
+            }
+        } catch (e: CancellationException) {
+            throw e
+        } catch (e: IOException) {
+            L.w("failed to read chat media bytes: ${e.javaClass.simpleName}")
+            null
+        }
+    }
+
     internal fun openAttachment(key: String): InputStream? {
-        require(PrivateMediaKey.isAvatar(key)) { "备份头像标识无效" }
-        return find(key)?.inputStream()
+        require(PrivateMediaKey.isAnyMedia(key)) { "备份媒体标识无效" }
+        val file = find(key) ?: return null
+        return file.takeIf { it.length() <= limitFor(key) }?.inputStream()
     }
 
     internal fun stageAttachment(sourceKey: String, persist: (OutputStream) -> Unit): String {
-        require(PrivateMediaKey.isAvatar(sourceKey)) { "备份头像标识无效" }
-        val key = PrivateMediaKey.avatar(sourceKey.substringAfterLast('.'))
-        write(key, AVATAR_LIMIT, persist)
+        require(PrivateMediaKey.isAnyMedia(sourceKey)) { "备份媒体标识无效" }
+        val ext = sourceKey.substringAfterLast('.')
+        val isChat = PrivateMediaKey.isChatMedia(sourceKey)
+        val key = if (isChat) PrivateMediaKey.chatMedia(ext) else PrivateMediaKey.avatar(ext)
+        write(key, limitFor(key), persist)
         var verified = false
         try {
             val bounds = BitmapFactory.Options().apply { inJustDecodeBounds = true }
             canonical(key).inputStream().use { BitmapFactory.decodeStream(it, null, bounds) }
-            if (bounds.outWidth <= 0 || bounds.outHeight <= 0) throw IOException("备份包含损坏的头像")
+            if (bounds.outWidth <= 0 || bounds.outHeight <= 0) throw IOException("备份包含损坏的媒体附件")
             verified = true
         } finally {
             if (!verified) delete(canonical(key))
@@ -90,15 +156,15 @@ class PrivateMediaStore(
     }
 
     override suspend fun discardUnreferenced(keys: Collection<String>) {
-        val avatars = keys.filter(PrivateMediaKey::isAvatar).distinct()
-        if (avatars.isEmpty()) return
+        val mediaKeys = keys.filter(PrivateMediaKey::isAnyMedia).distinct()
+        if (mediaKeys.isEmpty()) return
         withContext(Dispatchers.IO) {
-            deleteUnreferencedKeys(avatars)
+            deleteUnreferenced(mediaKeys)
         }
     }
 
     override suspend fun sweepOrphanAvatars(gracePeriodMs: Long): Int = withContext(Dispatchers.IO) {
-        val dir = child(child(root, "media"), "avatars")
+        val dir = child(child(root, "media"), AVATAR_DIR)
         if (!dir.isDirectory) return@withContext 0
         val cutoff = System.currentTimeMillis() - gracePeriodMs.coerceAtLeast(0L)
         val candidates = dir.listFiles()
@@ -106,16 +172,38 @@ class PrivateMediaStore(
             ?.map { it.name }
             .orEmpty()
         if (candidates.isEmpty()) return@withContext 0
-        val deleted = deleteUnreferencedKeys(candidates)
+        val deleted = deleteUnreferenced(candidates)
         if (deleted > 0) L.w("swept $deleted orphan avatar(s)")
         deleted
     }
 
-    private suspend fun deleteUnreferencedKeys(avatars: List<String>): Int = db.withTransaction {
-        val self = db.userProfileDao().getSelf()?.photoPath
-        val keep = avatars.chunked(500).flatMap { db.personDao().referencedPhotoKeys(it) }.toSet() +
-            listOfNotNull(self)
-        val orphans = avatars - keep
+    override suspend fun sweepOrphanChatMedia(gracePeriodMs: Long): Int = withContext(Dispatchers.IO) {
+        val dir = child(child(root, "media"), CHAT_DIR)
+        if (!dir.isDirectory) return@withContext 0
+        val cutoff = System.currentTimeMillis() - gracePeriodMs.coerceAtLeast(0L)
+        val candidates = dir.listFiles()
+            ?.filter { it.isFile && PrivateMediaKey.isChatMedia(it.name) && it.lastModified() <= cutoff }
+            ?.map { it.name }
+            .orEmpty()
+        if (candidates.isEmpty()) return@withContext 0
+        val deleted = deleteUnreferenced(candidates)
+        if (deleted > 0) L.w("swept $deleted orphan chat media file(s)")
+        deleted
+    }
+
+    private suspend fun deleteUnreferenced(keys: List<String>): Int = db.withTransaction {
+        val avatars = keys.filter(PrivateMediaKey::isAvatar)
+        val chats = keys.filter(PrivateMediaKey::isChatMedia)
+        val keep = buildSet {
+            if (avatars.isNotEmpty()) {
+                addAll(avatars.chunked(QUERY_CHUNK_SIZE).flatMap { db.personDao().referencedPhotoKeys(it) })
+                db.userProfileDao().getSelf()?.photoPath?.let(::add)
+            }
+            if (chats.isNotEmpty()) {
+                addAll(chats.chunked(QUERY_CHUNK_SIZE).flatMap { db.chatDao().referencedMediaKeys(it) })
+            }
+        }
+        val orphans = keys.filterNot { it in keep }
         orphans.forEach { key ->
             delete(canonical(key))
             delete(child(root, key))
@@ -161,7 +249,17 @@ class PrivateMediaStore(
     private fun find(key: String): File? =
         canonical(key).takeIf { it.isFile } ?: child(root, key).takeIf { it.isFile }
 
-    private fun canonical(key: String): File = child(child(child(root, "media"), "avatars"), key)
+    private fun canonical(key: String): File = when {
+        PrivateMediaKey.isAvatar(key) -> child(child(child(root, "media"), AVATAR_DIR), key)
+        PrivateMediaKey.isChatMedia(key) -> child(child(child(root, "media"), CHAT_DIR), key)
+        else -> throw IOException("私密媒体标识无效")
+    }
+
+    private fun limitFor(key: String): Long = when {
+        PrivateMediaKey.isAvatar(key) -> AVATAR_LIMIT
+        PrivateMediaKey.isChatMedia(key) -> CHAT_IMAGE_LIMIT
+        else -> throw IOException("私密媒体标识无效")
+    }
 
     private fun newFile(key: String): File {
         val file = canonical(key)
@@ -183,8 +281,13 @@ class PrivateMediaStore(
         if (file.exists() && !file.delete()) throw IOException("无法移除未引用的私密媒体")
     }
 
-    internal companion object {
+    companion object {
         const val AVATAR_MAX_EDGE = 1080
+        const val CHAT_IMAGE_MAX_EDGE = 1280
+        const val CHAT_JPEG_QUALITY = 82
+        private const val AVATAR_DIR = "avatars"
+        private const val CHAT_DIR = "chat"
+        private const val QUERY_CHUNK_SIZE = 500
         private const val EXIF_HEADER_BYTES = 64 * 1024
         private val HEIF_STILL_BRANDS = setOf("heic", "heix", "hevc", "hevx", "heim", "heis")
 
@@ -192,6 +295,15 @@ class PrivateMediaStore(
             val bitmap: Bitmap,
             val rotationDegrees: Int
         )
+
+        /** 计算 2 的幂次下采样倍率，保证解码后的长边不超过 `maxEdge * 2` 且避免无效除零。 */
+        internal fun computeInSampleSize(width: Int, height: Int, maxEdge: Int): Int {
+            if (maxEdge <= 0 || width <= 0 || height <= 0) return 1
+            val longEdge = maxOf(width, height)
+            var sample = 1
+            while (longEdge / sample > maxEdge * 2) sample *= 2
+            return sample
+        }
 
         /**
          * 下采样解码：先探测尺寸再按 2 的幂降采样，长边压到 [AVATAR_MAX_EDGE] 内；
@@ -216,24 +328,71 @@ class PrivateMediaStore(
 
             val bounds = BitmapFactory.Options().apply { inJustDecodeBounds = true }
             BitmapFactory.decodeByteArray(bytes, 0, bytes.size, bounds)
-            val edge = maxOf(bounds.outWidth, bounds.outHeight)
             if (bounds.outWidth <= 0 || bounds.outHeight <= 0) return null
 
-            var sample = 1
-            while (edge / sample > AVATAR_MAX_EDGE * 2) sample *= 2
+            val sample = computeInSampleSize(bounds.outWidth, bounds.outHeight, AVATAR_MAX_EDGE)
             val original = BitmapFactory.decodeByteArray(
                 bytes, 0, bytes.size, BitmapFactory.Options().apply { inSampleSize = sample }
             ) ?: return null
-            val scaled = scaleToMaxEdge(original)
+            val scaled = scaleToMaxEdge(original, AVATAR_MAX_EDGE)
             val rotation = readOrientationDegrees(bytes, headerSize, rawMime, bounds.outWidth, bounds.outHeight)
             return DecodedAvatar(scaled, rotation)
         }
 
-        private fun scaleToMaxEdge(original: Bitmap): Bitmap {
+        internal fun compressChatImage(
+            bytes: ByteArray,
+            codec: ChatImageCodec = AndroidChatImageCodec
+        ): ByteArray {
+            if (bytes.isEmpty()) throw MediaImportException("图片数据为空，无法保存。")
+            if (bytes.size > CHAT_IMAGE_LIMIT) {
+                throw MediaImportException("图片超过 4MB 大小限制，无法保存。")
+            }
+            val bitmap = try {
+                decodeChatBitmap(bytes, codec)
+            } catch (e: IOException) {
+                throw MediaImportException("图片读取失败，请重试。", e)
+            } ?: throw MediaImportException("无法解析图片数据，请重试。")
+            return try {
+                codec.compressJpeg(bitmap, CHAT_JPEG_QUALITY)
+            } catch (e: IOException) {
+                throw MediaImportException("图片压缩失败，请重试。", e)
+            } finally {
+                bitmap.recycle()
+            }
+        }
+
+        private fun decodeChatBitmap(bytes: ByteArray, codec: ChatImageCodec): Bitmap? {
+            val headerSize = minOf(bytes.size, EXIF_HEADER_BYTES)
+            val bounds = codec.probeBounds(bytes) ?: return null
+            val sample = computeInSampleSize(bounds.width, bounds.height, CHAT_IMAGE_MAX_EDGE)
+            val original = codec.decodeSampled(bytes, sample) ?: return null
+            var current = original
+            try {
+                val scaled = scaleToMaxEdge(current, CHAT_IMAGE_MAX_EDGE)
+                current = scaled
+                val rotation = readOrientationDegrees(bytes, headerSize, rawMime = null, width = bounds.width, height = bounds.height)
+                if (rotation != 0) {
+                    current = orientAvatar(current, rotation)
+                }
+                if (current.config == Bitmap.Config.HARDWARE) {
+                    val software = current.copy(Bitmap.Config.ARGB_8888, false)
+                    if (software != null) {
+                        current.recycle()
+                        current = software
+                    }
+                }
+                return current
+            } catch (t: Throwable) {
+                current.recycle()
+                throw t
+            }
+        }
+
+        private fun scaleToMaxEdge(original: Bitmap, maxEdge: Int): Bitmap {
             val longEdge = maxOf(original.width, original.height)
-            if (longEdge <= AVATAR_MAX_EDGE) return original
-            val targetWidth = (original.width.toLong() * AVATAR_MAX_EDGE / longEdge).toInt().coerceAtLeast(1)
-            val targetHeight = (original.height.toLong() * AVATAR_MAX_EDGE / longEdge).toInt().coerceAtLeast(1)
+            if (longEdge <= maxEdge) return original
+            val targetWidth = (original.width.toLong() * maxEdge / longEdge).toInt().coerceAtLeast(1)
+            val targetHeight = (original.height.toLong() * maxEdge / longEdge).toInt().coerceAtLeast(1)
             return Bitmap.createScaledBitmap(original, targetWidth, targetHeight, true).also { original.recycle() }
         }
 
@@ -293,5 +452,36 @@ class PrivateMediaStore(
             }
             return false
         }
+    }
+}
+
+internal data class ImageDimensions(val width: Int, val height: Int)
+
+/** 聊天图片解码与 JPEG 编码抽象：生产使用 Android [BitmapFactory]，纯 JVM 单测可无 Robolectric 覆写验证全流程。 */
+internal interface ChatImageCodec {
+    fun probeBounds(bytes: ByteArray): ImageDimensions?
+    fun decodeSampled(bytes: ByteArray, sampleSize: Int): Bitmap?
+    fun compressJpeg(bitmap: Bitmap, quality: Int): ByteArray
+}
+
+private object AndroidChatImageCodec : ChatImageCodec {
+    override fun probeBounds(bytes: ByteArray): ImageDimensions? {
+        val bounds = BitmapFactory.Options().apply { inJustDecodeBounds = true }
+        BitmapFactory.decodeByteArray(bytes, 0, bytes.size, bounds)
+        if (bounds.outWidth <= 0 || bounds.outHeight <= 0) return null
+        return ImageDimensions(bounds.outWidth, bounds.outHeight)
+    }
+
+    override fun decodeSampled(bytes: ByteArray, sampleSize: Int): Bitmap? {
+        val options = BitmapFactory.Options().apply { inSampleSize = sampleSize }
+        return BitmapFactory.decodeByteArray(bytes, 0, bytes.size, options)
+    }
+
+    override fun compressJpeg(bitmap: Bitmap, quality: Int): ByteArray {
+        val out = ByteArrayOutputStream()
+        if (!bitmap.compress(Bitmap.CompressFormat.JPEG, quality, out)) {
+            throw IOException("JPEG compress returned false")
+        }
+        return out.toByteArray()
     }
 }
