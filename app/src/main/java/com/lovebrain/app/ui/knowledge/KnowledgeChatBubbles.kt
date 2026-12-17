@@ -2,6 +2,7 @@ package com.lovebrain.app.ui.knowledge
 
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
+import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.BoxWithConstraints
@@ -15,20 +16,30 @@ import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.layout.widthIn
+import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.foundation.verticalScroll
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
+import androidx.compose.runtime.snapshotFlow
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.platform.testTag
+import androidx.compose.ui.semantics.Role
+import androidx.compose.ui.text.AnnotatedString
+import androidx.compose.ui.text.SpanStyle
+import androidx.compose.ui.text.buildAnnotatedString
+import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.text.style.TextOverflow
+import androidx.compose.ui.text.withStyle
 import androidx.compose.ui.unit.dp
 import com.lovebrain.app.core.designsystem.LbIcons
 import com.lovebrain.app.core.designsystem.LoveBrainTheme
@@ -38,10 +49,81 @@ import com.lovebrain.app.model.PersonSummary
 import com.lovebrain.app.model.UserProfile
 import com.lovebrain.app.ui.media.PrivateChatLightbox
 import com.lovebrain.app.ui.media.PrivateChatThumbnail
+import kotlinx.coroutines.flow.collect
 
+internal const val CHAT_MEDIA_SUMMARY_MAX_CHARS = 2000
 private const val CHAT_MEDIA_TAG_PREFIX = "kb_chat_media_"
 private const val CHAT_MEDIA_SUMMARY_TAG_PREFIX = "kb_chat_media_summary_"
+private const val CHAT_MEDIA_SUMMARY_HEADER = "聊天截图记录"
+private const val CHAT_MEDIA_SUMMARY_EXPAND_HINT = "点击展开全部对话"
+private const val CHAT_MEDIA_SUMMARY_COLLAPSE_HINT = "收起完整对话"
+private val DIALOGUE_SPEAKER_PREFIXES = listOf("对方：", "我：", "对方:", "我:")
 private val ChatMediaSummaryShape = RoundedCornerShape(8.dp)
+private val ChatMediaSummaryCollapsedMaxHeight = 240.dp
+private val ChatMediaSummaryMaxWidth = 248.dp
+
+internal data class MediaSummaryPreview(
+    val normalizedText: String,
+    val isMultilineDialogue: Boolean,
+    val hasSpeakerLabels: Boolean,
+    val shouldCollapse: Boolean
+)
+
+/** 归一化聊天截图描述：保留 `\n` 多行换行并对齐 2000 字上限，识别「对方：/我：」逐行对话结构。 */
+internal fun prepareMediaSummaryPreview(rawSummary: String): MediaSummaryPreview? {
+    val normalized = rawSummary
+        .replace("\r\n", "\n")
+        .replace('\r', '\n')
+        .trim()
+    if (normalized.isEmpty()) return null
+    val clipped = if (normalized.length > CHAT_MEDIA_SUMMARY_MAX_CHARS) {
+        normalized.take(CHAT_MEDIA_SUMMARY_MAX_CHARS).trimEnd()
+    } else {
+        normalized
+    }
+    if (clipped.isEmpty()) return null
+    val lines = clipped.split('\n')
+    val hasAnySpeakerPrefix = lines.any { line ->
+        val trimmed = line.trimStart()
+        DIALOGUE_SPEAKER_PREFIXES.any { trimmed.startsWith(it) }
+    }
+    val isMultilineDialogue = lines.size >= 2 && (hasAnySpeakerPrefix || lines.size >= 4)
+    val hasSpeakerLabels = isMultilineDialogue && hasAnySpeakerPrefix
+    val shouldCollapse = !isMultilineDialogue && (
+        lines.any { it.length > 42 } || clipped.length > 84
+        )
+    return MediaSummaryPreview(
+        normalizedText = clipped,
+        isMultilineDialogue = isMultilineDialogue,
+        hasSpeakerLabels = hasSpeakerLabels,
+        shouldCollapse = shouldCollapse
+    )
+}
+
+private fun buildDialogueAnnotatedString(
+    text: String,
+    speakerColor: Color,
+    bodyColor: Color
+): AnnotatedString = buildAnnotatedString {
+    val lines = text.split('\n')
+    lines.forEachIndexed { index, line ->
+        if (index > 0) append('\n')
+        val trimmedStart = line.trimStart()
+        val speakerPrefix = DIALOGUE_SPEAKER_PREFIXES.firstOrNull { trimmedStart.startsWith(it) }
+        if (speakerPrefix != null) {
+            withStyle(SpanStyle(color = speakerColor, fontWeight = FontWeight.SemiBold)) {
+                append(speakerPrefix)
+            }
+            withStyle(SpanStyle(color = bodyColor)) {
+                append(trimmedStart.removePrefix(speakerPrefix))
+            }
+        } else {
+            withStyle(SpanStyle(color = bodyColor)) {
+                append(line)
+            }
+        }
+    }
+}
 
 /** 日期头：两侧各一段 22% 宽的细线，文字居中夹在中间。 */
 @Composable
@@ -172,6 +254,9 @@ private fun ChatBubbleTextSurface(
     mediaSummary: String?,
     mine: Boolean
 ) {
+    val summaryPreview = remember(mediaSummary) {
+        mediaSummary?.let(::prepareMediaSummaryPreview)
+    }
     Column(
         modifier = Modifier
             .clip(shape)
@@ -184,9 +269,9 @@ private fun ChatBubbleTextSurface(
             style = KnowledgeText.ChatBubble,
             color = bubbleInk
         )
-        if (mediaSummary != null) {
+        if (summaryPreview != null) {
             Spacer(Modifier.height(4.dp))
-            ChatMediaSummaryNote(summary = mediaSummary, mine = mine)
+            ChatMediaSummaryNote(preview = summaryPreview, mine = mine, includePrefix = true)
         }
     }
 }
@@ -204,7 +289,11 @@ private fun ChatBubbleMediaCard(
     onPreview: () -> Unit
 ) {
     val palette = LoveBrainTheme.colors
-    val summaryBg = if (mine) palette.card.copy(alpha = 0.72f) else palette.soft
+    val summaryPreview = remember(mediaSummary) {
+        mediaSummary?.let(::prepareMediaSummaryPreview)
+    }
+    val summaryBg = if (mine) palette.card else palette.paper
+    val summaryBorder = if (mine) bubbleBorder else palette.line
     Column(
         modifier = Modifier
             .clip(shape)
@@ -215,9 +304,9 @@ private fun ChatBubbleMediaCard(
     ) {
         PrivateChatThumbnail(
             mediaKey = mediaKey,
-            contentDescription = mediaSummary ?: caption ?: "聊天图片",
+            contentDescription = summaryPreview?.normalizedText ?: caption ?: "聊天图片",
             modifier = Modifier
-                .widthIn(max = 188.dp)
+                .widthIn(max = 210.dp)
                 .heightIn(max = 240.dp)
                 .testTag(CHAT_MEDIA_TAG_PREFIX + mediaKey),
             onClick = onPreview
@@ -229,31 +318,125 @@ private fun ChatBubbleMediaCard(
                 color = bubbleInk
             )
         }
-        if (mediaSummary != null) {
+        if (summaryPreview != null) {
             Box(
                 modifier = Modifier
+                    .widthIn(max = ChatMediaSummaryMaxWidth)
                     .clip(ChatMediaSummaryShape)
                     .background(summaryBg)
-                    .padding(horizontal = 8.dp, vertical = 4.dp)
+                    .border(1.dp, summaryBorder, ChatMediaSummaryShape)
+                    .padding(horizontal = 10.dp, vertical = 8.dp)
                     .testTag(CHAT_MEDIA_SUMMARY_TAG_PREFIX + mediaKey)
             ) {
-                ChatMediaSummaryNote(summary = mediaSummary, mine = mine)
+                ChatMediaSummaryNote(preview = summaryPreview, mine = mine)
             }
         }
     }
 }
 
 @Composable
-private fun ChatMediaSummaryNote(summary: String, mine: Boolean) {
+private fun ChatMediaSummaryNote(
+    preview: MediaSummaryPreview,
+    mine: Boolean,
+    includePrefix: Boolean = false
+) {
     val palette = LoveBrainTheme.colors
-    val summaryInk = if (mine) palette.chatOutgoingInk.copy(alpha = 0.86f) else KnowledgeInk.ink(palette, KnowledgeInk.SUB)
-    Text(
-        text = "图片摘要：$summary",
-        style = KnowledgeText.CardNote,
-        color = summaryInk,
-        maxLines = 3,
-        overflow = TextOverflow.Ellipsis
-    )
+    val labelInk = if (mine) palette.chatOutgoingInk.copy(alpha = 0.78f) else KnowledgeInk.ink(palette, KnowledgeInk.SUB)
+    val bodyInk = if (mine || preview.isMultilineDialogue) palette.dark else palette.chatOutgoingInk
+    val speakerInk = palette.accent
+
+    if (preview.isMultilineDialogue) {
+        var expanded by remember(preview.normalizedText) { mutableStateOf(false) }
+        var hasOverflow by remember(preview.normalizedText) { mutableStateOf(false) }
+        val scrollState = rememberScrollState()
+        LaunchedEffect(preview.normalizedText, scrollState) {
+            hasOverflow = scrollState.maxValue > 0
+            snapshotFlow { scrollState.maxValue > 0 }.collect { overflow ->
+                if (overflow) hasOverflow = true
+            }
+        }
+        val annotatedText = remember(preview.normalizedText, speakerInk, bodyInk) {
+            if (preview.hasSpeakerLabels) {
+                buildDialogueAnnotatedString(
+                    text = preview.normalizedText,
+                    speakerColor = speakerInk,
+                    bodyColor = bodyInk
+                )
+            } else {
+                AnnotatedString(preview.normalizedText)
+            }
+        }
+        Column(
+            modifier = Modifier.fillMaxWidth(),
+            verticalArrangement = Arrangement.spacedBy(4.dp)
+        ) {
+            Text(
+                text = CHAT_MEDIA_SUMMARY_HEADER,
+                style = KnowledgeText.CardNote.copy(fontWeight = FontWeight.Medium),
+                color = labelInk
+            )
+            Box(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .then(if (!expanded) Modifier.heightIn(max = ChatMediaSummaryCollapsedMaxHeight) else Modifier)
+                    .verticalScroll(scrollState)
+            ) {
+                Text(
+                    text = annotatedText,
+                    style = KnowledgeText.Body.copy(lineHeight = 21.sp),
+                    color = bodyInk,
+                    modifier = Modifier.fillMaxWidth()
+                )
+            }
+            if (hasOverflow || expanded) {
+                Text(
+                    text = if (expanded) CHAT_MEDIA_SUMMARY_COLLAPSE_HINT else CHAT_MEDIA_SUMMARY_EXPAND_HINT,
+                    style = KnowledgeText.CardNote.copy(fontWeight = FontWeight.Medium),
+                    color = speakerInk,
+                    modifier = Modifier
+                        .align(Alignment.End)
+                        .clip(RoundedCornerShape(4.dp))
+                        .clickable(
+                            role = Role.Button,
+                            onClickLabel = if (expanded) CHAT_MEDIA_SUMMARY_COLLAPSE_HINT else CHAT_MEDIA_SUMMARY_EXPAND_HINT,
+                            onClick = { expanded = !expanded }
+                        )
+                        .padding(horizontal = 2.dp, vertical = 2.dp)
+                )
+            }
+        }
+    } else {
+        var expanded by remember(preview.normalizedText) { mutableStateOf(false) }
+        val displayText = if (includePrefix) "图片摘要：${preview.normalizedText}" else preview.normalizedText
+        Column(
+            modifier = if (preview.shouldCollapse) Modifier.fillMaxWidth() else Modifier,
+            verticalArrangement = Arrangement.spacedBy(3.dp)
+        ) {
+            Text(
+                text = displayText,
+                style = KnowledgeText.CardNote.copy(lineHeight = 17.sp),
+                color = bodyInk,
+                maxLines = if (preview.shouldCollapse && !expanded) 3 else Int.MAX_VALUE,
+                overflow = TextOverflow.Ellipsis
+            )
+            if (preview.shouldCollapse) {
+                Text(
+                    text = if (expanded) CHAT_MEDIA_SUMMARY_COLLAPSE_HINT else CHAT_MEDIA_SUMMARY_EXPAND_HINT,
+                    style = KnowledgeText.CardNote.copy(fontWeight = FontWeight.Medium),
+                    color = speakerInk,
+                    modifier = Modifier
+                        .align(Alignment.End)
+                        .clip(RoundedCornerShape(4.dp))
+                        .clickable(
+                            role = Role.Button,
+                            onClickLabel = if (expanded) CHAT_MEDIA_SUMMARY_COLLAPSE_HINT else CHAT_MEDIA_SUMMARY_EXPAND_HINT,
+                            onClick = { expanded = !expanded }
+                        )
+                        .padding(horizontal = 2.dp, vertical = 2.dp)
+                )
+            }
+        }
+    }
 }
 
 /** 我方消息右侧的头像：真实个人资料优先，资料未就绪时回退轻柔默认图标。 */
