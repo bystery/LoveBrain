@@ -218,7 +218,7 @@ private fun ChatBubbleMediaCard(
             contentDescription = mediaSummary ?: caption ?: "聊天图片",
             modifier = Modifier
                 .widthIn(max = 188.dp)
-                .heightIn(max = 220.dp)
+                .heightIn(max = 240.dp)
                 .testTag(CHAT_MEDIA_TAG_PREFIX + mediaKey),
             onClick = onPreview
         )

@@ -48,10 +48,6 @@ object AppConfig {
     const val BUBBLE_IDLE_ALPHA = 0.78f      // 闲置降遮挡的锚点：完全不透明那一端降到 0.78（保持 3:1 对比度下限）
 
     // ═══ 无障碍服务 ═══
-    // pending 生命期：超过 30s 的旧暂存不再消费——慢菜单(>3s)照捕，只拦久远残留
-    // ⚠ 这一颗**不跟着下面那格一起收敛**：它是"长按 ↔ 菜单"的事件配对预算，不是重复合并。
-    const val PENDING_MAX_AGE_MS = 30_000L
-    const val BURST_DEDUP_WINDOW_MS = 300L
     /** 无障碍服务组件全名后缀（供权限校验与迁移归一共用单一真源） */
     const val CAPTURE_SERVICE_COMPONENT = "com.lovebrain.app.service.CopyCaptureService"
     /**
