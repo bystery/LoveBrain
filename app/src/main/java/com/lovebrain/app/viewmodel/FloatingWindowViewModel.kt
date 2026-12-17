@@ -52,6 +52,7 @@ import com.lovebrain.app.model.UsageKind
 import com.lovebrain.app.util.L
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.CoroutineScope
+import kotlinx.coroutines.CoroutineStart
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.Job
 import kotlinx.coroutines.NonCancellable
@@ -130,6 +131,8 @@ class FloatingWindowViewModel(
     private var removalExpiryJob: Job? = null
     /** 本次进行中截屏发起时的人物 ID：用于回传时防跨人污染，截屏结束/失败/放弃/销毁时清空 */
     private var captureInitiatedForPersonId: PersonId? = null
+    /** 本次进行中截屏对应的已落盘媒体键：仅用于 dispose 时回收未入轮次的孤儿截图，截屏结束/失败/放弃/销毁时清空 */
+    private var inFlightCaptureMediaKey: String? = null
 
     private data class ReplyPreview(
         val id: GenerationId,
@@ -290,10 +293,11 @@ class FloatingWindowViewModel(
         val state = _uiState.value
         val person = state.activePerson
         val capturedForPersonId = captureInitiatedForPersonId
+        val pendingMediaKey = inFlightCaptureMediaKey
         if (person == null) {
             L.w("screenshot dropped: no active person")
             recycleImages(emptyList(), listOf(capturedImage(mediaKey)))
-            clearInFlightScreenshotCapture(personId = null, clearCapturingFlag = true)
+            clearInFlightScreenshotCapture(personId = null, mediaKey = pendingMediaKey, clearCapturingFlag = true)
             _uiState.update { it.copy(pendingCaptureNotice = NO_ACTIVE_PERSON_NOTICE) }
             _effects.tryEmit(FloatingEffect.ShowMessage(NO_ACTIVE_PERSON_NOTICE))
             return false
@@ -301,23 +305,23 @@ class FloatingWindowViewModel(
         if (capturedForPersonId != null && person.id != capturedForPersonId) {
             L.w("screenshot dropped: active person changed since capture started")
             recycleImages(emptyList(), listOf(capturedImage(mediaKey)))
-            clearInFlightScreenshotCapture(personId = null, clearCapturingFlag = false)
+            clearInFlightScreenshotCapture(personId = null, mediaKey = pendingMediaKey, clearCapturingFlag = true)
             _effects.tryEmit(FloatingEffect.ShowMessage(CAPTURE_PERSON_CHANGED_NOTICE))
             return false
         }
         if (state.committingRound) {
             L.w("screenshot dropped: round is committing")
             recycleImages(emptyList(), listOf(capturedImage(mediaKey)))
-            clearInFlightScreenshotCapture(personId = capturedForPersonId, clearCapturingFlag = true)
+            clearInFlightScreenshotCapture(personId = capturedForPersonId, mediaKey = pendingMediaKey, clearCapturingFlag = true)
             _effects.tryEmit(FloatingEffect.ShowMessage(CAPTURE_BLOCKED_NOTICE))
             return false
         }
-        if (state.capturingScreenshot) {
+        if (state.capturingScreenshot && capturedForPersonId == null) {
             L.w("screenshot dropped: capture already in flight")
             recycleImages(emptyList(), listOf(capturedImage(mediaKey)))
             return false
         }
-        clearInFlightScreenshotCapture(personId = capturedForPersonId, clearCapturingFlag = true)
+        clearInFlightScreenshotCapture(personId = capturedForPersonId, mediaKey = pendingMediaKey, clearCapturingFlag = true)
         appendMessage("", MessageRole.OTHER, mediaKey)
         val pending = _uiState.value.pendingMessageRemoval
         if (pending != null) {
@@ -329,9 +333,16 @@ class FloatingWindowViewModel(
     private fun capturedImage(mediaKey: String): CapturedMessage =
         CapturedMessage(id = "", role = MessageRole.OTHER, text = "", mediaKey = mediaKey)
 
-    private fun clearInFlightScreenshotCapture(personId: PersonId?, clearCapturingFlag: Boolean) {
+    private fun clearInFlightScreenshotCapture(
+        personId: PersonId?,
+        mediaKey: String? = null,
+        clearCapturingFlag: Boolean
+    ) {
         if (captureInitiatedForPersonId == personId) {
             captureInitiatedForPersonId = null
+        }
+        if (mediaKey == null || inFlightCaptureMediaKey == mediaKey) {
+            inFlightCaptureMediaKey = null
         }
         if (clearCapturingFlag) {
             _uiState.update { it.copy(capturingScreenshot = false) }
@@ -340,11 +351,19 @@ class FloatingWindowViewModel(
 
     fun onScreenshotCaptureStateChanged(capturing: Boolean) {
         captureInitiatedForPersonId = if (capturing) _uiState.value.activePerson?.id else null
+        if (!capturing) {
+            inFlightCaptureMediaKey = null
+        }
         _uiState.update { it.copy(capturingScreenshot = capturing) }
+    }
+
+    fun onInFlightScreenshotMediaKeyChanged(mediaKey: String?) {
+        inFlightCaptureMediaKey = mediaKey?.trim()?.takeIf { it.isNotEmpty() }
     }
 
     fun onScreenshotCaptureFailed(message: String) {
         captureInitiatedForPersonId = null
+        inFlightCaptureMediaKey = null
         _uiState.update { it.copy(capturingScreenshot = false, lastError = message) }
     }
 
@@ -361,28 +380,32 @@ class FloatingWindowViewModel(
     }
 
     private fun cancelAndCollectOrphansOnDispose(): List<String>? {
+        val wasCommitting = _uiState.value.committingRound
         removalExpiryJob?.cancel()
         removalExpiryJob = null
         personScopedJob?.cancel()
         personScopedJob = null
         coordinator.shutdownAll()
         scope.cancel()
-        val inFlightCapturePersonId = captureInitiatedForPersonId
+        val inFlightMediaKey = inFlightCaptureMediaKey
         captureInitiatedForPersonId = null
+        inFlightCaptureMediaKey = null
         _uiState.update { it.copy(capturingScreenshot = false) }
         val state = _uiState.value
-        if (state.committingRound) return null
+        if (wasCommitting || state.committingRound) return null
         val candidates = buildList {
             addAll(state.round.roundMessages)
             state.pendingMessageRemoval?.message?.let(::add)
-            inFlightCapturePersonId?.let(::capturedImage)
+            inFlightMediaKey?.let { add(capturedImage(it)) }
         }
         return collectUnreferencedMediaKeys(emptyList(), candidates).takeIf { it.isNotEmpty() }
     }
 
     private fun launchDetachedCleanup(orphans: List<String>) {
-        backgroundScope.launch {
-            discardOrphansNonCancellable(orphans)
+        backgroundScope.launch(start = CoroutineStart.UNDISPATCHED) {
+            withContext(NonCancellable) {
+                discardOrphansNonCancellable(orphans)
+            }
         }
     }
 
@@ -741,7 +764,10 @@ class FloatingWindowViewModel(
             }
             is RoundState.Results -> {
                 if (ResolveContext.roundCanAccept(round.context, personId)) {
-                    round.copy(capturedMessages = round.capturedMessages + msg)
+                    round.copy(
+                        capturedMessages = round.capturedMessages.map { it.copy(mediaSummary = null) } + msg,
+                        imageSummaries = emptyList()
+                    )
                 } else {
                     newEditingRound(personId, msg)
                 }

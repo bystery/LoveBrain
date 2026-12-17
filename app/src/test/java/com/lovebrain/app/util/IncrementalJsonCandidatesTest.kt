@@ -225,7 +225,10 @@ class IncrementalJsonCandidatesTest {
         """.trimIndent()
 
         raw.chunked(2).forEach { chunk ->
-            parser.append(chunk) { key, value -> cards.add(key to value) }
+            parser.append(
+                chunk = chunk,
+                onCandidate = { key, value -> cards.add(key to value) }
+            )
         }
 
         assertEquals(
@@ -237,7 +240,10 @@ class IncrementalJsonCandidatesTest {
         val nullCards = mutableListOf<Pair<String, String>>()
         val nullRaw = """{"image_summaries": null, "recommended": "空摘要", "tones": {"playful": "接上"}}"""
         nullRaw.chunked(1).forEach { chunk ->
-            nullParser.append(chunk) { key, value -> nullCards.add(key to value) }
+            nullParser.append(
+                chunk = chunk,
+                onCandidate = { key, value -> nullCards.add(key to value) }
+            )
         }
         assertEquals(listOf("recommended" to "空摘要", "tones.playful" to "接上"), nullCards)
     }

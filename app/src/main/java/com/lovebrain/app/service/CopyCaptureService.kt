@@ -565,10 +565,11 @@ class CopyCaptureService : AccessibilityService() {
                     userMessage = callbackResult.userMessage
                 )
                 is OsScreenshotCallbackResult.Captured -> withContext(Dispatchers.Default) {
+                    val job = currentCoroutineContext()
                     convertHardwareBufferToJpeg(
                         hardwareBuffer = callbackResult.hardwareBuffer,
                         colorSpace = callbackResult.colorSpace,
-                        isCancelled = { !currentCoroutineContext().isActive }
+                        isCancelled = { !job.isActive }
                     )
                 }
             }

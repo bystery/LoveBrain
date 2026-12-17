@@ -102,7 +102,8 @@ class RoomMultilineSummaryTest {
                 storedChats.addAll(firstArg<List<ChatMessageEntity>>())
                 Unit
             }
-            coEvery { getStoredRows(personId.value) } answers { storedChats.toList() }
+            coEvery { getForPerson(personId.value) } answers { storedChats.toList() }
+            coEvery { getInArchiveOrder(personId.value) } answers { storedChats.toList() }
         }
         supplementDao = mockk(relaxed = true) {
             coEvery { getPendingFacts(personId.value) } returns emptyList()
@@ -392,7 +393,7 @@ class RoomMultilineSummaryTest {
         assertEquals(3, parsed.imageSummaries.size)
         assertEquals(exact2000, parsed.imageSummaries[0])
         assertEquals(exact2000, parsed.imageSummaries[1])
-        assertEquals("对方:半角冒号\n我:也保留", parsed.imageSummaries[2])
+        assertEquals("对方:半角冒号\n\n我:也保留", parsed.imageSummaries[2])
         assertTrue(parsed.imageSummaries.all { it.length <= PromptComposer.IMAGE_SUMMARY_LIMIT })
 
         val archiveRes = repo.commitRoundAndArchive(
@@ -441,7 +442,7 @@ class RoomMultilineSummaryTest {
         assertTrue(profilePayload.user.contains("\n[$dayKey] PARTNER: [表情：委屈撇嘴]\n[$dayKey] USER: [图片：刚煮好的面条]\n"))
 
         // 完整归档导出同样原样保留 2000 字多行摘要
-        val exported = repo.exportPreparedArchive(personId)
+        val exported = repo.exportPreparedArchive(listOf(personId))
         val exportedSummaries = exported.records.single().chatMessages.filter { it.mediaKey != null }.map { it.mediaSummary }
         assertEquals(listOf(exact2000, exact2000, "对方:半角冒号\n我:也保留"), exportedSummaries)
     }

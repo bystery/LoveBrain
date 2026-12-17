@@ -14,7 +14,6 @@ import com.lovebrain.app.model.StreamEvent
 import com.lovebrain.app.model.StreamUsage
 import com.lovebrain.app.util.L
 import kotlinx.coroutines.CancellationException
-import kotlinx.coroutines.CompletableDeferred
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.channels.awaitClose
 import kotlinx.coroutines.channels.trySendBlocking
@@ -242,14 +241,12 @@ class DeepSeekRepository(securePrefs: SecurePrefs) : AiGateway {
         val call = CancellableHttpTransport.streamClient(config.streamReadTimeoutSec).newCall(request)
         val reqTag = "${config.ticketId.take(8)}/${config.model}"
         val accumulated = StringBuilder()
-        val streamClosed = CompletableDeferred<Throwable?>()
         val t2 = System.currentTimeMillis()
         // 脱敏日志：只记图片张数与 base64 字符数，严禁落盘正文或 base64 内容
         L.w("[$reqTag] PERF t2 request enqueued images=$imageCount base64Chars=$imageBase64Chars")
 
         call.enqueue(object : Callback {
             override fun onFailure(call: Call, e: IOException) {
-                var terminalError: Throwable? = null
                 try {
                     if (call.isCanceled()) return // 主动取消，不报错
                     // 日志脱敏，只记 host 和消息长度
@@ -257,18 +254,13 @@ class DeepSeekRepository(securePrefs: SecurePrefs) : AiGateway {
                     trySend(StreamEvent.Error(OpenAiChatWire.classifyApiError(e.message ?: ""), accumulated.toString()))
                     close()
                 } catch (ce: CancellationException) {
-                    terminalError = ce
                     close(ce)
                 } catch (ex: Exception) {
-                    terminalError = ex
                     close(ex)
-                } finally {
-                    streamClosed.complete(terminalError)
                 }
             }
 
             override fun onResponse(call: Call, response: Response) {
-                var terminalError: Throwable? = null
                 try {
                     response.use { resp ->
                         when {
@@ -340,6 +332,7 @@ class DeepSeekRepository(securePrefs: SecurePrefs) : AiGateway {
                                             accumulated.toString()
                                         )
                                     )
+                                    close()
                                     return
                                 }
                                 // 流式末尾带 usage 的 chunk（include_usage=true 时最后一条）
@@ -377,12 +370,14 @@ class DeepSeekRepository(securePrefs: SecurePrefs) : AiGateway {
                                         val nonSseFailure = tryHandleNonSseJsonPayload(
                                             rawJson = nonSseText,
                                             reqTag = reqTag,
+                                            config = config,
                                             onUsage = { streamUsage = it }
                                         )
                                         if (nonSseFailure != null) {
                                             trySendBlocking(
                                                 StreamEvent.Error(nonSseFailure, accumulated.toString())
                                             )
+                                            close()
                                             return
                                         }
                                     }
@@ -446,24 +441,18 @@ class DeepSeekRepository(securePrefs: SecurePrefs) : AiGateway {
                         close()
                     }
                 } catch (ce: CancellationException) {
-                    terminalError = ce
                     close(ce)
                 } catch (ex: Exception) {
-                    terminalError = ex
                     close(ex)
-                } finally {
-                    streamClosed.complete(terminalError)
                 }
             }
         })
 
         // 必须放在 callbackFlow 最后一行：挂起直到 flow 被取消，取消时中断网络请求；
-        // 正常响应结束时等 onResponse 完成写入并 close()，避免误判为取消死循环
+        // 严禁在 awaitClose 中再次调用 close()——通道由发射侧收尾关闭或消费侧取消关闭，
+        // 否则 onResponse 线程与消费者在 trySendBlocking/close 上会形成 AB-BA 死锁。
         awaitClose {
             call.cancel()
-            streamClosed.invokeOnCompletion { cause ->
-                if (cause != null) close(cause) else close()
-            }
         }
     }
 
@@ -527,6 +516,7 @@ class DeepSeekRepository(securePrefs: SecurePrefs) : AiGateway {
     private fun tryHandleNonSseJsonPayload(
         rawJson: String,
         reqTag: String,
+        config: ProviderRequestConfig,
         onUsage: (StreamUsage?) -> Unit
     ): ProviderFailure? {
         val trimmed = rawJson.trim()
@@ -542,7 +532,7 @@ class DeepSeekRepository(securePrefs: SecurePrefs) : AiGateway {
             return OpenAiChatWire.classifyStreamError(root)
         }
         try {
-            onUsage(this.usageTracker.logUsage(root, this.config, CostScope.FOREGROUND))
+            onUsage(this.usageTracker.logUsage(root, config, CostScope.FOREGROUND))
         } catch (e: Exception) {
             L.w("[$reqTag] API stream usage log failed: ${e.javaClass.simpleName}")
         }

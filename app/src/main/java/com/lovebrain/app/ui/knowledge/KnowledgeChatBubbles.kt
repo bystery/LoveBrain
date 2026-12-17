@@ -38,6 +38,7 @@ import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.text.withStyle
 import androidx.compose.ui.unit.dp
+import androidx.compose.ui.unit.sp
 import com.lovebrain.app.core.designsystem.LbIcons
 import com.lovebrain.app.core.designsystem.LoveBrainTheme
 import com.lovebrain.app.core.designsystem.PersonPalette
@@ -202,6 +203,7 @@ internal fun ChatBubble(message: ChatRecord, summary: PersonSummary, self: UserP
                         caption = message.text.takeIf { it.isNotBlank() && it != "[图片]" },
                         mediaSummary = mediaSummary,
                         shape = shape,
+                        bubbleBg = bubbleBg,
                         bubbleBorder = bubbleBorder,
                         bubbleInk = bubbleInk,
                         mine = mine,
@@ -268,7 +270,12 @@ private fun ChatBubbleTextSurface(
         )
         if (summaryPreview != null) {
             Spacer(Modifier.height(4.dp))
-            ChatMediaSummaryNote(preview = summaryPreview, mine = mine, includePrefix = true)
+            ChatMediaSummaryNote(
+                preview = summaryPreview,
+                mine = mine,
+                surfaceBg = bubbleBg,
+                includePrefix = true
+            )
         }
     }
 }
@@ -279,6 +286,7 @@ private fun ChatBubbleMediaCard(
     caption: String?,
     mediaSummary: String?,
     shape: RoundedCornerShape,
+    bubbleBg: Color,
     bubbleBorder: Color,
     bubbleInk: Color,
     mine: Boolean,

@@ -454,7 +454,7 @@ class PromptComposer(
     }
 
     private fun xmlBlock(tag: String, lines: List<String>): String {
-        val body = lines.map { it.trim() }.filter { it.isNotEmpty() }.joinToString("\n")
+        val body = lines.map { it.trim('\r', '\n') }.filter { it.isNotBlank() }.joinToString("\n")
         if (body.isEmpty()) return ""
         return "<$tag>\n$body\n</$tag>"
     }
@@ -466,13 +466,13 @@ class PromptComposer(
     private fun sanitizeLine(raw: String): String =
         escapeClosingTag(singleLine(raw)).trim()
 
-    /** 清洗多行图片摘要：保留逐行对话的 \n，标准化换行、去首尾空行、逐行幂等转义 </ 防注入，再按上限截断 */
+    /** 清洗多行图片摘要：保留逐行对话的 \n 与中间空行，标准化换行、去每行首尾缩进、逐行幂等转义 </ 防注入，再按上限截断 */
     private fun sanitizeMultilineSummary(raw: String, limit: Int): String {
         val cleaned = raw
             .replace("\r\n", "\n")
             .replace('\r', '\n')
             .split('\n')
-            .map { line -> escapeClosingTag(line.trimEnd()) }
+            .map { line -> if (line.isBlank()) line else escapeClosingTag(line.trimStart()).trimEnd() }
             .dropWhile { it.isBlank() }
             .dropLastWhile { it.isBlank() }
             .joinToString("\n")
@@ -542,11 +542,11 @@ class PromptComposer(
             "directions.pivot" to "转场"
         )
 
-        private val CLOSING_TAG_REGEX = Regex("""(?<!\\)</""")
+        private val CLOSING_TAG_REGEX = Regex("""(?<!\\)((?:\\\\)*)</""")
         private val replyNoise = Regex("[\\p{P}\\p{Z}\\p{Cf}\\s]+")
 
         private fun escapeClosingTag(raw: String): String =
-            CLOSING_TAG_REGEX.replace(raw, "<\\/")
+            CLOSING_TAG_REGEX.replace(raw) { match -> "${match.groupValues[1]}<\\/" }
 
         internal fun normalizedReplyText(text: String): String {
             val normalized = Normalizer.normalize(text.trim(), Normalizer.Form.NFKC).lowercase(Locale.ROOT)

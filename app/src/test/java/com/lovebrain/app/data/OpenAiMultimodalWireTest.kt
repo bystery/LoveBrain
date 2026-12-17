@@ -394,7 +394,7 @@ class OpenAiMultimodalWireTest {
         val seenBodies = stubStreamWire { _, _ ->
             httpResponse(
                 200,
-                "data: {\"choices\":[{\"delta\":{\"content\":\"{\\\"candidates\\\":[{\\\"text\\\":\\\"半截\"},\"finish_reason\":null}]}}\n\n" +
+                "data: {\"choices\":[{\"delta\":{\"content\":\"{\\\"candidates\\\":[{\\\"text\\\":\\\"半截\"},\"finish_reason\":null}]}\n\n" +
                     "data: {\"choices\":[{\"delta\":{},\"finish_reason\":\"length\"}]}\n\n" +
                     "data: {\"choices\":[],\"usage\":{\"prompt_tokens\":20,\"completion_tokens\":100}}\n\n" +
                     "data: [DONE]\n\n",
@@ -498,7 +498,7 @@ class OpenAiMultimodalWireTest {
     }
 
     @Test
-    fun `generateStream tracks last non-null finish_reason so trailing null does not mask truncated EOF`() = runBlocking {
+    fun `generateStream tracks last non-null finish_reason so trailing null does not mask stop`() = runBlocking {
         val stats = captureSavedStats()
         stubStreamWire { _, _ ->
             httpResponse(
@@ -509,11 +509,11 @@ class OpenAiMultimodalWireTest {
             )
         }
         val events = repo.generateStream("sys", "usr", enableThinking = false, config = config).toList()
-        assertTrue(events.none { it is StreamEvent.Complete })
-        val err = events.last() as StreamEvent.Error
-        assertEquals(ReplyFailureKind.Network, err.failure.kind)
-        assertEquals(0, stats()?.get("successCount")?.jsonPrimitive?.int)
-        assertEquals(1, stats()?.get("failCount")?.jsonPrimitive?.int)
+        assertTrue(events.none { it is StreamEvent.Error })
+        val complete = events.last() as StreamEvent.Complete
+        assertEquals("{\"a\":", complete.fullText)
+        assertEquals(1, stats()?.get("successCount")?.jsonPrimitive?.int)
+        assertEquals(0, stats()?.get("failCount")?.jsonPrimitive?.int)
     }
 
     @Test

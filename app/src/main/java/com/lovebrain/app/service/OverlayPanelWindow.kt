@@ -605,19 +605,28 @@ internal class OverlayPanelWindow(
      */
     fun restoreFromScreenshot(restoreShowing: Boolean = isHiddenForScreenshot): Boolean {
         val wasHiddenForScreenshot = isHiddenForScreenshot
-        isHiddenForScreenshot = false
         val cv = composeView ?: return false
         val p = cv.layoutParams as? WindowManager.LayoutParams ?: return false
-        cancelExitAnimation()
-        restoreFadeBaseline(cv)
         if (!restoreShowing || !wasHiddenForScreenshot) {
-            p.windowAnimations = resolveWindowAnimations()
-            p.alpha = WINDOW_SHOWN_ALPHA
-            clearNotTouchableFlag(cv, p)
-            cv.visibility = View.GONE
-            isShowing = false
+            isHiddenForScreenshot = false
+            if (!restoreShowing && wasHiddenForScreenshot) {
+                cancelExitAnimation()
+                restoreFadeBaseline(cv)
+                p.windowAnimations = resolveWindowAnimations()
+                p.alpha = WINDOW_SHOWN_ALPHA
+                clearNotTouchableFlag(cv, p)
+                cv.visibility = View.GONE
+                isShowing = false
+            } else if (!isShowing) {
+                p.windowAnimations = resolveWindowAnimations()
+                p.alpha = WINDOW_SHOWN_ALPHA
+                clearNotTouchableFlag(cv, p)
+            }
             return false
         }
+        isHiddenForScreenshot = false
+        cancelExitAnimation()
+        restoreFadeBaseline(cv)
         focus.setMode(PanelFocusMode.PASSIVE, "screenshot_restore")
         if (focus.mode != PanelFocusMode.PASSIVE) {
             p.flags = p.flags or WindowManager.LayoutParams.FLAG_NOT_FOCUSABLE

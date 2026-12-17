@@ -106,7 +106,11 @@ interface CaptureRuntimePort {
 /** 按需截屏采集结果（纯 Kotlin，零 Android 依赖） */
 sealed interface ScreenshotCaptureResult {
     data class Success(val mediaKey: String) : ScreenshotCaptureResult
-    data class Failure(val reason: String, val userMessage: String) : ScreenshotCaptureResult
+    data class Failure(
+        val reason: String,
+        val userMessage: String,
+        val cooldownRemainingMs: Long = 0L
+    ) : ScreenshotCaptureResult
 }
 
 /** 按需截屏采集端口 */

@@ -8,6 +8,7 @@ import com.lovebrain.app.util.L
 import kotlinx.serialization.json.Json
 import kotlinx.serialization.json.JsonNull
 import kotlinx.serialization.json.JsonObject
+import kotlinx.serialization.json.JsonPrimitive
 import kotlinx.serialization.json.buildJsonArray
 import kotlinx.serialization.json.buildJsonObject
 import kotlinx.serialization.json.intOrNull
@@ -558,7 +559,9 @@ internal object OpenAiChatWire {
             s.contains("content_filter") || s.contains("content filter") || s.contains("sensitive") ->
                 ReplyFailureKind.ContentFiltered
             s.contains("context_length") || s.contains("context length") ||
-                s.contains("too long") || s.contains("max_tokens") -> ReplyFailureKind.ContextTooLong
+                s.contains("too long") || s.contains("max_tokens") ||
+                s.contains("\"finish_reason\":\"length\"") ||
+                s.contains("\"finish_reason\": \"length\"") -> ReplyFailureKind.ContextTooLong
             s.contains("server is busy") || s.contains("overloaded") ||
                 s.contains("server_error") || code == 503 -> ReplyFailureKind.ServerBusy
             s.contains("timeout") || s.contains("timed out") -> ReplyFailureKind.Timeout

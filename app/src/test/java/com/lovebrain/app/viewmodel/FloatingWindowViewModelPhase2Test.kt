@@ -193,7 +193,7 @@ class FloatingWindowViewModelPhase2Test {
         val selectedPersonFlow: MutableStateFlow<PersonId?>,
         val effects: CopyOnWriteArrayList<FloatingEffect>,
         val streamCallCount: () -> Int,
-        private val effectJob: kotlinx.coroutines.Job,
+        val effectJob: kotlinx.coroutines.Job,
         /** 逐条用量账本：推进它就是往「顶部花费统计行」喂真实数据 */
         val usageEntries: MutableStateFlow<List<UsageEntry>> = MutableStateFlow(emptyList()),
         val shareRequests: List<Pair<String, com.lovebrain.app.model.ShareGenerationRequest>> = emptyList(),

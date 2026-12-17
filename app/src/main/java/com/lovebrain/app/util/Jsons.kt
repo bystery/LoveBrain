@@ -1,5 +1,7 @@
 package com.lovebrain.app.util
 
+import kotlinx.serialization.json.Json
+
 /**
  * 统一 JSON 提取工具，从模型输出文本中提取首个完整 JSON 对象。
  *
@@ -15,7 +17,8 @@ package com.lovebrain.app.util
  */
 object Jsons {
 
-    private val LEADING_JSON_FENCE_REGEX = Regex("""```(?:json)?[ \t]*\r?\n?""", RegexOption.IGNORE_CASE)
+    private val INLINE_JSON_FENCE_REGEX = Regex("""```(?:json)?""", RegexOption.IGNORE_CASE)
+    private val strictJson = Json { isLenient = false }
 
     /**
      * 从模型原文中提取第一个完整的 JSON 对象字符串。
@@ -83,29 +86,32 @@ object Jsons {
         if (startIdx >= lines.size) return ""
 
         val firstLine = lines[startIdx].trim()
+        val afterFence = when {
+            firstLine.startsWith("```json", ignoreCase = true) -> firstLine.substring(7)
+            firstLine.startsWith("```") -> firstLine.substring(3)
+            else -> null
+        }
+        val trimmedAfterFence = afterFence?.trim().orEmpty()
+        val isProseBraceOnFenceLine =
+            trimmedAfterFence.startsWith('{') &&
+                runCatching { strictJson.parseToJsonElement(trimmedAfterFence) }.isFailure
         val isStandaloneFence =
-            firstLine.startsWith("```") && firstLine.removePrefix("```").none { it == '{' }
-        val isInlineJsonFence =
-            firstLine.startsWith("```json", ignoreCase = true) &&
-                firstLine.removePrefix("```json").none { it == '{' }
+            afterFence != null &&
+                startIdx < lines.lastIndex &&
+                (trimmedAfterFence.isEmpty() ||
+                    trimmedAfterFence.first() != '{' ||
+                    isProseBraceOnFenceLine)
 
-        if (isStandaloneFence || isInlineJsonFence) {
-            val afterFence = LEADING_JSON_FENCE_REGEX.replaceFirst(lines[startIdx], "")
-            return buildString {
-                if (afterFence.isNotEmpty()) append(afterFence)
-                for (i in (startIdx + 1) until lines.size) {
-                    if (isNotEmpty()) append('\n')
-                    append(lines[i])
-                }
-            }.trim()
+        if (isStandaloneFence) {
+            return lines.subList(startIdx + 1, lines.size).joinToString("\n").trim()
         }
 
         // 兼容紧凑单行围栏：```{"a":1}``` 或 ```json{"a":1}```
         val trimmed = raw.trim()
-        if (trimmed.startsWith("```")) {
-            val afterFence = LEADING_JSON_FENCE_REGEX.replaceFirst(trimmed, "")
-            if (afterFence.trimStart().startsWith('{')) {
-                return afterFence.trim()
+        if (!trimmed.contains('\n') && trimmed.startsWith("```")) {
+            val afterCompactFence = INLINE_JSON_FENCE_REGEX.replaceFirst(trimmed, "")
+            if (afterCompactFence.trimStart().startsWith('{')) {
+                return afterCompactFence.trim()
             }
         }
 

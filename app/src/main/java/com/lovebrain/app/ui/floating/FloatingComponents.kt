@@ -260,6 +260,7 @@ internal object FloatingTags {
     const val MESSAGE_LIST = "floating_message_list"
     const val NOTICE = "floating_notice"
     const val NOTICE_ERROR = "floating_notice_error"
+    const val NOTICE_ERROR_DISMISS = "floating_notice_error_dismiss"
     const val NOTICE_RETRY = "floating_notice_retry"
     const val PROVIDERS = "floating_providers"
     const val TONE = "floating_tone_"

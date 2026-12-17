@@ -755,7 +755,7 @@ class RoomKnowledgeRepository(
     /**
      * 将单条聊天记录映射为 04_bg_facts / 05_bg_profile 事件行：
      * 复用 [promptLines]，多行聊天截图摘要（含 `对方：...` / `我：...`）会展开为独立的
-     * `[$dayKey] PARTNER:` / `USER:` 事件行，供事实提炼与画像评估直接读取完整来回对话。
+     * `[dayKey] PARTNER:` / `USER:` 事件行，供事实提炼与画像评估直接读取完整来回对话。
      */
     private fun ChatMessageEntity.asPromptEvents(): List<String> {
         val speaker = if (role == MessageRole.SELF.name) "USER" else "PARTNER"
@@ -764,33 +764,27 @@ class RoomKnowledgeRepository(
 
     /**
      * 近期 historyLines 与 04/05 后台事件共用的格式化：
-     * 多行截图摘要拆为独立的 `PARTNER:` / `USER:` / 归属描述行，避免折叠或携带冗余 `[图片]` 占位。
+     * - 按空行切分段落，每段内合并软换行，兼容部分模型将多轮对话合并在单段的情况；
+     * - 将全/半角 `对方：` / `我：` 独立拆行并去每行首尾缩进、折叠纯空白行为单空行；
+     * - 非对话多行截图首行保留 caption 与 `[图片/表情: ...]`，后续行展开为独立 `[图片/表情: ...]`。
      */
     private fun ChatMessageEntity.promptLines(speaker: String): List<String> {
         if (mediaPath == null) return listOf("$speaker: $text")
-        val summary = mediaSummary?.normalizeMediaSummary().orEmpty()
-        if (summary.isEmpty()) {
+        val rawLines = normalizeSummaryLines(mediaSummary)
+        if (rawLines.isEmpty()) {
             val body = screenshotCaption(text)
             return listOf(if (body.isEmpty()) "$speaker: [图片/表情]" else "$speaker: $body [图片/表情]")
         }
-        val summaryLines = summary.split('\n').map(String::trim).filter(String::isNotEmpty)
-        if (summaryLines.size <= 1) {
-            val single = summaryLines.firstOrNull().orEmpty()
-            val mappedSingle = mapScreenshotDialogueLine(single, speaker)
-            if (mappedSingle != null) {
-                val body = screenshotCaption(text)
-                return listOf(if (body.isEmpty()) mappedSingle else "$mappedSingle [图片/表情: $body]")
-            }
-            val body = screenshotCaption(text)
-            return listOf(if (body.isEmpty()) "$speaker: [图片/表情: $single]" else "$speaker: $body [图片/表情: $single]")
-        }
-        val hasDialogue = summaryLines.any { mapScreenshotDialogueLine(it, speaker) != null }
-        if (!hasDialogue) {
-            return summaryLines.map { line -> "$speaker: [图片/表情: $line]" }
-        }
         val caption = screenshotCaption(text)
-        val firstDialogueIndex = summaryLines.indexOfFirst { mapScreenshotDialogueLine(it, speaker) != null }
-        return summaryLines.mapIndexed { index, line ->
+        if (rawLines.none { line -> line.isNotBlank() && mapScreenshotDialogueLine(line, speaker) != null }) {
+            return rawLines.mapIndexed { index, line ->
+                val prefix = if (index == 0 && caption.isNotEmpty()) "$speaker: $caption " else "$speaker: "
+                "$prefix[图片/表情: $line]"
+            }
+        }
+        val splitEntries = splitInlineChineseDialogueLines(rawLines, speaker)
+        val firstDialogueIndex = splitEntries.indexOfFirst { mapScreenshotDialogueLine(it, speaker) != null }
+        return splitEntries.mapIndexed { index, line ->
             val mapped = mapScreenshotDialogueLine(line, speaker)
             when {
                 mapped != null && index == firstDialogueIndex && caption.isNotEmpty() ->
@@ -799,6 +793,61 @@ class RoomKnowledgeRepository(
                 else -> "$speaker: [图片/表情: $line]"
             }
         }
+    }
+
+    private fun normalizeSummaryLines(raw: String?): List<String> {
+        if (raw.isNullOrBlank()) return emptyList()
+        val normalized = raw.replace("\r\n", "\n").replace('\r', '\n')
+        val result = mutableListOf<String>()
+        var pendingBlank = false
+        for (rawLine in normalized.split('\n')) {
+            val trimmed = rawLine.trim()
+            if (trimmed.isEmpty()) {
+                if (result.isNotEmpty()) pendingBlank = true
+            } else {
+                if (pendingBlank) {
+                    result.add("")
+                    pendingBlank = false
+                }
+                result.add(trimmed)
+            }
+        }
+        return result
+    }
+
+    private fun splitInlineChineseDialogueLines(lines: List<String>, speaker: String): List<String> {
+        val inlineSpeakerRegex = Regex("""(?<=^|\s)(?:对方|我)\s*[:：]""")
+        val result = mutableListOf<String>()
+        var prevBlank = false
+        for (line in lines) {
+            if (line.isBlank()) {
+                if (result.isNotEmpty() && !prevBlank) {
+                    result.add("")
+                    prevBlank = true
+                }
+                continue
+            }
+            prevBlank = false
+            val matches = inlineSpeakerRegex.findAll(line).toList()
+            if (matches.isEmpty() || (matches.size == 1 && matches[0].range.first == 0)) {
+                result.add(line)
+                continue
+            }
+            val leadingPrefix = line.substring(0, matches.first().range.first).trim()
+            if (leadingPrefix.isNotEmpty()) {
+                val leadingMapped = mapScreenshotDialogueLine(leadingPrefix, speaker)
+                result.add(leadingMapped ?: "$speaker: [图片/表情: $leadingPrefix]")
+            }
+            for (i in matches.indices) {
+                val start = matches[i].range.first
+                val end = if (i + 1 < matches.size) matches[i + 1].range.first else line.length
+                val segment = line.substring(start, end).trim()
+                if (segment.isEmpty()) continue
+                val mapped = mapScreenshotDialogueLine(segment, speaker)
+                result.add(mapped ?: "$speaker: [图片/表情: $segment]")
+            }
+        }
+        return result
     }
 
     private fun mapScreenshotDialogueLine(line: String, defaultSpeaker: String): String? {
@@ -821,7 +870,14 @@ class RoomKnowledgeRepository(
         val trimmed = line.trim()
         for (prefix in prefixes) {
             if (trimmed.startsWith(prefix)) {
-                return trimmed.removePrefix(prefix).trim()
+                val rest = trimmed.removePrefix(prefix)
+                // 英文前缀 USER:/PARTNER: 要求冒号后为空白或行尾，避免误拆 `USER:英文前缀也不应漏行`
+                if ((prefix == "USER:" || prefix == "PARTNER:") &&
+                    rest.isNotEmpty() && !rest.first().isWhitespace()
+                ) {
+                    continue
+                }
+                return rest.trim()
             }
         }
         return null
@@ -833,7 +889,12 @@ class RoomKnowledgeRepository(
     }
 
     private fun String.normalizeMediaSummary(): String =
-        replace("\r\n", "\n").replace('\r', '\n').trim()
+        replace("\r\n", "\n")
+            .replace('\r', '\n')
+            .split('\n')
+            .map { it.trim() }
+            .filter { it.isNotEmpty() }
+            .joinToString("\n")
 
     private fun SupplementEntity.asPromptEvent(): String =
         "[$date] 线下补充(${SupplementKind.fromWire(kind).label}): $text"
