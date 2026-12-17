@@ -12,6 +12,7 @@ import android.text.InputType
 import android.view.Display
 import android.view.accessibility.AccessibilityEvent
 import android.view.accessibility.AccessibilityNodeInfo
+import android.view.accessibility.AccessibilityWindowInfo
 import com.lovebrain.app.AppConfig
 import com.lovebrain.app.domain.CapturePolicy
 import com.lovebrain.app.domain.port.PrivateMediaStorePort
@@ -20,6 +21,9 @@ import com.lovebrain.app.domain.port.SettingsStorePort
 import com.lovebrain.app.util.L
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.currentCoroutineContext
+import kotlinx.coroutines.ensureActive
+import kotlinx.coroutines.isActive
 import kotlinx.coroutines.suspendCancellableCoroutine
 import kotlinx.coroutines.withContext
 import kotlinx.coroutines.withTimeoutOrNull
@@ -57,9 +61,12 @@ class CopyCaptureService : AccessibilityService() {
         /** 凭据节点探测最多访问节点数，防止超大页面无限遍历；触顶时正常早退不抛异常 */
         private const val CREDENTIAL_SCAN_MAX_NODES = 600
 
-        /** JPEG 初始压缩质量；若超过 3.5MB 则逐档压缩以稳定落在 4MB 聊天图上限内 */
-        private const val SCREENSHOT_JPEG_QUALITY_PRIMARY = 85
-        private val SCREENSHOT_JPEG_QUALITY_FALLBACKS = intArrayOf(75, 65, 55)
+        /** 下采样后截图长边上限（匹配 PrivateMediaStore 聊天图规格，消除 2K/4K 屏双解码峰值与超 4MB 失败） */
+        private const val SCREENSHOT_MAX_LONG_EDGE_PX = 1280
+
+        /** JPEG 主压缩质量；若极端高分画面仍超过 3.5MB 则逐档压缩以稳定落在 4MB 聊天图上限内 */
+        private const val SCREENSHOT_JPEG_QUALITY_PRIMARY = 82
+        private val SCREENSHOT_JPEG_QUALITY_FALLBACKS = intArrayOf(72, 62, 52)
         private const val SCREENSHOT_SAFE_MAX_BYTES = 3_500_000
 
         internal data class CredentialNodeFlags(
@@ -171,10 +178,12 @@ class CopyCaptureService : AccessibilityService() {
 
     override fun onServiceConnected() {
         super.onServiceConnected()
-        // 系统层显式清零事件订阅：平时零事件投递，绝不触发 onAccessibilityEvent
+        // 系统层显式清零事件订阅：平时零事件投递，绝不触发 onAccessibilityEvent；
+        // 同时显式保留 FLAG_RETRIEVE_INTERACTIVE_WINDOWS，适配 Android 11–13 回写 serviceInfo 不丢多窗能力。
         serviceInfo = (serviceInfo ?: AccessibilityServiceInfo()).apply {
             eventTypes = 0
             notificationTimeout = 0L
+            flags = flags or AccessibilityServiceInfo.FLAG_RETRIEVE_INTERACTIVE_WINDOWS
         }
         instance = this
         isRunning = true
@@ -251,8 +260,10 @@ class CopyCaptureService : AccessibilityService() {
             lastCaptureAttemptAtMs = lastCaptureAttemptUptimeMs.get()
         )
         if (remainingMs > 0L) {
-            return deny(CapturePolicy.REASON_RATE_LIMITED, clock)
+            return deny(CapturePolicy.REASON_RATE_LIMITED, clock, cooldownRemainingMs = remainingMs)
         }
+
+        currentCoroutineContext().ensureActive()
 
         val windowDenyReason = try {
             inspectActiveWindowDenyReason()
@@ -278,28 +289,38 @@ class CopyCaptureService : AccessibilityService() {
                 lastCaptureAttemptAtMs = lastCaptureAttemptUptimeMs.get()
             )
             if (recheckRemainingMs > 0L) {
-                return deny(CapturePolicy.REASON_RATE_LIMITED, clock)
+                return deny(CapturePolicy.REASON_RATE_LIMITED, clock, cooldownRemainingMs = recheckRemainingMs)
             }
             val startMs = clock()
             val rawOutcome = platformCapture?.invoke() ?: run {
                 // 发起 OS takeScreenshot() 前即记录冷却时间戳（失败/取消亦计入），
                 // CAS 避免拒绝路径顺延已有冷却窗口
-                while (true) {
-                    val prev = lastCaptureAttemptUptimeMs.get()
-                    val next = if (prev > 0L && attemptNowMs < prev) 0L else attemptNowMs.coerceAtLeast(1L)
-                    if (lastCaptureAttemptUptimeMs.compareAndSet(prev, next)) break
-                }
+                recordCaptureAttemptUptime(attemptNowMs)
                 takeScreenshotViaOsApi(startMs)
             }
             when (rawOutcome) {
                 is RawScreenshotOutcome.Error -> {
-                    recordCaptureReject(rawOutcome.reason, clock())
-                    ScreenshotCaptureResult.Failure(
-                        reason = rawOutcome.reason,
-                        userMessage = rawOutcome.userMessage
-                    )
+                    val errorNowMs = clock()
+                    if (rawOutcome.reason == CapturePolicy.REASON_RATE_LIMITED) {
+                        // 系统返回 ERROR_TAKE_SCREENSHOT_INTERVAL_TIME_SHORT 时顺延本地冷却戳，
+                        // 防止用户连点继续撞穿系统 1000ms takeScreenshot 频控。
+                        val deferredMs = recordCaptureAttemptUptime(errorNowMs)
+                        recordCaptureReject(rawOutcome.reason, errorNowMs)
+                        ScreenshotCaptureResult.Failure(
+                            reason = rawOutcome.reason,
+                            userMessage = rawOutcome.userMessage,
+                            cooldownRemainingMs = deferredMs
+                        )
+                    } else {
+                        recordCaptureReject(rawOutcome.reason, errorNowMs)
+                        ScreenshotCaptureResult.Failure(
+                            reason = rawOutcome.reason,
+                            userMessage = rawOutcome.userMessage
+                        )
+                    }
                 }
                 is RawScreenshotOutcome.EncodedJpeg -> {
+                    currentCoroutineContext().ensureActive()
                     val mediaKey = try {
                         withContext(Dispatchers.IO) {
                             mediaStore.saveChatImageBytes(rawOutcome.jpegBytes)
@@ -318,56 +339,156 @@ class CopyCaptureService : AccessibilityService() {
         }
     }
 
-    private fun deny(reason: String, clock: () -> Long): ScreenshotCaptureResult.Failure {
+    private fun recordCaptureAttemptUptime(attemptMs: Long): Long {
+        var deferredRemainingMs = 0L
+        while (true) {
+            val prev = lastCaptureAttemptUptimeMs.get()
+            val next = if (prev > 0L && attemptMs < prev) 0L else attemptMs.coerceAtLeast(1L)
+            if (lastCaptureAttemptUptimeMs.compareAndSet(prev, next)) {
+                if (next > 0L) {
+                    deferredRemainingMs = CapturePolicy.rateLimitRemainingMs(
+                        nowMs = attemptMs,
+                        lastCaptureAttemptAtMs = next
+                    )
+                }
+                break
+            }
+        }
+        return deferredRemainingMs
+    }
+
+    private fun deny(
+        reason: String,
+        clock: () -> Long,
+        cooldownRemainingMs: Long = 0L
+    ): ScreenshotCaptureResult.Failure {
         recordCaptureReject(reason, clock())
         return ScreenshotCaptureResult.Failure(
             reason = reason,
-            userMessage = CapturePolicy.denyReasonToUserMessage(reason)
+            userMessage = CapturePolicy.denyReasonToUserMessage(reason),
+            cooldownRemainingMs = cooldownRemainingMs
         )
     }
 
     /**
-     * 截屏前检查当前活动窗口：必须存在非空包名，并通过 [CapturePolicy.decide]。
-     * 无法识别前台窗口时 fail-closed 拒绝，绝不放行未知页面。
+     * 截屏前检查当前活动窗口：优先从 [AccessibilityWindowInfo.TYPE_APPLICATION] 活动窗识别前台应用
+     * （排除软键盘 `TYPE_INPUT_METHOD`、无障碍/悬浮窗 `TYPE_ACCESSIBILITY_OVERLAY` 与系统窗 `TYPE_SYSTEM`），
+     * 再校验非空包名与 [CapturePolicy.decide]。无法识别前台窗口时 fail-closed 拒绝，绝不放行未知页面。
      */
     private fun inspectActiveWindowDenyReason(): String? {
-        val activeRoot = rootInActiveWindow
-        if (activeRoot == null) {
-            val activeWindowPkg = findActiveWindowPackage()
-            val isSystemOrOwn = activeWindowPkg != null &&
-                (activeWindowPkg == packageName || CapturePolicy.isSystemPackage(activeWindowPkg))
-            return if (isSystemOrOwn) {
-                CapturePolicy.REASON_SYSTEM_WINDOW
-            } else {
-                CapturePolicy.REASON_NO_SOURCE_PACKAGE
+        val activeWindow = findActiveApplicationWindow()
+        if (activeWindow != null) {
+            return try {
+                inspectWindowRootDenyReason(activeWindow.root)
+            } finally {
+                activeWindow.recycle()
             }
         }
-        val pkg = activeRoot.packageName?.toString()?.trim().orEmpty()
-        val preDecision = CapturePolicy.decide(
-            CapturePolicy.Observation(
-                sourcePackage = pkg,
-                ownPackage = packageName
-            )
-        )
-        if (preDecision is CapturePolicy.Decision.Deny) {
-            return preDecision.reason
-        }
-        val credentialFlags = credentialNodeFlagsIn(activeRoot)
-        val finalDecision = CapturePolicy.decide(
-            CapturePolicy.Observation(
-                sourcePackage = pkg,
-                ownPackage = packageName,
-                hasPasswordNode = credentialFlags.hasPassword,
-                hasVerificationCodeNode = credentialFlags.hasVerificationCode
-            )
-        )
-        return (finalDecision as? CapturePolicy.Decision.Deny)?.reason
+        // Android 11–13 若系统尚未投递首个交互窗事件导致 windows 为空，回退 rootInActiveWindow（不读 IME 窗口）
+        return inspectWindowRootDenyReason(rootInActiveWindow)
     }
 
-    private fun findActiveWindowPackage(): String? {
+    private fun inspectWindowRootDenyReason(root: AccessibilityNodeInfo?): String? {
+        if (root == null) {
+            return CapturePolicy.REASON_NO_SOURCE_PACKAGE
+        }
         return try {
-            val activeWindow = windows.firstOrNull { it.isActive } ?: return null
-            val root = activeWindow.root ?: return null
+            val pkg = root.packageName?.toString()?.trim().orEmpty()
+            val preDecision = CapturePolicy.decide(
+                CapturePolicy.Observation(
+                    sourcePackage = pkg,
+                    ownPackage = packageName
+                )
+            )
+            if (preDecision is CapturePolicy.Decision.Deny) {
+                return preDecision.reason
+            }
+            val credentialFlags = credentialNodeFlagsIn(root)
+            val finalDecision = CapturePolicy.decide(
+                CapturePolicy.Observation(
+                    sourcePackage = pkg,
+                    ownPackage = packageName,
+                    hasPasswordNode = credentialFlags.hasPassword,
+                    hasVerificationCodeNode = credentialFlags.hasVerificationCode
+                )
+            )
+            (finalDecision as? CapturePolicy.Decision.Deny)?.reason
+        } finally {
+            root.recycle()
+        }
+    }
+
+    /**
+     * 在所有交互窗口中定位前台应用窗口（`TYPE_APPLICATION`），显式排除输入法与悬浮窗，
+     * 避免微信等聊天应用弹出软键盘时误抓输入法窗口。调用方负责回收返回的窗口对象。
+     */
+    private fun findActiveApplicationWindow(): AccessibilityWindowInfo? {
+        val snapshot = try {
+            windows
+        } catch (_: Exception) {
+            null
+        } ?: return null
+        if (snapshot.isEmpty()) return null
+
+        var activeApp: AccessibilityWindowInfo? = null
+        var topFocusedApp: AccessibilityWindowInfo? = null
+        var topFocusedAppLayer = Int.MIN_VALUE
+        var anyActiveWindow: AccessibilityWindowInfo? = null
+        try {
+            for (window in snapshot) {
+                if (window.type == AccessibilityWindowInfo.TYPE_APPLICATION) {
+                    if (window.isActive) {
+                        if (activeApp == null) {
+                            activeApp = window
+                            continue
+                        }
+                    } else if (window.isFocused) {
+                        val layer = window.layer
+                        if (topFocusedApp == null || layer > topFocusedAppLayer) {
+                            topFocusedApp?.recycle()
+                            topFocusedApp = window
+                            topFocusedAppLayer = layer
+                            continue
+                        }
+                    }
+                } else if (window.isActive && anyActiveWindow == null) {
+                    anyActiveWindow = window
+                    continue
+                }
+                window.recycle()
+            }
+            if (activeApp != null) {
+                topFocusedApp?.recycle()
+                anyActiveWindow?.recycle()
+                return activeApp
+            }
+            if (topFocusedApp != null) {
+                anyActiveWindow?.recycle()
+                return topFocusedApp
+            }
+            // 无任何 TYPE_APPLICATION 窗口时，仅返回非输入法/非悬浮窗的活动窗口供上层按系统/自身策略拒绝
+            return if (anyActiveWindow != null && !isIgnoredNonAppWindowType(anyActiveWindow.type)) {
+                anyActiveWindow
+            } else {
+                anyActiveWindow?.recycle()
+                null
+            }
+        } catch (t: Throwable) {
+            activeApp?.recycle()
+            topFocusedApp?.recycle()
+            anyActiveWindow?.recycle()
+            throw t
+        }
+    }
+
+    private fun isIgnoredNonAppWindowType(windowType: Int): Boolean =
+        windowType == AccessibilityWindowInfo.TYPE_INPUT_METHOD ||
+            windowType == AccessibilityWindowInfo.TYPE_ACCESSIBILITY_OVERLAY
+
+    internal fun findActiveWindowPackage(): String? {
+        val window = findActiveApplicationWindow() ?: return null
+        return try {
+            val root = window.root ?: return null
             try {
                 root.packageName?.toString()?.trim()?.takeIf { it.isNotEmpty() }
             } finally {
@@ -375,6 +496,8 @@ class CopyCaptureService : AccessibilityService() {
             }
         } catch (_: Exception) {
             null
+        } finally {
+            window.recycle()
         }
     }
 
@@ -444,7 +567,8 @@ class CopyCaptureService : AccessibilityService() {
                 is OsScreenshotCallbackResult.Captured -> withContext(Dispatchers.Default) {
                     convertHardwareBufferToJpeg(
                         hardwareBuffer = callbackResult.hardwareBuffer,
-                        colorSpace = callbackResult.colorSpace
+                        colorSpace = callbackResult.colorSpace,
+                        isCancelled = { !currentCoroutineContext().isActive }
                     )
                 }
             }
@@ -459,21 +583,27 @@ class CopyCaptureService : AccessibilityService() {
     }
 
     /**
-     * 在后台线程安全拷贝 [HardwareBuffer] 至软件 `ARGB_8888` 位图并编码为 JPEG，
-     * 绝不阻塞主线程悬浮窗恢复；无论成败、取消或线程中断，均在 `finally` 中回收位图并关闭缓冲。
+     * 在后台线程安全拷贝 [HardwareBuffer] 至软件位图，若长边超过 [SCREENSHOT_MAX_LONG_EDGE_PX]（1280px）
+     * 直接就地按比例单次下采样并立刻回收原大图，再以 JPEG quality=82 编码，消除 2K/4K 屏高内存峰值与超 4MB 失败；
+     * 绝不阻塞主线程悬浮窗恢复；编码前校验协程取消态防写孤儿字节；无论成败、取消或线程中断，
+     * 均在 `finally` 中回收全部位图并关闭缓冲。
      */
     private fun convertHardwareBufferToJpeg(
         hardwareBuffer: HardwareBuffer,
-        colorSpace: ColorSpace
+        colorSpace: ColorSpace,
+        isCancelled: () -> Boolean
     ): RawScreenshotOutcome {
         var hardwareBitmap: Bitmap? = null
-        var softwareBitmap: Bitmap? = null
+        var ownedBitmap: Bitmap? = null
         var bufferClosed = false
         return try {
+            if (isCancelled()) {
+                throw CancellationException("Screenshot cancelled before buffer wrap")
+            }
             val wrapped = Bitmap.wrapHardwareBuffer(hardwareBuffer, colorSpace)
             hardwareBitmap = wrapped
             val copied = wrapped?.copy(Bitmap.Config.ARGB_8888, false)
-            softwareBitmap = copied
+            ownedBitmap = copied
             // 底层缓冲已拷贝完成，立即释放硬件位图与 HardwareBuffer，避免长时间占用 BufferQueue 槽位
             runCatching { hardwareBitmap?.recycle() }
             hardwareBitmap = null
@@ -487,7 +617,17 @@ class CopyCaptureService : AccessibilityService() {
                 )
             }
 
-            when (val encoded = encodeSoftwareBitmapToJpeg(copied)) {
+            val prepared = downscaleSoftwareBitmapIfNeeded(copied)
+            ownedBitmap = prepared
+            if (prepared !== copied) {
+                runCatching { copied.recycle() }
+            }
+
+            if (isCancelled()) {
+                throw CancellationException("Screenshot cancelled before JPEG encode")
+            }
+
+            when (val encoded = encodeSoftwareBitmapToJpeg(prepared, isCancelled)) {
                 is RawJpegResult.Encoded -> RawScreenshotOutcome.EncodedJpeg(
                     jpegBytes = encoded.bytes,
                     byteCount = encoded.bytes.size
@@ -506,7 +646,7 @@ class CopyCaptureService : AccessibilityService() {
                 userMessage = CapturePolicy.denyReasonToUserMessage(CapturePolicy.REASON_CAPTURE_FAILED)
             )
         } finally {
-            runCatching { softwareBitmap?.recycle() }
+            runCatching { ownedBitmap?.recycle() }
             runCatching { hardwareBitmap?.recycle() }
             if (!bufferClosed) {
                 runCatching { hardwareBuffer.close() }
@@ -514,13 +654,32 @@ class CopyCaptureService : AccessibilityService() {
         }
     }
 
-    private fun encodeSoftwareBitmapToJpeg(bitmap: Bitmap): RawJpegResult {
+    /** 若软件位图长边 > [SCREENSHOT_MAX_LONG_EDGE_PX]，按比例下采样至 <= 1280px 并返回新图（由调用方回收原图）。 */
+    private fun downscaleSoftwareBitmapIfNeeded(source: Bitmap): Bitmap {
+        val longEdge = maxOf(source.width, source.height)
+        if (longEdge <= SCREENSHOT_MAX_LONG_EDGE_PX) return source
+        val scale = SCREENSHOT_MAX_LONG_EDGE_PX.toDouble() / longEdge.toDouble()
+        val targetWidth = (source.width * scale).toInt().coerceAtLeast(1)
+        val targetHeight = (source.height * scale).toInt().coerceAtLeast(1)
+        return Bitmap.createScaledBitmap(source, targetWidth, targetHeight, true)
+    }
+
+    private fun encodeSoftwareBitmapToJpeg(
+        bitmap: Bitmap,
+        isCancelled: () -> Boolean
+    ): RawJpegResult {
+        if (isCancelled()) {
+            throw CancellationException("Screenshot cancelled before primary JPEG encode")
+        }
         val primary = compressJpeg(bitmap, SCREENSHOT_JPEG_QUALITY_PRIMARY)
         if (primary.isNotEmpty() && primary.size <= SCREENSHOT_SAFE_MAX_BYTES) {
             return RawJpegResult.Encoded(primary)
         }
         var encoded = primary
         for (quality in SCREENSHOT_JPEG_QUALITY_FALLBACKS) {
+            if (isCancelled()) {
+                throw CancellationException("Screenshot cancelled during JPEG fallback encode")
+            }
             val candidate = compressJpeg(bitmap, quality)
             if (candidate.isEmpty()) {
                 return RawJpegResult.Failed(
