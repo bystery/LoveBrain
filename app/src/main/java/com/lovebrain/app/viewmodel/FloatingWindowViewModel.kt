@@ -585,7 +585,7 @@ class FloatingWindowViewModel(
             stopReplyGeneration()
         }
         _uiState.update { state ->
-            when (val r = state.round) {
+            when (state.round) {
                 // 切回消息页只切屏：候选与选中原样留在 Results 里，用户浏览/编辑后还能回结果屏继续选。
                 // 生成在途时上面已停掉并按预览回滚——此刻要么还是 Editing，要么已是上一代旧结果
                 is RoundState.Results -> state.copy(
@@ -724,7 +724,7 @@ class FloatingWindowViewModel(
         removalExpiryJob?.cancel()
         // 被顶掉的那条待撤销记录从此再也回不来：它的图若没人再用，现在就是回收时机
         _uiState.value.pendingMessageRemoval?.message?.let { superseded ->
-            recycleImages(_uiState.value.roundMessages + superseded, listOf(superseded))
+            recycleImages(_uiState.value.round.roundMessages + superseded, listOf(superseded))
         }
         _uiState.update { it.copy(pendingMessageRemoval = PendingMessageRemoval(message, index)) }
         removalExpiryJob = scope.launch {
@@ -738,7 +738,7 @@ class FloatingWindowViewModel(
                     state.copy(pendingMessageRemoval = null)
                 } else state
             }
-            if (expired) recycleImages(_uiState.value.roundMessages, listOf(message))
+            if (expired) recycleImages(_uiState.value.round.roundMessages, listOf(message))
         }
     }
 

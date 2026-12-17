@@ -8,6 +8,7 @@ import com.lovebrain.app.domain.port.CaptureRepository
 import com.lovebrain.app.domain.port.GuideCacheRepository
 import com.lovebrain.app.domain.port.KnowledgeRepository
 import com.lovebrain.app.domain.port.PersonContextRepository
+import com.lovebrain.app.domain.port.PrivateMediaStorePort
 import com.lovebrain.app.domain.port.ProfileRepository
 import com.lovebrain.app.domain.port.PromptSourcePort
 import com.lovebrain.app.domain.port.ProviderRepository
@@ -136,17 +137,18 @@ class ApiUsageTrackerAndCaptureNoticeTest {
             generateReply = mockk<GenerateReplyUseCase>(relaxed = true),
             generateShare = mockk<GenerateShareUseCase>(relaxed = true),
             backgroundCoordinator = mockk<BackgroundKnowledgeCoordinator>(relaxed = true),
-            coordinator = ForegroundOperationCoordinator(CoroutineScope(SupervisorJob() + Dispatchers.Default))
+            coordinator = ForegroundOperationCoordinator(CoroutineScope(SupervisorJob() + Dispatchers.Default)),
+            media = mockk<PrivateMediaStorePort>(relaxed = true)
         )
 
-        assertFalse(vm.onCapturedMessage("你好呀"))
+        assertFalse(vm.onCapturedScreenshot("lb_chat_notice_1.jpg"))
         assertEquals(FloatingWindowViewModel.NO_ACTIVE_PERSON_NOTICE, vm.uiState.value.pendingCaptureNotice)
 
         vm.dispatch(FloatingIntent.ConsumeCaptureNotice)
         assertNull(vm.uiState.value.pendingCaptureNotice)
 
         // 再次无人物捕获后创建并选入人物，提示自动消解
-        assertFalse(vm.onCapturedMessage("在干嘛"))
+        assertFalse(vm.onCapturedScreenshot("lb_chat_notice_2.jpg"))
         assertNotNull(vm.uiState.value.pendingCaptureNotice)
         snapshot.value = KnowledgeSnapshot(listOf(PersonSummary(personId, "小鹿", "")), personId)
         selectedPerson.value = personId

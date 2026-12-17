@@ -24,7 +24,6 @@ import com.lovebrain.app.ui.media.isValidPrivateMediaKey
 import io.mockk.coEvery
 import io.mockk.coVerify
 import io.mockk.every
-import io.mockk.isNull
 import io.mockk.mockk
 import io.mockk.mockkStatic
 import io.mockk.unmockkStatic
@@ -34,6 +33,7 @@ import java.util.concurrent.atomic.AtomicInteger
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.CoroutineStart
 import kotlinx.coroutines.ExperimentalCoroutinesApi
+import kotlinx.coroutines.cancel
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.test.runTest
 import org.junit.After
@@ -97,8 +97,8 @@ class PrivateChatMediaStoreTest {
             every { chatDao() } returns chatDao
             every { userProfileDao() } returns userProfileDao
         }
-        every { db.withTransaction(any()) } coAnswers {
-            firstArg<suspend () -> Any?>().invoke()
+        coEvery { any<LoveBrainDatabase>().withTransaction(any<suspend () -> Any?>()) } coAnswers {
+            secondArg<suspend () -> Any?>().invoke()
         }
         store = PrivateMediaStore(context, db)
     }
@@ -229,7 +229,8 @@ class PrivateChatMediaStoreTest {
         assertEquals(1, PrivateMediaStore.computeInSampleSize(1280, 960, 1280))
         assertEquals(1, PrivateMediaStore.computeInSampleSize(2560, 1440, 1280))
         assertEquals(2, PrivateMediaStore.computeInSampleSize(2561, 1440, 1280))
-        assertEquals(4, PrivateMediaStore.computeInSampleSize(5121, 3840, 1280))
+        assertEquals(2, PrivateMediaStore.computeInSampleSize(5121, 3840, 1280))
+        assertEquals(4, PrivateMediaStore.computeInSampleSize(10241, 3840, 1280))
 
         assertEquals(1, computeChatInSampleSize(960, 720, PrivateChatImageCache.THUMBNAIL_MAX_EDGE))
         assertEquals(2, computeChatInSampleSize(1920, 1080, PrivateChatImageCache.THUMBNAIL_MAX_EDGE))
@@ -279,7 +280,7 @@ class PrivateChatMediaStoreTest {
         writeChatFile(key, validJpegHeader)
 
         val job = launch(start = CoroutineStart.UNDISPATCHED) {
-            cancel()
+            cancel("simulate cancellation")
             try {
                 store.readChatMediaBytes(key)
                 fail("取消态协程必须重抛 CancellationException")
@@ -326,7 +327,7 @@ class PrivateChatMediaStoreTest {
 
         mockkStatic(BitmapFactory::class)
         try {
-            every { BitmapFactory.decodeStream(any(), isNull(), any()) } answers {
+            every { BitmapFactory.decodeStream(any(), null, any()) } answers {
                 val opts = thirdArg<BitmapFactory.Options>()
                 opts.outWidth = 640
                 opts.outHeight = 480
@@ -350,7 +351,7 @@ class PrivateChatMediaStoreTest {
             assertTrue(File(avatarDir(), remappedAvatar).isFile)
 
             // 校验失败（outWidth=0）必须删除已落盘的暂存文件并抛出 IOException
-            every { BitmapFactory.decodeStream(any(), isNull(), any()) } answers {
+            every { BitmapFactory.decodeStream(any(), null, any()) } answers {
                 val opts = thirdArg<BitmapFactory.Options>()
                 opts.outWidth = 0
                 opts.outHeight = 0

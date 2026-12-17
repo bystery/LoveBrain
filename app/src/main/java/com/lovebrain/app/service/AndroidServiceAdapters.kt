@@ -2,6 +2,7 @@ package com.lovebrain.app.service
 
 import android.content.Context
 import android.content.Intent
+import android.os.Build
 import android.provider.Settings
 import com.lovebrain.app.domain.CapturePolicy
 import com.lovebrain.app.domain.port.AssistantServicePort
@@ -113,6 +114,9 @@ class AndroidCaptureRuntimePort : CaptureRuntimePort {
     )
 
     override fun discardPendingCapture() = Unit
+
+    override fun supportsScreenshotCapture(): Boolean =
+        Build.VERSION.SDK_INT >= Build.VERSION_CODES.R
 }
 
 /**

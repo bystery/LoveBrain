@@ -206,7 +206,7 @@ class GenerateReplyUseCase(
     private val mediaStore: PrivateMediaStorePort? = null
 ) {
     private suspend fun loadInlineImages(
-        mediaMessages: List<Pair<CapturedMessage, Int>>
+        mediaMessages: List<Pair<CapturedMessage, Int?>>
     ): List<InlineImageAttachment>? {
         val store = mediaStore ?: run {
             L.w("chat media store unavailable count=${mediaMessages.size}")

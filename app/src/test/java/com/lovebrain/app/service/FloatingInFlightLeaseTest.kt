@@ -9,6 +9,7 @@ import com.lovebrain.app.domain.port.GenerationCommitRepository
 import com.lovebrain.app.domain.port.GuideCacheRepository
 import com.lovebrain.app.domain.port.KnowledgeRepository
 import com.lovebrain.app.domain.port.PersonContextRepository
+import com.lovebrain.app.domain.port.PrivateMediaStorePort
 import com.lovebrain.app.domain.port.ProfileRepository
 import com.lovebrain.app.domain.port.ProviderRepository
 import com.lovebrain.app.domain.port.ReplyCandidateRepository
@@ -212,7 +213,8 @@ class FloatingInFlightLeaseTest {
             generateReply = GenerateReplyUseCase(gateway, promptComposer, commits, clock, usageRepo),
             generateShare = share,
             backgroundCoordinator = mockk<BackgroundKnowledgeCoordinator>(relaxed = true),
-            coordinator = ForegroundOperationCoordinator(CoroutineScope(SupervisorJob() + Dispatchers.Default))
+            coordinator = ForegroundOperationCoordinator(CoroutineScope(SupervisorJob() + Dispatchers.Default)),
+            media = mockk<PrivateMediaStorePort>(relaxed = true)
         )
         return Harness(vm, selectedPerson, usage, enteredReply, replyGate, enteredShare, shareGate)
     }
@@ -226,7 +228,8 @@ class FloatingInFlightLeaseTest {
     @Test
     fun `switching person while a reply is in flight cancels it and the late packet never lands`() = runBlocking {
         val h = harness()
-        h.vm.dispatch(FloatingIntent.CaptureMessage("刚加完班好累"))
+        h.vm.dispatch(FloatingIntent.UpdateInputDraft("刚加完班好累"))
+        h.vm.dispatch(FloatingIntent.AddManualMessage())
         h.vm.dispatch(FloatingIntent.GenerateReply)
         h.enteredReply.await()
         assertTrue(h.vm.uiState.value.generating)
@@ -247,7 +250,8 @@ class FloatingInFlightLeaseTest {
     @Test
     fun `discarding the round cancels the in-flight reply`() = runBlocking {
         val h = harness()
-        h.vm.dispatch(FloatingIntent.CaptureMessage("刚加完班好累"))
+        h.vm.dispatch(FloatingIntent.UpdateInputDraft("刚加完班好累"))
+        h.vm.dispatch(FloatingIntent.AddManualMessage())
         h.vm.dispatch(FloatingIntent.GenerateReply)
         h.enteredReply.await()
         assertTrue(h.vm.uiState.value.generating)
@@ -342,7 +346,8 @@ class FloatingInFlightLeaseTest {
     fun `advisorNote is preserved across Editing to Results and RegenerateReply`() = runBlocking {
         val prompts = CopyOnWriteArrayList<String>()
         val h = harness(instantReplyPrompts = prompts)
-        h.vm.dispatch(FloatingIntent.CaptureMessage("刚加完班好累"))
+        h.vm.dispatch(FloatingIntent.UpdateInputDraft("刚加完班好累"))
+        h.vm.dispatch(FloatingIntent.AddManualMessage())
         h.vm.dispatch(FloatingIntent.UpdateAdvisorNoteDraft("语气轻柔别说教"))
         h.vm.dispatch(FloatingIntent.ConfirmAdvisorNote)
         h.vm.dispatch(FloatingIntent.GenerateReply)
@@ -360,15 +365,15 @@ class FloatingInFlightLeaseTest {
     }
 
     @Test
-    fun `onCapturedMessage returns false when activePerson is null and true when active`() = runBlocking {
+    fun `onCapturedScreenshot returns false when activePerson is null and true when active`() = runBlocking {
         val noPersonHarness = harness(initialPerson = null, people = emptyList())
-        assertFalse(noPersonHarness.vm.onCapturedMessage("在吗"))
+        assertFalse(noPersonHarness.vm.onCapturedScreenshot("lb_chat_test1.jpg"))
         assertEquals(RoundState.Empty, noPersonHarness.vm.uiState.value.round)
         assertEquals(PanelScreen.INITIAL, noPersonHarness.vm.uiState.value.screen)
         noPersonHarness.vm.dispose()
 
         val activeHarness = harness()
-        assertTrue(activeHarness.vm.onCapturedMessage("在吗"))
+        assertTrue(activeHarness.vm.onCapturedScreenshot("lb_chat_test2.jpg"))
         assertTrue(activeHarness.vm.uiState.value.round is RoundState.Editing)
         assertEquals(PanelScreen.MESSAGES, activeHarness.vm.uiState.value.screen)
         activeHarness.vm.dispose()

@@ -91,12 +91,20 @@ class PromptComposer(
             "messageImageNumbers 长度必须与 chatMessages 一致"
         }
         val sanitizedChat = chatMessages.mapIndexed { index, raw ->
-            val line = sanitizeLine(raw)
+            val trimmed = raw.trim()
+            val colonIdx = trimmed.indexOf(':')
+            val hasSpeaker = colonIdx > 0 && trimmed.substring(0, colonIdx).none { it.isWhitespace() }
+            val speaker = if (hasSpeaker) trimmed.substring(0, colonIdx + 1) else ""
+            val body = sanitizeLine(if (hasSpeaker) trimmed.substring(colonIdx + 1) else trimmed)
             val imageTag = messageImageNumbers.getOrNull(index)?.let { "[图片#$it]" }
-            when {
-                imageTag != null && line.isNotEmpty() -> "$imageTag $line"
+            val bodyWithImage = when {
+                imageTag != null && body.isNotEmpty() -> "$imageTag $body"
                 imageTag != null -> imageTag
-                else -> line
+                else -> body
+            }
+            when {
+                speaker.isNotEmpty() && bodyWithImage.isNotEmpty() -> "$speaker $bodyWithImage"
+                else -> bodyWithImage
             }
         }.filter { it.isNotEmpty() }.toMutableList()
         require(sanitizedChat.isNotEmpty()) { "chatMessages 为空时应由业务层拦截，不调用模型" }

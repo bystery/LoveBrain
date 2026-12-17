@@ -84,65 +84,65 @@ object PortableBackupParser {
         manifest.archiveAttachmentKeys()
         return manifest
     }
+}
 
-    /**
-     * 收集并校验归档清单引用的全部本地媒体附件键（人物头像、个人头像与聊天图片 `lb_chat_*`）。
-     * 任意附件键不合法时立即抛出 [IOException]。
-     */
-    fun KnowledgeExportEnvelope.archiveAttachmentKeys(): Set<String> {
-        val avatarKeys = buildSet {
+/**
+ * 收集并校验归档清单引用的全部本地媒体附件键（人物头像、个人头像与聊天图片 `lb_chat_*`）。
+ * 任意附件键不合法时立即抛出 [IOException]。
+ */
+fun KnowledgeExportEnvelope.archiveAttachmentKeys(): Set<String> {
+    val avatarKeys = buildSet {
+        records.forEach { record ->
+            record.photoPath?.let(::add)
+            if (version == LEGACY_ARCHIVE_VERSION) {
+                record.chatMessages.forEach { it.mediaKey?.let(::add) }
+            }
+        }
+        userProfile?.profile?.photoPath?.let(::add)
+    }
+    if (avatarKeys.any { !PrivateMediaKey.isAvatar(it) }) {
+        throw IOException("备份头像标识无效")
+    }
+    val chatKeys = if (version == ARCHIVE_VERSION) {
+        buildSet {
             records.forEach { record ->
-                record.photoPath?.let(::add)
-                if (version == LEGACY_ARCHIVE_VERSION) {
-                    record.chatMessages.forEach { it.mediaKey?.let(::add) }
-                }
+                record.chatMessages.forEach { it.mediaKey?.let(::add) }
             }
-            userProfile?.profile?.photoPath?.let(::add)
         }
-        if (avatarKeys.any { !PrivateMediaKey.isAvatar(it) }) {
-            throw IOException("备份头像标识无效")
-        }
-        val chatKeys = if (version == ARCHIVE_VERSION) {
-            buildSet {
-                records.forEach { record ->
-                    record.chatMessages.forEach { it.mediaKey?.let(::add) }
-                }
-            }
-        } else {
-            emptySet()
-        }
-        if (chatKeys.any { !PrivateMediaKey.isChatMedia(it) }) {
-            throw IOException("备份聊天图片标识无效")
-        }
-        return avatarKeys + chatKeys
+    } else {
+        emptySet()
     }
+    if (chatKeys.any { !PrivateMediaKey.isChatMedia(it) }) {
+        throw IOException("备份聊天图片标识无效")
+    }
+    return avatarKeys + chatKeys
+}
 
-    /**
-     * 将暂存后的新附件键回填到人物头像、个人头像与 [com.lovebrain.app.model.ChatRecord.mediaKey]。
-     * 头像维持缺失回退默认头像的兼容行为；聊天图片严格要求 ZIP 中存在对应条目。
-     */
-    fun KnowledgeExportEnvelope.remapArchiveMedia(stagedMedia: Map<String, String>): KnowledgeExportEnvelope {
-        val missingChatMedia = records.any { record ->
-            record.chatMessages.any { it.mediaKey != null && it.mediaKey !in stagedMedia }
-        }
-        if (missingChatMedia) {
-            throw IOException("备份缺少引用的聊天图片附件")
-        }
-        return copy(
-            records = records.map { record ->
-                record.copy(
-                    photoPath = record.photoPath?.let(stagedMedia::get),
-                    chatMessages = record.chatMessages.map { message ->
-                        val key = message.mediaKey ?: return@map message
-                        message.copy(mediaKey = stagedMedia.getValue(key))
-                    }
-                )
-            },
-            userProfile = userProfile?.let { self ->
-                self.copy(profile = self.profile.copy(photoPath = self.profile.photoPath?.let(stagedMedia::get)))
-            }
-        )
+/**
+ * 将暂存后的新附件键回填到人物头像、个人头像与 [com.lovebrain.app.model.ChatRecord.mediaKey]。
+ * 头像维持缺失回退默认头像的兼容行为；聊天图片严格要求 ZIP 中存在对应条目。
+ */
+fun KnowledgeExportEnvelope.remapArchiveMedia(stagedMedia: Map<String, String>): KnowledgeExportEnvelope {
+    val missingChatMedia = records.any { record ->
+        record.chatMessages.any { it.mediaKey != null && it.mediaKey !in stagedMedia }
     }
+    if (missingChatMedia) {
+        throw IOException("备份缺少引用的聊天图片附件")
+    }
+    return copy(
+        records = records.map { record ->
+            record.copy(
+                photoPath = record.photoPath?.let(stagedMedia::get),
+                chatMessages = record.chatMessages.map { message ->
+                    val key = message.mediaKey ?: return@map message
+                    message.copy(mediaKey = stagedMedia.getValue(key))
+                }
+            )
+        },
+        userProfile = userProfile?.let { self ->
+            self.copy(profile = self.profile.copy(photoPath = self.profile.photoPath?.let(stagedMedia::get)))
+        }
+    )
 }
 
 /** 按附件类别返回单文件字节上限：聊天图片 4 MB，头像 8 MB。 */

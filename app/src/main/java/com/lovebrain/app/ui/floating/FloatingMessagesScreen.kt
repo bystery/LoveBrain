@@ -59,7 +59,6 @@ import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.input.pointer.pointerInput
-import androidx.compose.ui.layout.ContentScale
 import androidx.compose.ui.layout.onSizeChanged
 import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.platform.LocalHapticFeedback
@@ -158,7 +157,7 @@ internal fun resolveMessageActionBarSpec(
         hasNote -> "改补充"
         else -> "补充"
     }
-    val supplementEnabled = !actionsLocked
+    val supplementEnabled = !actionsLocked && !generating
     val primaryEnabled = when (primaryRole) {
         MessageCenterActionRole.STOP -> !capturingScreenshot
         MessageCenterActionRole.CONFIRM_NOTE -> !actionsLocked
@@ -375,7 +374,6 @@ internal fun FloatingMessagesScreen(
 
     val actionsLocked = state.generating || state.capturingScreenshot
     var previewMediaKey by remember(state.activePerson?.id) { mutableStateOf<String?>(null) }
-    var previewBubbleWidthPx by remember { mutableIntStateOf(0) }
 
     BoxWithConstraints(Modifier.fillMaxWidth()) {
         val previewImageMaxWidth = (maxWidth * 0.56f).coerceIn(120.dp, 176.dp)
@@ -508,8 +506,7 @@ internal fun FloatingMessagesScreen(
                             draggedOffsetY = { dragOffsetY },
                             playEnter = shouldPlayEnter,
                             onIntent = onIntent,
-                            onPreviewMedia = { key, widthPx ->
-                                previewBubbleWidthPx = widthPx
+                            onPreviewMedia = { key, _ ->
                                 previewMediaKey = key
                             },
                             modifier = if (isDragged) Modifier.zIndex(1f) else Modifier.animateItemPlacement()
@@ -542,26 +539,11 @@ internal fun FloatingMessagesScreen(
         previewMediaKey?.let { activeKey ->
             val liveMessage = messages.firstOrNull { it.mediaKey == activeKey }
             if (liveMessage != null) {
-                val density = LocalDensity.current
                 val summary = liveMessage.mediaSummary?.trim()?.takeIf { it.isNotEmpty() }
-                val thumbnailSlot: (@Composable () -> Unit)? = if (previewBubbleWidthPx > 0) {
-                    {
-                        val thumbWidth = with(density) { previewBubbleWidthPx.toDp() }
-                        val thumbHeight = (thumbWidth * 0.75f).coerceIn(84.dp, previewImageMaxHeight)
-                        PrivateChatThumbnail(
-                            mediaKey = activeKey,
-                            contentDescription = "聊天图片预览",
-                            modifier = Modifier.size(width = thumbWidth, height = thumbHeight)
-                        )
-                    }
-                } else {
-                    null
-                }
                 PrivateChatLightbox(
                     mediaKey = activeKey,
                     summary = summary,
-                    onDismiss = { previewMediaKey = null },
-                    thumbnail = thumbnailSlot
+                    onDismiss = { previewMediaKey = null }
                 )
             } else {
                 previewMediaKey = null
@@ -1178,7 +1160,6 @@ private fun MessageBubbleRowContent(
                         modifier = Modifier
                             .widthIn(max = imageMaxWidth)
                             .heightIn(max = imageMaxHeight),
-                        contentScale = ContentScale.Fit,
                         onClick = if (enabled) {
                             { onPreviewMedia(mediaKey, thumbBoxWidthPx) }
                         } else {

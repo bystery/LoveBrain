@@ -78,7 +78,9 @@ import kotlinx.coroutines.flow.flowOf
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.runBlocking
 import kotlinx.coroutines.test.UnconfinedTestDispatcher
+import kotlinx.coroutines.test.advanceTimeBy
 import kotlinx.coroutines.test.resetMain
+import kotlinx.coroutines.test.runCurrent
 import kotlinx.coroutines.test.setMain
 import kotlinx.coroutines.withTimeout
 import org.junit.After
@@ -90,7 +92,9 @@ import org.junit.Assert.assertNull
 import org.junit.Assert.assertTrue
 import org.junit.Before
 import org.junit.Test
+import java.io.ByteArrayInputStream
 import java.io.InputStream
+import java.util.concurrent.ConcurrentHashMap
 import java.util.concurrent.CopyOnWriteArrayList
 
 @OptIn(ExperimentalCoroutinesApi::class)
@@ -208,16 +212,26 @@ class FloatingWindowViewModelPhase2Test {
     }
 
     /** 模拟一次成功截屏的回传：图已落盘，mediaKey 交到 ViewModel 手上 */
-    private fun screenshot(h: Harness, mediaKey: String): Boolean = h.vm.onCapturedScreenshot(mediaKey)
+    private fun screenshot(h: Harness, mediaKey: String): Boolean {
+        (h.media as? RecordingMediaStore)?.seedChatMedia(mediaKey)
+        return h.vm.onCapturedScreenshot(mediaKey)
+    }
 
-    /** 交给孤儿回收的 key 都记在这里（按调用顺序）；其余成员本组用例用不到，调到即失败 */
+    /** 交给孤儿回收的 key 都记在这里（按调用顺序）；带图测试使用的聊天图同时提供真实可读字节 */
     private class RecordingMediaStore : PrivateMediaStorePort {
         val discarded = mutableListOf<Collection<String>>()
+        private val chatBytes = ConcurrentHashMap<String, ByteArray>()
+
+        fun seedChatMedia(key: String) {
+            chatBytes[key] = byteArrayOf(0xFF.toByte(), 0xD8.toByte(), 0xFF.toByte(), 0xE0.toByte(), 1, 2, 3, 4)
+        }
+
         override suspend fun saveAvatar(sourceUri: String): String = error("not used")
         override fun openAvatar(key: String): InputStream? = null
         override suspend fun saveChatImageBytes(jpegOrPngBytes: ByteArray): String = error("not used")
-        override fun openChatMedia(key: String): InputStream? = null
-        override suspend fun readChatMediaBytes(key: String): ByteArray? = null
+        override fun openChatMedia(key: String): InputStream? =
+            chatBytes[key]?.let { ByteArrayInputStream(it) }
+        override suspend fun readChatMediaBytes(key: String): ByteArray? = chatBytes[key]
         override suspend fun discardUnreferenced(keys: Collection<String>) {
             discarded += keys
         }
@@ -249,6 +263,10 @@ class FloatingWindowViewModelPhase2Test {
             model = "deepseek-v4-flash"
         )
         every { gateway.generateStream(any(), any(), any(), any()) } answers {
+            calls++
+            streamProvider(calls)
+        }
+        every { gateway.generateStream(any(), any(), any(), any(), any()) } answers {
             calls++
             streamProvider(calls)
         }
@@ -358,7 +376,7 @@ class FloatingWindowViewModelPhase2Test {
             captureRuntime = mockk(relaxed = true),
             assistantService = assistantService,
             promptComposer = promptComposer,
-            generateReply = GenerateReplyUseCase(gateway, promptComposer, commits, clock, usageRepo),
+            generateReply = GenerateReplyUseCase(gateway, promptComposer, commits, clock, usageRepo, media),
             generateShare = generateShare,
             backgroundCoordinator = backgroundCoordinator,
             coordinator = coordinator,
@@ -1001,9 +1019,11 @@ class FloatingWindowViewModelPhase2Test {
             assertEquals(listOf(image), (h.vm.uiState.value.round as RoundState.Editing).messages)
             assertNull(h.vm.uiState.value.pendingMessageRemoval)
 
-            // 再删一次并等撤销窗口过期：这张图再无人引用，交给媒体库回收
+            // 再删一次并推进虚拟时钟越过撤销窗口：这张图再无人引用，交给媒体库回收
             h.vm.dispatch(FloatingIntent.RemoveMessage(image.id))
-            awaitTrue { (h.media as RecordingMediaStore).discarded.isNotEmpty() }
+            assertNotNull(h.vm.uiState.value.pendingMessageRemoval)
+            testDispatcher.scheduler.advanceTimeBy(FloatingWindowViewModel.REMOVAL_UNDO_WINDOW_MS)
+            testDispatcher.scheduler.runCurrent()
             assertEquals(listOf(listOf("lb_chat_undo.jpg")), (h.media as RecordingMediaStore).discarded)
             assertNull(h.vm.uiState.value.pendingMessageRemoval)
         } finally {
@@ -1041,9 +1061,10 @@ class FloatingWindowViewModelPhase2Test {
             val messages = (h.vm.uiState.value.round as RoundState.Editing).messages
 
             h.vm.dispatch(FloatingIntent.RemoveMessage(messages[0].id))
-            awaitTrue { h.vm.uiState.value.pendingMessageRemoval == null }
-            // 给异步回收一个执行机会；共用图仍在轮次里，不应有任何回收
-            delay(50)
+            testDispatcher.scheduler.advanceTimeBy(FloatingWindowViewModel.REMOVAL_UNDO_WINDOW_MS)
+            testDispatcher.scheduler.runCurrent()
+            assertNull(h.vm.uiState.value.pendingMessageRemoval)
+            // 共用图仍在轮次里，不应有任何回收
             assertTrue("仍有消息引用这张图，不许回收", (h.media as RecordingMediaStore).discarded.isEmpty())
             assertEquals(listOf(messages[1]), (h.vm.uiState.value.round as RoundState.Editing).messages)
         } finally {

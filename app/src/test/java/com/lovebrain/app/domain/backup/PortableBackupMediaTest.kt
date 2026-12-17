@@ -97,6 +97,32 @@ class PortableBackupMediaTest {
         return out.toByteArray()
     }
 
+    /** Java ZipOutputStream 禁止写入重名条目，这里替换等长占位条目名以构造真实重名 ZIP 攻击载荷。 */
+    private fun buildZipWithRenamedDuplicateEntry(
+        manifestJson: String,
+        firstEntries: List<Pair<String, ByteArray>>,
+        extraEntry: Pair<String, ByteArray>,
+        renamedEntryName: String
+    ): ByteArray {
+        require(extraEntry.first.length == renamedEntryName.length)
+        val raw = buildZipBytes(
+            manifestJson = manifestJson,
+            extraEntries = firstEntries + extraEntry
+        )
+        val patched = raw.copyOf()
+        val target = extraEntry.first.toByteArray(Charsets.UTF_8)
+        val replacement = renamedEntryName.toByteArray(Charsets.UTF_8)
+        var replaced = 0
+        for (i in 0..patched.size - target.size) {
+            if (target.indices.all { j -> patched[i + j] == target[j] }) {
+                replacement.copyInto(patched, i)
+                replaced++
+            }
+        }
+        check(replaced >= 2) { "未能同时替换 local header 与 central directory 中的重名条目" }
+        return patched
+    }
+
     private fun readZipManifest(zipBytes: ByteArray): String {
         ZipInputStream(ByteArrayInputStream(zipBytes)).use { zip ->
             val entry = zip.nextEntry ?: throw AssertionError("缺少 manifest.json")
@@ -190,8 +216,8 @@ class PortableBackupMediaTest {
                   "chatMessages": [
                     {
                       "id": "m_old_1",
-                      "personId": {"value": "p_legacy"},
-                      "roundId": {"value": "r_old_1"},
+                      "personId": "p_legacy",
+                      "roundId": "r_old_1",
                       "role": "OTHER",
                       "text": "旧版纯文字聊天",
                       "epochMillis": 1700000000000,
@@ -333,18 +359,20 @@ class PortableBackupMediaTest {
             extractZipMedia(unknownEntryZip, expected)
         }
 
-        // 重复条目必须被拒绝
-        val duplicateEntryZip = buildZipBytes(
+        // 重复条目 ZIP（用名称不同的辅助条目改写 local header 名称制造真实畸形包）必须被拒绝
+        val duplicateEntryZip = buildZipWithRenamedDuplicateEntry(
             manifestJson = archiveJson.encodeToString(original),
-            extraEntries = listOf(
+            firstEntries = listOf(
                 "media/lb_chat_shared.jpg" to byteArrayOf(1),
-                "media/lb_chat_shared.jpg" to byteArrayOf(2),
                 "media/lb_chat_screen.png" to byteArrayOf(3)
-            )
+            ),
+            extraEntry = "media/lb_chat_dup001.jpg" to byteArrayOf(2),
+            renamedEntryName = "media/lb_chat_shared.jpg"
         )
-        assertThrows(IOException::class.java) {
+        val duplicateErr = assertThrows(IOException::class.java) {
             extractZipMedia(duplicateEntryZip, expected)
         }
+        assertTrue(duplicateErr.message!!.contains("重复"))
     }
 
     @Test
@@ -394,8 +422,8 @@ class PortableBackupMediaTest {
                   "chatMessages": [
                     {
                       "id": "m1",
-                      "personId": {"value": "p1"},
-                      "roundId": {"value": "r1"},
+                      "personId": "p1",
+                      "roundId": "r1",
                       "role": "OTHER",
                       "text": "带图",
                       "epochMillis": 1,
@@ -447,8 +475,8 @@ class PortableBackupMediaTest {
                   "chatMessages": [
                     {
                       "id": "m1",
-                      "personId": {"value": "p_old"},
-                      "roundId": {"value": "r1"},
+                      "personId": "p_old",
+                      "roundId": "r1",
                       "role": "SELF",
                       "text": "旧对话",
                       "epochMillis": 1000,

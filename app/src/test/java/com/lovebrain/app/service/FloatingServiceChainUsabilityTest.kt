@@ -9,6 +9,7 @@ import com.lovebrain.app.domain.port.GenerationCommitRepository
 import com.lovebrain.app.domain.port.GuideCacheRepository
 import com.lovebrain.app.domain.port.KnowledgeRepository
 import com.lovebrain.app.domain.port.PersonContextRepository
+import com.lovebrain.app.domain.port.PrivateMediaStorePort
 import com.lovebrain.app.domain.port.ProfileRepository
 import com.lovebrain.app.domain.port.PromptSourcePort
 import com.lovebrain.app.domain.port.ProviderRepository
@@ -189,10 +190,12 @@ class FloatingServiceChainUsabilityTest {
             generateReply = GenerateReplyUseCase(aiGateway, promptComposer, commits, clock, usageRepo),
             generateShare = mockk<GenerateShareUseCase>(relaxed = true),
             backgroundCoordinator = mockk<BackgroundKnowledgeCoordinator>(relaxed = true),
-            coordinator = coordinator
+            coordinator = coordinator,
+            media = mockk<PrivateMediaStorePort>(relaxed = true)
         )
 
-        vm.dispatch(FloatingIntent.CaptureMessage("刚加完班好累"))
+        vm.dispatch(FloatingIntent.UpdateInputDraft("刚加完班好累"))
+        vm.dispatch(FloatingIntent.AddManualMessage())
         vm.dispatch(FloatingIntent.GenerateReply)
         entered.await()
         assertTrue(vm.uiState.value.generating)

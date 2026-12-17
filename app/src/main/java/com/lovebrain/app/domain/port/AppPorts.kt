@@ -100,6 +100,7 @@ interface AssistantServicePort {
 interface CaptureRuntimePort {
     fun diagnostics(): CaptureRuntimeDiagnostics
     fun discardPendingCapture()
+    fun supportsScreenshotCapture(): Boolean = true
 }
 
 /** 按需截屏采集结果（纯 Kotlin，零 Android 依赖） */

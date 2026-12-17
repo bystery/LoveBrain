@@ -259,7 +259,6 @@ sealed interface FloatingIntent {
     data class SelectPerson(val personId: PersonId) : Settings
     data class UpdateBackdropOpacity(val percent: Int) : Settings
     data class UpdateAutoCollapseOutside(val enabled: Boolean) : Settings
-    data class UpdateAutoCapture(val enabled: Boolean) : Settings
     data class UpdateReplyCardLayout(val layout: ReplyCardLayout) : Settings
     data class UpdateBubbleSize(val sizeDp: Int) : Settings
     data class UpdatePersistentIntentionDraft(val text: String) : Settings

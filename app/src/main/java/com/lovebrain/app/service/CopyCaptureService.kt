@@ -4,7 +4,7 @@ import android.accessibilityservice.AccessibilityService
 import android.content.Intent
 import android.graphics.Bitmap
 import android.graphics.ColorSpace
-import android.graphics.HardwareBuffer
+import android.hardware.HardwareBuffer
 import android.os.Build
 import android.os.SystemClock
 import android.text.InputType
@@ -344,16 +344,18 @@ class CopyCaptureService : AccessibilityService() {
         return (finalDecision as? CapturePolicy.Decision.Deny)?.reason
     }
 
-    private fun findActiveWindowPackage(): String? = try {
-        val activeWindow = windows.firstOrNull { it.isActive } ?: return null
-        val root = activeWindow.root ?: return null
-        try {
-            root.packageName?.toString()?.trim()?.takeIf { it.isNotEmpty() }
-        } finally {
-            root.recycle()
+    private fun findActiveWindowPackage(): String? {
+        return try {
+            val activeWindow = windows.firstOrNull { it.isActive } ?: return null
+            val root = activeWindow.root ?: return null
+            try {
+                root.packageName?.toString()?.trim()?.takeIf { it.isNotEmpty() }
+            } finally {
+                root.recycle()
+            }
+        } catch (_: Exception) {
+            null
         }
-    } catch (_: Exception) {
-        null
     }
 
     private suspend fun takeScreenshotViaOsApi(): RawScreenshotOutcome {

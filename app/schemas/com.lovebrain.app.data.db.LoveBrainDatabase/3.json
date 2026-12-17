@@ -2,7 +2,7 @@
   "formatVersion": 1,
   "database": {
     "version": 3,
-    "identityHash": "PENDING_KSP_EXPORT",
+    "identityHash": "278424db2887ecaf93b30a9d2d662545",
     "entities": [
       {
         "tableName": "persons",
@@ -830,7 +830,7 @@
     "views": [],
     "setupQueries": [
       "CREATE TABLE IF NOT EXISTS room_master_table (id INTEGER PRIMARY KEY,identity_hash TEXT)",
-      "INSERT OR REPLACE INTO room_master_table (id,identity_hash) VALUES(42, 'PENDING_KSP_EXPORT')"
+      "INSERT OR REPLACE INTO room_master_table (id,identity_hash) VALUES(42, '278424db2887ecaf93b30a9d2d662545')"
     ]
   }
 }

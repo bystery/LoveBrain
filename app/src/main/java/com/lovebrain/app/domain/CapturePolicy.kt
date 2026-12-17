@@ -68,7 +68,7 @@ object CapturePolicy {
         "fintech", "crypto", "binance", "coinbase", "okx", "huobi",
         // 凭据 / 密码管理器 / 验证器
         "password", "passbook", "passwd", "passkey",
-        "1password", "lastpass", "bitwarden", "keepass", "keeper",
+        "1password", "onepassword", "lastpass", "bitwarden", "keepass", "keeper",
         "dashlane", "nordpass", "protonpass", "enpass", "roboform",
         "authenticator", "authy", "totp", "2fas", "aegis",
         // 医疗与企业身份
@@ -117,11 +117,20 @@ object CapturePolicy {
             lower.startsWith("com.android.settings.")
     }
 
-    /** 敏感 App / 系统组件判定：仅按包名分段前缀匹配，绝不误杀普通姓氏或聊天包名。 */
+    /** 敏感 App / 系统组件判定：仅按包名分段前缀匹配（及微信/支付宝明确多段支付包名），绝不误杀普通聊天包名。 */
     fun isSecondRejectApp(pkg: String): Boolean {
         val lower = pkg.trim().lowercase()
         if (lower.isEmpty()) return false
         if (SYSTEM_EXACT_PREFIXES.any { lower == it || lower.startsWith("$it.") }) return true
+        if (lower == "com.tencent.wx.pay" ||
+            lower.startsWith("com.tencent.wx.pay.") ||
+            lower == "com.tencent.wechat.pay" ||
+            lower.startsWith("com.tencent.wechat.pay.") ||
+            lower == "com.tencent.weixin.pay" ||
+            lower.startsWith("com.tencent.weixin.pay.")
+        ) {
+            return true
+        }
         val segments = lower.split('.').filter { it.isNotEmpty() }
         return segments.any { seg -> SECOND_REJECT_KEYWORDS.any { seg == it || seg.startsWith(it) } }
     }

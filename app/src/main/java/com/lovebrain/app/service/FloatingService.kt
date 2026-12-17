@@ -306,7 +306,7 @@ class FloatingService : Service(), LifecycleOwner, ViewModelStoreOwner, SavedSta
     private suspend fun restoreAfterScreenshot() {
         when (windowState) {
             // 面板被瞬隐时 isShowing 已置 false，球却仍让位给面板（GONE）：必须把面板真正 present 回来
-            WindowState.VISIBLE_PANEL -> if (panel.isPresent) panel.present(restorePosition = true)
+            WindowState.VISIBLE_PANEL -> if (panel.isPresent()) panel.present(restorePosition = true)
             WindowState.VISIBLE_BUBBLE -> if (bubble.isPresent) bubble.restoreAfterTempHidden()
             // 用户已临时隐藏 / 服务已停：不替用户把窗亮回来
             WindowState.TEMP_HIDDEN, WindowState.STOPPED -> Unit

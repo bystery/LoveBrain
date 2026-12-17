@@ -398,6 +398,9 @@ class DeepSeekRepository(securePrefs: SecurePrefs) : AiGateway {
                     request
                 )
                 val root = json.parseToJsonElement(respBody).jsonObject
+                if (root["error"] != null && root["choices"] == null) {
+                    throw ProviderFailureException(OpenAiChatWire.classifyApiError(respBody))
+                }
                 // 统计 token 用量 + 计费使用请求开始时冻结的 config + BACKGROUND scope
                 val usage = usageTracker.logUsage(root, config, CostScope.BACKGROUND)
                 shape.accepted()

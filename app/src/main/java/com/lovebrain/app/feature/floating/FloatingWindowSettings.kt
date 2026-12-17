@@ -1,6 +1,5 @@
 package com.lovebrain.app.feature.floating
 
-import com.lovebrain.app.AppConfig
 import com.lovebrain.app.BubbleSizeTier
 import com.lovebrain.app.PanelBackdropOpacity
 import com.lovebrain.app.domain.port.AssistantServicePort
@@ -61,7 +60,6 @@ internal class FloatingWindowSettings(
                 settingsStore.autoCollapseOutside = intent.enabled
                 _uiState.update { it.copy(settings = it.settings.copy(autoCollapseOutside = intent.enabled)) }
             }
-            is FloatingIntent.UpdateAutoCapture -> updateAutoCapture(intent.enabled)
             is FloatingIntent.UpdateReplyCardLayout -> persistSetting {
                 settingsStore.replyCardLayout = intent.layout
                 _uiState.update { it.copy(settings = it.settings.copy(replyCardLayout = intent.layout)) }
@@ -109,20 +107,6 @@ internal class FloatingWindowSettings(
                 receiptOnUnchangedToggle = false,
                 silent = true
             )
-        }
-    }
-
-    private fun updateAutoCapture(enabled: Boolean) {
-        scope.launch {
-            val settings = _uiState.value.captureSettings ?: return@launch
-            if (enabled && (settings.consentVersion ?: 0) < AppConfig.CAPTURE_DISCLOSURE_VERSION) {
-                _effects.tryEmit(FloatingEffect.ShowMessage("请先在主应用确认自动捕获的隐私说明"))
-                return@launch
-            }
-            if (enabled == settings.requestedEnabled) return@launch
-            if (!enabled) captureRuntime.discardPendingCapture()
-            val result = captureRepository.save(settings.copy(requestedEnabled = enabled))
-            if (result is CommitResult.Failure) _effects.tryEmit(FloatingEffect.ShowMessage(result.message))
         }
     }
 
