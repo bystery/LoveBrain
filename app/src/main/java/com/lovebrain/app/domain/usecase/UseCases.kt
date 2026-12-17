@@ -6,17 +6,22 @@ import com.lovebrain.app.domain.port.FactsInput
 import com.lovebrain.app.domain.port.GenerationCommitRepository
 import com.lovebrain.app.domain.port.GuideCacheRepository
 import com.lovebrain.app.domain.port.KnowledgeRepository
+import com.lovebrain.app.domain.port.PrivateMediaFormat
+import com.lovebrain.app.domain.port.PrivateMediaKey
+import com.lovebrain.app.domain.port.PrivateMediaStorePort
 import com.lovebrain.app.domain.port.ProfileRepository
 import com.lovebrain.app.domain.port.ProfileInput
 import com.lovebrain.app.domain.port.PromptAssetMissingException
 import com.lovebrain.app.domain.port.ThemeRepository
 import com.lovebrain.app.domain.port.UsageRepository
 import com.lovebrain.app.domain.prompt.PromptComposer
+import com.lovebrain.app.model.CapturedMessage
 import com.lovebrain.app.model.CommitResult
 import com.lovebrain.app.model.GenerationId
 import com.lovebrain.app.model.GenerationOutcome
 import com.lovebrain.app.model.GenerationRequest
 import com.lovebrain.app.model.GenerationResult
+import com.lovebrain.app.model.InlineImageAttachment
 import com.lovebrain.app.model.MessageRole
 import com.lovebrain.app.model.PersonDraft
 import com.lovebrain.app.model.PersonId
@@ -37,11 +42,14 @@ import com.lovebrain.app.model.UsageSource
 import com.lovebrain.app.util.L
 import com.lovebrain.app.util.IncrementalJsonCandidates
 import kotlinx.coroutines.CancellationException
+import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.flow.collect
 import kotlinx.coroutines.sync.Mutex
 import kotlinx.coroutines.sync.withLock
+import kotlinx.coroutines.withContext
 import kotlinx.coroutines.withTimeoutOrNull
 import kotlinx.serialization.SerializationException
+import java.util.Base64
 import java.util.UUID
 import java.util.concurrent.ConcurrentHashMap
 import kotlin.math.roundToLong
@@ -174,14 +182,76 @@ class SavePersonUseCase(private val repository: KnowledgeRepository) {
     }
 }
 
+private const val MEDIA_READ_FAILED_MESSAGE = "读取聊天图片失败，请重新截屏后再试"
+
+private fun assignImageNumbers(messages: List<CapturedMessage>): List<Int?> {
+    var nextIndex = 0
+    return messages.map { msg ->
+        if (msg.hasMedia && msg.mediaKey != null) {
+            nextIndex++
+            nextIndex
+        } else {
+            null
+        }
+    }
+}
+
 /** 场景 1（01_reply）：逐条发布候选，完整校验后原子提交候选与账本。 */
 class GenerateReplyUseCase(
     private val gateway: AiGateway,
     private val promptComposer: PromptComposer,
     private val commits: GenerationCommitRepository,
     private val clock: Clock,
-    private val usageRepository: UsageRepository
+    private val usageRepository: UsageRepository,
+    private val mediaStore: PrivateMediaStorePort? = null
 ) {
+    private suspend fun loadInlineImages(
+        mediaMessages: List<Pair<CapturedMessage, Int>>
+    ): List<InlineImageAttachment>? {
+        val store = mediaStore ?: run {
+            L.w("chat media store unavailable count=${mediaMessages.size}")
+            return null
+        }
+        val rawBytesList = withContext<List<ByteArray>?>(Dispatchers.IO) {
+            val loaded = ArrayList<ByteArray>(mediaMessages.size)
+            for ((msg, _) in mediaMessages) {
+                val key = msg.mediaKey?.takeIf { PrivateMediaKey.isChatMedia(it) } ?: run {
+                    L.w("chat media key invalid")
+                    return@withContext null
+                }
+                val bytes = store.readChatMediaBytes(key) ?: run {
+                    L.w("chat media read returned null")
+                    return@withContext null
+                }
+                if (bytes.isEmpty() || bytes.size.toLong() > PrivateMediaFormat.CHAT_IMAGE_LIMIT) {
+                    L.w("chat media size invalid bytes=${bytes.size}")
+                    return@withContext null
+                }
+                loaded.add(bytes)
+            }
+            loaded
+        } ?: return null
+
+        return withContext(Dispatchers.Default) {
+            rawBytesList.map { bytes ->
+                val mimeType = if (bytes.size >= 4 &&
+                    bytes[0] == 0x89.toByte() &&
+                    bytes[1] == 0x50.toByte() &&
+                    bytes[2] == 0x4E.toByte() &&
+                    bytes[3] == 0x47.toByte()
+                ) {
+                    "image/png"
+                } else {
+                    "image/jpeg"
+                }
+                InlineImageAttachment(
+                    mimeType = mimeType,
+                    base64Data = Base64.getEncoder().encodeToString(bytes)
+                )
+            }
+        }
+    }
+
     suspend operator fun invoke(
         request: GenerationRequest,
         onPartialCandidate: suspend (key: String, partialText: String) -> Unit = { _, _ -> },
@@ -197,6 +267,19 @@ class GenerateReplyUseCase(
                 ReplyFailureKind.ProviderMissing
             )
 
+        val imageNumbers = assignImageNumbers(request.messages)
+        val mediaMessages = request.messages.zip(imageNumbers)
+            .filter { (msg, _) -> msg.hasMedia && msg.mediaKey != null }
+        val imageAttachments = if (mediaMessages.isEmpty()) {
+            emptyList()
+        } else {
+            loadInlineImages(mediaMessages)
+                ?: return GenerationOutcome.Failure(
+                    MEDIA_READ_FAILED_MESSAGE,
+                    ReplyFailureKind.Storage
+                )
+        }
+
         val payload = try {
             promptComposer.buildReplyPayload(
                 chatMessages = request.messages.map { msg ->
@@ -209,7 +292,8 @@ class GenerateReplyUseCase(
                 historyLines = request.historyLines,
                 remark = request.advisorNote,
                 intention = request.persistentIntention,
-                supplementLines = request.supplementLines
+                supplementLines = request.supplementLines,
+                messageImageNumbers = imageNumbers
             )
         } catch (e: PromptAssetMissingException) {
             return GenerationOutcome.Failure(ReplyFailureKind.PromptRead.userMessage, ReplyFailureKind.PromptRead)
@@ -235,12 +319,23 @@ class GenerateReplyUseCase(
                 var fullText = ""
                 var usage: StreamUsage? = null
                 var streamFailure: ProviderFailure? = null
-                gateway.generateStream(
-                    systemPrompt = payload.system,
-                    userPrompt = payload.user,
-                    enableThinking = false,
-                    config = config
-                ).collect { event ->
+                val stream = if (imageAttachments.isEmpty()) {
+                    gateway.generateStream(
+                        systemPrompt = payload.system,
+                        userPrompt = payload.user,
+                        enableThinking = false,
+                        config = config
+                    )
+                } else {
+                    gateway.generateStream(
+                        systemPrompt = payload.system,
+                        userPrompt = payload.user,
+                        enableThinking = false,
+                        config = config,
+                        imageAttachments = imageAttachments
+                    )
+                }
+                stream.collect { event ->
                     when (event) {
                         is StreamEvent.Chunk -> {
                             if (firstTokenMs == null) firstTokenMs = (clock.epochMs() - startedMs).coerceAtLeast(0L)
@@ -316,9 +411,9 @@ class GenerateReplyUseCase(
             currency = streamUsage.currency,
             firstTokenMillis = firstTokenMs
         )
-        val candidates = try {
+        val parsedReply = try {
             invalidChunk?.let { throw it }
-            promptComposer.parseAndFlattenReplyCandidates(
+            promptComposer.parseAndFlattenReply(
                 rawJson = fullText,
                 generationId = request.id,
                 personId = request.round.personId,
@@ -343,8 +438,9 @@ class GenerateReplyUseCase(
 
         val result = GenerationResult(
             generationId = request.id,
-            candidates = candidates,
-            usage = usage
+            candidates = parsedReply.candidates,
+            usage = usage,
+            imageSummaries = parsedReply.imageSummaries
         )
         return when (val committed = commits.completeReply(request, result)) {
             CommitResult.Success -> GenerationOutcome.Completed(result)

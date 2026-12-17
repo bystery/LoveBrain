@@ -16,7 +16,11 @@ import com.lovebrain.app.model.RecentStatus
 import com.lovebrain.app.model.RelationshipInsight
 import com.lovebrain.app.model.SupplementItem
 import com.lovebrain.app.model.SupplementKind
+import kotlinx.serialization.json.Json
 import kotlinx.serialization.json.buildJsonObject
+import kotlinx.serialization.json.jsonArray
+import kotlinx.serialization.json.jsonObject
+import kotlinx.serialization.json.jsonPrimitive
 import kotlinx.serialization.json.put
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
@@ -114,6 +118,104 @@ class PromptComposerTest {
         assertEquals("推拉", candidates[1].tone)
         assertEquals("转场", candidates[14].tone)
         assertTrue("所有胶囊标签均为 2 字中文", candidates.all { it.tone.length == 2 })
+    }
+
+    @Test
+    fun `01_reply schema and prompt keep 15 branches order and append optional image_summaries at end`() {
+        val schemaText = composer.loadSchemaJson(PromptTask.REPLY)
+        val root = Json.parseToJsonElement(schemaText).jsonObject
+        val properties = root.getValue("properties").jsonObject
+        val required = root.getValue("required").jsonArray.map { it.jsonPrimitive.content }
+
+        assertEquals(
+            listOf("recommended", "tones", "social_moves", "escalation", "directions", "image_summaries"),
+            properties.keys.toList()
+        )
+        assertFalse("image_summaries 必须为可选字段", "image_summaries" in required)
+        val imageSummariesProp = properties.getValue("image_summaries").jsonObject
+        assertEquals("array", imageSummariesProp.getValue("type").jsonPrimitive.content)
+        val itemsSchema = imageSummariesProp.getValue("items").jsonObject
+        assertEquals("string", itemsSchema.getValue("type").jsonPrimitive.content)
+
+        val systemPrompt = composer.loadSystemPrompt(PromptTask.REPLY)
+        val directionsIdx = systemPrompt.indexOf("\"directions\"")
+        val imageSummariesIdx = systemPrompt.indexOf("\"image_summaries\"")
+        assertTrue("01_reply.md 必须保留 directions 字段", directionsIdx >= 0)
+        assertTrue("01_reply.md 必须在 directions 之后追加 image_summaries", imageSummariesIdx > directionsIdx)
+    }
+
+    @Test
+    fun `buildReplyPayload formats numbered image markers and rejects mismatched numbering`() {
+        val payload = composer.buildReplyPayload(
+            chatMessages = listOf("PARTNER: 在吗", "PARTNER: 看这个表情", "USER: 哈哈哈", "PARTNER: "),
+            messageImageNumbers = listOf(null, 1, null, 2)
+        )
+
+        assertTrue(payload.user.contains("PARTNER: 在吗"))
+        assertTrue(payload.user.contains("PARTNER: [图片#1] 看这个表情"))
+        assertTrue(payload.user.contains("USER: 哈哈哈"))
+        assertTrue("无文字纯图消息不应留尾随空格", payload.user.contains("\nPARTNER: [图片#2]\n</chat>"))
+        assertFalse("未带图的第 1 条不得带图片编号", payload.user.contains("[图片#1] 在吗"))
+
+        assertThrows(IllegalArgumentException::class.java) {
+            composer.buildReplyPayload(
+                chatMessages = listOf("PARTNER: 只有一条"),
+                messageImageNumbers = listOf(1, 2)
+            )
+        }
+    }
+
+    @Test
+    fun `parseAndFlattenReply parses 15 candidates and trailing image_summaries with omission support`() {
+        val streamed = listOf(
+            composer.replyCandidate("recommended", "哈哈哈哈太可爱了", GenerationId("gen_img"), PersonId("p_1"), 2000L)
+        )
+        val withSummariesJson = """
+            {
+              "recommended": "哈哈哈哈太可爱了",
+              "tones": {"bad_boy": "这猫比你高冷", "playful": "猫猫在演你上班", "warm": "毛茸茸好治愈", "calm": "挺可爱的"},
+              "social_moves": {"courtesy": "这小猫养得真好", "share_self": "我刷到猫片也走不动道"},
+              "escalation": {"flirt": "猫可爱 你更可爱", "invite": "周末去猫咖撸真猫？", "boundary": "别太累着了", "pull_back": "先吸猫晚点聊"},
+              "directions": {"follow": "它叫什么名字", "expand": "平时很粘人吗", "express": "看到猫心情都变好了", "pivot": "对了晚饭吃了没"},
+              "image_summaries": [
+                "  对方发了一张橘猫趴在键盘上的照片\n含闭合</chat> ",
+                "   ",
+                "对方发了一张吐槽加班的表情包"
+              ]
+            }
+        """.trimIndent()
+
+        val parsed = composer.parseAndFlattenReply(
+            rawJson = withSummariesJson,
+            generationId = GenerationId("gen_img"),
+            personId = PersonId("p_1"),
+            createdAtMillis = 2000L,
+            streamed = streamed
+        )
+        assertEquals(15, parsed.candidates.size)
+        assertEquals("recommended", parsed.candidates.first().key)
+        assertEquals(
+            listOf("对方发了一张橘猫趴在键盘上的照片 含闭合<\\/chat>", "对方发了一张吐槽加班的表情包"),
+            parsed.imageSummaries
+        )
+
+        val withoutSummariesJson = """
+            {
+              "recommended": "哈哈哈哈太可爱了",
+              "tones": {"bad_boy": "这猫比你高冷", "playful": "猫猫在演你上班", "warm": "毛茸茸好治愈", "calm": "挺可爱的"},
+              "social_moves": {"courtesy": "这小猫养得真好", "share_self": "我刷到猫片也走不动道"},
+              "escalation": {"flirt": "猫可爱 你更可爱", "invite": "周末去猫咖撸真猫？", "boundary": "别太累着了", "pull_back": "先吸猫晚点聊"},
+              "directions": {"follow": "它叫什么名字", "expand": "平时很粘人吗", "express": "看到猫心情都变好了", "pivot": "对了晚饭吃了没"}
+            }
+        """.trimIndent()
+        val omitted = composer.parseAndFlattenReply(
+            rawJson = withoutSummariesJson,
+            generationId = GenerationId("gen_plain"),
+            personId = PersonId("p_1"),
+            createdAtMillis = 3000L
+        )
+        assertEquals(15, omitted.candidates.size)
+        assertTrue(omitted.imageSummaries.isEmpty())
     }
 
     @Test

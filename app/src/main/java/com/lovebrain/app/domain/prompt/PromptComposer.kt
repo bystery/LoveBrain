@@ -34,6 +34,11 @@ data class ComposedPromptPayload(
     val user: String
 )
 
+data class ParsedReplyOutput(
+    val candidates: List<ReplyCandidate>,
+    val imageSummaries: List<String>
+)
+
 /**
  * 5 任务 Prompt 拼装与严格 JSON 解析器。
  *
@@ -79,9 +84,21 @@ class PromptComposer(
         historyLines: List<String> = emptyList(),
         remark: String = "",
         intention: String = "",
-        supplementLines: List<String> = emptyList()
+        supplementLines: List<String> = emptyList(),
+        messageImageNumbers: List<Int?> = emptyList()
     ): ComposedPromptPayload {
-        val sanitizedChat = chatMessages.map { sanitizeLine(it) }.filter { it.isNotEmpty() }.toMutableList()
+        require(messageImageNumbers.isEmpty() || messageImageNumbers.size == chatMessages.size) {
+            "messageImageNumbers 长度必须与 chatMessages 一致"
+        }
+        val sanitizedChat = chatMessages.mapIndexed { index, raw ->
+            val line = sanitizeLine(raw)
+            val imageTag = messageImageNumbers.getOrNull(index)?.let { "[图片#$it]" }
+            when {
+                imageTag != null && line.isNotEmpty() -> "$imageTag $line"
+                imageTag != null -> imageTag
+                else -> line
+            }
+        }.filter { it.isNotEmpty() }.toMutableList()
         require(sanitizedChat.isNotEmpty()) { "chatMessages 为空时应由业务层拦截，不调用模型" }
 
         val cleanRemark = sanitizeLine(remark)
@@ -227,14 +244,14 @@ class PromptComposer(
 
     // ═══════════ 5 任务响应解析与拍平 ═══════════
 
-    /** Validate all 15 branches and preserve the order of cards already displayed by the stream. */
-    fun parseAndFlattenReplyCandidates(
+    /** 校验全部 15 分支顺序并解析末尾可选的 image_summaries（每张图一句话中文摘要）。 */
+    fun parseAndFlattenReply(
         rawJson: String,
         generationId: GenerationId,
         personId: PersonId,
         createdAtMillis: Long,
         streamed: List<ReplyCandidate> = emptyList()
-    ): List<ReplyCandidate> {
+    ): ParsedReplyOutput {
         val cleaned = Jsons.extractJsonObject(rawJson) ?: rawJson.trim()
         val parsed = replyJson.decodeFromString<ReplyPromptOutput>(cleaned)
         val orderedPairs = listOf(
@@ -258,8 +275,28 @@ class PromptComposer(
             key to replyCandidate(key, text, generationId, personId, createdAtMillis)
         }
         require(streamed.all { all[it.key] == it }) { "01_reply 流式分支与完整输出不一致" }
-        return (streamed + all.values).distinctBy { normalizedReplyText(it.text) }
+        val candidates = (streamed + all.values).distinctBy { normalizedReplyText(it.text) }
+        val imageSummaries = parsed.imageSummaries.map { sanitizeLine(it) }.filter { it.isNotEmpty() }
+        return ParsedReplyOutput(
+            candidates = candidates,
+            imageSummaries = imageSummaries
+        )
     }
+
+    /** Validate all 15 branches and preserve the order of cards already displayed by the stream. */
+    fun parseAndFlattenReplyCandidates(
+        rawJson: String,
+        generationId: GenerationId,
+        personId: PersonId,
+        createdAtMillis: Long,
+        streamed: List<ReplyCandidate> = emptyList()
+    ): List<ReplyCandidate> = parseAndFlattenReply(
+        rawJson = rawJson,
+        generationId = generationId,
+        personId = personId,
+        createdAtMillis = createdAtMillis,
+        streamed = streamed
+    ).candidates
 
     /** 01_reply 分支键 → 界面语气标签。分支键只来自词表，出现表外键说明解析器与词表分叉，直接失败。 */
     fun replyToneLabel(key: String): String =

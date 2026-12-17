@@ -6,7 +6,9 @@ import kotlinx.serialization.json.Json
  * 流式增量读取配置的字符串字段：
  * - [append] 的 [onCandidate] 在某条已知 key 的字符串**闭合**时触发一次（完整文本）；
  * - [onPartial] 在已知 key 的字符串值内部**每解码出一个字符**时实时触发（当前已解码文本），
- *   供 UI 逐字打字机边收边显。
+ *   供 UI 逐字打字机边收边显；
+ * - 顶层 `image_summaries` 数组字段整体安全跳过，不触发 [onCandidate]/[onPartial]，
+ *   绝不打断前 15 条流式候选且不抛 `SerializationException`。
  * 两个回调都是 `suspend`：消费方要切回主线程并让取消原样穿透（不吞 CancellationException），
  * 解析器同步跑在流的 collect 里，挂起回调在这里天然成立。
  *
@@ -15,8 +17,13 @@ import kotlinx.serialization.json.Json
  * 仍是唯一权威，解析失败由调用方按 Parse 收口）。
  */
 internal class IncrementalJsonCandidates(private val paths: Set<String>) {
-    private class Container(val closing: Char, val section: String?) {
+    private class Container(
+        val closing: Char,
+        val section: String?,
+        val skipping: Boolean = false
+    ) {
         var key: String? = null
+        var arrayIndex: Int = -1
     }
 
     private val sections = paths.mapNotNull { path ->
@@ -28,6 +35,7 @@ internal class IncrementalJsonCandidates(private val paths: Set<String>) {
     private var insideString = false
     private var escaped = false
     private var readingKey = false
+    private var skippingValue = false
     private var candidatePath: String? = null
     private var token: StringBuilder? = null
 
@@ -51,9 +59,10 @@ internal class IncrementalJsonCandidates(private val paths: Set<String>) {
                 }
                 continue
             }
-            val container = nesting.last()
             if (insideString) {
-                token?.append(char)
+                if (readingKey || candidatePath != null) {
+                    token?.append(char)
+                }
                 when {
                     // \uXXXX 攒位中：后续字符全部进攒位缓冲，绝不走普通字符分支
                     pendingUnicode != null -> {
@@ -73,14 +82,22 @@ internal class IncrementalJsonCandidates(private val paths: Set<String>) {
                     char == '"' -> {
                         insideString = false
                         previous = char
+                        val wasReadingKey = readingKey
+                        val completedPath = candidatePath
                         val quoted = token
+                        readingKey = false
+                        candidatePath = null
+                        skippingValue = false
                         token = null
                         decoded = null
                         pendingUnicode = null
                         if (quoted != null) {
                             val value = Json.decodeFromString<String>(quoted.toString())
-                            if (readingKey) container.key = value
-                            candidatePath?.let { onCandidate(it, value) }
+                            if (wasReadingKey) {
+                                nesting.last().key = value
+                            } else if (completedPath != null) {
+                                onCandidate(completedPath, value)
+                            }
                         }
                     }
                     // 普通字符即时解码进 partial 流（未追踪的字符串 decoded 为 null，自动跳过）
@@ -90,34 +107,103 @@ internal class IncrementalJsonCandidates(private val paths: Set<String>) {
             }
             if (char.isWhitespace()) continue
 
+            if (skippingValue) {
+                when (char) {
+                    '{' -> nesting.addLast(Container('}', section = null, skipping = true))
+                    '[' -> nesting.addLast(Container(']', section = null, skipping = true))
+                    '}', ']' -> {
+                        val popped = nesting.removeLast()
+                        if (nesting.isEmpty() || char != popped.closing) {
+                            finished = true
+                        } else if (!nesting.last().skipping) {
+                            skippingValue = false
+                        }
+                    }
+                    ',' -> skippingValue = false
+                }
+                previous = char
+                continue
+            }
+
+            val container = nesting.last()
             when (char) {
                 '"' -> {
                     insideString = true
-                    readingKey = container.section != null && previous in "{,"
-                    candidatePath = if (previous == ':') {
-                        val section = container.section
-                        val key = container.key
-                        if (section != null && key != null) {
-                            (if (section.isEmpty()) key else "$section.$key").takeIf { it in paths }
-                        } else null
-                    } else null
+                    readingKey = !container.skipping && container.section != null && previous in "{,"
+                    candidatePath = if (!container.skipping && previous == ':') enterValuePath() else null
                     if (readingKey || candidatePath != null) {
                         token = StringBuilder().append(char)
                         decoded = StringBuilder()
                     }
                 }
-                '{' -> {
-                    val section = container.key?.takeIf { previous == ':' && container.section == "" && it in sections }
-                    nesting.addLast(Container('}', section))
+                ':' -> {
+                    val inActiveObject = !container.skipping && container.section != null
+                    if (inActiveObject && container.key in SKIPPED_FIELDS) {
+                        skippingValue = true
+                    } else {
+                        candidatePath = if (inActiveObject) enterValuePath() else null
+                    }
                 }
-                '[' -> nesting.addLast(Container(']', section = null))
+                '{' -> {
+                    val section = container.key?.takeIf {
+                        !container.skipping && previous == ':' && container.section == "" &&
+                            it !in SKIPPED_FIELDS && it in sections
+                    }
+                    val skip = container.skipping || (previous in ":,[{" && section == null)
+                    nesting.addLast(Container('}', section, skipping = skip))
+                    candidatePath = null
+                }
+                '[' -> {
+                    val parent = nesting.lastOrNull()
+                    val isTrackedArray = parent != null &&
+                        !parent.skipping &&
+                        parent.closing == '{' &&
+                        parent.section == "" &&
+                        parent.key != SKIPPED_ARRAY_FIELD
+                    nesting.addLast(Container(']', section = null, skipping = !isTrackedArray))
+                    candidatePath = null
+                }
                 '}', ']' -> {
-                    nesting.removeLast()
-                    finished = nesting.isEmpty() || char != container.closing
+                    val popped = nesting.removeLast()
+                    candidatePath = null
+                    if (nesting.isEmpty() || char != popped.closing) {
+                        finished = true
+                    } else if (popped.skipping && !nesting.last().skipping) {
+                        skippingValue = false
+                    }
+                }
+                ',' -> {
+                    candidatePath = null
+                    val top = nesting.last()
+                    if (top.closing == ']' && !top.skipping) {
+                        top.arrayIndex++
+                    }
                 }
             }
             previous = char
         }
+    }
+
+    private fun enterValuePath(): String? {
+        val container = nesting.lastOrNull() ?: return null
+        val section = container.section
+        if (section != null) {
+            val key = container.key
+            if (section.isEmpty()) {
+                return key?.takeIf { it != SKIPPED_ARRAY_FIELD && it in paths }
+            }
+            return key?.let { "$section.$it" }?.takeIf { it in paths }
+        }
+        if (nesting.size >= 2) {
+            val parent = nesting[nesting.size - 2]
+            if (parent.closing == '{' && parent.section == "") {
+                val key = parent.key
+                if (key != null && key != SKIPPED_ARRAY_FIELD && key in paths) {
+                    return "$key[${container.arrayIndex}]"
+                }
+            }
+        }
+        return null
     }
 
     /** 处理转义符后跟着的那个字符；`u` 开启 4 位十六进制攒位（攒位由 append 的主循环拦截）。 */
@@ -144,5 +230,10 @@ internal class IncrementalJsonCandidates(private val paths: Set<String>) {
         val buffer = decoded ?: return
         buffer.append(c)
         candidatePath?.let { onPartial(it, buffer.toString()) }
+    }
+
+    companion object {
+        const val SKIPPED_ARRAY_FIELD = "image_summaries"
+        private val SKIPPED_FIELDS = setOf(SKIPPED_ARRAY_FIELD)
     }
 }
