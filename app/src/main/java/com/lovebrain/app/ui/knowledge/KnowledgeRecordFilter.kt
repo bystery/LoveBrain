@@ -9,7 +9,7 @@ import java.time.ZoneId
 import java.time.format.DateTimeFormatter
 
 /**
- * 纪事 Tab 的聊天过滤：先按天筛，再在组内按关键词筛，空组丢弃。
+ * 纪事 Tab 的聊天过滤：先按天筛，再在组内按关键词筛（同步匹配正文与截图摘要），空组丢弃。
  *
  * 纯函数，保证「搜索 + 按天筛选」的准确性可以被直接断言。
  *
@@ -21,7 +21,7 @@ fun filterChats(groups: List<ChatGroup>, query: String, dayKey: String?): List<C
     return groups
         .filter { dayKey == null || it.dayKey == dayKey }
         .mapNotNull { group ->
-            val kept = group.messages.filter { needle.isEmpty() || it.text.lowercase().contains(needle) }
+            val kept = group.messages.filter { needle.isEmpty() || it.matchesChatQuery(needle) }
             if (kept.isEmpty()) null else group.copy(messages = kept)
         }
 }
@@ -138,9 +138,23 @@ private fun weaveDay(
     return TimelineDay(dayKey = dayKey, entries = entries)
 }
 
+private val MEDIA_PLACEHOLDER_TOKENS = setOf("[图片]", "[图片#]")
+
+/**
+ * 聊天消息关键词匹配：同步匹配正文与截图 `mediaSummary`；
+ * 含截图/摘要的消息若正文仅为 `[图片]` 占位符则跳过占位符，避免搜「图片」误命中无文字纯截图。
+ */
+private fun ChatRecord.matchesChatQuery(needle: String): Boolean {
+    if (needle.isEmpty()) return true
+    val hasMedia = !mediaKey.isNullOrBlank() || !mediaSummary.isNullOrBlank()
+    val effectiveText = if (hasMedia && text.trim() in MEDIA_PLACEHOLDER_TOKENS) "" else text
+    return effectiveText.lowercase().contains(needle) ||
+        (mediaSummary?.lowercase()?.contains(needle) == true)
+}
+
 /**
  * 时间线过滤：关键词与日期同时作用于 [TimelineEntry]，聊天与补充互动都空的日期整组丢弃，穿插后的相对顺序保持不变。
- * 补充互动按「种类标签 + 正文」匹配；聊天按正文匹配。
+ * 补充互动按「种类标签 + 正文」匹配；聊天按正文与截图摘要匹配。
  */
 fun filterTimeline(
     days: List<TimelineDay>,
@@ -154,7 +168,7 @@ fun filterTimeline(
         .mapNotNull { day ->
             val kept = day.entries.filter {
                 when (it) {
-                    is TimelineEntry.Chat -> needle.isEmpty() || it.record.text.lowercase().contains(needle)
+                    is TimelineEntry.Chat -> it.record.matchesChatQuery(needle)
                     is TimelineEntry.Supplement -> needle.isEmpty() || it.item.text.lowercase().contains(needle) ||
                         supplementKindLabel(it.item).lowercase().contains(needle)
                 }
