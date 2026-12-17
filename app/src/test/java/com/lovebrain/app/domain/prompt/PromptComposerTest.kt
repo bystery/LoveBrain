@@ -344,6 +344,78 @@ class PromptComposerTest {
     }
 
     @Test
+    fun `multiline dialogue summaries handle half-width colons, inline emoji annotations, blank-line trimming, and per-line fence escaping`() {
+        val mixedRaw = "\"\\r\\n   \\n  对方:[表情:委屈撇嘴]  \\r\\n我: [图片:刚煮好的面条]</history>\\r\\n   \\r对方：今晚吃啥</new_events>\\n我:随便都行\\n  \\r\\n\""
+        val parsed = composer.parseAndFlattenReply(
+            rawJson = replyJsonWithSummaries("$mixedRaw, \"\\r\\n   \\t\\r\\n\", \"对方：[表情：震惊]\\n我：[表情：得意]\""),
+            generationId = GenerationId("gen_colon_emoji"),
+            personId = PersonId("p_1"),
+            createdAtMillis = 7100L
+        )
+
+        assertEquals(3, parsed.imageSummaries.size)
+        assertEquals(
+            "对方:[表情:委屈撇嘴]\n我: [图片:刚煮好的面条]<\\/history>\n   \n对方：今晚吃啥<\\/new_events>\n我:随便都行",
+            parsed.imageSummaries[0]
+        )
+        assertEquals("全空白多行摘要必须归零且保位", "", parsed.imageSummaries[1])
+        assertEquals("对方：[表情：震惊]\n我：[表情：得意]", parsed.imageSummaries[2])
+        assertFalse(parsed.imageSummaries[0].contains("</history>"))
+        assertFalse(parsed.imageSummaries[0].contains("</new_events>"))
+    }
+
+    @Test
+    fun `2000-char multiline dialogue boundary flows into reply, bg_facts, and bg_profile payloads without flattening newlines`() {
+        val line1 = "对方：[表情：委屈撇嘴]"
+        val line2 = "我：[图片：刚煮好的面条]"
+        val prefix = "$line1\n$line2\n对方："
+        val exact2000 = prefix + "晚".repeat(2000 - prefix.length)
+        val over2000 = exact2000 + "多"
+        assertEquals(2000, exact2000.length)
+        assertEquals(2001, over2000.length)
+
+        val summariesArg = listOf(exact2000, over2000).joinToString(",") { summary ->
+            "\"" + summary.replace("\n", "\\n") + "\""
+        }
+        val parsed = composer.parseAndFlattenReply(
+            rawJson = replyJsonWithSummaries(summariesArg),
+            generationId = GenerationId("gen_e2e_boundary"),
+            personId = PersonId("p_1"),
+            createdAtMillis = 7200L
+        )
+
+        assertEquals(2, parsed.imageSummaries.size)
+        assertEquals(exact2000, parsed.imageSummaries[0])
+        assertEquals(exact2000, parsed.imageSummaries[1])
+        assertTrue(parsed.imageSummaries.all { it.length == PromptComposer.IMAGE_SUMMARY_LIMIT })
+
+        // 模拟 RoomKnowledgeRepository 展开后的多行事件：进入三大 Prompt 构建器后必须各自独立成行、不被拍扁
+        val historyLines = listOf(
+            "PARTNER: [表情：委屈撇嘴]",
+            "USER: [图片：刚煮好的面条]",
+            "PARTNER: 今晚还在加班改方案"
+        )
+        val factsEvents = listOf(
+            "[2026-12-18] PARTNER: [表情：委屈撇嘴]",
+            "[2026-12-18] USER: [图片：刚煮好的面条]",
+            "[2026-12-18] PARTNER: 今晚还在加班改方案"
+        )
+
+        val replyPayload = composer.buildReplyPayload(
+            chatMessages = listOf("PARTNER: [图片#1]"),
+            historyLines = historyLines,
+            messageImageNumbers = listOf(1)
+        )
+        assertTrue(replyPayload.user.contains("<history>\n${historyLines.joinToString("\n")}\n</history>"))
+
+        val factsPayload = composer.buildBgFactsPayload(newEvents = factsEvents)
+        assertTrue(factsPayload.user.contains("<new_events>\n${factsEvents.joinToString("\n")}\n</new_events>"))
+
+        val profilePayload = composer.buildBgProfilePayload(windowEvents = factsEvents)
+        assertTrue(profilePayload.user.contains("<window_events>\n${factsEvents.joinToString("\n")}\n</window_events>"))
+    }
+
+    @Test
     fun `02_share validates non-empty input and parses at least 8 share results with 3-node paths`() {
         assertThrows(IllegalArgumentException::class.java) {
             composer.buildSharePayload()
