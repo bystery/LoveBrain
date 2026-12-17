@@ -3,14 +3,16 @@ package com.lovebrain.app.data.media
 import android.content.ContentResolver
 import android.net.Uri
 import com.lovebrain.app.data.RoomKnowledgeRepository
-import com.lovebrain.app.domain.backup.ARCHIVE_VERSION
-import com.lovebrain.app.domain.backup.ImportParseResult
-import com.lovebrain.app.domain.backup.PortableBackupParser
 import com.lovebrain.app.domain.backup.IMPORT_MAX_BYTES
+import com.lovebrain.app.domain.backup.ImportParseResult
 import com.lovebrain.app.domain.backup.LEGACY_ARCHIVE_VERSION
-import com.lovebrain.app.domain.backup.PORTABLE_FORMAT
 import com.lovebrain.app.domain.backup.PORTABLE_VERSION
+import com.lovebrain.app.domain.backup.PortableBackupParser
+import com.lovebrain.app.domain.backup.archiveAttachmentKeys
+import com.lovebrain.app.domain.backup.limitFor
+import com.lovebrain.app.domain.backup.parseArchiveManifest
 import com.lovebrain.app.domain.backup.readBounded
+import com.lovebrain.app.domain.backup.remapArchiveMedia
 import com.lovebrain.app.domain.port.KnowledgeArchivePort
 import com.lovebrain.app.domain.port.PrivateMediaFormat
 import com.lovebrain.app.domain.port.PrivateMediaKey
@@ -34,14 +36,11 @@ import kotlinx.coroutines.withContext
 import kotlinx.serialization.encodeToString
 import kotlinx.serialization.json.Json
 import kotlinx.serialization.json.JsonArray
+import kotlinx.serialization.json.JsonNull
 import kotlinx.serialization.json.JsonObject
 import kotlinx.serialization.json.JsonPrimitive
 import kotlinx.serialization.json.contentOrNull
-import kotlinx.serialization.json.decodeFromJsonElement
 import kotlinx.serialization.json.intOrNull
-import kotlinx.serialization.json.jsonArray
-import kotlinx.serialization.json.jsonObject
-import kotlinx.serialization.json.jsonPrimitive
 
 class PortableKnowledgeArchive(
     private val resolver: ContentResolver,
@@ -53,7 +52,7 @@ class PortableKnowledgeArchive(
     override suspend fun exportTo(targetUri: String, personIds: List<PersonId>?) = io {
         val manifest = repository.exportPreparedArchive(personIds)
         if (manifest.records.isEmpty() && manifest.userProfile == null) throw IOException("没有可导出的资料")
-        val attachments = manifest.attachmentKeys()
+        val attachments = manifest.archiveAttachmentKeys()
         val bytes = json.encodeToString(manifest).toByteArray(Charsets.UTF_8)
         if (bytes.size > MAX_MANIFEST_BYTES) throw IOException("人物档案超出备份大小限制")
         val output = resolver.openOutputStream(Uri.parse(targetUri), "wt")
@@ -66,9 +65,14 @@ class PortableKnowledgeArchive(
             zip.closeEntry()
             attachments.forEach { key ->
                 context.ensureActive()
-                media.openAttachment(key)?.use { attachment ->
+                val attachment = media.openAttachment(key)
+                if (attachment == null) {
+                    if (PrivateMediaKey.isChatMedia(key)) throw IOException("聊天图片附件缺失，无法完成备份")
+                    return@forEach
+                }
+                attachment.use { input ->
                     zip.putNextEntry(ZipEntry("media/$key"))
-                    budget.copy(attachment, zip, PrivateMediaFormat.AVATAR_LIMIT)
+                    budget.copy(input, zip, PrivateMediaFormat.limitFor(key))
                     zip.closeEntry()
                 }
             }
@@ -89,7 +93,7 @@ class PortableKnowledgeArchive(
                 onArchive = { zip ->
                     val decoded = archiveManifest(zip)
                     val manifest = decoded.envelope.verifiedAgainst(preview)
-                    val expected = manifest.attachmentKeys()
+                    val expected = manifest.archiveAttachmentKeys()
                     val entries = mutableSetOf<String>()
                     val budget = ArchiveBytes(MAX_ARCHIVE_BYTES - decoded.bytes) { context.ensureActive() }
                     while (true) {
@@ -99,20 +103,16 @@ class PortableKnowledgeArchive(
                         if (entry.isDirectory || entry.name != "media/$key" || !entries.add(key)) {
                             throw IOException("备份包含未知或重复附件")
                         }
-                        when (key) {
-                            in expected -> staged[key] = media.stageAttachment(key) {
-                                budget.copy(zip, it, PrivateMediaFormat.AVATAR_LIMIT)
+                        when {
+                            key in expected -> staged[key] = media.stageAttachment(key) {
+                                budget.copy(zip, it, PrivateMediaFormat.limitFor(key))
                             }
-                            in decoded.legacyAudioKeys -> budget.copy(zip, null, LEGACY_AUDIO_LIMIT)
+                            key in decoded.legacyAudioKeys -> budget.copy(zip, null, LEGACY_AUDIO_LIMIT)
                             else -> throw IOException("备份包含未知或重复附件")
                         }
                         zip.closeEntry()
                     }
-                    manifest.copy(records = manifest.records.map { record ->
-                        record.copy(photoPath = record.photoPath?.let(staged::get))
-                    }, userProfile = manifest.userProfile?.let { self ->
-                        self.copy(profile = self.profile.copy(photoPath = self.profile.photoPath?.let(staged::get)))
-                    })
+                    manifest.remapArchiveMedia(staged)
                 }
             )
             if (verified.version == PORTABLE_VERSION) repository.importPortable(verified)
@@ -137,39 +137,37 @@ class PortableKnowledgeArchive(
         zip.closeEntry()
         val legacyAudioKeys = mutableSetOf<String>()
         val manifest = try {
-            val raw = json.parseToJsonElement(bytes.toString(Charsets.UTF_8)).jsonObject
-            val version = raw["version"]?.jsonPrimitive?.intOrNull
+            val root = json.parseToJsonElement(bytes.toString(Charsets.UTF_8)) as? JsonObject
+                ?: throw IOException("文件不是有效的知识库备份")
+            val version = (root["version"] as? JsonPrimitive)?.takeUnless { it is JsonNull }?.intOrNull
             if (version != LEGACY_ARCHIVE_VERSION && version != ARCHIVE_VERSION) {
                 throw IOException("备份格式或版本无效")
             }
-            val normalized = if (version == LEGACY_ARCHIVE_VERSION) raw.withoutLegacyAudio(legacyAudioKeys) else raw
-            json.decodeFromJsonElement<KnowledgeExportEnvelope>(normalized)
+            val normalized = if (version == LEGACY_ARCHIVE_VERSION) root.withoutLegacyAudio(legacyAudioKeys) else root
+            PortableBackupParser.parseArchiveManifest(normalized.toString())
         } catch (e: IllegalArgumentException) {
             throw IOException("文件不是有效的知识库备份", e)
         }
-        if (manifest.format != PORTABLE_FORMAT ||
-            (manifest.records.isEmpty() && manifest.userProfile == null) ||
-            manifest.records.any { it.name.isBlank() } ||
-            (manifest.version == LEGACY_ARCHIVE_VERSION && manifest.userProfile != null)
-        ) {
-            throw IOException("备份格式或人物列表无效")
-        }
-        manifest.attachmentKeys()
         return ArchiveManifest(manifest, bytes.size, legacyAudioKeys)
     }
 
     private fun JsonObject.withoutLegacyAudio(keys: MutableSet<String>): JsonObject {
-        val records = this["records"]?.jsonArray ?: return this
+        val records = this["records"] as? JsonArray ?: return this
         val updated = records.map { item ->
-            val record = item.jsonObject
-            val supplements = record["supplements"]?.jsonArray ?: return@map record
+            val record = item as? JsonObject ?: return@map item
+            val supplements = record["supplements"] as? JsonArray ?: return@map record
             val normalized = supplements.map { value ->
-                val supplement = value.jsonObject
-                val key = supplement["audioPath"]?.jsonPrimitive?.contentOrNull
+                val supplement = value as? JsonObject ?: return@map value
+                val key = (supplement["audioPath"] as? JsonPrimitive)?.takeUnless { it is JsonNull }?.contentOrNull
                 if (key != null && LEGACY_AUDIO_KEY.matches(key)) keys += key
                 val textOnly = supplement - setOf("audioPath", "audioMime")
-                when (supplement["kind"]?.jsonPrimitive?.contentOrNull) {
-                    "VOICE", "NOTE" -> JsonObject(textOnly + ("kind" to JsonPrimitive(SupplementKind.OTHER.name)))
+                val rawKind = (supplement["kind"] as? JsonPrimitive)?.takeUnless { it is JsonNull }?.contentOrNull
+                val mappedKind = rawKind?.let { LEGACY_AUDIO_KIND_MAP[it] ?: it }
+                when (mappedKind) {
+                    SupplementKind.MEET.name,
+                    SupplementKind.CALL.name,
+                    SupplementKind.GIFT.name,
+                    SupplementKind.OTHER.name -> JsonObject(textOnly + ("kind" to JsonPrimitive(mappedKind)))
                     else -> JsonObject(textOnly)
                 }
             }
@@ -184,12 +182,6 @@ class PortableKnowledgeArchive(
             is ImportParseResult.Ready -> parsed.envelope
             is ImportParseResult.Rejected -> throw IOException(parsed.reason.message)
         }
-    }
-
-    private fun KnowledgeExportEnvelope.attachmentKeys(): Set<String> {
-        val keys = (records.mapNotNull { it.photoPath } + listOfNotNull(userProfile?.profile?.photoPath)).toSet()
-        if (keys.any { !PrivateMediaKey.isAvatar(it) }) throw IOException("备份头像标识无效")
-        return keys
     }
 
     private fun KnowledgeExportEnvelope.verifiedAgainst(expected: KnowledgeExportEnvelope): KnowledgeExportEnvelope {
@@ -255,5 +247,17 @@ class PortableKnowledgeArchive(
         const val LEGACY_AUDIO_LIMIT = 2_900_000L
         val LEGACY_AUDIO_KEY = Regex("lb_audio_[A-Za-z0-9_-]{1,120}\\.[a-z0-9]{1,5}")
         val ZIP_HEADER = byteArrayOf(0x50, 0x4b, 0x03, 0x04)
+        val LEGACY_AUDIO_KIND_MAP = mapOf(
+            "VOICE" to SupplementKind.OTHER.name,
+            "NOTE" to SupplementKind.OTHER.name,
+            SupplementKind.MEET.wireValue to SupplementKind.MEET.name,
+            SupplementKind.CALL.wireValue to SupplementKind.CALL.name,
+            SupplementKind.GIFT.wireValue to SupplementKind.GIFT.name,
+            SupplementKind.OTHER.wireValue to SupplementKind.OTHER.name,
+            SupplementKind.MEET.label to SupplementKind.MEET.name,
+            SupplementKind.CALL.label to SupplementKind.CALL.name,
+            SupplementKind.GIFT.label to SupplementKind.GIFT.name,
+            SupplementKind.OTHER.label to SupplementKind.OTHER.name
+        )
     }
 }
