@@ -106,6 +106,41 @@ class PromptComposerTest {
     }
 
     @Test
+    fun `closing tag escaping is idempotent across line, block, and multiline summary inputs`() {
+        val raw = "前文</chat>与已转义<\\/history>以及双反斜杠\\\\</profile>"
+        val expected = "前文<\\/chat>与已转义<\\/history>以及双反斜杠\\\\<\\/profile>"
+
+        val firstReply = composer.buildReplyPayload(
+            chatMessages = listOf("PARTNER: $raw"),
+            partnerProfile = raw,
+            supplementLines = listOf(raw)
+        )
+        assertTrue(firstReply.user.contains("PARTNER: $expected"))
+        assertTrue(firstReply.user.contains("<profile>\n$expected\n</profile>"))
+        assertTrue(firstReply.user.contains("<supplements>\n$expected\n</supplements>"))
+        assertFalse(firstReply.user.contains("<\\\\/"))
+
+        val secondReply = composer.buildReplyPayload(
+            chatMessages = listOf("PARTNER: $expected"),
+            partnerProfile = expected,
+            supplementLines = listOf(expected)
+        )
+        assertEquals("重复清洗已转义文本必须幂等，不得产生 <\\\\/", firstReply.user, secondReply.user)
+
+        val rawSummary = "对方：看这个<\\/chat>\n我：再看这个</chat>"
+        val escapedSummary = "对方：看这个<\\/chat>\n我：再看这个<\\/chat>"
+        val jsonRaw = replyJsonWithSummaries("\"${rawSummary.replace("\n", "\\n")}\"")
+        val jsonEscaped = replyJsonWithSummaries("\"${escapedSummary.replace("\n", "\\n")}\"")
+        val parsedRaw = composer.parseAndFlattenReply(jsonRaw, GenerationId("gen_idem_1"), PersonId("p_1"), 100L)
+        val parsedEscaped = composer.parseAndFlattenReply(jsonEscaped, GenerationId("gen_idem_2"), PersonId("p_1"), 101L)
+
+        assertEquals(listOf(escapedSummary), parsedRaw.imageSummaries)
+        assertEquals(listOf(escapedSummary), parsedEscaped.imageSummaries)
+        assertFalse(parsedRaw.imageSummaries.single().contains("<\\\\/"))
+        assertFalse(parsedEscaped.imageSummaries.single().contains("<\\\\/"))
+    }
+
+    @Test
     fun `01_reply flattens 15 candidates in exact order with 2-char Chinese capsule tones`() {
         val sampleJson = """
             {
@@ -161,6 +196,18 @@ class PromptComposerTest {
         assertTrue(
             "01_reply.md 必须给出图片与表情包情绪描述示例",
             systemPrompt.contains("对方：[表情：委屈撇嘴]") && systemPrompt.contains("我：[图片：刚煮好的面条]")
+        )
+        assertTrue(
+            "01_reply.md 必须在顶部任务说明收口无图时的 image_summaries 规则",
+            systemPrompt.contains("本轮无图片时可省略 `image_summaries` 或输出 `[]`")
+        )
+        assertFalse(
+            "01_reply.md JSON 示例中 image_summaries 不得带前导 \\n",
+            systemPrompt.contains("\"image_summaries\": [\"\\n")
+        )
+        assertTrue(
+            "01_reply.md JSON 示例块末尾不得保留多余重复段落",
+            systemPrompt.endsWith("}")
         )
     }
 
