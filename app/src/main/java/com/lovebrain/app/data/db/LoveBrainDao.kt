@@ -81,6 +81,15 @@ abstract class ChatDao {
     @Query("SELECT id FROM chat_messages WHERE id IN (:ids)")
     abstract suspend fun getExistingMessageIds(ids: List<String>): List<String>
 
+    @Query("SELECT DISTINCT mediaPath FROM chat_messages WHERE mediaPath IN (:keys)")
+    abstract suspend fun referencedMediaKeys(keys: List<String>): List<String>
+
+    @Query("SELECT mediaPath FROM chat_messages WHERE personId = :personId AND roundId = :roundId AND mediaPath IS NOT NULL")
+    abstract suspend fun roundMediaKeys(personId: String, roundId: String): List<String>
+
+    @Query("DELETE FROM chat_messages WHERE personId = :personId AND roundId = :roundId")
+    abstract suspend fun deleteRound(personId: String, roundId: String): Int
+
     @Insert(onConflict = OnConflictStrategy.REPLACE)
     abstract suspend fun insertAll(items: List<ChatMessageEntity>)
 

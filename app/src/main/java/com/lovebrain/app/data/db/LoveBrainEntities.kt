@@ -57,7 +57,9 @@ data class ChatMessageEntity(
     val role: String,
     val text: String,
     val epochMillis: Long,
-    val dayKey: String
+    val dayKey: String,
+    @ColumnInfo(defaultValue = "NULL") val mediaPath: String? = null,
+    @ColumnInfo(defaultValue = "NULL") val mediaSummary: String? = null
 )
 
 @Entity(
