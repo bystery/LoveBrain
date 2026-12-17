@@ -1,6 +1,7 @@
 package com.lovebrain.app.service
 
 import android.accessibilityservice.AccessibilityService
+import android.accessibilityservice.AccessibilityServiceInfo
 import android.content.Intent
 import android.graphics.Bitmap
 import android.graphics.ColorSpace
@@ -12,41 +13,33 @@ import android.view.Display
 import android.view.accessibility.AccessibilityEvent
 import android.view.accessibility.AccessibilityNodeInfo
 import com.lovebrain.app.AppConfig
-import com.lovebrain.app.BuildConfig
 import com.lovebrain.app.domain.CapturePolicy
 import com.lovebrain.app.domain.port.PrivateMediaStorePort
 import com.lovebrain.app.domain.port.ScreenshotCaptureResult
 import com.lovebrain.app.domain.port.SettingsStorePort
 import com.lovebrain.app.util.L
 import kotlinx.coroutines.CancellationException
-import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
-import kotlinx.coroutines.SupervisorJob
-import kotlinx.coroutines.cancel
-import kotlinx.coroutines.channels.BufferOverflow
-import kotlinx.coroutines.channels.Channel
-import kotlinx.coroutines.launch
 import kotlinx.coroutines.suspendCancellableCoroutine
 import kotlinx.coroutines.withContext
 import kotlinx.coroutines.withTimeoutOrNull
 import org.koin.android.ext.android.inject
 import java.io.ByteArrayOutputStream
-import java.io.File
 import java.util.concurrent.atomic.AtomicBoolean
 import java.util.concurrent.atomic.AtomicLong
-import kotlin.coroutines.resume
 
 /**
- * 按需「一键截屏」无障碍服务。
+ * 按需「一键截屏」无障碍服务（零后台监控）。
  *
  * - 保留类名与组件名 `com.lovebrain.app.service.CopyCaptureService`，避免老版本升级后系统无障碍授权失效。
- * - 彻底移除旧长按/窗口事件监听、复制菜单词匹配、`pendingContent` 锁、App 白名单与 `EventBus`。
- * - 仅在用户主动点击「截屏」并经 `ScreenshotCapturePort` 调用时：
+ * - 零事件监听：`accessibility_config.xml` 不声明 `accessibilityEventTypes`，且 [onServiceConnected]
+ *   显式将 `serviceInfo.eventTypes = 0` 回写系统，平时系统层零事件投递；[onAccessibilityEvent] 保持彻底空实现。
+ * - 平时零后台协程、定时器或窗口轮询；100% 窗口检查、节点扫描与 `takeScreenshot()` 仅在主动调用 [takeScreenshotNow] 时触发：
  *   1. 校验总开关、披露版本 v2、Android 11+（API 30+）与频控冷却；
  *   2. 通过 [CapturePolicy] 校验当前活动窗口（拒绝自身、系统窗口/组件、密码与验证码节点、敏感 App）；
  *   3. 调用 API 30+ `AccessibilityService.takeScreenshot` 安全拷贝 `HardwareBuffer` 为软件位图并立即关闭缓冲，
  *      编码为 JPEG 后交由 [PrivateMediaStorePort.saveChatImageBytes] 落盘至私有目录。
- * - 日志与本地诊断文件（仅 debug）严禁落盘正文、聊天内容或图片 base64，只记录原因标签、字节数与耗时。
+ * - 日志严禁落盘正文、聊天内容或图片 base64，只记录原因标签、字节数与耗时。
  */
 class CopyCaptureService : AccessibilityService() {
 
@@ -60,9 +53,6 @@ class CopyCaptureService : AccessibilityService() {
 
         @Volatile
         var isRunning: Boolean = false
-
-        private const val DIAG_FILE = "capture_diag.log"
-        private const val DIAG_MAX_BYTES = 200 * 1024L
 
         /** 凭据节点探测最多访问节点数，防止超大页面无限遍历；触顶时正常早退不抛异常 */
         private const val CREDENTIAL_SCAN_MAX_NODES = 600
@@ -179,23 +169,21 @@ class CopyCaptureService : AccessibilityService() {
     /** 最近一次发起 OS 截屏请求的 uptime 毫秒（含失败/取消路径，防止连点撞穿系统 1000ms 频控） */
     private val lastCaptureAttemptUptimeMs = AtomicLong(0L)
 
-    /** 诊断日志异步写入——有界 channel + IO worker，不阻塞主线程，仅 debug 生效 */
-    private var diagScope: CoroutineScope? = null
-    private var diagChannel: Channel<String>? = null
-    private var diagWorkerStarted = false
-    private val diagLock = Any()
-
     override fun onServiceConnected() {
         super.onServiceConnected()
+        // 系统层显式清零事件订阅：平时零事件投递，绝不触发 onAccessibilityEvent
+        serviceInfo = (serviceInfo ?: AccessibilityServiceInfo()).apply {
+            eventTypes = 0
+            notificationTimeout = 0L
+        }
         instance = this
         isRunning = true
         L.init(this)
-        L.w("CopyCaptureService connected v5 (on-demand screenshot)")
-        appendDiag("SERVICE_CONNECTED|mode=screenshot")
+        L.w("CopyCaptureService connected v5 (on-demand screenshot, eventTypes=0)")
     }
 
     override fun onAccessibilityEvent(event: AccessibilityEvent?) {
-        // 已停用被动长按/窗口事件监听；仅在用户主动点击「截屏」时按需工作。
+        // 彻底空实现：不读取 event、不写日志、不触碰节点，保持零后台事件处理。
     }
 
     override fun onInterrupt() {
@@ -205,7 +193,6 @@ class CopyCaptureService : AccessibilityService() {
     override fun onUnbind(intent: Intent?): Boolean {
         isRunning = false
         instance = null
-        stopDiagnostics()
         L.w("CopyCaptureService unbound")
         return super.onUnbind(intent)
     }
@@ -213,19 +200,35 @@ class CopyCaptureService : AccessibilityService() {
     override fun onDestroy() {
         isRunning = false
         instance = null
-        stopDiagnostics()
         super.onDestroy()
     }
 
     /**
-     * 执行一次按需截屏并落盘到私有聊天媒体目录。
+     * 按需主动截屏唯一入口：窗口检查、节点扫描与 `takeScreenshot()` 100% 仅在此处触发。
      */
-    suspend fun captureScreenshot(): ScreenshotCaptureResult = captureScreenshot(
+    suspend fun takeScreenshotNow(): ScreenshotCaptureResult = takeScreenshotNow(
         settings = securePrefs,
         mediaStore = privateMediaStore
     )
 
+    /** 兼容 [com.lovebrain.app.service.AndroidScreenshotCapturePort] 既有调用名。 */
+    suspend fun captureScreenshot(): ScreenshotCaptureResult = takeScreenshotNow()
+
     internal suspend fun captureScreenshot(
+        settings: SettingsStorePort,
+        mediaStore: PrivateMediaStorePort,
+        apiLevel: Int = Build.VERSION.SDK_INT,
+        clock: () -> Long = { SystemClock.uptimeMillis() },
+        platformCapture: (suspend () -> RawScreenshotOutcome)? = null
+    ): ScreenshotCaptureResult = takeScreenshotNow(
+        settings = settings,
+        mediaStore = mediaStore,
+        apiLevel = apiLevel,
+        clock = clock,
+        platformCapture = platformCapture
+    )
+
+    internal suspend fun takeScreenshotNow(
         settings: SettingsStorePort,
         mediaStore: PrivateMediaStorePort,
         apiLevel: Int = Build.VERSION.SDK_INT,
@@ -291,7 +294,6 @@ class CopyCaptureService : AccessibilityService() {
             when (rawOutcome) {
                 is RawScreenshotOutcome.Error -> {
                     recordCaptureReject(rawOutcome.reason, clock())
-                    appendDiag("SCREENSHOT_FAIL|reason=${rawOutcome.reason}")
                     ScreenshotCaptureResult.Failure(
                         reason = rawOutcome.reason,
                         userMessage = rawOutcome.userMessage
@@ -308,8 +310,6 @@ class CopyCaptureService : AccessibilityService() {
                         L.e("screenshot save failed bytes=${rawOutcome.byteCount} (${e.javaClass.simpleName})")
                         return deny(CapturePolicy.REASON_STORAGE_FAILED, clock)
                     }
-                    val elapsedMs = (clock() - startMs).coerceAtLeast(0L)
-                    appendDiag("SCREENSHOT_OK|bytes=${rawOutcome.byteCount}|elapsedMs=$elapsedMs")
                     ScreenshotCaptureResult.Success(mediaKey = mediaKey)
                 }
             }
@@ -320,7 +320,6 @@ class CopyCaptureService : AccessibilityService() {
 
     private fun deny(reason: String, clock: () -> Long): ScreenshotCaptureResult.Failure {
         recordCaptureReject(reason, clock())
-        appendDiag("SCREENSHOT_DENY|reason=$reason")
         return ScreenshotCaptureResult.Failure(
             reason = reason,
             userMessage = CapturePolicy.denyReasonToUserMessage(reason)
@@ -559,51 +558,5 @@ class CopyCaptureService : AccessibilityService() {
             "当前窗口状态暂不支持截屏，请切回聊天页面后重试"
         else ->
             CapturePolicy.denyReasonToUserMessage(reason)
-    }
-
-    /** 仅 debug 构建异步写诊断文件，仅记原因标签/字节数/耗时，绝不落盘正文或图片内容。 */
-    private fun appendDiag(line: String) {
-        if (!BuildConfig.DEBUG) return
-        val ts = SystemClock.uptimeMillis()
-        val entry = "$ts|$line\n"
-        val (scope, channel, startWorker) = synchronized(diagLock) {
-            val scope = diagScope ?: CoroutineScope(SupervisorJob() + Dispatchers.IO).also { diagScope = it }
-            val channel = diagChannel ?: Channel<String>(
-                capacity = 64,
-                onBufferOverflow = BufferOverflow.DROP_OLDEST
-            ).also { diagChannel = it }
-            val startWorker = !diagWorkerStarted
-            diagWorkerStarted = true
-            Triple(scope, channel, startWorker)
-        }
-        if (startWorker) {
-            scope.launch {
-                val file = File(filesDir, DIAG_FILE)
-                while (true) {
-                    val data = channel.receive()
-                    try {
-                        if (file.exists() && file.length() > DIAG_MAX_BYTES) {
-                            file.writeText("")
-                        }
-                        file.appendText(data)
-                    } catch (e: CancellationException) {
-                        throw e
-                    } catch (e: Exception) {
-                        L.e("appendDiag async write failed (${e.javaClass.simpleName})")
-                    }
-                }
-            }
-        }
-        channel.trySend(entry)
-    }
-
-    private fun stopDiagnostics() {
-        synchronized(diagLock) {
-            diagWorkerStarted = false
-            diagScope?.cancel()
-            diagScope = null
-            diagChannel?.cancel()
-            diagChannel = null
-        }
     }
 }

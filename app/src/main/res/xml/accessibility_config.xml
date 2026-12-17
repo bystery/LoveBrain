@@ -1,18 +1,17 @@
 <?xml version="1.0" encoding="utf-8"?>
 <!--
-     按需「一键截屏」无障碍服务声明（保留组件名 CopyCaptureService，避免老版本系统授权失效）。
+     按需「一键截屏」无障碍服务声明（保留组件名 CopyCaptureService，避免升级后系统授权失效）。
 
-     1. android:canTakeScreenshot="true"：在 Android 11+（API 30+）授权
-        AccessibilityService.takeScreenshot(Display.DEFAULT_DISPLAY, ...) 能力。
-     2. android:canRetrieveWindowContent="true"：仅在用户主动点击「截屏」时按需检查
-        rootInActiveWindow 的包名及密码/验证码节点，不做被动读屏或正文落盘。
-     3. 不声明 android:accessibilityEventTypes（已彻底移除长按/窗口被动事件监听），
-        也不声明 android:packageNames（已取消 App 白名单）。
+     - 零事件监听：不声明 android:accessibilityEventTypes 与 android:notificationTimeout，
+       并在 CopyCaptureService.onServiceConnected() 显式将 serviceInfo.eventTypes 置 0 回写，
+       平时系统层零事件投递，绝不触发 onAccessibilityEvent。
+     - android:canTakeScreenshot="true"：Android 11+（API 30+）仅在主动点击「截屏」时截取 1 帧。
+     - android:canRetrieveWindowContent="true" 与 flagRetrieveInteractiveWindows：
+       仅在主动点击「截屏」瞬间按需检查前台系统/敏感窗口及密码/验证码节点。
 -->
 <accessibility-service xmlns:android="http://schemas.android.com/apk/res/android"
     android:accessibilityFeedbackType="feedbackGeneric"
     android:accessibilityFlags="flagDefault|flagRetrieveInteractiveWindows"
     android:canRetrieveWindowContent="true"
     android:canTakeScreenshot="true"
-    android:notificationTimeout="50"
     android:description="@string/accessibility_capture_desc" />

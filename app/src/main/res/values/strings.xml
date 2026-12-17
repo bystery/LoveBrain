@@ -6,7 +6,7 @@
     <string name="shell_profile">我的</string>
     <string name="shell_settings_unavailable">找不到系统设置页面</string>
 
-    <string name="accessibility_capture_desc">LoveBrain 截屏采集服务：不后台常驻读屏，仅在你主动点击悬浮窗「截屏」按钮时截取当前屏幕 1 帧并加入本轮对话，同时自动拒绝系统、锁屏、支付/银行及密码/验证码等敏感页面。当你请求 AI 回复时，相关聊天内容与截屏图片会发送给你配置的模型供应商；当你完成一轮并保存时，图片与 AI 摘要可能写入本地知识库。服务不会自动点击或发送消息，你可以随时关闭截屏采集或在系统设置中撤销无障碍权限。</string>
+    <string name="accessibility_capture_desc">LoveBrain 按需截屏服务：平时完全不监控屏幕（零事件监听，不读屏、不后台扫描窗口），仅在你主动点击「截屏」的那一刻检查当前窗口并截取一帧加入本轮对话，同时自动拒绝系统、锁屏、支付/银行及密码/验证码等敏感页面。当你请求 AI 回复时，相关聊天内容与截屏图片会发送给你配置的模型供应商；当你完成一轮并保存时，图片与 AI 摘要可能写入本地知识库。服务不会自动点击或发送消息，你可以随时关闭截屏采集或在系统设置中撤销无障碍权限。</string>
     <string name="provider_add">＋ 添加供应商</string>
 
     <string name="cost_unknown">—</string>
@@ -16,7 +16,7 @@
     <!-- 截屏采集隐私披露 v2 长文（内联面板 ConsentPanel，禁 AlertDialog）。 -->
     <string name="capture_disclosure_title">开启截屏采集前，请确认</string>
     <string name="capture_disclosure_agree">同意并继续</string>
-    <string name="capture_disclosure_reads_events">LoveBrain 不会在后台常驻读屏，仅在你主动点击悬浮窗「截屏」按钮时截取当前屏幕 1 帧，并立即收起悬浮窗以避免截入自身。</string>
+    <string name="capture_disclosure_reads_events">LoveBrain 平时完全不监控屏幕（系统层零事件监听，不读屏、不后台扫描窗口），仅在你主动点击悬浮窗「截屏」的那一刻检查当前窗口并截取当前屏幕 1 帧，同时收起悬浮窗以避免截入自身。</string>
     <string name="capture_disclosure_rejects_sensitive">截屏前会自动检查当前窗口，拒绝系统界面、锁屏、银行/支付/密码器等敏感应用、含密码或验证码的输入页面以及受系统保护的安全窗口（FLAG_SECURE）。</string>
     <string name="capture_disclosure_sends_provider">当你请求 AI 回复时，相关聊天文字、截屏图片和所需知识上下文会发送给你在 LoveBrain 中配置的 AI 模型供应商。</string>
     <string name="capture_disclosure_writes_kb">截屏图片与 AI 生成的图片摘要可在你点击「下一轮」归档时写入 LoveBrain 本地知识库，用于后续聊天回看与画像记忆更新。</string>
@@ -138,10 +138,10 @@
     <string name="home7_form_add_model">添加模型</string>
 
     <string name="home7_capture_hero_title">主动截屏，一键发给 AI</string>
-    <string name="home7_capture_hero_body">仅在点击悬浮窗「截屏」按钮时截取 1 帧，不后台常驻读屏。</string>
+    <string name="home7_capture_hero_body">平时完全不监控屏幕（零事件监听），仅在你主动点击「截屏」的那一刻截取一帧。</string>
     <string name="home7_capture_hero_eyebrow">YOUR PRIVACY\n/ CONTROL</string>
     <string name="home7_capture_allow">截屏采集</string>
-    <string name="home7_capture_state_on">已开启</string>
+    <string name="home7_capture_state_on">已开启 · 平时零监控</string>
     <string name="home7_capture_state_consent">待确认隐私披露</string>
     <string name="home7_capture_state_a11y">待无障碍授权</string>
     <string name="home7_capture_state_unsupported">需 Android 11 及以上</string>
@@ -155,7 +155,7 @@
     <string name="home7_perm_consent_badge_agreed">已同意</string>
     <string name="home7_perm_consent_badge_pending">待确认</string>
     <string name="home7_perm_a11y">无障碍权限</string>
-    <string name="home7_perm_a11y_granted">已授权</string>
+    <string name="home7_perm_a11y_granted">已授权 · 平时零监控，仅点「截屏」时截取一帧</string>
     <string name="home7_perm_a11y_pending">需在系统中开启以支持一键截屏</string>
     <string name="home7_perm_a11y_badge_granted">已授权</string>
     <string name="home7_perm_a11y_badge_go">去授权</string>

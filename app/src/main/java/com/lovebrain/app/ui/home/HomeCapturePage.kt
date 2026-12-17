@@ -60,7 +60,7 @@ private val DisclosureParagraphs = listOf(
     R.string.capture_disclosure_no_autoclick
 )
 
-/** 首页「截屏采集」二级页：单页直出总开关、v2 隐私披露、无障碍权限与 Android 11+ 环境检测。 */
+/** 首页「截屏采集」二级页：单页直出总开关、v2 零后台监控隐私披露、无障碍权限与 Android 11+ 环境检测。 */
 @Composable
 fun HomeCapturePage(
     state: HomeUiState,
