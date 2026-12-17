@@ -338,6 +338,34 @@ object LbIcons {
         }.build()
     }
 
+    /** 一键截屏（四角取景框 + 居中快门圆，24 网格统一笔触）。 */
+    val Screenshot: ImageVector by lazy {
+        ImageVector.Builder(
+            name = "LbIcons.Screenshot",
+            defaultWidth = 24.dp,
+            defaultHeight = 24.dp,
+            viewportWidth = 24f,
+            viewportHeight = 24f,
+        ).apply {
+            addPath(
+                pathData = addPathNodes("M8 4H5a1 1 0 0 0-1 1v3M16 4h3a1 1 0 0 1 1 1v3M20 16v3a1 1 0 0 1-1 1h-3M4 16v3a1 1 0 0 0 1 1h3"),
+                fill = null,
+                stroke = SolidColor(Color.Black),
+                strokeLineWidth = LB_ICON_STROKE_F,
+                strokeLineCap = StrokeCap.Round,
+                strokeLineJoin = StrokeJoin.Round
+            )
+            addPath(
+                pathData = addPathNodes("M15 12C15 13.6569 13.6569 15 12 15C10.3431 15 9 13.6569 9 12C9 10.3431 10.3431 9 12 9C13.6569 9 15 10.3431 15 12Z"),
+                fill = null,
+                stroke = SolidColor(Color.Black),
+                strokeLineWidth = LB_ICON_STROKE_F,
+                strokeLineCap = StrokeCap.Round,
+                strokeLineJoin = StrokeJoin.Round
+            )
+        }.build()
+    }
+
     val Stop: ImageVector by lazy {
         ImageVector.Builder(
             name = "LbIcons.Stop",

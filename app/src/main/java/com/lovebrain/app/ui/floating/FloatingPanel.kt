@@ -143,13 +143,15 @@ fun FloatingPanelRoot(
     onResizeEnd: () -> Unit,
     onTemporarilyHide: () -> Unit,
     onCloseWindow: () -> Unit,
-    maxHeightCapPx: () -> Int = { 0 }
+    maxHeightCapPx: () -> Int = { 0 },
+    onCaptureScreenshot: () -> Unit = {}
 ) {
     val state by viewModel.uiState.collectAsState()
     val focusManager = LocalFocusManager.current
     val view = LocalView.current
     val copy by rememberUpdatedState(onCopy)
     val releaseInput by rememberUpdatedState(onReleaseInput)
+    val captureScreenshot by rememberUpdatedState(onCaptureScreenshot)
     val debouncer = remember { FloatingPanelDebouncer() }
     var notice by remember { mutableStateOf<String?>(null) }
     var noticeVersion by remember { mutableIntStateOf(0) }
@@ -238,7 +240,13 @@ fun FloatingPanelRoot(
         onTemporarilyHide = onTemporarilyHide,
         onCloseWindow = onCloseWindow,
         archiveCelebration = archiveCelebration,
-        maxHeightCapPx = maxHeightCapPx
+        maxHeightCapPx = maxHeightCapPx,
+        onCaptureScreenshot = {
+            if (debouncer.tryAcquire(SystemClock.uptimeMillis())) {
+                releaseInput()
+                captureScreenshot()
+            }
+        }
     )
 }
 
@@ -259,7 +267,8 @@ internal fun FloatingPanel(
     onCloseWindow: () -> Unit,
     notice: String? = null,
     archiveCelebration: Int = 0,
-    maxHeightCapPx: () -> Int = { 0 }
+    maxHeightCapPx: () -> Int = { 0 },
+    onCaptureScreenshot: () -> Unit = {}
 ) {
     LoveBrainTheme(theme = state.theme) {
         val palette = LoveBrainTheme.colors
@@ -298,7 +307,8 @@ internal fun FloatingPanel(
                     onResizeEnd = onResizeEnd,
                     onTemporarilyHide = onTemporarilyHide,
                     onCloseWindow = onCloseWindow,
-                    notice = notice
+                    notice = notice,
+                    onCaptureScreenshot = onCaptureScreenshot
                 )
             }
             LoveBrainCelebration(archiveCelebration, palette.accent, Modifier.matchParentSize().clip(shape))
@@ -324,7 +334,8 @@ private fun PanelBody(
     onResizeEnd: () -> Unit,
     onTemporarilyHide: () -> Unit,
     onCloseWindow: () -> Unit,
-    notice: String?
+    notice: String?,
+    onCaptureScreenshot: () -> Unit
 ) {
     val palette = LoveBrainTheme.colors
     var panelSize by remember { mutableStateOf(IntSize.Zero) }
@@ -433,8 +444,12 @@ private fun PanelBody(
                             )
                         PanelScreen.MESSAGES ->
                             FloatingMessagesScreen(
-                                state, inputEvents, onIntent, onOpenAppPage,
-                                resizeHandle = resizeHandleSlot
+                                state = state,
+                                inputEvents = inputEvents,
+                                onIntent = onIntent,
+                                onOpenAppPage = onOpenAppPage,
+                                resizeHandle = resizeHandleSlot,
+                                onCaptureScreenshot = onCaptureScreenshot
                             )
                         PanelScreen.RESULTS ->
                             FloatingResultsScreen(
