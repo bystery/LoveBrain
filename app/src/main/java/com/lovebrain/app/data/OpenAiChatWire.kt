@@ -1,5 +1,6 @@
 package com.lovebrain.app.data
 
+import com.lovebrain.app.model.InlineImageAttachment
 import com.lovebrain.app.model.ProviderFailure
 import com.lovebrain.app.model.ProviderRequestConfig
 import com.lovebrain.app.model.ReplyFailureKind
@@ -101,6 +102,11 @@ internal object OpenAiChatWire {
      *   不带任何 thinking 族字段；若模型强制要求思考/推理，调用方自动切入思考参数重试；
      * - [enableThinking] 为 true：按 [thinkingShapeIndex] 依次尝试跨厂商 HIGH 档思考参数，
      *   全部被拒时自动降级到 `"none"` 直出重发。
+     *
+     * 多模态图片直传：
+     * - [imageAttachments] 为空时，user message 的 `content` 保持 `String` 原样，100% 兼容纯文本模型；
+     * - [imageAttachments] 非空时，user message 的 `content` 输出 OpenAI 标准多模态数组：
+     *   `[{"type":"text","text":...}, {"type":"image_url","image_url":{"url":"data:mime;base64,..."}}]`。
      */
     fun buildRequestBody(
         config: ProviderRequestConfig,
@@ -110,7 +116,8 @@ internal object OpenAiChatWire {
         stream: Boolean,
         enableThinking: Boolean = false,
         thinkingShapeIndex: Int = 0,
-        escalatedFromDirect: Boolean = false
+        escalatedFromDirect: Boolean = false,
+        imageAttachments: List<InlineImageAttachment> = emptyList()
     ): String {
         val body = buildJsonObject {
             put("model", config.model)
@@ -152,7 +159,31 @@ internal object OpenAiChatWire {
                 })
                 add(buildJsonObject {
                     put("role", "user")
-                    put("content", userPrompt)
+                    if (imageAttachments.isEmpty()) {
+                        put("content", userPrompt)
+                    } else {
+                        put("content", buildJsonArray {
+                            add(buildJsonObject {
+                                put("type", "text")
+                                put("text", userPrompt)
+                            })
+                            imageAttachments.forEach { attachment ->
+                                val mimeType = attachment.mimeType.trim()
+                                require(mimeType.isNotEmpty()) {
+                                    "InlineImageAttachment mimeType must not be blank"
+                                }
+                                require(attachment.base64Data.isNotBlank()) {
+                                    "InlineImageAttachment base64Data must not be blank"
+                                }
+                                add(buildJsonObject {
+                                    put("type", "image_url")
+                                    putJsonObject("image_url") {
+                                        put("url", "data:$mimeType;base64,${attachment.base64Data}")
+                                    }
+                                })
+                            }
+                        })
+                    }
                 })
             })
         }
@@ -219,7 +250,7 @@ internal object OpenAiChatWire {
     private val THINKING_FAMILY_PARAMS = setOf("thinking", "reasoning_effort", "enable_thinking")
 
     fun isThinkingShapeRejection(current: ThinkingAttempt, failure: ProviderFailure): Boolean {
-        if (failure.isConfigProblem) return false
+        if (failure.isConfigProblem || failure.kind == ReplyFailureKind.VisionUnsupported) return false
         // 直出首选实际发送了 thinking.type=disabled：被拒的须是 thinking 族参数
         //（按 rejectedParameter 归因，stream_options 等无关字段被拒不重发），
         // 或模型强制要求开启思考——两种都要换形态重发
@@ -319,18 +350,69 @@ internal object OpenAiChatWire {
      */
     private val BEARER_TOKEN_REGEX = Regex("""Bearer\s+\S+""", RegexOption.IGNORE_CASE)
     private val SK_KEY_REGEX = Regex("""sk-[A-Za-z0-9_-]{6,}""")
+    private val DATA_URI_BASE64_REGEX = Regex(
+        """data:[^;\s"']+;base64,[A-Za-z0-9+/=_-]+""",
+        RegexOption.IGNORE_CASE
+    )
 
     private fun redactErrorSnippet(raw: String): String =
         raw.replace('\r', ' ')
             .replace('\n', ' ')
             .replace(BEARER_TOKEN_REGEX, "Bearer [REDACTED]")
             .replace(SK_KEY_REGEX, "sk-[REDACTED]")
+            .replace(DATA_URI_BASE64_REGEX, "data:[REDACTED_BASE64]")
             .trim()
             .take(160)
+
+    private val VISION_ERROR_CODE_REGEX = Regex(
+        """(?:invalid_image(?:_url|_format|_data|_type|_input)?|unsupported_image(?:_url|_format|_type|_input)?|image_url_not_supported|image_not_supported|vision_not_supported|multimodal_not_supported|image_unsupported|vision_unsupported)"""
+    )
+
+    private val VISION_UNSUPPORTED_EN_REGEX = Regex(
+        """\b(?:does not|doesn't|do not|don't|cannot|can't|unable to|not|no)\s+(?:currently\s+)?(?:support|accept|process|handle)\s+(?:the\s+)?(?:image_url\.url|image_url|images|image|vision|visual|multimodal|multi-modal|multi_modal)\b|\b(?:unsupported|invalid|unrecognized|unexpected|disallowed|unknown)\s+(?:(?:content|variant|value|field|item|part)(?:\s*[:=]\s*['"`]?|\s+['"`]?)?|(?:(?:content|input)\s+)?type\s*[:=]\s*['"`]?)?(?:image_urls|image_url|input_image|vision(?:\s+input)?|multimodal(?:\s+input)?)\b|\b(?:image_urls|image_url|images|image|vision|visual|multimodal|multi-modal|multi_modal)\s+(?:inputs?\s+|content\s+|understanding\s+|messages?\s+|urls?\s+)?(?:is|are)\s+(?:not supported|unsupported|not allowed|disabled|not enabled)\b|\b(?:expected\s+`?image_url\.url`?\s+to\s+be\s+a\s+supported\s+format|invalid\s+image\s+url|image_url\s+is\s+only\s+supported\s+by\s+vision\s+models|only\s+supported\s+(?:by|for|on)\s+vision\s+models|no\s+endpoints?\s+found\s+that\s+support\s+(?:images|image|vision|multimodal))\b|\b(?:text[- ]only|non[- ]vision|non[- ]multimodal)\s+(?:model|models|endpoint)\b|\b(?:messages\[\d+\]\.content|messages\.\d+\.content)(?:\[\d+\])?['"`]?\s*(?::|(?:must be a string|should be a string|input should be a valid string)\b)|\bmessages\[\d+\]\s*:\s*content:\s*invalid type:\s*sequence,\s*expected a string\b|\bcontent:\s*invalid type:\s*sequence,\s*expected a string\b"""
+    )
+
+    private val VISION_UNSUPPORTED_ZH_REGEX = Regex(
+        """(?:不支持\s*(?:(?:输入|发送|处理|理解|解析|识别|接收|使用)\s*)?(?:图片|图像|视觉|多模态|image_url|识图|看图|图文)|(?:图片|图像|视觉|多模态)\s*(?:输入|理解|识别|消息|功能)?\s*(?:不支持|不可用|未支持|未开启)|仅支持\s*(?:纯)?文本|纯文本模型)"""
+    )
+
+    private fun isVisionUnsupportedError(s: String, code: Int): Boolean {
+        val isVisionCandidateCode = code == 0 || code == 400 || code == 422 || code == 403
+        if (!isVisionCandidateCode) return false
+        // 排除鉴权/余额/限流/安全过滤与生图接口等非视觉输入理解的误判
+        val hasNonVisionProtocolError =
+            s.contains("invalid api key") ||
+                s.contains("authentication") ||
+                s.contains("unauthorized") ||
+                s.contains("forbidden") ||
+                s.contains("permission") ||
+                s.contains("insufficient balance") ||
+                s.contains("insufficient_balance") ||
+                s.contains("quota") ||
+                s.contains("billing") ||
+                s.contains("rate limit") ||
+                s.contains("too many requests") ||
+                s.contains("content_filter") ||
+                s.contains("content filter") ||
+                s.contains("image generation") ||
+                s.contains("image_generation") ||
+                s.contains("images/generations")
+        if (hasNonVisionProtocolError) return false
+        return VISION_ERROR_CODE_REGEX.containsMatchIn(s) ||
+            VISION_UNSUPPORTED_EN_REGEX.containsMatchIn(s) ||
+            VISION_UNSUPPORTED_ZH_REGEX.containsMatchIn(s)
+    }
 
     internal fun classifyApiError(raw: String, code: Int = 0): ProviderFailure {
         val s = raw.lowercase()
         val snippet = redactErrorSnippet(raw)
+        // 视觉/多模态不支持优先于通用参数拒收识别，且绝不标记 thinkingParamRejected / directModeRejected，
+        // 防止触发 thinking 降级重试死循环
+        if (isVisionUnsupportedError(s, code)) {
+            val kind = ReplyFailureKind.VisionUnsupported
+            L.w("provider error classified: code=$code kind=${kind::class.simpleName} snippet=$snippet")
+            return ProviderFailure(kind)
+        }
         val field = when {
             s.contains("enable_thinking") -> "enable_thinking"
             s.contains("reasoning_effort") -> "reasoning_effort"

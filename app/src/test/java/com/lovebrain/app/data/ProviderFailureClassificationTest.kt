@@ -3,6 +3,7 @@ package com.lovebrain.app.data
 import com.lovebrain.app.model.ReplyFailureKind
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
+import org.junit.Assert.assertNull
 import org.junit.Assert.assertTrue
 import org.junit.Test
 
@@ -92,6 +93,94 @@ class ProviderFailureClassificationTest {
         assertEquals("enable_thinking", extraInput422.rejectedParameter)
     }
 
+    // ═══ 视觉/多模态不支持：绝不归为 ParamUnsupported，也绝不触发 thinking 降级重试 ═══
+
+    @Test
+    fun `mainstream provider vision rejections map to VisionUnsupported without thinking retry`() {
+        val providerErrors = listOf(
+            // OpenAI
+            classify("""{"error":{"code":"invalid_image_url","message":"Invalid image URL or unsupported image format"}}""", 400),
+            classify("Unsupported content type: 'image_url'", 400),
+            classify("This model does not support image inputs.", 400),
+            classify("Invalid type for 'messages[1].content[1]': expected one of a supported image format", 400),
+            // DeepSeek
+            classify("deepseek-chat does not support image_url in messages", 400),
+            classify("""{"error":{"message":"messages[1].content: invalid type: sequence, expected a string"}}""", 400),
+            classify("unknown variant `image_url`, expected `text`", 400),
+            // Qwen / DashScope / 智谱 GLM / 豆包 Ark / Moonshot / Kimi / MiniMax / 硅基流动 / OpenRouter / Gemini
+            classify("Invalid parameter: image_url is only supported by vision models", 400),
+            classify("当前模型不支持图片理解，请切换支持视觉的模型", 400),
+            classify("该模型不支持多模态输入", 400),
+            classify("模型不支持输入图片", 400),
+            classify("不支持图片输入", 400),
+            classify("该模型仅支持纯文本对话", 400),
+            classify("""{"error":{"code":"1210","message":"Invalid parameter: messages[1].content must be a string"}}""", 400),
+            classify("messages.1.content: Input should be a valid string", 400),
+            classify("invalid image url: expected image_url.url to be a supported format", 400),
+            classify("No endpoints found that support image input", 400),
+            classify("Multimodal input is not supported by this model", 400),
+            classify("Unsupported value: 'image_url'", 400),
+            // 无 HTTP code（流式/桥接异常文本）
+            classify("model does not support vision", 0)
+        )
+
+        providerErrors.forEach { failure ->
+            assertEquals("应分类为 VisionUnsupported：${failure.message}", ReplyFailureKind.VisionUnsupported, failure.kind)
+            assertEquals(ReplyFailureKind.VisionUnsupported.userMessage, failure.message)
+            assertFalse("视觉不支持绝不归为 ParamUnsupported", failure.kind == ReplyFailureKind.ParamUnsupported)
+            assertFalse("视觉不支持绝不触发 thinking 参数重试", failure.thinkingParamRejected)
+            assertFalse("视觉不支持绝不触发直出切思考重试", failure.directModeRejected)
+            assertNull("视觉不支持不归因 thinking 参数", failure.rejectedParameter)
+            listOf(false, true).forEach { enabled ->
+                val attempt = OpenAiChatWire.initialThinkingAttempt(enabled)
+                assertFalse(
+                    "isThinkingShapeRejection 必须拒绝视觉错误",
+                    OpenAiChatWire.isThinkingShapeRejection(attempt, failure)
+                )
+                assertEquals(
+                    "shouldRetryNextShape 对 VisionUnsupported 必须返回 null",
+                    null,
+                    OpenAiChatWire.shouldRetryNextShape(enabled, attempt, failure)
+                )
+            }
+        }
+    }
+
+    @Test
+    fun `even hand-crafted VisionUnsupported failure never triggers thinking retry`() {
+        val synthetic = com.lovebrain.app.model.ProviderFailure(
+            kind = ReplyFailureKind.VisionUnsupported,
+            thinkingParamRejected = true,
+            directModeRejected = true
+        )
+        listOf(false, true).forEach { enabled ->
+            val attempt = OpenAiChatWire.initialThinkingAttempt(enabled)
+            assertFalse(OpenAiChatWire.isThinkingShapeRejection(attempt, synthetic))
+            assertEquals(null, OpenAiChatWire.shouldRetryNextShape(enabled, attempt, synthetic))
+        }
+    }
+
+    @Test
+    fun `vision classification does not misclassify auth rate-limit or non-vision errors`() {
+        val auth403 = classify("You do not have permission to use vision models", 403)
+        assertEquals(ReplyFailureKind.Auth, auth403.kind)
+
+        val auth401 = classify("Invalid API key for vision endpoint", 401)
+        assertEquals(ReplyFailureKind.Auth, auth401.kind)
+
+        val rate429 = classify("Rate limit exceeded for image_url requests", 429)
+        assertEquals(ReplyFailureKind.RateLimited, rate429.kind)
+
+        val balance402 = classify("Insufficient balance for multimodal model", 402)
+        assertEquals(ReplyFailureKind.InsufficientBalance, balance402.kind)
+
+        val imageGen = classify("This model does not support image generation", 400)
+        assertTrue("生图接口不支持不应误判为视觉理解不支持", imageGen.kind != ReplyFailureKind.VisionUnsupported)
+
+        val media415 = classify("unsupported media type", 415)
+        assertTrue("HTTP 415 非 JSON 多模态数组报错不应误判", media415.kind != ReplyFailureKind.VisionUnsupported)
+    }
+
     // ═══ 运行期错误：可重试，绝不能误判成配置问题 ═══
 
     @Test
@@ -124,7 +213,9 @@ class ProviderFailureClassificationTest {
             classify("timeout", 0),
             classify("failed to connect", 0),
             classify("bad gateway", 502),
-            classify("internal error", 500)
+            classify("internal error", 500),
+            classify("This model does not support image inputs", 400),
+            classify("当前模型不支持图片理解", 400)
         )
         samples.forEach { failure ->
             assertTrue("文案不能为空：${failure.kind}", failure.message.isNotBlank())
