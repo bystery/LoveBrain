@@ -337,5 +337,43 @@ class FloatingPolishLogicTest {
         )
         assertNull(plainTextPlaceholder.mediaKey)
         assertEquals("无图纯文本消息保留原文", "[图片]", plainTextPlaceholder.text)
+
+        val multilineSummary = resolveMessageBubbleContent(
+            CapturedMessage(
+                id = "m7",
+                role = MessageRole.OTHER,
+                text = "",
+                mediaKey = "lb_chat_multi.jpg",
+                mediaSummary = "对方：今晚吃啥\r\n我：刚下班好饿\r\n对方：[表情：委屈撇嘴]"
+            )
+        )
+        assertEquals("lb_chat_multi.jpg", multilineSummary.mediaKey)
+        assertEquals("", multilineSummary.text)
+        assertEquals(
+            "多行对方/我描述必须保留换行并归一化 CRLF",
+            "对方：今晚吃啥\n我：刚下班好饿\n对方：[表情：委屈撇嘴]",
+            multilineSummary.summary
+        )
+    }
+
+    @Test
+    fun `resolveMessageMediaSummaryPreview detects line and character overflow for lightbox hint`() {
+        val shortDialogue = "对方：在吗\n我：在呀\n对方：周末一起看展吗"
+        val shortPreview = resolveMessageMediaSummaryPreview(shortDialogue)
+        assertEquals(shortDialogue, shortPreview.text)
+        assertFalse(shortPreview.overflowed)
+
+        val sixLines = (1..6).joinToString("\n") { idx -> if (idx % 2 == 1) "对方：第${idx}句" else "我：第${idx}句" }
+        assertFalse(resolveMessageMediaSummaryPreview(sixLines).overflowed)
+
+        val sevenLines = (1..7).joinToString("\n") { idx -> if (idx % 2 == 1) "对方：第${idx}句" else "我：第${idx}句" }
+        val lineOverflow = resolveMessageMediaSummaryPreview(sevenLines)
+        assertEquals(sevenLines, lineOverflow.text)
+        assertTrue("超过 6 行应标记溢出以提示点图看灯箱全文", lineOverflow.overflowed)
+
+        val longSingleLine = "对方：" + "很长的一句话".repeat(30)
+        val charOverflow = resolveMessageMediaSummaryPreview(longSingleLine)
+        assertEquals(120, charOverflow.text.length)
+        assertTrue("超过预览字数上限应标记溢出以提示点图看灯箱全文", charOverflow.overflowed)
     }
 }

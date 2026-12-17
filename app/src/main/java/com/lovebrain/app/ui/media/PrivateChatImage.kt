@@ -9,6 +9,7 @@ import androidx.compose.foundation.clickable
 import androidx.compose.foundation.interaction.MutableInteractionSource
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
+import androidx.compose.foundation.layout.BoxWithConstraints
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.WindowInsets
 import androidx.compose.foundation.layout.aspectRatio
@@ -20,16 +21,23 @@ import androidx.compose.foundation.layout.navigationBars
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.statusBars
+import androidx.compose.foundation.layout.widthIn
+import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.foundation.verticalScroll
 import androidx.compose.material3.Icon
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.key
+import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.runtime.produceState
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.rememberUpdatedState
+import androidx.compose.runtime.setValue
+import androidx.compose.runtime.snapshotFlow
 import androidx.compose.runtime.staticCompositionLocalOf
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
@@ -38,9 +46,15 @@ import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.ImageBitmap
 import androidx.compose.ui.graphics.asImageBitmap
 import androidx.compose.ui.layout.ContentScale
+import androidx.compose.ui.layout.onSizeChanged
+import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.semantics.Role
-import androidx.compose.ui.text.style.TextOverflow
+import androidx.compose.ui.text.AnnotatedString
+import androidx.compose.ui.text.SpanStyle
+import androidx.compose.ui.text.buildAnnotatedString
+import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.text.withStyle
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.window.Popup
 import androidx.compose.ui.window.PopupProperties
@@ -54,12 +68,57 @@ import java.io.IOException
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.CoroutineDispatcher
 import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.flow.collect
 import kotlinx.coroutines.sync.Mutex
 import kotlinx.coroutines.sync.withLock
 import kotlinx.coroutines.withContext
 
 private const val TAG = "PrivateChatImage"
 internal const val PRIVATE_CHAT_LIGHTBOX_TAG = "private_chat_lightbox"
+internal const val PRIVATE_CHAT_LIGHTBOX_SUMMARY_TAG = "private_chat_lightbox_summary"
+internal const val PRIVATE_CHAT_LIGHTBOX_SUMMARY_MAX_CHARS = 2000
+private const val LIGHTBOX_SUMMARY_HEADER = "聊天截图记录"
+private const val LIGHTBOX_SUMMARY_SCROLL_HINT = "上下滑动查看完整对话"
+private val LIGHTBOX_DIALOGUE_SPEAKER_PREFIXES = listOf("对方：", "我：", "对方:", "我:")
+private val LightboxSummaryCollapsedMaxHeight = 180.dp
+private val LightboxSummaryFallbackMaxHeight = 112.dp
+private val LightboxSummaryShape = RoundedCornerShape(14.dp)
+
+/** 归一化灯箱底部对话描述：保留 `\n` 多行换行并按 2000 字上限截断。 */
+internal fun normalizeLightboxSummary(summary: String?): String? {
+    val normalized = summary
+        ?.replace("\r\n", "\n")
+        ?.replace('\r', '\n')
+        ?.trim()
+        ?.takeIf { it.isNotEmpty() }
+        ?: return null
+    if (normalized.length <= PRIVATE_CHAT_LIGHTBOX_SUMMARY_MAX_CHARS) return normalized
+    return normalized.take(PRIVATE_CHAT_LIGHTBOX_SUMMARY_MAX_CHARS).trimEnd().takeIf { it.isNotEmpty() }
+}
+
+private fun formatLightboxSummaryText(summary: String): AnnotatedString = buildAnnotatedString {
+    val speakerColor = Color.White
+    val speakerBg = Color.White.copy(alpha = 0.14f)
+    val bodyColor = Color.White.copy(alpha = 0.92f)
+    val lines = summary.split('\n')
+    lines.forEachIndexed { index, line ->
+        if (index > 0) append('\n')
+        val trimmedStart = line.trimStart()
+        val speakerPrefix = LIGHTBOX_DIALOGUE_SPEAKER_PREFIXES.firstOrNull { trimmedStart.startsWith(it) }
+        if (speakerPrefix != null) {
+            withStyle(SpanStyle(color = speakerColor, fontWeight = FontWeight.SemiBold, background = speakerBg)) {
+                append(" $speakerPrefix ")
+            }
+            withStyle(SpanStyle(color = bodyColor)) {
+                append(trimmedStart.removePrefix(speakerPrefix))
+            }
+        } else {
+            withStyle(SpanStyle(color = bodyColor)) {
+                append(line)
+            }
+        }
+    }
+}
 
 /** 解码调度器：生产恒为 [Dispatchers.IO]，测试可按需注入测试调度器。 */
 val LocalPrivateChatImageDispatcher = staticCompositionLocalOf<CoroutineDispatcher> { Dispatchers.IO }
@@ -297,7 +356,9 @@ fun PrivateChatThumbnail(
  * 全屏聊天图片灯箱预览：
  * - 默认 `usePopup = true` 供主壳 Activity（知识库）使用，支持点击遮罩、右上角关闭按钮及系统返回键关闭；
  * - 悬浮窗侧传入 `usePopup = false` 直接在宿主顶层容器内渲染非聚焦覆盖层（零 `Popup`、零 `AlertDialog`、
- *   零抢宿主输入法焦点），通过点击遮罩或右上角关闭按钮关闭。
+ *   零抢宿主输入法焦点），通过点击遮罩或右上角关闭按钮关闭；
+ * - 底部说明区支持最多 [PRIVATE_CHAT_LIGHTBOX_SUMMARY_MAX_CHARS] 字多行「对方：/我：」对话描述，
+ *   外层套 `verticalScroll` 与高度上限，避免长对话将大图顶出屏幕外。
  */
 @Composable
 fun PrivateChatLightbox(
@@ -309,7 +370,7 @@ fun PrivateChatLightbox(
 ) {
     val latestOnDismiss by rememberUpdatedState(onDismiss)
     val loadState = rememberPrivateChatImage(mediaKey, PrivateChatImageCache.LIGHTBOX_MAX_EDGE)
-    val trimmedSummary = summary?.trim()?.takeIf { it.isNotEmpty() }
+    val normalizedSummary = remember(summary) { normalizeLightboxSummary(summary) }
     val surfaceModifier = if (usePopup) {
         modifier.fillMaxSize()
     } else if (modifier == Modifier) {
@@ -332,7 +393,7 @@ fun PrivateChatLightbox(
         ) {
             PrivateChatLightboxSurface(
                 loadState = loadState,
-                trimmedSummary = trimmedSummary,
+                trimmedSummary = normalizedSummary,
                 onDismiss = { latestOnDismiss() },
                 usePopup = true,
                 rootModifier = surfaceModifier
@@ -341,7 +402,7 @@ fun PrivateChatLightbox(
     } else {
         PrivateChatLightboxSurface(
             loadState = loadState,
-            trimmedSummary = trimmedSummary,
+            trimmedSummary = normalizedSummary,
             onDismiss = { latestOnDismiss() },
             usePopup = false,
             rootModifier = surfaceModifier
@@ -357,7 +418,7 @@ private fun PrivateChatLightboxSurface(
     usePopup: Boolean,
     rootModifier: Modifier
 ) {
-    Box(
+    BoxWithConstraints(
         modifier = rootModifier
             .background(Color.Black.copy(alpha = 0.92f))
             .clickable(
@@ -377,6 +438,27 @@ private fun PrivateChatLightboxSurface(
         } else {
             0.dp
         }
+        val hasSummary = trimmedSummary != null
+        val isLongSummary = trimmedSummary != null && (trimmedSummary.contains('\n') || trimmedSummary.length > 60)
+        val summaryMaxHeight = if (isLongSummary) LightboxSummaryCollapsedMaxHeight else LightboxSummaryFallbackMaxHeight
+        val summaryMaxHeightPx = with(LocalDensity.current) { summaryMaxHeight.roundToPx() }
+        val summaryScrollState = rememberScrollState()
+        var summaryExtraHeight by remember(trimmedSummary) { mutableIntStateOf(0) }
+        var isSummaryScrollable by remember(trimmedSummary) { mutableStateOf(false) }
+        LaunchedEffect(trimmedSummary, summaryScrollState) {
+            isSummaryScrollable = summaryScrollState.maxValue > 0
+            snapshotFlow { summaryScrollState.maxValue > 0 }.collect { scrollable ->
+                isSummaryScrollable = scrollable
+            }
+        }
+        val summaryReserve = when {
+            usePopup && !hasSummary -> 64.dp
+            usePopup && isLongSummary -> (summaryMaxHeight + summaryExtraHeight.dp + 16.dp).coerceAtMost(maxHeight * 0.42f)
+            usePopup -> 136.dp
+            !hasSummary -> 16.dp
+            isLongSummary -> (summaryMaxHeight + summaryExtraHeight.dp + 10.dp).coerceAtMost(maxHeight * 0.40f)
+            else -> 80.dp
+        }
 
         Box(
             modifier = Modifier
@@ -386,11 +468,7 @@ private fun PrivateChatLightboxSurface(
                     start = if (usePopup) 16.dp else 12.dp,
                     end = if (usePopup) 16.dp else 12.dp,
                     top = if (usePopup) topInset + 64.dp else 56.dp,
-                    bottom = if (usePopup) {
-                        bottomInset + if (trimmedSummary != null) 136.dp else 64.dp
-                    } else {
-                        if (trimmedSummary != null) 80.dp else 16.dp
-                    }
+                    bottom = bottomInset + summaryReserve
                 )
                 .clickable(
                     interactionSource = remember { MutableInteractionSource() },
@@ -457,6 +535,9 @@ private fun PrivateChatLightboxSurface(
         }
 
         if (trimmedSummary != null) {
+            val annotatedSummary = remember(trimmedSummary) {
+                formatLightboxSummaryText(trimmedSummary)
+            }
             Box(
                 modifier = Modifier
                     .align(Alignment.BottomCenter)
@@ -465,23 +546,56 @@ private fun PrivateChatLightboxSurface(
                         end = if (usePopup) 16.dp else 12.dp,
                         bottom = if (usePopup) bottomInset + 16.dp else 10.dp
                     )
-                    .clip(RoundedCornerShape(14.dp))
-                    .background(Color.Black.copy(alpha = 0.68f))
-                    .border(1.dp, Color.White.copy(alpha = 0.16f), RoundedCornerShape(14.dp))
+                    .widthIn(max = if (usePopup) 560.dp else 420.dp)
+                    .heightIn(max = summaryMaxHeight)
+                    .clip(LightboxSummaryShape)
+                    .background(Color.Black.copy(alpha = 0.72f))
+                    .border(1.dp, Color.White.copy(alpha = 0.18f), LightboxSummaryShape)
                     .clickable(
                         interactionSource = remember { MutableInteractionSource() },
                         indication = null,
                         onClick = {}
                     )
+                    .onSizeChanged { size ->
+                        val extra = (size.height - summaryMaxHeightPx).coerceAtLeast(0)
+                        if (extra != summaryExtraHeight) {
+                            summaryExtraHeight = extra
+                        }
+                    }
+                    .testTag(PRIVATE_CHAT_LIGHTBOX_SUMMARY_TAG)
             ) {
-                Text(
-                    text = trimmedSummary,
-                    style = LoveBrainText.Body,
-                    color = Color.White.copy(alpha = 0.94f),
-                    maxLines = 4,
-                    overflow = TextOverflow.Ellipsis,
-                    modifier = Modifier.padding(horizontal = 14.dp, vertical = 10.dp)
-                )
+                Column(
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .verticalScroll(summaryScrollState)
+                        .padding(horizontal = 14.dp, vertical = 10.dp),
+                    verticalArrangement = Arrangement.spacedBy(6.dp)
+                ) {
+                    Row(
+                        modifier = Modifier.fillMaxWidth(),
+                        horizontalArrangement = Arrangement.SpaceBetween,
+                        verticalAlignment = Alignment.CenterVertically
+                    ) {
+                        Text(
+                            text = LIGHTBOX_SUMMARY_HEADER,
+                            style = LoveBrainText.Caption.copy(fontWeight = FontWeight.Medium),
+                            color = Color.White.copy(alpha = 0.68f)
+                        )
+                        if (isSummaryScrollable) {
+                            Text(
+                                text = LIGHTBOX_SUMMARY_SCROLL_HINT,
+                                style = LoveBrainText.Micro,
+                                color = Color.White.copy(alpha = 0.56f)
+                            )
+                        }
+                    }
+                    Text(
+                        text = annotatedSummary,
+                        style = LoveBrainText.Body.copy(lineHeight = 21.sp),
+                        color = Color.White.copy(alpha = 0.94f),
+                        modifier = Modifier.fillMaxWidth()
+                    )
+                }
             }
         }
     }

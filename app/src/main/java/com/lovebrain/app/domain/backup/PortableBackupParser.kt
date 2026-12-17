@@ -28,6 +28,9 @@ const val PORTABLE_VERSION: Int = 1
 const val LEGACY_ARCHIVE_VERSION: Int = 2
 const val ARCHIVE_VERSION: Int = 3
 
+/** 聊天图片摘要的存储与备份校验上限（字符数），与 Room 层及 PromptComposer.IMAGE_SUMMARY_LIMIT 同口径。 */
+const val CHAT_MEDIA_SUMMARY_LIMIT: Int = 2000
+
 /**
  * 解析并校验便携备份与完整归档的 JSON 文本。
  *
@@ -64,8 +67,8 @@ object PortableBackupParser {
     }
 
     /**
-     * 解析 ZIP 归档中的 `manifest.json`（兼容旧版无聊天图片 v2 与新版含 `lb_chat_*` v3）。
-     * 校验失败时抛出 [IOException]。
+     * 解析 ZIP 归档中的 `manifest.json`（兼容旧版无聊天图片 v2 与新版含 `lb_chat_*` v3），
+     * 同时校验全部附件键与聊天图片摘要长度上限（2000 字）。校验失败时抛出 [IOException]。
      */
     fun parseArchiveManifest(manifestJson: String): KnowledgeExportEnvelope {
         val manifest = try {
@@ -87,10 +90,17 @@ object PortableBackupParser {
 }
 
 /**
- * 收集并校验归档清单引用的全部本地媒体附件键（人物头像、个人头像与聊天图片 `lb_chat_*`）。
- * 任意附件键不合法时立即抛出 [IOException]。
+ * 收集并校验归档清单引用的全部本地媒体附件键（人物头像、个人头像与聊天图片 `lb_chat_*`）
+ * 及聊天图片摘要长度上限（[CHAT_MEDIA_SUMMARY_LIMIT]）。
+ * 任意附件键或摘要不合法时立即抛出 [IOException]。
  */
 fun KnowledgeExportEnvelope.archiveAttachmentKeys(): Set<String> {
+    val hasOversizeSummary = records.any { record ->
+        record.chatMessages.any { (it.mediaSummary?.length ?: 0) > CHAT_MEDIA_SUMMARY_LIMIT }
+    }
+    if (hasOversizeSummary) {
+        throw IOException("备份聊天图片摘要过长")
+    }
     val avatarKeys = buildSet {
         records.forEach { record ->
             record.photoPath?.let(::add)

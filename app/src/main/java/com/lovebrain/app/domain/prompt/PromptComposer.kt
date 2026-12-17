@@ -253,7 +253,7 @@ class PromptComposer(
 
     // ═══════════ 5 任务响应解析与拍平 ═══════════
 
-    /** 校验全部 15 分支顺序并解析末尾可选的 image_summaries（每张图一句话中文摘要）。 */
+    /** 校验全部 15 分支顺序并解析末尾可选的 image_summaries（每张图多行逐行对话描述）。 */
     fun parseAndFlattenReply(
         rawJson: String,
         generationId: GenerationId,
@@ -286,8 +286,8 @@ class PromptComposer(
         require(streamed.all { all[it.key] == it }) { "01_reply 流式分支与完整输出不一致" }
         val candidates = (streamed + all.values).distinctBy { normalizedReplyText(it.text) }
         // 摘要与图片按位一一对应，空白位必须原位保留（过滤会让后面的摘要前移挂到错的图上）；
-        // 每条截断到存储上限内，否则「下一轮」归档会被 ChatMediaSummary 上限的 require 卡死
-        val imageSummaries = parsed.imageSummaries.map { sanitizeLine(it).take(IMAGE_SUMMARY_LIMIT) }
+        // 保留逐行对话结构中的 \n，再截断到存储上限内，否则「下一轮」归档会被 ChatMediaSummary 上限的 require 卡死
+        val imageSummaries = parsed.imageSummaries.map { sanitizeMultilineSummary(it, IMAGE_SUMMARY_LIMIT) }
         return ParsedReplyOutput(
             candidates = candidates,
             imageSummaries = imageSummaries
@@ -466,6 +466,26 @@ class PromptComposer(
     private fun sanitizeLine(raw: String): String =
         singleLine(raw).replace("</", "<\\/").trim()
 
+    /** 清洗多行图片摘要：保留逐行对话的 \n，标准化换行、去首尾空行、逐行转义 </ 防注入，再按上限截断 */
+    private fun sanitizeMultilineSummary(raw: String, limit: Int): String {
+        val cleaned = raw
+            .replace("\r\n", "\n")
+            .replace('\r', '\n')
+            .split('\n')
+            .map { line -> line.trimEnd().replace("</", "<\\/") }
+            .dropWhile { it.isBlank() }
+            .dropLastWhile { it.isBlank() }
+            .joinToString("\n")
+        if (cleaned.length <= limit) return cleaned
+        // 边界刚好落在 `<\/` 中间的 `\` 时一并退格，避免截出孤立反斜杠
+        val cutLength = if (cleaned[limit - 1] == '\\' && cleaned.getOrNull(limit) == '/') {
+            limit - 1
+        } else {
+            limit
+        }
+        return cleaned.substring(0, cutLength).trimEnd()
+    }
+
     private fun sanitizeBlock(raw: String): String =
         raw.replace("</", "<\\/").trim()
 
@@ -476,7 +496,7 @@ class PromptComposer(
         const val REPLY_CANDIDATE_COUNT = 15
         const val PARTNER_PROFILE_MEMORY_LIMIT = 12
         /** 每条图片摘要的存储上限（字符数），与 Room 层 CHAT_MEDIA_SUMMARY_LIMIT 的 require 同口径 */
-        const val IMAGE_SUMMARY_LIMIT = 500
+        const val IMAGE_SUMMARY_LIMIT = 2000
         private const val PARTNER_SUPPLEMENT_LIMIT = 8
         /** 05_bg_profile 评估关系阶段时参考的共同记忆条数上限 */
         const val BG_PROFILE_MEMORY_LIMIT = 20
