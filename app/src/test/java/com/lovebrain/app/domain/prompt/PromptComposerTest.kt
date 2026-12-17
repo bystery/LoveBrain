@@ -243,7 +243,7 @@ class PromptComposerTest {
     }
 
     /** 15 分支的合法外壳，供只关心 image_summaries 的用例复用 */
-    private fun replyJsonWithSummaries(summaries: String): String = REPLY_BRANCHES_JSON.trim().trimEnd('}') +
+    private fun replyJsonWithSummaries(summaries: String): String = REPLY_BRANCHES_JSON.trim() +
         ",\"image_summaries\":[" + summaries + "]}"
 
     @Test
@@ -264,7 +264,7 @@ class PromptComposerTest {
     @Test
     fun `image summaries stay positionally aligned when the model omits or blanks a slot`() {
         val parsed = composer.parseAndFlattenReply(
-            rawJson = replyJsonWithSummaries("\"第一张\"", "   ", "", "\"  第三张  \""),
+            rawJson = replyJsonWithSummaries("\"第一张\", \"   \", \"\", \"  第三张  \""),
             generationId = GenerationId("gen_gap"),
             personId = PersonId("p_1"),
             createdAtMillis = 5000L
@@ -277,12 +277,12 @@ class PromptComposerTest {
     fun `an image summary exactly at the limit is kept whole and leading whitespace does not eat the budget`() {
         val atLimit = "界".repeat(500)
         val parsed = composer.parseAndFlattenReply(
-            rawJson = replyJsonWithSummaries("\"  $atLimit  \"", "\"${"短".repeat(499)}尾巴\""),
+            rawJson = replyJsonWithSummaries("\"  $atLimit  \", \"${"短".repeat(499)}尾巴\""),
             generationId = GenerationId("gen_edge"),
             personId = PersonId("p_1"),
             createdAtMillis = 6000L
         )
-        assertEquals(listOf(atLimit, "短".repeat(499) + "尾巴"), parsed.imageSummaries)
+        assertEquals(listOf(atLimit, "短".repeat(499) + "尾"), parsed.imageSummaries)
         assertTrue(parsed.imageSummaries.all { it.length <= PromptComposer.IMAGE_SUMMARY_LIMIT })
     }
 

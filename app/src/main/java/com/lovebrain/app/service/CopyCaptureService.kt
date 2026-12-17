@@ -386,8 +386,8 @@ class CopyCaptureService : AccessibilityService() {
                 userMessage = CapturePolicy.denyReasonToUserMessage(CapturePolicy.REASON_UNSUPPORTED_OS)
             )
         }
-        val remainingBudgetMs = (CapturePolicy.MIN_CAPTURE_INTERVAL_MS - (clock() - startMs)).coerceAtLeast(1L)
-        val callbackResult = withTimeoutOrNull(remainingBudgetMs) {
+        val remainingBudgetMs = (5_000L - (SystemClock.uptimeMillis() - startMs)).coerceAtLeast(1_000L)
+        val callbackResult: OsScreenshotCallbackResult = withTimeoutOrNull(remainingBudgetMs) {
             suspendCancellableCoroutine<OsScreenshotCallbackResult> { cont ->
                 val callback = object : TakeScreenshotCallback {
                     override fun onSuccess(screenshot: ScreenshotResult) {

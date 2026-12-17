@@ -376,7 +376,7 @@ class GenerateReplyTimeoutTest {
 
         val capturedAttachments = mutableListOf<List<InlineImageAttachment>>()
         var capturedUserPrompt = ""
-        val replyWithSummary = REPLY_JSON.trim().trimEnd('}') +
+        val replyWithSummary = REPLY_JSON.trim().removeSuffix("}") +
             ",\"image_summaries\":[\"对方问今晚方便语音吗\"]}"
 
         every { gateway.generateStream(any(), any(), any(), any(), any()) } answers {
@@ -387,7 +387,10 @@ class GenerateReplyTimeoutTest {
             }
         }
 
-        val multimodalUseCase = GenerateReplyUseCase(gateway, composer, commits, FixedClock(), usage, mediaStore)
+        val multimodalUseCase = GenerateReplyUseCase(
+            gateway, composer, commits, FixedClock(), usage, mediaStore,
+            mediaDispatcher = kotlinx.coroutines.test.StandardTestDispatcher(testScheduler)
+        )
         val screenshotRequest = request().copy(
             messages = listOf(
                 CapturedMessage(

@@ -261,7 +261,8 @@ fun FloatingPanelRoot(
         },
         previewMediaKey = activePreviewMediaKey,
         onPreviewMediaDismiss = { previewMediaKey = null },
-        onPreviewMediaChange = onPreviewMediaChange
+        onPreviewMediaChange = onPreviewMediaChange,
+        onReleaseInput = releaseInput
     )
 }
 
@@ -286,7 +287,8 @@ internal fun FloatingPanel(
     onCaptureScreenshot: () -> Unit = {},
     previewMediaKey: String? = null,
     onPreviewMediaDismiss: () -> Unit = {},
-    onPreviewMediaChange: ((String?) -> Unit)? = null
+    onPreviewMediaChange: ((String?) -> Unit)? = null,
+    onReleaseInput: () -> Unit = {}
 ) {
     LoveBrainTheme(theme = state.theme) {
         val palette = LoveBrainTheme.colors

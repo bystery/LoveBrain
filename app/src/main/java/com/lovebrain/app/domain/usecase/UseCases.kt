@@ -42,6 +42,7 @@ import com.lovebrain.app.model.UsageSource
 import com.lovebrain.app.util.L
 import com.lovebrain.app.util.IncrementalJsonCandidates
 import kotlinx.coroutines.CancellationException
+import kotlinx.coroutines.CoroutineDispatcher
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.flow.collect
 import kotlinx.coroutines.sync.Mutex
@@ -238,7 +239,8 @@ class GenerateReplyUseCase(
     private val commits: GenerationCommitRepository,
     private val clock: Clock,
     private val usageRepository: UsageRepository,
-    private val mediaStore: PrivateMediaStorePort? = null
+    private val mediaStore: PrivateMediaStorePort? = null,
+    private val mediaDispatcher: CoroutineDispatcher = Dispatchers.Default
 ) {
     private suspend fun loadInlineImages(
         mediaMessages: List<Pair<CapturedMessage, Int?>>
@@ -247,8 +249,8 @@ class GenerateReplyUseCase(
             L.w("chat media store unavailable count=${mediaMessages.size}")
             return null
         }
-        val rawBytesList = withContext<List<ByteArray>?>(Dispatchers.IO) {
-            val loaded = ArrayList<ByteArray>(mediaMessages.size)
+        return withContext(mediaDispatcher) {
+            val loaded = ArrayList<InlineImageAttachment>(mediaMessages.size)
             for ((msg, _) in mediaMessages) {
                 val key = msg.mediaKey?.takeIf { PrivateMediaKey.isChatMedia(it) } ?: run {
                     L.w("chat media key invalid")
@@ -262,18 +264,14 @@ class GenerateReplyUseCase(
                     L.w("chat media size invalid bytes=${bytes.size}")
                     return@withContext null
                 }
-                loaded.add(bytes)
-            }
-            loaded
-        } ?: return null
-
-        return withContext(Dispatchers.Default) {
-            rawBytesList.map { bytes ->
-                InlineImageAttachment(
-                    mimeType = detectImageMimeType(bytes),
-                    base64Data = Base64.getEncoder().encodeToString(bytes)
+                loaded.add(
+                    InlineImageAttachment(
+                        mimeType = detectImageMimeType(bytes),
+                        base64Data = Base64.getEncoder().encodeToString(bytes)
+                    )
                 )
             }
+            loaded
         }
     }
 
