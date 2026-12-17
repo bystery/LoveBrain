@@ -70,7 +70,11 @@ import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.semantics.contentDescription
 import androidx.compose.ui.semantics.liveRegion
 import androidx.compose.ui.semantics.semantics
+import androidx.compose.ui.text.SpanStyle
+import androidx.compose.ui.text.buildAnnotatedString
+import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
+import androidx.compose.ui.text.withStyle
 import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.IntOffset
 import androidx.compose.ui.unit.dp
@@ -185,7 +189,9 @@ internal fun resolveMessageActionBarSpec(
     )
 }
 
+internal const val MESSAGE_MEDIA_SUMMARY_TAG_PREFIX = "floating_message_summary_"
 private const val SCREENSHOT_PLACEHOLDER_TEXT = "[图片]"
+private const val MESSAGE_MEDIA_SUMMARY_MAX_LINES = 6
 private val MessageBubbleScreenshotMaxSize = 160.dp
 
 internal data class MessageBubbleContentSpec(
@@ -196,13 +202,17 @@ internal data class MessageBubbleContentSpec(
 
 /**
  * 解析单条消息气泡的渲染载荷：
- * - 兼容纯文本、纯截屏图片与图文混合消息，并归一化空摘要；
+ * - 兼容纯文本、纯截屏图片与图文混合消息，并归一化空摘要（完整保留多行 `\n` 对话结构）；
  * - 带图消息若文本为空或仅为占位符 `[图片]`，不输出冗余占位文字（仅在用户手打文字或存在 `mediaSummary` 时展示文字）。
  */
 internal fun resolveMessageBubbleContent(message: CapturedMessage): MessageBubbleContentSpec {
     val mediaKey = message.mediaKey?.trim()?.takeIf { it.isNotEmpty() }
     val rawText = message.text.trim()
-    val summary = message.mediaSummary?.trim()?.takeIf { it.isNotEmpty() }
+    val summary = message.mediaSummary
+        ?.replace("\r\n", "\n")
+        ?.replace('\r', '\n')
+        ?.trim()
+        ?.takeIf { it.isNotEmpty() }
     val visibleText = if (mediaKey != null && (rawText.isEmpty() || rawText == SCREENSHOT_PLACEHOLDER_TEXT)) {
         ""
     } else {
@@ -214,6 +224,29 @@ internal fun resolveMessageBubbleContent(message: CapturedMessage): MessageBubbl
         summary = summary
     )
 }
+
+/** 截屏卡片缩略图下方的紧凑多行描述上限（行数与字数），超出时省略并引导点缩略图看灯箱全文。 */
+internal data class MessageMediaSummaryPreview(
+    val text: String,
+    val overflowed: Boolean
+)
+
+internal fun resolveMessageMediaSummaryPreview(
+    summary: String,
+    maxLines: Int = MESSAGE_MEDIA_SUMMARY_MAX_LINES,
+    maxChars: Int = MESSAGE_MEDIA_SUMMARY_MAX_CHARS
+): MessageMediaSummaryPreview {
+    val lines = summary.split('\n')
+    val truncatedText = if (summary.length > maxChars) summary.take(maxChars) else summary
+    val overflowed = lines.size > maxLines || truncatedText.length < summary.length
+    return MessageMediaSummaryPreview(
+        text = truncatedText,
+        overflowed = overflowed
+    )
+}
+
+private const val MESSAGE_MEDIA_SUMMARY_MAX_CHARS = 120
+private val MediaDialogueSpeakerPrefix = Regex("^(对方|我)([：:])")
 
 /** 顶部输入与底部动作区按内容测量，消息列表按内容撑开，超出窗口上限才内部滚动。 */
 @OptIn(ExperimentalFoundationApi::class)
@@ -1159,12 +1192,16 @@ private fun MessageBubbleRowContent(
                 )
             }
             if (content.summary != null) {
-                Text(
-                    text = content.summary,
-                    style = PanelMicro,
-                    color = bubbleInk.copy(alpha = 0.76f),
-                    maxLines = 2,
-                    overflow = TextOverflow.Ellipsis
+                MessageMediaSummaryBlock(
+                    summary = content.summary,
+                    ink = bubbleInk,
+                    onTapThumbnail = mediaKey?.takeIf { enabled }?.let { key ->
+                        {
+                            LoveBrainHaptics.threshold(hapticView)
+                            onPreviewMedia(key, thumbBoxWidthPx)
+                        }
+                    },
+                    modifier = Modifier.testTag(MESSAGE_MEDIA_SUMMARY_TAG_PREFIX + message.id)
                 )
             }
         }
@@ -1176,6 +1213,73 @@ private fun MessageBubbleRowContent(
                 enabled = enabled,
                 onClick = { onIntent(FloatingIntent.ToggleMessageRole(message.id, MessageRole.OTHER)) },
                 modifier = Modifier.testTag(MESSAGE_AVATAR_TAG_PREFIX + message.id)
+            )
+        }
+    }
+}
+
+/**
+ * 截屏缩略图下方的紧凑多行对话描述块：
+ * - 最多展示 6 行（`maxLines = 6` + `TextOverflow.Ellipsis`），对「对方：」「我：」发言人前缀加粗提亮；
+ * - 若描述超过展示上限被截断，末行附轻提示「点图看完整对话」，点击直接打开缩略图灯箱看大图与完整可滚动描述。
+ */
+@Composable
+private fun MessageMediaSummaryBlock(
+    summary: String,
+    ink: Color,
+    onTapThumbnail: (() -> Unit)?,
+    modifier: Modifier = Modifier
+) {
+    val palette = LoveBrainTheme.colors
+    val preview = remember(summary) { resolveMessageMediaSummaryPreview(summary) }
+    val speakerColor = palette.accentDeep
+    val bodyColor = ink.copy(alpha = 0.82f)
+    val annotated = remember(preview.text, speakerColor, bodyColor) {
+        buildAnnotatedString {
+            val lines = preview.text.split('\n')
+            lines.forEachIndexed { index, line ->
+                if (index > 0) append('\n')
+                val match = MediaDialogueSpeakerPrefix.find(line)
+                if (match != null) {
+                    val prefixEnd = match.range.last + 1
+                    withStyle(SpanStyle(color = speakerColor, fontWeight = FontWeight.SemiBold)) {
+                        append(line.substring(0, prefixEnd))
+                    }
+                    append(line.substring(prefixEnd))
+                } else {
+                    append(line)
+                }
+            }
+        }
+    }
+    Column(
+        modifier = modifier,
+        verticalArrangement = Arrangement.spacedBy(2.dp)
+    ) {
+        Text(
+            text = annotated,
+            style = PanelMicro.copy(lineHeight = 14.sp),
+            color = bodyColor,
+            maxLines = MESSAGE_MEDIA_SUMMARY_MAX_LINES,
+            overflow = TextOverflow.Ellipsis
+        )
+        if (preview.overflowed) {
+            val hintModifier = if (onTapThumbnail != null) {
+                Modifier
+                    .clip(RoundedCornerShape(4.dp))
+                    .clickable(
+                        role = Role.Button,
+                        onClickLabel = "查看大图和完整对话描述",
+                        onClick = onTapThumbnail
+                    )
+            } else {
+                Modifier
+            }
+            Text(
+                text = "点图看完整对话",
+                modifier = hintModifier.padding(top = 1.dp),
+                style = PanelMicro,
+                color = speakerColor
             )
         }
     }

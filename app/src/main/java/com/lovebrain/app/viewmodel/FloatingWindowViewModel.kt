@@ -278,26 +278,38 @@ class FloatingWindowViewModel(
      * 别人的聊天画面——没人认领就不许在私密目录里多留一秒，不等周期清理。
      */
     fun onCapturedScreenshot(mediaKey: String): Boolean {
-        val person = _uiState.value.activePerson
+        val state = _uiState.value
+        val person = state.activePerson
         if (person == null) {
             L.w("screenshot dropped: no active person")
             recycleImages(emptyList(), listOf(capturedImage(mediaKey)))
-            _uiState.update { it.copy(pendingCaptureNotice = NO_ACTIVE_PERSON_NOTICE) }
+            _uiState.update { it.copy(capturingScreenshot = false, pendingCaptureNotice = NO_ACTIVE_PERSON_NOTICE) }
             _effects.tryEmit(FloatingEffect.ShowMessage(NO_ACTIVE_PERSON_NOTICE))
             return false
         }
-        if (_uiState.value.committingRound) {
+        if (state.committingRound) {
             L.w("screenshot dropped: round is committing")
             recycleImages(emptyList(), listOf(capturedImage(mediaKey)))
+            _uiState.update { it.copy(capturingScreenshot = false) }
             _effects.tryEmit(FloatingEffect.ShowMessage(CAPTURE_BLOCKED_NOTICE))
             return false
         }
-        appendMessage(SCREENSHOT_MESSAGE_TEXT, MessageRole.OTHER, mediaKey)
+        if (state.capturingScreenshot) {
+            L.w("screenshot dropped: capture already in flight")
+            recycleImages(emptyList(), listOf(capturedImage(mediaKey)))
+            return false
+        }
+        appendMessage("", MessageRole.OTHER, mediaKey)
+        _uiState.update { it.copy(capturingScreenshot = false) }
+        val pending = _uiState.value.pendingMessageRemoval
+        if (pending != null) {
+            scheduleRemovalExpiry(pending.message, pending.originalIndex)
+        }
         return true
     }
 
     private fun capturedImage(mediaKey: String): CapturedMessage =
-        CapturedMessage(id = "", role = MessageRole.OTHER, text = SCREENSHOT_MESSAGE_TEXT, mediaKey = mediaKey)
+        CapturedMessage(id = "", role = MessageRole.OTHER, text = "", mediaKey = mediaKey)
 
     fun onScreenshotCaptureStateChanged(capturing: Boolean) {
         _uiState.update { it.copy(capturingScreenshot = capturing) }
@@ -308,8 +320,50 @@ class FloatingWindowViewModel(
     }
 
     fun dispose() {
+        cancelAndCollectOrphansOnDispose()?.let { orphans ->
+            launchDetachedCleanup(orphans)
+        }
+    }
+
+    internal suspend fun disposeAndAwait() {
+        cancelAndCollectOrphansOnDispose()?.let { orphans ->
+            discardOrphansNonCancellable(orphans)
+        }
+    }
+
+    private fun cancelAndCollectOrphansOnDispose(): List<String>? {
+        removalExpiryJob?.cancel()
+        removalExpiryJob = null
+        personScopedJob?.cancel()
+        personScopedJob = null
         coordinator.shutdownAll()
         scope.cancel()
+        val state = _uiState.value
+        if (state.committingRound) return null
+        val candidates = buildList {
+            addAll(state.round.roundMessages)
+            state.pendingMessageRemoval?.message?.let(::add)
+        }
+        return collectUnreferencedMediaKeys(emptyList(), candidates).takeIf { it.isNotEmpty() }
+    }
+
+    private fun launchDetachedCleanup(orphans: List<String>) {
+        if (backgroundScope === scope) return
+        backgroundScope.launch {
+            discardOrphansNonCancellable(orphans)
+        }
+    }
+
+    private suspend fun discardOrphansNonCancellable(orphans: List<String>) {
+        try {
+            withContext(NonCancellable) {
+                media.discardUnreferenced(orphans)
+            }
+        } catch (e: CancellationException) {
+            throw e
+        } catch (e: Exception) {
+            L.w("screenshot orphan recycle failed: ${e::class.simpleName}")
+        }
     }
 
     fun dispatch(intent: FloatingIntent) {
@@ -752,21 +806,23 @@ class FloatingWindowViewModel(
     }
 
     /**
-     * 孤儿回收：[candidates] 里每一张图，若 [stillReferenced] 中没有任何一条消息还在用，就交给媒体库删掉。
-     * 媒体库内部还会再查一遍 Room 引用（已归档入库的图不会被误删），这里只是把「本轮不再需要」的候选交出去。
+     * 孤儿候选筛选：[candidates] 里每一张图，若 [stillReferenced] 中没有任何一条消息还在用，
+     * 就纳入待回收列表交给媒体库删掉。
+     * 媒体库内部还会再查一遍 Room 引用（已归档入库的图不会被误删），这里只筛出「本轮不再需要」的候选。
      */
-    private fun recycleImages(stillReferenced: List<CapturedMessage>, candidates: List<CapturedMessage>) {
+    private fun collectUnreferencedMediaKeys(
+        stillReferenced: List<CapturedMessage>,
+        candidates: List<CapturedMessage>
+    ): List<String> {
         val referenced = stillReferenced.flatMapTo(mutableSetOf()) { listOfNotNull(it.mediaKey) }
-        val orphans = candidates.mapNotNull { it.mediaKey }.filter { it.isNotBlank() && it !in referenced }.distinct()
+        return candidates.mapNotNull { it.mediaKey }.filter { it.isNotBlank() && it !in referenced }.distinct()
+    }
+
+    private fun recycleImages(stillReferenced: List<CapturedMessage>, candidates: List<CapturedMessage>) {
+        val orphans = collectUnreferencedMediaKeys(stillReferenced, candidates)
         if (orphans.isEmpty()) return
         scope.launch {
-            try {
-                media.discardUnreferenced(orphans)
-            } catch (e: CancellationException) {
-                throw e
-            } catch (e: Exception) {
-                L.w("screenshot orphan recycle failed: ${e::class.simpleName}")
-            }
+            discardOrphansNonCancellable(orphans)
         }
     }
 
@@ -959,9 +1015,12 @@ class FloatingWindowViewModel(
     }
 
     /**
-     * @param imageSummaries 模型对本轮图片的摘要，只在整轮**完成**那一刻才有。流式中途发布时传 null：
+     * @param imageSummaries 模型对本轮图片的多行对话描述，只在整轮**完成**那一刻才有。流式中途发布时传 null：
      *        候选还在逐条闭合、摘要要等 JSON 尾部才到，此时摘要必须为空——摘要与候选必须同代，
-     *        不能把上一代的摘要挂在正在被替换的候选上
+     *        不能把上一代的摘要挂在正在被替换的候选上。
+     *        整轮完成时一方面保留在 `Results.imageSummaries`，另一方面同步按序回填到
+     *        `Results.capturedMessages` 对应带图消息的 `mediaSummary`（`roundFingerprint` 不含 `mediaSummary`，
+     *        回填绝不会触发 `isStale`）。
      */
     private fun publishReplyResults(
         request: GenerationRequest,
@@ -984,24 +1043,30 @@ class FloatingWindowViewModel(
             val preservedSelectedId = current?.selectedId?.takeIf { sel -> candidates.any { it.id == sel } }
             val generatedMessageIds = request.messages.map { it.id }.toSet()
             val fingerprint = roundFingerprint(latestMessages, latestAdvisorNote)
+            val normalizedSummaries = imageSummaries?.map(::normalizeMediaSummary).orEmpty()
+            val resolvedMessages = if (imageSummaries != null) {
+                backfillImageSummaries(latestMessages, normalizedSummaries)
+            } else {
+                latestMessages
+            }
             state.copy(
                 round = current?.copy(
-                    capturedMessages = latestMessages,
+                    capturedMessages = resolvedMessages,
                     candidates = candidates,
                     selectedId = preservedSelectedId,
                     advisorNote = latestAdvisorNote,
                     generatedMessageIds = generatedMessageIds,
                     generatedFingerprint = fingerprint,
-                    imageSummaries = imageSummaries.orEmpty()
+                    imageSummaries = normalizedSummaries
                 ) ?: RoundState.Results(
                     context = request.round,
-                    capturedMessages = latestMessages,
+                    capturedMessages = resolvedMessages,
                     candidates = candidates,
                     selectedId = preservedSelectedId,
                     advisorNote = latestAdvisorNote,
                     generatedMessageIds = generatedMessageIds,
                     generatedFingerprint = fingerprint,
-                    imageSummaries = imageSummaries.orEmpty()
+                    imageSummaries = normalizedSummaries
                 ),
                 screen = if (state.screen == PanelScreen.SETTINGS) state.screen else PanelScreen.RESULTS,
                 lastError = null
@@ -1134,6 +1199,7 @@ class FloatingWindowViewModel(
                             state.copy(
                                 round = RoundState.Empty,
                                 screen = if (state.screen == PanelScreen.SETTINGS) PanelScreen.SETTINGS else PanelScreen.INITIAL,
+                                pendingMessageRemoval = null,
                                 advisorNoteDraft = "",
                                 editingAdvisorNote = false,
                                 committingRound = false,
@@ -1179,6 +1245,22 @@ class FloatingWindowViewModel(
         }
     }
 
+    private fun normalizeMediaSummary(raw: String): String {
+        val normalized = raw
+            .replace("\r\n", "\n")
+            .replace('\r', '\n')
+            .lines()
+            .map { it.trim() }
+            .filter { it.isNotEmpty() }
+            .joinToString("\n")
+            .trim()
+        return if (normalized.length > IMAGE_SUMMARY_MAX_LENGTH) {
+            normalized.take(IMAGE_SUMMARY_MAX_LENGTH)
+        } else {
+            normalized
+        }
+    }
+
     /**
      * 把模型的图片摘要按顺序回填到带图消息：第 n 条带图消息拿第 n 条摘要（摘要与图片按位对齐）。
      * 某一位是空白摘要时该图保持无摘要（mediaSummary 不变），游标照常后移——不把后面的摘要前移；
@@ -1201,8 +1283,9 @@ class FloatingWindowViewModel(
         if (item in source) source - item else source + item
 
     companion object {
-        /** 带图消息在对话列表里的占位文案：图本身经 mediaKey 送多模态模型，文字只给人看 */
+        /** 带图消息历史占位常量；新截屏消息正文为空串，图片本身经 mediaKey 送多模态模型 */
         internal const val SCREENSHOT_MESSAGE_TEXT = "[图片]"
+        internal const val IMAGE_SUMMARY_MAX_LENGTH = 2000
         internal const val CAPTURE_BLOCKED_NOTICE = "正在保存本轮对话，请稍后再截屏"
         internal const val NO_ACTIVE_PERSON_NOTICE = "请先在知识库中创建或选择人物"
         /** 横滑删掉一条消息后，「撤销」条停留的时长 */
