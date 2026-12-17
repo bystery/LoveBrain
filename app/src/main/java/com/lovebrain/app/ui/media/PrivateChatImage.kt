@@ -50,6 +50,8 @@ import androidx.compose.ui.layout.onSizeChanged
 import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.semantics.Role
+import androidx.compose.ui.semantics.contentDescription
+import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.text.AnnotatedString
 import androidx.compose.ui.text.SpanStyle
 import androidx.compose.ui.text.buildAnnotatedString
@@ -83,6 +85,9 @@ private val LIGHTBOX_DIALOGUE_SPEAKER_PREFIXES = listOf("对方：", "我：", "
 private val LightboxSummaryCollapsedMaxHeight = 180.dp
 private val LightboxSummaryFallbackMaxHeight = 112.dp
 private val LightboxSummaryShape = RoundedCornerShape(14.dp)
+private val LightboxCloseButtonSize = 48.dp
+
+internal fun lightboxCloseButtonSizeDp(): Float = LightboxCloseButtonSize.value
 
 /** 归一化灯箱底部对话描述：保留 `\n` 多行换行并按 2000 字上限截断。 */
 internal fun normalizeLightboxSummary(summary: String?): String? {
@@ -515,23 +520,30 @@ private fun PrivateChatLightboxSurface(
                     top = if (usePopup) topInset + 12.dp else 10.dp,
                     end = if (usePopup) 16.dp else 12.dp
                 )
-                .size(if (usePopup) 44.dp else 40.dp)
-                .clip(CircleShape)
-                .background(Color.Black.copy(alpha = 0.48f))
-                .border(1.dp, Color.White.copy(alpha = 0.24f), CircleShape)
+                .size(LightboxCloseButtonSize)
                 .clickable(
                     role = Role.Button,
                     onClickLabel = "关闭预览",
                     onClick = onDismiss
-                ),
+                )
+                .semantics { contentDescription = "关闭预览" },
             contentAlignment = Alignment.Center
         ) {
-            Icon(
-                imageVector = LbIcons.Close,
-                contentDescription = "关闭预览",
-                tint = Color.White,
-                modifier = Modifier.size(20.dp)
-            )
+            Box(
+                modifier = Modifier
+                    .size(if (usePopup) 40.dp else 36.dp)
+                    .clip(CircleShape)
+                    .background(Color.Black.copy(alpha = 0.48f))
+                    .border(1.dp, Color.White.copy(alpha = 0.24f), CircleShape),
+                contentAlignment = Alignment.Center
+            ) {
+                Icon(
+                    imageVector = LbIcons.Close,
+                    contentDescription = null,
+                    tint = Color.White,
+                    modifier = Modifier.size(20.dp)
+                )
+            }
         }
 
         if (trimmedSummary != null) {
