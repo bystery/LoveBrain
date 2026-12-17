@@ -1,0 +1,416 @@
+package com.lovebrain.app.ui.media
+
+import android.graphics.BitmapFactory
+import android.util.Log
+import androidx.compose.foundation.Image
+import androidx.compose.foundation.background
+import androidx.compose.foundation.border
+import androidx.compose.foundation.clickable
+import androidx.compose.foundation.interaction.MutableInteractionSource
+import androidx.compose.foundation.layout.Arrangement
+import androidx.compose.foundation.layout.Box
+import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.WindowInsets
+import androidx.compose.foundation.layout.asPaddingValues
+import androidx.compose.foundation.layout.fillMaxSize
+import androidx.compose.foundation.layout.navigationBars
+import androidx.compose.foundation.layout.padding
+import androidx.compose.foundation.layout.size
+import androidx.compose.foundation.layout.statusBars
+import androidx.compose.foundation.shape.CircleShape
+import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.material3.Icon
+import androidx.compose.material3.Text
+import androidx.compose.runtime.Composable
+import androidx.compose.runtime.getValue
+import androidx.compose.runtime.key
+import androidx.compose.runtime.produceState
+import androidx.compose.runtime.remember
+import androidx.compose.runtime.rememberUpdatedState
+import androidx.compose.runtime.staticCompositionLocalOf
+import androidx.compose.ui.Alignment
+import androidx.compose.ui.Modifier
+import androidx.compose.ui.draw.clip
+import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.ImageBitmap
+import androidx.compose.ui.graphics.asImageBitmap
+import androidx.compose.ui.layout.ContentScale
+import androidx.compose.ui.platform.testTag
+import androidx.compose.ui.semantics.Role
+import androidx.compose.ui.text.style.TextOverflow
+import androidx.compose.ui.unit.dp
+import androidx.compose.ui.window.Popup
+import androidx.compose.ui.window.PopupProperties
+import com.lovebrain.app.core.designsystem.LbIcons
+import com.lovebrain.app.core.designsystem.LoveBrainText
+import com.lovebrain.app.core.designsystem.LoveBrainTheme
+import com.lovebrain.app.core.designsystem.MotionTokens
+import com.lovebrain.app.domain.port.PrivateMediaKey
+import com.lovebrain.app.domain.port.PrivateMediaStorePort
+import java.io.IOException
+import kotlinx.coroutines.CancellationException
+import kotlinx.coroutines.CoroutineDispatcher
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.sync.Mutex
+import kotlinx.coroutines.sync.withLock
+import kotlinx.coroutines.withContext
+
+private const val TAG = "PrivateChatImage"
+internal const val PRIVATE_CHAT_LIGHTBOX_TAG = "private_chat_lightbox"
+
+/** 解码调度器：生产恒为 [Dispatchers.IO]，测试可按需注入测试调度器。 */
+val LocalPrivateChatImageDispatcher = staticCompositionLocalOf<CoroutineDispatcher> { Dispatchers.IO }
+
+internal fun isValidPrivateMediaKey(key: String): Boolean =
+    key.isNotBlank() && '/' !in key && '\\' !in key && !key.contains("..") &&
+        (PrivateMediaKey.isChatMedia(key) || PrivateMediaKey.isAvatar(key))
+
+/** 计算缩略图/大图解码的 2 的幂次下采样倍率，避免小缩略图直接全尺寸解码造成内存抖动。 */
+internal fun computeChatInSampleSize(width: Int, height: Int, maxEdge: Int): Int {
+    if (maxEdge <= 0 || width <= 0 || height <= 0) return 1
+    val longEdge = maxOf(width, height)
+    var sample = 1
+    while (longEdge / sample > maxEdge * 2) sample *= 2
+    return sample
+}
+
+/**
+ * 纯 Kotlin 线程安全 LRU 缓存（按 KiB 计重，超出容量时按最近最少使用顺序淘汰）。
+ * 单项体积大于总容量时保留该唯一项，避免空表死循环。
+ */
+internal class ChatImageLruCache<V : Any>(
+    private val maxKib: Int,
+    private val sizeOf: (V) -> Int
+) {
+    private val entries = LinkedHashMap<String, V>(16, 0.75f, true)
+    private var totalKib = 0
+
+    @Synchronized
+    fun get(key: String): V? = entries[key]
+
+    @Synchronized
+    fun put(key: String, value: V) {
+        val previous = entries.remove(key)
+        if (previous != null) totalKib -= sizeOf(previous).coerceAtLeast(0)
+        entries[key] = value
+        totalKib += sizeOf(value).coerceAtLeast(0)
+        evict()
+    }
+
+    @Synchronized
+    fun remove(key: String) {
+        val removed = entries.remove(key) ?: return
+        totalKib -= sizeOf(removed).coerceAtLeast(0)
+    }
+
+    @Synchronized
+    fun clear() {
+        entries.clear()
+        totalKib = 0
+    }
+
+    @Synchronized
+    fun sizeKib(): Int = totalKib
+
+    private fun evict() {
+        val iterator = entries.entries.iterator()
+        while (totalKib > maxKib && iterator.hasNext()) {
+            val entry = iterator.next()
+            if (entries.size <= 1) break
+            totalKib -= sizeOf(entry.value).coerceAtLeast(0)
+            iterator.remove()
+        }
+    }
+}
+
+/** 聊天图片进程级轻量 LRU 内存缓存（16 MiB 上限），缩略图与大图按目标边长隔离缓存。 */
+internal object PrivateChatImageCache {
+    const val THUMBNAIL_MAX_EDGE = 480
+    const val LIGHTBOX_MAX_EDGE = 1280
+    const val MAX_KIB = 16 * 1024
+
+    private val lru = ChatImageLruCache<ImageBitmap>(MAX_KIB) { it.width * it.height * 4 / 1024 }
+    private val loads = Mutex()
+
+    private fun cacheKey(mediaKey: String, maxEdge: Int): String = "$maxEdge:$mediaKey"
+
+    fun get(mediaKey: String, maxEdge: Int): ImageBitmap? = lru.get(cacheKey(mediaKey, maxEdge))
+
+    fun evict(mediaKey: String) {
+        lru.remove(cacheKey(mediaKey, THUMBNAIL_MAX_EDGE))
+        lru.remove(cacheKey(mediaKey, LIGHTBOX_MAX_EDGE))
+    }
+
+    internal fun clear() {
+        lru.clear()
+    }
+
+    suspend fun loadOrDecode(
+        mediaKey: String,
+        maxEdge: Int,
+        decode: () -> ImageBitmap?
+    ): ImageBitmap? {
+        get(mediaKey, maxEdge)?.let { return it }
+        return loads.withLock {
+            get(mediaKey, maxEdge)?.let { return@withLock it }
+            val decoded = decode() ?: return@withLock null
+            lru.put(cacheKey(mediaKey, maxEdge), decoded)
+            decoded
+        }
+    }
+}
+
+private sealed interface ChatImageLoadState {
+    data object Loading : ChatImageLoadState
+    data class Ready(val image: ImageBitmap) : ChatImageLoadState
+    data object Unavailable : ChatImageLoadState
+}
+
+@Composable
+private fun rememberPrivateChatImage(
+    mediaKey: String,
+    maxEdge: Int
+): ChatImageLoadState {
+    val keyValid = remember(mediaKey) { isValidPrivateMediaKey(mediaKey) }
+    if (!keyValid) return ChatImageLoadState.Unavailable
+    val store = LocalPrivateMediaStore.current
+    val dispatcher = LocalPrivateChatImageDispatcher.current
+    val cached = remember(store, mediaKey, maxEdge) {
+        PrivateChatImageCache.get(mediaKey, maxEdge)
+    }
+    return key(store, mediaKey, maxEdge) {
+        val state by produceState<ChatImageLoadState>(
+            initialValue = cached?.let(ChatImageLoadState::Ready) ?: ChatImageLoadState.Loading,
+            key1 = store,
+            key2 = mediaKey,
+            key3 = maxEdge
+        ) {
+            if (cached != null) return@produceState
+            val loaded = withContext(dispatcher) {
+                PrivateChatImageCache.loadOrDecode(mediaKey, maxEdge) {
+                    decodePrivateChatImage(store, mediaKey, maxEdge)
+                }
+            }
+            value = if (loaded != null) ChatImageLoadState.Ready(loaded) else ChatImageLoadState.Unavailable
+        }
+        state
+    }
+}
+
+private fun decodePrivateChatImage(
+    store: PrivateMediaStorePort,
+    mediaKey: String,
+    maxEdge: Int
+): ImageBitmap? {
+    if (maxEdge <= 0 || !isValidPrivateMediaKey(mediaKey)) return null
+    return try {
+        val bounds = BitmapFactory.Options().apply { inJustDecodeBounds = true }
+        store.openChatMedia(mediaKey)?.use { BitmapFactory.decodeStream(it, null, bounds) }
+        if (bounds.outWidth <= 0 || bounds.outHeight <= 0) return null
+        val sample = computeChatInSampleSize(bounds.outWidth, bounds.outHeight, maxEdge)
+        val options = BitmapFactory.Options().apply { inSampleSize = sample }
+        store.openChatMedia(mediaKey)?.use {
+            BitmapFactory.decodeStream(it, null, options)?.asImageBitmap()
+        }
+    } catch (e: CancellationException) {
+        throw e
+    } catch (e: IOException) {
+        Log.w(TAG, "Unable to read private chat image")
+        null
+    }
+}
+
+/**
+ * 私有聊天图片缩略图：供悬浮窗消息气泡与知识库聊天气泡共用。
+ * 命中 LRU 时同步渲染，未命中在 IO 线程下采样解码至 480px 内。
+ */
+@Composable
+fun PrivateChatThumbnail(
+    mediaKey: String,
+    contentDescription: String,
+    modifier: Modifier = Modifier,
+    onClick: (() -> Unit)? = null
+) {
+    val palette = LoveBrainTheme.colors
+    val shape = RoundedCornerShape(MotionTokens.RadiusSm)
+    val loadState = rememberPrivateChatImage(mediaKey, PrivateChatImageCache.THUMBNAIL_MAX_EDGE)
+    val interactiveModifier = if (onClick != null) {
+        modifier
+            .clip(shape)
+            .clickable(
+                role = Role.Button,
+                onClickLabel = "查看大图",
+                onClick = onClick
+            )
+    } else {
+        modifier.clip(shape)
+    }
+
+    Box(
+        modifier = interactiveModifier
+            .background(palette.soft)
+            .border(1.dp, palette.line, shape),
+        contentAlignment = Alignment.Center
+    ) {
+        when (loadState) {
+            is ChatImageLoadState.Ready -> Image(
+                bitmap = loadState.image,
+                contentDescription = contentDescription,
+                contentScale = ContentScale.Crop,
+                modifier = Modifier.fillMaxSize()
+            )
+            ChatImageLoadState.Loading -> Icon(
+                imageVector = LbIcons.Capture,
+                contentDescription = contentDescription,
+                tint = palette.textHint,
+                modifier = Modifier.size(18.dp)
+            )
+            ChatImageLoadState.Unavailable -> Icon(
+                imageVector = LbIcons.Info,
+                contentDescription = contentDescription,
+                tint = palette.textHint,
+                modifier = Modifier.size(18.dp)
+            )
+        }
+    }
+}
+
+/**
+ * 全屏聊天图片灯箱预览：纯 Compose [Popup] 覆盖层，兼容主界面与悬浮窗，不依赖弹窗组件。
+ * 支持点击遮罩、右上角关闭按钮及系统返回键关闭，并在存在摘要时于底部悬浮展示摘要文本。
+ */
+@Composable
+fun PrivateChatLightbox(
+    mediaKey: String,
+    summary: String? = null,
+    onDismiss: () -> Unit
+) {
+    val latestOnDismiss by rememberUpdatedState(onDismiss)
+    val loadState = rememberPrivateChatImage(mediaKey, PrivateChatImageCache.LIGHTBOX_MAX_EDGE)
+    val trimmedSummary = summary?.trim()?.takeIf { it.isNotEmpty() }
+
+    Popup(
+        alignment = Alignment.Center,
+        onDismissRequest = { latestOnDismiss() },
+        properties = PopupProperties(
+            focusable = true,
+            dismissOnBackPress = true,
+            dismissOnClickOutside = false
+        )
+    ) {
+        Box(
+            modifier = Modifier
+                .fillMaxSize()
+                .background(Color.Black.copy(alpha = 0.92f))
+                .clickable(
+                    interactionSource = remember { MutableInteractionSource() },
+                    indication = null,
+                    onClick = { latestOnDismiss() }
+                )
+                .testTag(PRIVATE_CHAT_LIGHTBOX_TAG)
+        ) {
+            val topInset = WindowInsets.statusBars.asPaddingValues().calculateTopPadding()
+            val bottomInset = WindowInsets.navigationBars.asPaddingValues().calculateBottomPadding()
+
+            Box(
+                modifier = Modifier
+                    .align(Alignment.Center)
+                    .fillMaxSize()
+                    .padding(
+                        start = 16.dp,
+                        end = 16.dp,
+                        top = topInset + 64.dp,
+                        bottom = bottomInset + if (trimmedSummary != null) 136.dp else 64.dp
+                    )
+                    .clickable(
+                        interactionSource = remember { MutableInteractionSource() },
+                        indication = null,
+                        onClick = {}
+                    ),
+                contentAlignment = Alignment.Center
+            ) {
+                when (loadState) {
+                    is ChatImageLoadState.Ready -> Image(
+                        bitmap = loadState.image,
+                        contentDescription = "聊天图片预览",
+                        contentScale = ContentScale.Fit,
+                        modifier = Modifier.fillMaxSize()
+                    )
+                    ChatImageLoadState.Loading -> Text(
+                        text = "图片加载中…",
+                        style = LoveBrainText.Body,
+                        color = Color.White.copy(alpha = 0.78f)
+                    )
+                    ChatImageLoadState.Unavailable -> Column(
+                        horizontalAlignment = Alignment.CenterHorizontally,
+                        verticalArrangement = Arrangement.spacedBy(8.dp)
+                    ) {
+                        Icon(
+                            imageVector = LbIcons.Info,
+                            contentDescription = null,
+                            tint = Color.White.copy(alpha = 0.72f),
+                            modifier = Modifier.size(28.dp)
+                        )
+                        Text(
+                            text = "图片已失效或无法读取",
+                            style = LoveBrainText.Body,
+                            color = Color.White.copy(alpha = 0.85f)
+                        )
+                    }
+                }
+            }
+
+            Box(
+                modifier = Modifier
+                    .align(Alignment.TopEnd)
+                    .padding(top = topInset + 12.dp, end = 16.dp)
+                    .size(44.dp)
+                    .clip(CircleShape)
+                    .background(Color.Black.copy(alpha = 0.48f))
+                    .border(1.dp, Color.White.copy(alpha = 0.24f), CircleShape)
+                    .clickable(
+                        role = Role.Button,
+                        onClickLabel = "关闭预览",
+                        onClick = { latestOnDismiss() }
+                    ),
+                contentAlignment = Alignment.Center
+            ) {
+                Icon(
+                    imageVector = LbIcons.Close,
+                    contentDescription = "关闭预览",
+                    tint = Color.White,
+                    modifier = Modifier.size(20.dp)
+                )
+            }
+
+            if (trimmedSummary != null) {
+                Box(
+                    modifier = Modifier
+                        .align(Alignment.BottomCenter)
+                        .padding(
+                            start = 16.dp,
+                            end = 16.dp,
+                            bottom = bottomInset + 16.dp
+                        )
+                        .clip(RoundedCornerShape(14.dp))
+                        .background(Color.Black.copy(alpha = 0.68f))
+                        .border(1.dp, Color.White.copy(alpha = 0.16f), RoundedCornerShape(14.dp))
+                        .clickable(
+                            interactionSource = remember { MutableInteractionSource() },
+                            indication = null,
+                            onClick = {}
+                        )
+                ) {
+                    Text(
+                        text = trimmedSummary,
+                        style = LoveBrainText.Body,
+                        color = Color.White.copy(alpha = 0.94f),
+                        maxLines = 4,
+                        overflow = TextOverflow.Ellipsis,
+                        modifier = Modifier.padding(horizontal = 14.dp, vertical = 10.dp)
+                    )
+                }
+            }
+        }
+    }
+}
