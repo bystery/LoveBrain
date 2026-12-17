@@ -2,6 +2,8 @@ package com.lovebrain.app.ui.floating
 
 import androidx.compose.ui.graphics.Color
 import com.lovebrain.app.core.designsystem.LoveBrainDesignTokens
+import com.lovebrain.app.model.CapturedMessage
+import com.lovebrain.app.model.MessageRole
 import com.lovebrain.app.model.ThemeId
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
@@ -154,5 +156,151 @@ class FloatingPolishLogicTest {
         tracker.reset()
         assertNull(tracker.currentEdge)
         assertTrue(tracker.update(panelResizeEdge(260, 400, verticalResize = false, bounds = bounds)))
+    }
+
+    // ── 消息屏底部三键 1:2:1 契约与截屏防连点 ─────────────────────────
+
+    @Test
+    fun `message action bar keeps strict 1 to 2 to 1 ratio and disables all actions while capturing`() {
+        val idle = resolveMessageActionBarSpec(
+            hasMessages = true,
+            hasNote = false,
+            editingAdvisorNote = false,
+            generating = false,
+            capturingScreenshot = false,
+            providerReady = true
+        )
+        assertEquals(1f, idle.supplementWeight, 0.0001f)
+        assertEquals(2f, idle.primaryWeight, 0.0001f)
+        assertEquals(1f, idle.screenshotWeight, 0.0001f)
+        assertEquals("补充", idle.supplementLabel)
+        assertEquals("生成回复", idle.primaryLabel)
+        assertEquals(MessageCenterActionRole.GENERATE, idle.primaryRole)
+        assertEquals("截屏", idle.screenshotLabel)
+        assertTrue(idle.primaryEmphasized)
+        assertFalse(idle.actionsLocked)
+        assertTrue(idle.supplementEnabled)
+        assertTrue(idle.primaryEnabled)
+        assertTrue(idle.screenshotEnabled)
+
+        val capturing = resolveMessageActionBarSpec(
+            hasMessages = true,
+            hasNote = true,
+            editingAdvisorNote = false,
+            generating = false,
+            capturingScreenshot = true,
+            providerReady = true
+        )
+        assertTrue(capturing.actionsLocked)
+        assertFalse(capturing.supplementEnabled)
+        assertFalse(capturing.primaryEnabled)
+        assertFalse(capturing.screenshotEnabled)
+        assertEquals("改补充", capturing.supplementLabel)
+
+        val emptyIdle = resolveMessageActionBarSpec(
+            hasMessages = false,
+            hasNote = false,
+            editingAdvisorNote = false,
+            generating = false,
+            capturingScreenshot = false,
+            providerReady = true
+        )
+        assertEquals("补充", emptyIdle.supplementLabel)
+        assertTrue(emptyIdle.supplementEnabled)
+        assertFalse(emptyIdle.primaryEnabled)
+        assertFalse(emptyIdle.primaryEmphasized)
+        assertTrue(emptyIdle.screenshotEnabled)
+    }
+
+    @Test
+    fun `message action bar preserves stop, confirm note, and screenshot capture when provider is missing`() {
+        val generating = resolveMessageActionBarSpec(
+            hasMessages = true,
+            hasNote = false,
+            editingAdvisorNote = false,
+            generating = true,
+            capturingScreenshot = false,
+            providerReady = true
+        )
+        assertEquals("停止生成", generating.primaryLabel)
+        assertEquals(MessageCenterActionRole.STOP, generating.primaryRole)
+        assertTrue(generating.primaryEnabled)
+        assertTrue(generating.primaryEmphasized)
+        assertFalse(generating.supplementEnabled)
+        assertFalse(generating.screenshotEnabled)
+
+        val editingNote = resolveMessageActionBarSpec(
+            hasMessages = true,
+            hasNote = true,
+            editingAdvisorNote = true,
+            generating = false,
+            capturingScreenshot = false,
+            providerReady = true
+        )
+        assertEquals("退出补充", editingNote.supplementLabel)
+        assertEquals("确认补充", editingNote.primaryLabel)
+        assertEquals(MessageCenterActionRole.CONFIRM_NOTE, editingNote.primaryRole)
+        assertTrue(editingNote.primaryEnabled)
+        assertTrue(editingNote.screenshotEnabled)
+
+        val missingProvider = resolveMessageActionBarSpec(
+            hasMessages = true,
+            hasNote = false,
+            editingAdvisorNote = false,
+            generating = false,
+            capturingScreenshot = false,
+            providerReady = false
+        )
+        assertEquals("生成回复", missingProvider.primaryLabel)
+        assertFalse(missingProvider.primaryEnabled)
+        assertTrue(missingProvider.screenshotEnabled)
+    }
+
+    @Test
+    fun `debouncer blocks rapid double screenshot taps until cooldown elapses`() {
+        val debouncer = FloatingPanelDebouncer(cooldownMs = 320L)
+
+        assertTrue(debouncer.tryAcquire(nowMs = 2_000L))
+        assertFalse(debouncer.tryAcquire(nowMs = 2_050L))
+        assertFalse(debouncer.tryAcquire(nowMs = 2_319L))
+        assertTrue(debouncer.tryAcquire(nowMs = 2_320L))
+    }
+
+    // ── 带图消息气泡载荷解析（纯文本 / 纯截屏 / 图文与摘要） ──────────
+
+    @Test
+    fun `resolveMessageBubbleContent handles text, screenshot media, and optional summary cleanly`() {
+        val textOnly = resolveMessageBubbleContent(
+            CapturedMessage(id = "m1", role = MessageRole.OTHER, text = "  晚上一起吃饭吗  ")
+        )
+        assertNull(textOnly.mediaKey)
+        assertEquals("晚上一起吃饭吗", textOnly.text)
+        assertNull(textOnly.summary)
+
+        val screenshotOnly = resolveMessageBubbleContent(
+            CapturedMessage(
+                id = "m2",
+                role = MessageRole.OTHER,
+                text = "   ",
+                mediaKey = " lb_chat_demo.jpg ",
+                mediaSummary = " 对方发来的表情包截图 "
+            )
+        )
+        assertEquals("lb_chat_demo.jpg", screenshotOnly.mediaKey)
+        assertEquals("", screenshotOnly.text)
+        assertEquals("对方发来的表情包截图", screenshotOnly.summary)
+
+        val blankSummary = resolveMessageBubbleContent(
+            CapturedMessage(
+                id = "m3",
+                role = MessageRole.SELF,
+                text = "看看这张",
+                mediaKey = "lb_chat_self.jpg",
+                mediaSummary = "   "
+            )
+        )
+        assertEquals("lb_chat_self.jpg", blankSummary.mediaKey)
+        assertEquals("看看这张", blankSummary.text)
+        assertNull(blankSummary.summary)
     }
 }

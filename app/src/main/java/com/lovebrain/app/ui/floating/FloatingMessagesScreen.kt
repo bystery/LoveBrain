@@ -59,12 +59,16 @@ import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.input.pointer.pointerInput
+import androidx.compose.ui.layout.ContentScale
+import androidx.compose.ui.layout.onSizeChanged
 import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.platform.LocalHapticFeedback
 import androidx.compose.ui.platform.LocalView
 import androidx.compose.ui.platform.testTag
+import androidx.compose.ui.semantics.LiveRegionMode
 import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.semantics.contentDescription
+import androidx.compose.ui.semantics.liveRegion
 import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.Dp
@@ -87,6 +91,8 @@ import com.lovebrain.app.model.MessageRole
 import com.lovebrain.app.model.PersonSummary
 import com.lovebrain.app.model.UserProfile
 import com.lovebrain.app.ui.knowledge.PersonPortrait
+import com.lovebrain.app.ui.media.PrivateChatLightbox
+import com.lovebrain.app.ui.media.PrivateChatThumbnail
 import kotlinx.coroutines.delay
 import kotlin.math.abs
 import kotlin.math.roundToInt
@@ -99,7 +105,105 @@ internal const val MESSAGE_SUPPLEMENT_TAG = "floating_supplement"
 internal const val MESSAGE_GENERATE_TAG = "floating_generate_reply"
 internal const val MESSAGE_STOP_TAG = "floating_stop_generation"
 internal const val MESSAGE_CONFIRM_NOTE_TAG = "floating_confirm_note"
+internal const val MESSAGE_SCREENSHOT_TAG = "floating_capture_screenshot"
 internal const val MESSAGE_CLEAR_NOTE_TAG = "floating_clear_note"
+
+internal enum class MessageCenterActionRole {
+    GENERATE,
+    STOP,
+    CONFIRM_NOTE
+}
+
+internal data class MessageActionBarSpec(
+    val supplementWeight: Float,
+    val primaryWeight: Float,
+    val screenshotWeight: Float,
+    val supplementLabel: String,
+    val primaryLabel: String,
+    val primaryRole: MessageCenterActionRole,
+    val primaryEmphasized: Boolean,
+    val screenshotLabel: String,
+    val actionsLocked: Boolean,
+    val supplementEnabled: Boolean,
+    val primaryEnabled: Boolean,
+    val screenshotEnabled: Boolean
+)
+
+/**
+ * 消息屏底部三键操作栏纯状态规格：
+ * - 三键顺序恒为《补充》《生成回复/停止生成/确认补充》《截屏》，宽度比例严格 `1 : 2 : 1`；
+ * - `capturingScreenshot` 期间整行禁用防连点；`generating` 期间禁用截屏与补充、保留停止生成。
+ */
+internal fun resolveMessageActionBarSpec(
+    hasMessages: Boolean,
+    hasNote: Boolean,
+    editingAdvisorNote: Boolean,
+    generating: Boolean,
+    capturingScreenshot: Boolean,
+    providerReady: Boolean
+): MessageActionBarSpec {
+    val actionsLocked = capturingScreenshot
+    val primaryRole = when {
+        generating -> MessageCenterActionRole.STOP
+        editingAdvisorNote -> MessageCenterActionRole.CONFIRM_NOTE
+        else -> MessageCenterActionRole.GENERATE
+    }
+    val primaryLabel = when (primaryRole) {
+        MessageCenterActionRole.STOP -> "停止生成"
+        MessageCenterActionRole.CONFIRM_NOTE -> "确认补充"
+        MessageCenterActionRole.GENERATE -> "生成回复"
+    }
+    val supplementLabel = when {
+        editingAdvisorNote -> "退出补充"
+        hasNote -> "改补充"
+        else -> "补充"
+    }
+    val supplementEnabled = !actionsLocked
+    val primaryEnabled = when (primaryRole) {
+        MessageCenterActionRole.STOP -> !capturingScreenshot
+        MessageCenterActionRole.CONFIRM_NOTE -> !actionsLocked
+        MessageCenterActionRole.GENERATE -> !actionsLocked && providerReady && hasMessages
+    }
+    val primaryEmphasized = when (primaryRole) {
+        MessageCenterActionRole.STOP -> true
+        MessageCenterActionRole.CONFIRM_NOTE -> true
+        MessageCenterActionRole.GENERATE -> hasMessages
+    }
+    return MessageActionBarSpec(
+        supplementWeight = 1f,
+        primaryWeight = 2f,
+        screenshotWeight = 1f,
+        supplementLabel = supplementLabel,
+        primaryLabel = primaryLabel,
+        primaryRole = primaryRole,
+        primaryEmphasized = primaryEmphasized,
+        screenshotLabel = "截屏",
+        actionsLocked = actionsLocked,
+        supplementEnabled = supplementEnabled,
+        primaryEnabled = primaryEnabled,
+        screenshotEnabled = !actionsLocked && !generating
+    )
+}
+
+internal data class MessageBubbleContentSpec(
+    val mediaKey: String?,
+    val text: String,
+    val summary: String?
+)
+
+/** 解析单条消息气泡的渲染载荷：兼容纯文本、纯截屏图片与图文混合消息，并归一化空摘要。 */
+internal fun resolveMessageBubbleContent(message: CapturedMessage): MessageBubbleContentSpec {
+    val mediaKey = message.mediaKey?.trim()?.takeIf { it.isNotEmpty() }
+    val text = message.text.trim()
+    val summary = message.mediaSummary?.trim()?.takeIf { it.isNotEmpty() }
+    return MessageBubbleContentSpec(
+        mediaKey = mediaKey,
+        text = text,
+        summary = summary
+    )
+}
+
+private val MessageBubbleImageShape = RoundedCornerShape(8.dp)
 
 /** 顶部输入与底部动作区按内容测量，消息列表按内容撑开，超出窗口上限才内部滚动。 */
 @OptIn(ExperimentalFoundationApi::class)
@@ -109,7 +213,8 @@ internal fun FloatingMessagesScreen(
     inputEvents: PanelInputEvents,
     onIntent: (FloatingIntent) -> Unit,
     onOpenAppPage: () -> Unit,
-    resizeHandle: (@Composable () -> Unit)? = null
+    resizeHandle: (@Composable () -> Unit)? = null,
+    onCaptureScreenshot: () -> Unit = {}
 ) {
     // 使用共享契约扩展属性兼容 Editing 与 Results（从回复页滑回消息页时完整保留列表与补充）
     val messages = state.round.roundMessages
@@ -182,7 +287,7 @@ internal fun FloatingMessagesScreen(
     var edgeSpeedPx by remember { mutableFloatStateOf(0f) }
     var pendingSwapFrom by remember { mutableIntStateOf(-1) }
     val currentMessages by rememberUpdatedState(messages)
-    val canReorder by rememberUpdatedState(!state.generating)
+    val canReorder by rememberUpdatedState(!state.generating && !state.capturingScreenshot)
     val edgeZonePx = MessageDrag.EDGE_ZONE_DP * density
 
     val endDrag = {
@@ -268,141 +373,209 @@ internal fun FloatingMessagesScreen(
         enteringEnabled = true
     }
 
-    Column(Modifier.fillMaxWidth(), verticalArrangement = Arrangement.spacedBy(5.dp)) {
-        AnimatedContent(
-            targetState = state.editingAdvisorNote,
-            modifier = Modifier.fillMaxWidth(),
-            transitionSpec = {
-                val enter = fadeIn(tween(LoveBrainMotion.SELECTION_MS, easing = LoveBrainMotion.StandardEasing))
-                val exit = fadeOut(tween(LoveBrainMotion.SELECTION_MS, easing = LoveBrainMotion.StandardEasing))
-                val sizeTransform = SizeTransform { _, _ ->
-                    tween(
-                        durationMillis = LoveBrainMotion.SELECTION_MS,
-                        easing = LoveBrainMotion.StandardEasing
-                    )
-                }
-                (enter togetherWith exit).using(sizeTransform)
-            },
-            label = "message_header_mode"
-        ) { editingNote ->
-            if (editingNote) {
-                AdvisorNoteComposer(state, inputEvents, onIntent)
-            } else {
-                MessageInputRow(state, inputEvents, onIntent)
-            }
-        }
+    val actionsLocked = state.generating || state.capturingScreenshot
+    var previewMediaKey by remember(state.activePerson?.id) { mutableStateOf<String?>(null) }
+    var previewBubbleWidthPx by remember { mutableIntStateOf(0) }
 
-        // 撤销条放在列表外：长按重排按 visibleItemsInfo 的下标直接对消息下标，列表里不能多出一个头部 item
-        AnimatedVisibility(
-            visible = state.pendingMessageRemoval != null,
-            enter = LoveBrainMotion.drawerIn,
-            exit = LoveBrainMotion.drawerOut
-        ) {
-            RemovalUndoRow(onIntent)
-        }
+    BoxWithConstraints(Modifier.fillMaxWidth()) {
+        val previewImageMaxWidth = (maxWidth * 0.56f).coerceIn(120.dp, 176.dp)
+        val previewImageMaxHeight = (maxHeight * 0.50f).coerceIn(120.dp, 240.dp)
 
-        // 自适应高度消息列表：不撑满大空白，有多少条消息撑开多高，超出窗口上限才内部滚动；
-        // 空态仅占一行紧凑提示，不画撑满大框。
-        BoxWithConstraints(
-            Modifier
-                .weight(1f, fill = false)
-                .fillMaxWidth()
-                .testTag(MESSAGE_LIST_CONTAINER_TAG)
-        ) {
-            // 气泡最大宽为行宽的 80%；头像保留后仍按完整行宽计算，长句不顶满整行。
-            val bubbleMaxWidth = maxWidth * 0.8f
-            LazyColumn(
-                Modifier
-                    .fillMaxWidth()
-                    .testTag(FloatingTags.MESSAGE_LIST)
-                    .pointerInput(Unit) {
-                        detectDragGesturesAfterLongPress(
-                            onDragStart = { offset ->
-                                val hit = list.layoutInfo.visibleItemsInfo.firstOrNull { item ->
-                                    offset.y >= item.offset && offset.y < item.offset + item.size
-                                }
-                                val hitId = hit?.key as? String
-                                if (canReorder && hitId != null && hitId.let { id -> currentMessages.any { it.id == id } }) {
-                                    draggedId = hitId
-                                    dragOffsetY = 0f
-                                    edgeSpeedPx = 0f
-                                    pendingSwapFrom = -1
-                                    dragSession++
-                                    LoveBrainHaptics.confirm(hapticView)
-                                }
-                            },
-                            onDrag = { change, amount ->
-                                change.consume()
-                                if (draggedId == null) return@detectDragGesturesAfterLongPress
-                                // 先按手指走：位移原样累加，不等交换
-                                dragOffsetY += amount.y
-                                dragFrame(change.position.y, 0f)
-                            },
-                            onDragEnd = { endDrag() },
-                            onDragCancel = { endDrag() }
+        Column(Modifier.fillMaxWidth(), verticalArrangement = Arrangement.spacedBy(5.dp)) {
+            AnimatedContent(
+                targetState = state.editingAdvisorNote,
+                modifier = Modifier.fillMaxWidth(),
+                transitionSpec = {
+                    val enter = fadeIn(tween(LoveBrainMotion.SELECTION_MS, easing = LoveBrainMotion.StandardEasing))
+                    val exit = fadeOut(tween(LoveBrainMotion.SELECTION_MS, easing = LoveBrainMotion.StandardEasing))
+                    val sizeTransform = SizeTransform { _, _ ->
+                        tween(
+                            durationMillis = LoveBrainMotion.SELECTION_MS,
+                            easing = LoveBrainMotion.StandardEasing
                         )
-                    },
-                state = list,
-                verticalArrangement = Arrangement.spacedBy(4.dp)
+                    }
+                    (enter togetherWith exit).using(sizeTransform)
+                },
+                label = "message_header_mode"
+            ) { editingNote ->
+                if (editingNote) {
+                    AdvisorNoteComposer(state, inputEvents, onIntent)
+                } else {
+                    MessageInputRow(state, inputEvents, onIntent)
+                }
+            }
+
+            // 撤销条放在列表外：长按重排按 visibleItemsInfo 的下标直接对消息下标，列表里不能多出一个头部 item
+            AnimatedVisibility(
+                visible = state.pendingMessageRemoval != null,
+                enter = LoveBrainMotion.drawerIn,
+                exit = LoveBrainMotion.drawerOut
             ) {
-                if (messages.isEmpty()) {
-                    item {
-                        Text(
-                            "暂无消息，在上方输入添加",
-                            Modifier
-                                .fillMaxWidth()
-                                .padding(horizontal = 6.dp, vertical = 4.dp),
-                            style = PanelLabel,
-                            color = LoveBrainTheme.colors.textSecondary,
-                            maxLines = 1,
-                            overflow = TextOverflow.Ellipsis
-                        )
-                    }
-                }
-                items(messages, key = { it.id }) { message ->
-                    val isDragged = draggedId == message.id
-                    val shouldPlayEnter = if (enteringEnabled && seenMessageIds[message.id] != true) {
-                        seenMessageIds[message.id] = true
-                        val firstTime = animatedMessageIds[message.id] != true
-                        if (firstTime) animatedMessageIds[message.id] = true
-                        firstTime
-                    } else {
-                        false
-                    }
-                    MessageBubble(
-                        message = message,
-                        selfProfile = state.selfProfile,
-                        person = state.activePerson,
-                        bubbleMaxWidth = bubbleMaxWidth,
-                        enabled = !state.generating && draggedId == null,
-                        isDragged = isDragged,
-                        draggedOffsetY = { dragOffsetY },
-                        playEnter = shouldPlayEnter,
-                        onIntent = onIntent,
-                        modifier = if (isDragged) Modifier.zIndex(1f) else Modifier.animateItemPlacement()
+                RemovalUndoRow(onIntent)
+            }
+
+            // 截屏失败 / 权限阻断等即时轻提示（与 PanelNotice 同风格，不抢焦点）
+            AnimatedVisibility(
+                visible = state.lastError != null,
+                enter = fadeIn(tween(LoveBrainMotion.SELECTION_MS, easing = LoveBrainMotion.StandardEasing)),
+                exit = fadeOut(tween(LoveBrainMotion.EXIT_MS, easing = LoveBrainMotion.StandardEasing))
+            ) {
+                state.lastError?.let { errorText ->
+                    MessageErrorNotice(
+                        text = errorText,
+                        onDismiss = { onIntent(FloatingIntent.DismissError) }
                     )
                 }
             }
+
+            // 自适应高度消息列表：不撑满大空白，有多少条消息撑开多高，超出窗口上限才内部滚动；
+            // 空态仅占一行紧凑提示，不画撑满大框。
+            BoxWithConstraints(
+                Modifier
+                    .weight(1f, fill = false)
+                    .fillMaxWidth()
+                    .testTag(MESSAGE_LIST_CONTAINER_TAG)
+            ) {
+                // 气泡最大宽为行宽的 80%；头像保留后仍按完整行宽计算，长句不顶满整行。
+                val bubbleMaxWidth = maxWidth * 0.8f
+                LazyColumn(
+                    Modifier
+                        .fillMaxWidth()
+                        .testTag(FloatingTags.MESSAGE_LIST)
+                        .pointerInput(Unit) {
+                            detectDragGesturesAfterLongPress(
+                                onDragStart = { offset ->
+                                    val hit = list.layoutInfo.visibleItemsInfo.firstOrNull { item ->
+                                        offset.y >= item.offset && offset.y < item.offset + item.size
+                                    }
+                                    val hitId = hit?.key as? String
+                                    if (canReorder && hitId != null && hitId.let { id -> currentMessages.any { it.id == id } }) {
+                                        draggedId = hitId
+                                        dragOffsetY = 0f
+                                        edgeSpeedPx = 0f
+                                        pendingSwapFrom = -1
+                                        dragSession++
+                                        LoveBrainHaptics.confirm(hapticView)
+                                    }
+                                },
+                                onDrag = { change, amount ->
+                                    change.consume()
+                                    if (draggedId == null) return@detectDragGesturesAfterLongPress
+                                    // 先按手指走：位移原样累加，不等交换
+                                    dragOffsetY += amount.y
+                                    dragFrame(change.position.y, 0f)
+                                },
+                                onDragEnd = { endDrag() },
+                                onDragCancel = { endDrag() }
+                            )
+                        },
+                    state = list,
+                    verticalArrangement = Arrangement.spacedBy(4.dp)
+                ) {
+                    if (messages.isEmpty()) {
+                        item {
+                            Text(
+                                "暂无消息，在上方输入或点击截屏添加",
+                                Modifier
+                                    .fillMaxWidth()
+                                    .padding(horizontal = 6.dp, vertical = 4.dp),
+                                style = PanelLabel,
+                                color = LoveBrainTheme.colors.textSecondary,
+                                maxLines = 1,
+                                overflow = TextOverflow.Ellipsis
+                            )
+                        }
+                    }
+                    items(messages, key = { it.id }) { message ->
+                        val isDragged = draggedId == message.id
+                        val shouldPlayEnter = if (enteringEnabled && seenMessageIds[message.id] != true) {
+                            seenMessageIds[message.id] = true
+                            val firstTime = animatedMessageIds[message.id] != true
+                            if (firstTime) animatedMessageIds[message.id] = true
+                            firstTime
+                        } else {
+                            false
+                        }
+                        MessageBubble(
+                            message = message,
+                            selfProfile = state.selfProfile,
+                            person = state.activePerson,
+                            bubbleMaxWidth = bubbleMaxWidth,
+                            imageMaxWidth = previewImageMaxWidth,
+                            imageMaxHeight = previewImageMaxHeight,
+                            enabled = !actionsLocked && draggedId == null,
+                            isDragged = isDragged,
+                            draggedOffsetY = { dragOffsetY },
+                            playEnter = shouldPlayEnter,
+                            onIntent = onIntent,
+                            onPreviewMedia = { key, widthPx ->
+                                previewBubbleWidthPx = widthPx
+                                previewMediaKey = key
+                            },
+                            modifier = if (isDragged) Modifier.zIndex(1f) else Modifier.animateItemPlacement()
+                        )
+                    }
+                }
+            }
+
+            // 补充小字：仅在非空且非编辑态时紧贴在底部操作栏正上方，未填时零占位
+            AnimatedVisibility(
+                visible = note.isNotBlank() && !state.editingAdvisorNote,
+                enter = fadeIn(tween(LoveBrainMotion.SELECTION_MS, easing = LoveBrainMotion.StandardEasing)),
+                exit = fadeOut(tween(LoveBrainMotion.EXIT_MS, easing = LoveBrainMotion.StandardEasing))
+            ) {
+                AdvisorNote(note, !actionsLocked, onIntent)
+            }
+
+            MessageActionBar(
+                state = state,
+                hasMessages = messages.isNotEmpty(),
+                hasNote = note.isNotBlank(),
+                onIntent = onIntent,
+                onOpenAppPage = onOpenAppPage,
+                onCaptureScreenshot = onCaptureScreenshot,
+                resizeHandle = resizeHandle
+            )
         }
 
-        // 补充小字：仅在非空且非编辑态时紧贴在底部操作栏正上方，未填时零占位
-        AnimatedVisibility(
-            visible = note.isNotBlank() && !state.editingAdvisorNote,
-            enter = fadeIn(tween(LoveBrainMotion.SELECTION_MS, easing = LoveBrainMotion.StandardEasing)),
-            exit = fadeOut(tween(LoveBrainMotion.EXIT_MS, easing = LoveBrainMotion.StandardEasing))
-        ) {
-            AdvisorNote(note, !state.generating, onIntent)
+        // 纯 Compose 灯箱挂在未裁剪的外层 Box，全屏覆盖且严禁使用 AlertDialog
+        previewMediaKey?.let { activeKey ->
+            val liveMessage = messages.firstOrNull { it.mediaKey == activeKey }
+            if (liveMessage != null) {
+                val density = LocalDensity.current
+                val summary = liveMessage.mediaSummary?.trim()?.takeIf { it.isNotEmpty() }
+                val thumbnailSlot: (@Composable () -> Unit)? = if (previewBubbleWidthPx > 0) {
+                    {
+                        val thumbWidth = with(density) { previewBubbleWidthPx.toDp() }
+                        val thumbHeight = (thumbWidth * 0.75f).coerceIn(84.dp, previewImageMaxHeight)
+                        PrivateChatThumbnail(
+                            mediaKey = activeKey,
+                            contentDescription = "聊天图片预览",
+                            modifier = Modifier.size(width = thumbWidth, height = thumbHeight)
+                        )
+                    }
+                } else {
+                    null
+                }
+                PrivateChatLightbox(
+                    mediaKey = activeKey,
+                    summary = summary,
+                    onDismiss = { previewMediaKey = null },
+                    thumbnail = thumbnailSlot
+                )
+            } else {
+                previewMediaKey = null
+            }
         }
-
-        MessageActionBar(state, messages.isNotEmpty(), note.isNotBlank(), onIntent, onOpenAppPage, resizeHandle)
     }
 }
 
 /**
- * 底部 2.5 : 7.5 紧凑贴底操作栏 + 最右侧贴边收纳 `//` 缩放手柄。
+ * 底部严格 `1 : 2 : 1` 三键紧凑贴底操作栏《补充》《生成回复》《截屏》 + 最右侧贴边收纳 `//` 缩放手柄。
  *
- * 左侧次级按钮为「补充 / 退出补充 / 改补充」，右侧主按钮互斥复用「生成回复 / 停止生成 / 确认补充」；
- * 供应商未就绪时主操作区显示 [ProviderMissing]，避免画点了没反应的假入口，同时保留右下角缩放手柄。
+ * 左侧次级按钮为「补充 / 退出补充 / 改补充」，中间主按钮互斥复用「生成回复 / 停止生成 / 确认补充」，
+ * 右侧按钮为「截屏」；截屏进行中（`state.capturingScreenshot`）三键全部禁用防连点，不抢宿主焦点。
+ * 供应商未就绪时保留三键布局与截屏采集能力，仅禁用「生成回复」并提示去主应用配置。
  */
 @Composable
 private fun MessageActionBar(
@@ -411,104 +584,228 @@ private fun MessageActionBar(
     hasNote: Boolean,
     onIntent: (FloatingIntent) -> Unit,
     onOpenAppPage: () -> Unit,
+    onCaptureScreenshot: () -> Unit,
     resizeHandle: (@Composable () -> Unit)? = null
 ) {
-    if (!state.providerReady && !state.generating && !state.editingAdvisorNote) {
+    val hapticView = LocalView.current
+    val spec = resolveMessageActionBarSpec(
+        hasMessages = hasMessages,
+        hasNote = hasNote,
+        editingAdvisorNote = state.editingAdvisorNote,
+        generating = state.generating,
+        capturingScreenshot = state.capturingScreenshot,
+        providerReady = state.providerReady
+    )
+    val primaryTag = when (spec.primaryRole) {
+        MessageCenterActionRole.STOP -> MESSAGE_STOP_TAG
+        MessageCenterActionRole.CONFIRM_NOTE -> MESSAGE_CONFIRM_NOTE_TAG
+        MessageCenterActionRole.GENERATE -> MESSAGE_GENERATE_TAG
+    }
+    Column(Modifier.fillMaxWidth(), verticalArrangement = Arrangement.spacedBy(4.dp)) {
+        AnimatedVisibility(
+            visible = !state.providerReady && !state.generating && !state.editingAdvisorNote,
+            enter = fadeIn(tween(LoveBrainMotion.SELECTION_MS, easing = LoveBrainMotion.StandardEasing)),
+            exit = fadeOut(tween(LoveBrainMotion.EXIT_MS, easing = LoveBrainMotion.StandardEasing))
+        ) {
+            val palette = LoveBrainTheme.colors
+            val surfaceAlpha = LocalPanelSurfaceAlpha.current
+            val shape = RoundedCornerShape(MotionTokens.RadiusSm)
+            Row(
+                Modifier
+                    .fillMaxWidth()
+                    .background(panelSurfaceColor(palette.soft, surfaceAlpha), shape)
+                    .border(1.dp, panelBorderColor(palette.line, surfaceAlpha), shape)
+                    .padding(start = 8.dp, end = 4.dp, top = 2.dp, bottom = 2.dp),
+                verticalAlignment = Alignment.CenterVertically,
+                horizontalArrangement = Arrangement.spacedBy(4.dp)
+            ) {
+                Text(
+                    "尚未配置模型供应商",
+                    Modifier.weight(1f),
+                    style = PanelMicro,
+                    color = palette.textSecondary,
+                    maxLines = 1,
+                    overflow = TextOverflow.Ellipsis
+                )
+                PanelAction(
+                    "去配置",
+                    onClick = onOpenAppPage,
+                    modifier = Modifier.testTag(FloatingTags.PROVIDERS),
+                    primary = true,
+                    enabled = !spec.actionsLocked,
+                    height = 24.dp,
+                    horizontalPadding = 8.dp
+                )
+            }
+        }
         Row(
             Modifier.fillMaxWidth(),
-            verticalAlignment = Alignment.Bottom,
+            verticalAlignment = Alignment.CenterVertically,
             horizontalArrangement = Arrangement.spacedBy(4.dp)
         ) {
-            Box(Modifier.weight(1f)) {
-                ProviderMissing(onOpenAppPage)
+            PanelAction(
+                spec.supplementLabel,
+                onClick = {
+                    LoveBrainHaptics.threshold(hapticView)
+                    onIntent(FloatingIntent.SetEditingAdvisorNote(!state.editingAdvisorNote))
+                },
+                modifier = Modifier
+                    .weight(spec.supplementWeight)
+                    .testTag(MESSAGE_SUPPLEMENT_TAG),
+                primary = false,
+                fillWidth = true,
+                enabled = spec.supplementEnabled,
+                selected = state.editingAdvisorNote,
+                height = 34.dp,
+                horizontalPadding = 6.dp
+            ) { textColor ->
+                AnimatedContent(
+                    targetState = spec.supplementLabel,
+                    transitionSpec = {
+                        fadeIn(tween(LoveBrainMotion.SELECTION_MS, easing = LoveBrainMotion.StandardEasing)) togetherWith
+                            fadeOut(tween(LoveBrainMotion.EXIT_MS, easing = LoveBrainMotion.StandardEasing))
+                    },
+                    label = "supplement_action_label"
+                ) { shownLabel ->
+                    Text(
+                        shownLabel,
+                        style = PanelLabel,
+                        color = textColor,
+                        maxLines = 1,
+                        overflow = TextOverflow.Ellipsis
+                    )
+                }
+            }
+            PanelAction(
+                spec.primaryLabel,
+                onClick = {
+                    LoveBrainHaptics.threshold(hapticView)
+                    val intent = when (spec.primaryRole) {
+                        MessageCenterActionRole.STOP -> FloatingIntent.StopGeneration
+                        MessageCenterActionRole.CONFIRM_NOTE -> FloatingIntent.ConfirmAdvisorNote
+                        MessageCenterActionRole.GENERATE -> FloatingIntent.GenerateReply
+                    }
+                    onIntent(intent)
+                },
+                modifier = Modifier
+                    .weight(spec.primaryWeight)
+                    .testTag(primaryTag),
+                primary = spec.primaryEmphasized,
+                fillWidth = true,
+                enabled = spec.primaryEnabled,
+                height = 34.dp
+            ) { textColor ->
+                AnimatedContent(
+                    targetState = spec.primaryLabel,
+                    transitionSpec = {
+                        fadeIn(tween(LoveBrainMotion.SELECTION_MS, easing = LoveBrainMotion.StandardEasing)) togetherWith
+                            fadeOut(tween(LoveBrainMotion.EXIT_MS, easing = LoveBrainMotion.StandardEasing))
+                    },
+                    label = "primary_action_label"
+                ) { shownLabel ->
+                    Text(
+                        shownLabel,
+                        style = PanelLabel,
+                        color = textColor,
+                        maxLines = 1,
+                        overflow = TextOverflow.Ellipsis
+                    )
+                }
+            }
+            PanelAction(
+                spec.screenshotLabel,
+                onClick = {
+                    if (spec.screenshotEnabled) {
+                        LoveBrainHaptics.threshold(hapticView)
+                        onCaptureScreenshot()
+                    }
+                },
+                modifier = Modifier
+                    .weight(spec.screenshotWeight)
+                    .testTag(MESSAGE_SCREENSHOT_TAG),
+                primary = false,
+                outlined = true,
+                fillWidth = true,
+                enabled = spec.screenshotEnabled,
+                height = 34.dp,
+                horizontalPadding = 6.dp
+            ) { textColor ->
+                Row(
+                    horizontalArrangement = Arrangement.spacedBy(3.dp),
+                    verticalAlignment = Alignment.CenterVertically
+                ) {
+                    Icon(
+                        imageVector = LbIcons.Screenshot,
+                        contentDescription = null,
+                        modifier = Modifier.size(13.dp),
+                        tint = textColor
+                    )
+                    Text(
+                        spec.screenshotLabel,
+                        style = PanelLabel,
+                        color = textColor,
+                        maxLines = 1,
+                        overflow = TextOverflow.Ellipsis
+                    )
+                }
             }
             resizeHandle?.invoke()
         }
-        return
     }
+}
+
+/** 消息屏紧凑错误提示条：与 [PanelNotice] 同风格，点击右侧关闭触发 [FloatingIntent.DismissError]。 */
+@Composable
+private fun MessageErrorNotice(
+    text: String,
+    onDismiss: () -> Unit
+) {
+    val palette = LoveBrainTheme.colors
+    val surfaceAlpha = LocalPanelSurfaceAlpha.current
+    val shape = RoundedCornerShape(MotionTokens.RadiusSm)
     Row(
-        Modifier.fillMaxWidth(),
+        Modifier
+            .fillMaxWidth()
+            .background(panelSurfaceColor(palette.soft, surfaceAlpha), shape)
+            .border(1.dp, panelBorderColor(palette.error.copy(alpha = 0.55f), surfaceAlpha), shape)
+            .padding(start = 8.dp, end = 4.dp, top = 3.dp, bottom = 3.dp)
+            .semantics { liveRegion = LiveRegionMode.Polite },
         verticalAlignment = Alignment.CenterVertically,
         horizontalArrangement = Arrangement.spacedBy(4.dp)
     ) {
-        val supplementLabel = when {
-            state.editingAdvisorNote -> "退出补充"
-            hasNote -> "改补充"
-            else -> "补充"
-        }
-        PanelAction(
-            supplementLabel,
-            onClick = { onIntent(FloatingIntent.SetEditingAdvisorNote(!state.editingAdvisorNote)) },
+        Icon(
+            imageVector = LbIcons.Info,
+            contentDescription = null,
+            modifier = Modifier.size(13.dp),
+            tint = palette.error
+        )
+        Text(
+            text = text,
+            modifier = Modifier.weight(1f),
+            style = PanelMicro,
+            color = palette.textPrimary,
+            maxLines = 2,
+            overflow = TextOverflow.Ellipsis
+        )
+        Box(
             modifier = Modifier
-                .weight(2.5f)
-                .testTag(MESSAGE_SUPPLEMENT_TAG),
-            primary = false,
-            fillWidth = true,
-            enabled = !state.generating,
-            selected = state.editingAdvisorNote,
-            height = 34.dp,
-            horizontalPadding = 6.dp
-        ) { textColor ->
-            AnimatedContent(
-                targetState = supplementLabel,
-                transitionSpec = {
-                    fadeIn(tween(LoveBrainMotion.SELECTION_MS, easing = LoveBrainMotion.StandardEasing)) togetherWith
-                        fadeOut(tween(LoveBrainMotion.EXIT_MS, easing = LoveBrainMotion.StandardEasing))
-                },
-                label = "supplement_action_label"
-            ) { shownLabel ->
-                Text(
-                    shownLabel,
-                    style = PanelLabel,
-                    color = textColor,
-                    maxLines = 1,
-                    overflow = TextOverflow.Ellipsis
+                .size(22.dp)
+                .clip(CircleShape)
+                .clickable(
+                    role = Role.Button,
+                    onClickLabel = "关闭提示",
+                    onClick = onDismiss
                 )
-            }
+                .semantics { contentDescription = "关闭提示" },
+            contentAlignment = Alignment.Center
+        ) {
+            Icon(
+                imageVector = LbIcons.Close,
+                contentDescription = null,
+                modifier = Modifier.size(12.dp),
+                tint = palette.textSecondary
+            )
         }
-        val (primaryLabel, primaryIntent, primaryVisualEmphasis) = when {
-            state.generating -> Triple("停止生成", FloatingIntent.StopGeneration, true)
-            state.editingAdvisorNote -> Triple("确认补充", FloatingIntent.ConfirmAdvisorNote, true)
-            else -> Triple("生成回复", FloatingIntent.GenerateReply, hasMessages)
-        }
-        val primaryTag = when {
-            state.generating -> MESSAGE_STOP_TAG
-            state.editingAdvisorNote -> MESSAGE_CONFIRM_NOTE_TAG
-            else -> MESSAGE_GENERATE_TAG
-        }
-        PanelAction(
-            primaryLabel,
-            onClick = { onIntent(primaryIntent) },
-            modifier = Modifier
-                .weight(7.5f)
-                .testTag(primaryTag),
-            primary = primaryVisualEmphasis,
-            fillWidth = true,
-            enabled = when {
-                state.generating -> true
-                state.editingAdvisorNote -> true
-                else -> hasMessages
-            },
-            height = 34.dp
-        ) { textColor ->
-            AnimatedContent(
-                targetState = primaryLabel,
-                transitionSpec = {
-                    fadeIn(tween(LoveBrainMotion.SELECTION_MS, easing = LoveBrainMotion.StandardEasing)) togetherWith
-                        fadeOut(tween(LoveBrainMotion.EXIT_MS, easing = LoveBrainMotion.StandardEasing))
-                },
-                label = "primary_action_label"
-            ) { shownLabel ->
-                Text(
-                    shownLabel,
-                    style = PanelLabel,
-                    color = textColor,
-                    maxLines = 1,
-                    overflow = TextOverflow.Ellipsis
-                )
-            }
-        }
-        resizeHandle?.invoke()
     }
 }
 
@@ -582,12 +879,12 @@ private fun MessageInputRow(
         onChange = { onIntent(FloatingIntent.UpdateInputDraft(it)) },
         actionLabel = "添加消息",
         onAction = { onIntent(FloatingIntent.AddManualMessage()) },
-        enabled = !state.generating,
-        actionEnabled = !state.generating,
+        enabled = !state.generating && !state.capturingScreenshot,
+        actionEnabled = !state.generating && !state.capturingScreenshot,
         supplement = false,
         actionIcon = LbIcons.FloatingPlus,
         actionPrimary = true,
-        actionEmphasized = !state.generating && state.inputDraft.isNotBlank(),
+        actionEmphasized = !state.generating && !state.capturingScreenshot && state.inputDraft.isNotBlank(),
         onImeDone = null,
         maxLines = 3
     )
@@ -613,7 +910,7 @@ private fun AdvisorNoteComposer(
         inputEvents = inputEvents,
         onChange = { onIntent(FloatingIntent.UpdateAdvisorNoteDraft(it)) },
         modifier = Modifier.fillMaxWidth(),
-        enabled = !state.generating,
+        enabled = !state.generating && !state.capturingScreenshot,
         maxLines = 3,
         supplement = false,
         onImeDone = null,
@@ -636,7 +933,7 @@ private fun AdvisorNoteComposer(
                         .size(24.dp)
                         .clip(CircleShape)
                         .clickable(
-                            enabled = !state.generating,
+                            enabled = !state.generating && !state.capturingScreenshot,
                             interactionSource = clearInteraction,
                             indication = null,
                             role = Role.Button,
@@ -665,7 +962,8 @@ private fun AdvisorNoteComposer(
 }
 
 /**
- * 单条消息气泡：支持点击头像切换归属、水平轻滑（切归属 / 删除）与长按竖向拖拽重排。
+ * 单条消息气泡：支持纯文本、带 `mediaKey` 的截屏图片与图文混合展示；
+ * 保留点击头像切换归属、水平轻滑（切归属 / 删除）与长按竖向拖拽重排。
  * 长按重排进行中（`isDragged` 或 `!enabled`）禁用水平轻滑，两套手势互不干扰。
  */
 @Composable
@@ -674,11 +972,14 @@ private fun MessageBubble(
     selfProfile: UserProfile?,
     person: PersonSummary?,
     bubbleMaxWidth: Dp,
+    imageMaxWidth: Dp,
+    imageMaxHeight: Dp,
     enabled: Boolean,
     isDragged: Boolean,
     draggedOffsetY: () -> Float,
     playEnter: Boolean,
     onIntent: (FloatingIntent) -> Unit,
+    onPreviewMedia: (mediaKey: String, bubbleWidthPx: Int) -> Unit,
     modifier: Modifier = Modifier
 ) {
     val palette = LoveBrainTheme.colors
@@ -785,12 +1086,15 @@ private fun MessageBubble(
             selfProfile = selfProfile,
             person = person,
             bubbleMaxWidth = bubbleMaxWidth,
+            imageMaxWidth = imageMaxWidth,
+            imageMaxHeight = imageMaxHeight,
             enabled = enabled,
             shape = shape,
             bubbleColor = bubbleColor,
             bubbleBorder = bubbleBorder,
             bubbleInk = bubbleInk,
             onIntent = onIntent,
+            onPreviewMedia = onPreviewMedia,
             rowModifier = rowModifier
         )
     }
@@ -803,14 +1107,24 @@ private fun MessageBubbleRowContent(
     selfProfile: UserProfile?,
     person: PersonSummary?,
     bubbleMaxWidth: Dp,
+    imageMaxWidth: Dp,
+    imageMaxHeight: Dp,
     enabled: Boolean,
     shape: RoundedCornerShape,
     bubbleColor: Color,
     bubbleBorder: Color,
     bubbleInk: Color,
     onIntent: (FloatingIntent) -> Unit,
+    onPreviewMedia: (mediaKey: String, bubbleWidthPx: Int) -> Unit,
     rowModifier: Modifier
 ) {
+    val palette = LoveBrainTheme.colors
+    val content = resolveMessageBubbleContent(message)
+    val mediaKey = content.mediaKey
+    val thumbInteraction = remember(message.id, mediaKey) { MutableInteractionSource() }
+    val thumbPressScale by panelPressScale(thumbInteraction)
+    var thumbBoxWidthPx by remember(message.id, mediaKey) { mutableIntStateOf(0) }
+
     // 对方的行是 [头像][气泡]，我方的行是 [气泡][我的头像]；无裸露删除图标，靠左右滑或点头像操作。
     Row(
         rowModifier,
@@ -827,15 +1141,68 @@ private fun MessageBubbleRowContent(
                 modifier = Modifier.testTag(MESSAGE_AVATAR_TAG_PREFIX + message.id)
             )
         }
-        Box(
-            Modifier
+        Column(
+            modifier = Modifier
                 .widthIn(max = bubbleMaxWidth)
+                .onSizeChanged { thumbBoxWidthPx = it.width }
                 .testTag(MESSAGE_BUBBLE_TAG_PREFIX + message.id)
                 .background(bubbleColor, shape)
                 .border(1.dp, bubbleBorder, shape)
-                .padding(horizontal = 8.dp, vertical = 5.dp)
+                .padding(horizontal = 8.dp, vertical = 5.dp),
+            verticalArrangement = Arrangement.spacedBy(4.dp)
         ) {
-            Text(message.text, style = PanelLabel.copy(fontSize = 13.sp, lineHeight = 20.sp), color = bubbleInk)
+            if (mediaKey != null) {
+                Box(
+                    modifier = Modifier
+                        .widthIn(max = imageMaxWidth)
+                        .heightIn(max = imageMaxHeight)
+                        .graphicsLayer {
+                            scaleX = thumbPressScale
+                            scaleY = thumbPressScale
+                        }
+                        .clip(MessageBubbleImageShape)
+                        .background(panelSurfaceColor(palette.soft, LocalPanelSurfaceAlpha.current))
+                        .border(1.dp, panelBorderColor(bubbleBorder, LocalPanelSurfaceAlpha.current), MessageBubbleImageShape)
+                        .clickable(
+                            enabled = enabled,
+                            interactionSource = thumbInteraction,
+                            indication = null,
+                            role = Role.Button,
+                            onClickLabel = "查看大图",
+                            onClick = { onPreviewMedia(mediaKey, thumbBoxWidthPx) }
+                        )
+                ) {
+                    PrivateChatThumbnail(
+                        mediaKey = mediaKey,
+                        contentDescription = if (content.text.isNotEmpty()) content.text else "聊天图片",
+                        modifier = Modifier
+                            .widthIn(max = imageMaxWidth)
+                            .heightIn(max = imageMaxHeight),
+                        contentScale = ContentScale.Fit,
+                        onClick = if (enabled) {
+                            { onPreviewMedia(mediaKey, thumbBoxWidthPx) }
+                        } else {
+                            null
+                        }
+                    )
+                }
+            }
+            if (content.text.isNotEmpty()) {
+                Text(
+                    text = content.text,
+                    style = PanelLabel.copy(fontSize = 13.sp, lineHeight = 20.sp),
+                    color = bubbleInk
+                )
+            }
+            if (content.summary != null) {
+                Text(
+                    text = content.summary,
+                    style = PanelMicro,
+                    color = bubbleInk.copy(alpha = 0.76f),
+                    maxLines = 2,
+                    overflow = TextOverflow.Ellipsis
+                )
+            }
         }
         if (mine) {
             MessageAvatar(
