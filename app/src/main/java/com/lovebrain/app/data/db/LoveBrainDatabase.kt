@@ -21,7 +21,7 @@ import androidx.sqlite.db.SupportSQLiteDatabase
         GuideCacheEntity::class,
         UserProfileEntity::class
     ],
-    version = 2,
+    version = 3,
     exportSchema = true
 )
 abstract class LoveBrainDatabase : RoomDatabase() {
@@ -41,10 +41,16 @@ abstract class LoveBrainDatabase : RoomDatabase() {
                 db.execSQL("ALTER TABLE supplements ADD COLUMN factsPendingToken TEXT DEFAULT ''")
             }
         }
+        internal val MIGRATION_2_3 = object : Migration(2, 3) {
+            override fun migrate(db: SupportSQLiteDatabase) {
+                db.execSQL("ALTER TABLE chat_messages ADD COLUMN mediaPath TEXT DEFAULT NULL")
+                db.execSQL("ALTER TABLE chat_messages ADD COLUMN mediaSummary TEXT DEFAULT NULL")
+            }
+        }
 
         fun create(context: Context): LoveBrainDatabase =
             Room.databaseBuilder(context.applicationContext, LoveBrainDatabase::class.java, DB_NAME)
-                .addMigrations(MIGRATION_1_2)
+                .addMigrations(MIGRATION_1_2, MIGRATION_2_3)
                 .build()
     }
 }

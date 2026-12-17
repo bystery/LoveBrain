@@ -83,6 +83,7 @@ class RoomKnowledgeRepository(
 
     private companion object {
         const val MANUAL_RECORD_LIMIT = 200
+        const val CHAT_MEDIA_SUMMARY_LIMIT = 500
     }
 
     override fun observeSnapshot(): Flow<KnowledgeSnapshot> =
@@ -281,13 +282,40 @@ class RoomKnowledgeRepository(
     override suspend fun deletePerson(id: PersonId): CommitResult = safeCommit {
         val removed = db.withTransaction {
             val person = db.personDao().getById(id.value) ?: return@withTransaction emptyList()
-            val keys = listOfNotNull(person.photoPath)
+            // 聊天图片键必须在级联删行前读出；discardUnreferenced 会再按库内引用二次确认后才删文件。
+            val chatMedia = db.chatDao().getForPerson(person.id).mapNotNull { it.mediaPath }
+            val keys = listOfNotNull(person.photoPath) + chatMedia
             db.usageEventDao().anonymizeForPerson(id.value, "已删除人物")
             db.activityDao().deleteForPerson(id.value)
             db.personDao().deleteById(id.value)
             keys
         }
         if (removed.isNotEmpty()) media?.discardUnreferenced(removed)
+    }
+
+    /**
+     * 删除单个已归档轮次并回收其聊天图片引用；轮次不存在时视为空操作成功。
+     * 删后按剩余行重算互动趋势/比例，并把 archivedRoundCount 校准为实际剩余轮数（而非盲目 -1）。
+     * 媒体回收与 [deletePerson] 同理：事务内先取键、提交后按库内引用确认再删文件。
+     */
+    suspend fun deleteChatRound(personId: PersonId, roundId: RoundId): CommitResult = safeCommit {
+        val mediaKeys = db.withTransaction {
+            val person = db.personDao().getById(personId.value)
+                ?: throw IllegalStateException("人物不存在")
+            val keys = db.chatDao().roundMediaKeys(person.id, roundId.value)
+            if (db.chatDao().deleteRound(person.id, roundId.value) == 0) return@withTransaction emptyList<String>()
+            val remainingRows = db.chatDao().getForPerson(person.id)
+            db.personDao().upsert(
+                person.copy(
+                    archivedRoundCount = remainingRows.map { it.roundId }.distinct().size,
+                    trendJson = json.encodeToString(computeLocalTrend(remainingRows)),
+                    ratio = computeLocalRatio(remainingRows),
+                    updatedAtMillis = clock.epochMs()
+                )
+            )
+            keys
+        }
+        if (mediaKeys.isNotEmpty()) media?.discardUnreferenced(mediaKeys)
     }
 
     override suspend fun updateObservation(
@@ -569,8 +597,17 @@ class RoomKnowledgeRepository(
 
             val rows = mutableListOf<ChatMessageEntity>()
             var seq = 0L
+            // 媒体键与摘要由调用方（悬浮窗 VM）按 image_summaries 顺序回填进 CapturedMessage 后原样落库。
+            val mediaMessages = capturedMessages.filter { it.hasMedia }
+            require(mediaMessages.all { PrivateMediaKey.isChatMedia(it.mediaKey ?: error("hasMedia 但 mediaKey 为空")) }) {
+                "聊天图片标识不合法"
+            }
+            require(mediaMessages.all { (it.mediaSummary?.length ?: 0) <= CHAT_MEDIA_SUMMARY_LIMIT }) {
+                "聊天图片摘要过长"
+            }
             capturedMessages.forEach { msg ->
-                if (msg.text.isNotBlank()) {
+                // 纯截图消息（无文字）也必须落行，否则图片引用会静默丢失。
+                if (msg.text.isNotBlank() || msg.hasMedia) {
                     rows.add(
                         ChatMessageEntity(
                             id = "${round.roundId.value}_m_${seq++}",
@@ -579,7 +616,9 @@ class RoomKnowledgeRepository(
                             role = msg.role.name,
                             text = msg.text.trim(),
                             epochMillis = now + seq,
-                            dayKey = dayKey
+                            dayKey = dayKey,
+                            mediaPath = msg.mediaKey,
+                            mediaSummary = msg.mediaSummary
                         )
                     )
                 }
@@ -622,8 +661,7 @@ class RoomKnowledgeRepository(
         if (all.isEmpty()) return emptyList()
         val recentRoundIds = all.map { it.roundId }.distinct().takeLast(maxRounds).toSet()
         return all.filter { it.roundId in recentRoundIds }.map { msg ->
-            val speaker = if (msg.role == MessageRole.SELF.name) "USER" else "PARTNER"
-            "$speaker: ${msg.text}"
+            msg.promptLine(if (msg.role == MessageRole.SELF.name) "USER" else "PARTNER")
         }
     }
 
@@ -709,7 +747,16 @@ class RoomKnowledgeRepository(
     }
 
     private fun ChatMessageEntity.asPromptEvent(): String =
-        "[$dayKey] ${if (role == MessageRole.SELF.name) "USER" else "PARTNER"}: $text"
+        "[$dayKey] ${promptLine(if (role == MessageRole.SELF.name) "USER" else "PARTNER")}"
+
+    /** 近期 historyLines 与 04/05 后台事件共用的单行格式；带图消息追加 [图片/表情: 摘要]。 */
+    private fun ChatMessageEntity.promptLine(speaker: String): String {
+        val media = if (mediaPath == null) "" else {
+            val summary = mediaSummary?.trim().orEmpty()
+            if (summary.isEmpty()) " [图片/表情]" else " [图片/表情: $summary]"
+        }
+        return "$speaker: $text$media"
+    }
 
     private fun SupplementEntity.asPromptEvent(): String =
         "[$date] 线下补充(${SupplementKind.fromWire(kind).label}): $text"
@@ -1004,7 +1051,9 @@ class RoomKnowledgeRepository(
         role = MessageRole.valueOf(role),
         text = text,
         epochMillis = epochMillis,
-        dayKey = dayKey
+        dayKey = dayKey,
+        mediaKey = mediaPath,
+        mediaSummary = mediaSummary
     )
 
     private fun UserProfileEntity.exportRecord() = ExportedUserProfile(
@@ -1130,7 +1179,9 @@ class RoomKnowledgeRepository(
                             role = message.role.name,
                             text = message.text,
                             epochMillis = message.epochMillis,
-                            dayKey = message.dayKey
+                            dayKey = message.dayKey,
+                            mediaPath = message.mediaKey,
+                            mediaSummary = message.mediaSummary
                         )
                     })
                 }
@@ -1187,10 +1238,17 @@ class RoomKnowledgeRepository(
             require(archivedRoundCount >= 0 && (updatedAtMillis == null || updatedAtMillis >= 0L)) {
                 "${prefix}归档计数或更新时间无效"
             }
+            // 纯截图消息允许 text 为空（有媒体键即可），否则自家导出的备份无法再导入。
             require(chatMessages.all {
                 it.personId.value == id && it.id.isNotBlank() && it.roundId.value.isNotBlank() &&
-                    it.text.isNotBlank() && it.dayKey.isNotBlank()
+                    (it.text.isNotBlank() || it.mediaKey != null) && it.dayKey.isNotBlank()
             }) { "${prefix}聊天记录字段不完整" }
+            require(chatMessages.all { it.mediaKey == null || PrivateMediaKey.isChatMedia(it.mediaKey) }) {
+                "${prefix}聊天图片标识不合法"
+            }
+            require(chatMessages.all { (it.mediaSummary?.length ?: 0) <= CHAT_MEDIA_SUMMARY_LIMIT }) {
+                "${prefix}聊天图片摘要过长"
+            }
             require(lifeItems.orEmpty().all { it.id.isNotBlank() && it.category.isNotBlank() && it.content.isNotBlank() }) {
                 "${prefix}生活切片字段不完整"
             }
@@ -1326,7 +1384,9 @@ class RoomKnowledgeRepository(
                         },
                         text = c.text,
                         epochMillis = c.epochMillis,
-                        dayKey = c.dayKey
+                        dayKey = c.dayKey,
+                        mediaKey = c.mediaPath,
+                        mediaSummary = c.mediaSummary
                     )
                 }
             )
