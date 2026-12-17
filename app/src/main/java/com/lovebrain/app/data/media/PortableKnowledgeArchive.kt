@@ -58,22 +58,24 @@ class PortableKnowledgeArchive(
         val output = resolver.openOutputStream(Uri.parse(targetUri), "wt")
             ?: throw IOException("无法写入选定位置")
         val context = currentCoroutineContext()
-        val budget = ArchiveBytes(MAX_ARCHIVE_BYTES - bytes.size) { context.ensureActive() }
-        ZipOutputStream(output.buffered()).use { zip ->
-            zip.putNextEntry(ZipEntry(MANIFEST))
-            zip.write(bytes)
-            zip.closeEntry()
-            attachments.forEach { key ->
-                context.ensureActive()
-                val attachment = media.openAttachment(key)
-                if (attachment == null) {
-                    if (PrivateMediaKey.isChatMedia(key)) throw IOException("聊天图片附件缺失，无法完成备份")
-                    return@forEach
-                }
-                attachment.use { input ->
-                    zip.putNextEntry(ZipEntry("media/$key"))
-                    budget.copy(input, zip, PrivateMediaFormat.limitFor(key))
-                    zip.closeEntry()
+        output.use { raw ->
+            val budget = ArchiveBytes(MAX_ARCHIVE_BYTES - bytes.size) { context.ensureActive() }
+            ZipOutputStream(raw.buffered()).use { zip ->
+                zip.putNextEntry(ZipEntry(MANIFEST))
+                zip.write(bytes)
+                zip.closeEntry()
+                attachments.forEach { key ->
+                    context.ensureActive()
+                    val attachment = media.openAttachment(key)
+                    if (attachment == null) {
+                        if (PrivateMediaKey.isChatMedia(key)) throw IOException("聊天图片附件缺失，无法完成备份")
+                        return@forEach
+                    }
+                    attachment.use { input ->
+                        zip.putNextEntry(ZipEntry("media/$key"))
+                        budget.copy(input, zip, PrivateMediaFormat.limitFor(key))
+                        zip.closeEntry()
+                    }
                 }
             }
         }
@@ -118,8 +120,10 @@ class PortableKnowledgeArchive(
             if (verified.version == PORTABLE_VERSION) repository.importPortable(verified)
             else repository.importPreparedArchive(verified)
         } finally {
-            withContext(NonCancellable) {
-                media.discardUnreferenced(staged.values)
+            if (staged.isNotEmpty()) {
+                withContext(Dispatchers.IO + NonCancellable) {
+                    media.discardUnreferenced(staged.values)
+                }
             }
         }
     }

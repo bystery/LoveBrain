@@ -51,6 +51,9 @@ class AssetPromptSourceTest {
         assertTrue(prompt.contains("对方：[表情：委屈撇嘴]"))
         assertTrue(prompt.contains("我：[图片：刚煮好的面条]"))
         assertTrue(prompt.contains("2000"))
+        assertTrue(prompt.contains("本轮无图片时可省略 `image_summaries` 或输出 `[]`"))
+        assertFalse(prompt.contains("\"image_summaries\": [\"\\n"))
+        assertTrue(prompt.trimEnd().endsWith("}"))
 
         val schema = Json.parseToJsonElement(source.read("schemas/01_reply.schema.json")).jsonObject
         val properties = schema.getValue("properties").jsonObject

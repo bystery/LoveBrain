@@ -15,7 +15,6 @@ import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.rememberCoroutineScope
-import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.platform.LocalContext
@@ -27,7 +26,9 @@ import com.lovebrain.app.core.designsystem.LoveBrainTheme
 import com.lovebrain.app.model.CommitResult
 import com.lovebrain.app.model.KnowledgeExportEnvelope
 import com.lovebrain.app.model.PersonId
+import com.lovebrain.app.model.RelationPhase
 import com.lovebrain.app.viewmodel.KnowledgeViewModel
+import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.launch
 import java.io.IOException
 import java.time.LocalDate
@@ -63,6 +64,27 @@ fun transferStage(exporting: Boolean, importing: Boolean, applying: Boolean): Tr
     return active.singleOrNull()
 }
 
+internal data class TransferSheetDismissState(
+    val dismissEnabled: Boolean,
+    val contentLocked: Boolean
+)
+
+/**
+ * 导出或导入落盘期间严禁关闭抽屉（防协程取消或残留态）；仅在等待系统文件选择器结果期间允许关闭，
+ * 关闭即复位 `pendingExport`，避免重开抽屉后被迟到的文件选择器回调静默写盘或卡在「正在导出…」。
+ */
+internal fun transferSheetDismissState(
+    pendingExport: Boolean,
+    exporting: Boolean,
+    applying: Boolean
+): TransferSheetDismissState {
+    val hardBusy = exporting || applying
+    return TransferSheetDismissState(
+        dismissEnabled = !hardBusy,
+        contentLocked = hardBusy || pendingExport
+    )
+}
+
 private data class BackupPreview(val source: String, val envelope: KnowledgeExportEnvelope)
 
 /**
@@ -84,8 +106,9 @@ fun TransferSheet(
     val scope = rememberCoroutineScope()
     val palette = LoveBrainTheme.colors
 
-    var pendingExportUri by rememberSaveable { mutableStateOf<String?>(null) }
-    var exporting by rememberSaveable { mutableStateOf(false) }
+    var pendingExport by remember { mutableStateOf(false) }
+    var pendingExportUri by remember { mutableStateOf<String?>(null) }
+    var exporting by remember { mutableStateOf(false) }
     var preview by remember { mutableStateOf<BackupPreview?>(null) }
     var error by remember { mutableStateOf<String?>(null) }
     var importing by remember { mutableStateOf(false) }
@@ -97,23 +120,28 @@ fun TransferSheet(
         val message = try {
             viewModel.exportBackup(target, onlyPersonId)
             "已导出"
+        } catch (e: CancellationException) {
+            throw e
         } catch (e: IOException) {
             error = e.message ?: "导出失败，请换个位置重试。"
             null
-        }
-        pendingExportUri = null
-        exporting = false
-        if (message != null) {
-            LoveBrainHaptics.success(haptics)
-            Toast.makeText(context, message, Toast.LENGTH_SHORT).show()
+        } finally {
+            pendingExportUri = null
+            exporting = false
         }
     }
 
     val exportLauncher = rememberLauncherForActivityResult(
         ActivityResultContracts.CreateDocument("application/zip")
     ) { uri ->
-        pendingExportUri = uri?.toString()
-        if (uri == null) exporting = false
+        if (!pendingExport) return@rememberLauncherForActivityResult
+        pendingExport = false
+        val target = uri?.toString()
+        if (target == null) {
+            exporting = false
+        } else {
+            pendingExportUri = target
+        }
     }
 
     val importLauncher = rememberLauncherForActivityResult(ActivityResultContracts.OpenDocument()) { uri ->
@@ -127,6 +155,8 @@ fun TransferSheet(
             try {
                 val envelope = viewModel.previewBackup(source)
                 if (requestId == importRequestId) preview = BackupPreview(source, envelope)
+            } catch (e: CancellationException) {
+                throw e
             } catch (e: IOException) {
                 if (requestId == importRequestId) error = e.message ?: "无法读取备份。"
             } finally {
@@ -137,6 +167,11 @@ fun TransferSheet(
 
     /** 此刻正在跑的那一步；null 表示空闲。 */
     val stage = transferStage(exporting = exporting, importing = importing, applying = applying)
+    val dismissState = transferSheetDismissState(
+        pendingExport = pendingExport,
+        exporting = exporting,
+        applying = applying
+    )
 
     KnowledgeSheet(
         title = when {
@@ -146,7 +181,15 @@ fun TransferSheet(
         },
         subtitle = null,
         closeLabel = "关闭",
-        onDismiss = { if (!applying) onDismiss() },
+        onDismiss = {
+            if (dismissState.dismissEnabled) {
+                pendingExport = false
+                exporting = false
+                onDismiss()
+            }
+        },
+        dismissEnabled = dismissState.dismissEnabled,
+        contentLocked = dismissState.contentLocked,
         tag = KnowledgeTags.TRANSFER_SHEET
     ) {
         val current = preview
@@ -165,7 +208,10 @@ fun TransferSheet(
                     .padding(top = KnowledgeSpec.TRANSFER_PREVIEW_TOP, bottom = KnowledgeSpec.TRANSFER_PREVIEW_BOTTOM)
             ) {
                 current.envelope.records.forEach { record ->
-                    PreviewRow(name = record.name, phase = record.phase)
+                    PreviewRow(
+                        name = record.name,
+                        phase = RelationPhase.fromWireOrLegacy(record.phase).wireValue
+                    )
                 }
             }
             NoteBox(modifier = Modifier.padding(bottom = KnowledgeSpec.TRANSFER_ACTIONS_TOP)) {
@@ -187,6 +233,8 @@ fun TransferSheet(
                                 }
                                 is CommitResult.Failure -> error = result.message
                             }
+                        } catch (e: CancellationException) {
+                            throw e
                         } catch (e: IOException) {
                             error = e.message ?: "导入失败。"
                         } finally {
@@ -199,7 +247,18 @@ fun TransferSheet(
                     .testTag(KnowledgeTags.CONFIRM_IMPORT)
             )
             TransferError(error)
-            SecondaryButton(text = "取消", enabled = !applying, onClick = { preview = null }, modifier = Modifier.fillMaxWidth())
+            SecondaryButton(
+                text = "取消",
+                enabled = !applying,
+                onClick = {
+                    if (dismissState.dismissEnabled) {
+                        pendingExport = false
+                        exporting = false
+                        preview = null
+                    }
+                },
+                modifier = Modifier.fillMaxWidth()
+            )
             return@KnowledgeSheet
         }
 
@@ -228,6 +287,7 @@ fun TransferSheet(
             tag = if (onlyPersonId != null) KnowledgeTags.EXPORT_PERSON else KnowledgeTags.EXPORT_ALL,
             onClick = {
                 error = null
+                pendingExport = true
                 exporting = true
                 exportLauncher.launch(exportFileName(onlyPersonId != null, LocalDate.now().toString()))
             }
@@ -246,7 +306,18 @@ fun TransferSheet(
         }
         TransferError(error)
         Spacer(modifier = Modifier.height(KnowledgeSpec.TRANSFER_ACTIONS_GAP))
-        SecondaryButton(text = "取消", onClick = onDismiss, modifier = Modifier.fillMaxWidth())
+        SecondaryButton(
+            text = "取消",
+            onClick = {
+                if (dismissState.dismissEnabled) {
+                    pendingExport = false
+                    exporting = false
+                    onDismiss()
+                }
+            },
+            enabled = dismissState.dismissEnabled,
+            modifier = Modifier.fillMaxWidth()
+        )
     }
 }
 

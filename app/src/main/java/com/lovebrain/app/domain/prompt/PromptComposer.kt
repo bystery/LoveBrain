@@ -462,17 +462,17 @@ class PromptComposer(
     private fun joinBlocks(vararg blocks: String): String =
         blocks.filter { it.isNotEmpty() }.joinToString("\n\n")
 
-    /** 清洗单行用户输入：折叠换行并转义可能闭合 XML 围栏的标签，守住提示词注入边界 */
+    /** 清洗单行用户输入：折叠换行并幂等转义可能闭合 XML 围栏的标签，守住提示词注入边界 */
     private fun sanitizeLine(raw: String): String =
-        singleLine(raw).replace("</", "<\\/").trim()
+        escapeClosingTag(singleLine(raw)).trim()
 
-    /** 清洗多行图片摘要：保留逐行对话的 \n，标准化换行、去首尾空行、逐行转义 </ 防注入，再按上限截断 */
+    /** 清洗多行图片摘要：保留逐行对话的 \n，标准化换行、去首尾空行、逐行幂等转义 </ 防注入，再按上限截断 */
     private fun sanitizeMultilineSummary(raw: String, limit: Int): String {
         val cleaned = raw
             .replace("\r\n", "\n")
             .replace('\r', '\n')
             .split('\n')
-            .map { line -> line.trimEnd().replace("</", "<\\/") }
+            .map { line -> escapeClosingTag(line.trimEnd()) }
             .dropWhile { it.isBlank() }
             .dropLastWhile { it.isBlank() }
             .joinToString("\n")
@@ -487,7 +487,7 @@ class PromptComposer(
     }
 
     private fun sanitizeBlock(raw: String): String =
-        raw.replace("</", "<\\/").trim()
+        escapeClosingTag(raw).trim()
 
     companion object {
         const val BG_FACTS_INTERVAL_ROUNDS = 10
@@ -542,7 +542,11 @@ class PromptComposer(
             "directions.pivot" to "转场"
         )
 
+        private val CLOSING_TAG_REGEX = Regex("""(?<!\\)</""")
         private val replyNoise = Regex("[\\p{P}\\p{Z}\\p{Cf}\\s]+")
+
+        private fun escapeClosingTag(raw: String): String =
+            CLOSING_TAG_REGEX.replace(raw, "<\\/")
 
         internal fun normalizedReplyText(text: String): String {
             val normalized = Normalizer.normalize(text.trim(), Normalizer.Form.NFKC).lowercase(Locale.ROOT)

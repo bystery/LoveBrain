@@ -8,6 +8,8 @@ import android.net.Uri
 import androidx.exifinterface.media.ExifInterface
 import androidx.room.withTransaction
 import com.lovebrain.app.data.db.LoveBrainDatabase
+import com.lovebrain.app.domain.backup.StreamTooLargeException
+import com.lovebrain.app.domain.backup.readBounded
 import com.lovebrain.app.domain.port.MediaImportException
 import com.lovebrain.app.domain.port.PrivateMediaFormat
 import com.lovebrain.app.domain.port.PrivateMediaFormat.AVATAR_LIMIT
@@ -310,19 +312,24 @@ class PrivateMediaStore(
          * 同时截取前 64KB 头部用于 JPEG/HEIF 的 EXIF 方向校正。
          *
          * 尺寸探测与真解码都要读完整图像数据，而 [InputStream] 只能消费一次——
-         * 所以这里把源读成字节数组供两次解码复用。头像源上限就是 [AVATAR_LIMIT]（8MB），
-         * 这块内存本来就要在压缩落盘时过一遍，不会引入新的内存峰值。
+         * 所以这里经 [readBounded] 限流读入（上限 [AVATAR_LIMIT]）供两次解码复用，
+         * 超限立即失败以避免无界 `readBytes()` 导致 OOM。
          */
         fun decodeAvatar(input: InputStream, rawMime: String?): Bitmap? {
             val decoded = decodeOrientedAvatar(input, rawMime) ?: return null
             if (decoded.rotationDegrees == 0) return decoded.bitmap
-            val oriented = orientAvatar(decoded.bitmap, decoded.rotationDegrees)
-            if (oriented !== decoded.bitmap) decoded.bitmap.recycle()
-            return oriented
+            return try {
+                val oriented = orientAvatar(decoded.bitmap, decoded.rotationDegrees)
+                if (oriented !== decoded.bitmap) decoded.bitmap.recycle()
+                oriented
+            } catch (t: Throwable) {
+                decoded.bitmap.recycle()
+                throw t
+            }
         }
 
         internal fun decodeOrientedAvatar(input: InputStream, rawMime: String?): DecodedAvatar? {
-            val bytes = input.use { it.readBytes() }
+            val bytes = input.use(::readAvatarBytesBounded)
             if (bytes.isEmpty()) return null
             val headerSize = minOf(bytes.size, EXIF_HEADER_BYTES)
 
@@ -331,12 +338,23 @@ class PrivateMediaStore(
             if (bounds.outWidth <= 0 || bounds.outHeight <= 0) return null
 
             val sample = computeInSampleSize(bounds.outWidth, bounds.outHeight, AVATAR_MAX_EDGE)
-            val original = BitmapFactory.decodeByteArray(
+            var current = BitmapFactory.decodeByteArray(
                 bytes, 0, bytes.size, BitmapFactory.Options().apply { inSampleSize = sample }
             ) ?: return null
-            val scaled = scaleToMaxEdge(original, AVATAR_MAX_EDGE)
-            val rotation = readOrientationDegrees(bytes, headerSize, rawMime, bounds.outWidth, bounds.outHeight)
-            return DecodedAvatar(scaled, rotation)
+            try {
+                current = scaleToMaxEdge(current, AVATAR_MAX_EDGE)
+                val rotation = readOrientationDegrees(bytes, headerSize, rawMime, bounds.outWidth, bounds.outHeight)
+                return DecodedAvatar(current, rotation)
+            } catch (t: Throwable) {
+                current.recycle()
+                throw t
+            }
+        }
+
+        private fun readAvatarBytesBounded(input: InputStream): ByteArray = try {
+            readBounded(input, AVATAR_LIMIT)
+        } catch (e: StreamTooLargeException) {
+            throw MediaImportException("图片超过 8MB 大小限制，无法保存。", e)
         }
 
         internal fun compressChatImage(
@@ -372,7 +390,9 @@ class PrivateMediaStore(
                 current = scaled
                 val rotation = readOrientationDegrees(bytes, headerSize, rawMime = null, width = bounds.width, height = bounds.height)
                 if (rotation != 0) {
-                    current = orientAvatar(current, rotation)
+                    val previous = current
+                    current = orientAvatar(previous, rotation)
+                    if (current !== previous) previous.recycle()
                 }
                 if (current.config == Bitmap.Config.HARDWARE) {
                     val software = current.copy(Bitmap.Config.ARGB_8888, false)
@@ -393,7 +413,9 @@ class PrivateMediaStore(
             if (longEdge <= maxEdge) return original
             val targetWidth = (original.width.toLong() * maxEdge / longEdge).toInt().coerceAtLeast(1)
             val targetHeight = (original.height.toLong() * maxEdge / longEdge).toInt().coerceAtLeast(1)
-            return Bitmap.createScaledBitmap(original, targetWidth, targetHeight, true).also { original.recycle() }
+            val scaled = Bitmap.createScaledBitmap(original, targetWidth, targetHeight, true)
+            if (scaled !== original) original.recycle()
+            return scaled
         }
 
         private fun orientAvatar(bitmap: Bitmap, rotationDegrees: Int): Bitmap {

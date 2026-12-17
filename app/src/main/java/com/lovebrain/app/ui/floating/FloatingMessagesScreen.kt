@@ -65,11 +65,8 @@ import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.platform.LocalHapticFeedback
 import androidx.compose.ui.platform.LocalView
 import androidx.compose.ui.platform.testTag
-import androidx.compose.ui.semantics.LiveRegionMode
 import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.semantics.contentDescription
-import androidx.compose.ui.semantics.liveRegion
-import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.text.SpanStyle
 import androidx.compose.ui.text.buildAnnotatedString
 import androidx.compose.ui.text.font.FontWeight
@@ -461,20 +458,6 @@ internal fun FloatingMessagesScreen(
                 RemovalUndoRow(onIntent)
             }
 
-            // 截屏失败 / 权限阻断等即时轻提示（与 PanelNotice 同风格，不抢焦点）
-            AnimatedVisibility(
-                visible = state.lastError != null,
-                enter = fadeIn(tween(LoveBrainMotion.SELECTION_MS, easing = LoveBrainMotion.StandardEasing)),
-                exit = fadeOut(tween(LoveBrainMotion.EXIT_MS, easing = LoveBrainMotion.StandardEasing))
-            ) {
-                state.lastError?.let { errorText ->
-                    MessageErrorNotice(
-                        text = errorText,
-                        onDismiss = { onIntent(FloatingIntent.DismissError) }
-                    )
-                }
-            }
-
             // 自适应高度消息列表：不撑满大空白，有多少条消息撑开多高，超出窗口上限才内部滚动；
             // 空态仅占一行紧凑提示，不画撑满大框。
             BoxWithConstraints(
@@ -555,7 +538,7 @@ internal fun FloatingMessagesScreen(
                             draggedOffsetY = { dragOffsetY },
                             playEnter = shouldPlayEnter,
                             onIntent = onIntent,
-                            onPreviewMedia = { key, _ ->
+                            onPreviewMedia = { key ->
                                 onReleaseInput()
                                 onPreviewMediaChange?.invoke(key)
                             },
@@ -768,61 +751,6 @@ private fun MessageActionBar(
     }
 }
 
-/** 消息屏紧凑错误提示条：与 [PanelNotice] 同风格，点击右侧关闭触发 [FloatingIntent.DismissError]。 */
-@Composable
-private fun MessageErrorNotice(
-    text: String,
-    onDismiss: () -> Unit
-) {
-    val palette = LoveBrainTheme.colors
-    val surfaceAlpha = LocalPanelSurfaceAlpha.current
-    val shape = RoundedCornerShape(MotionTokens.RadiusSm)
-    Row(
-        Modifier
-            .fillMaxWidth()
-            .background(panelSurfaceColor(palette.soft, surfaceAlpha), shape)
-            .border(1.dp, panelBorderColor(palette.error.copy(alpha = 0.55f), surfaceAlpha), shape)
-            .padding(start = 8.dp, end = 4.dp, top = 3.dp, bottom = 3.dp)
-            .semantics { liveRegion = LiveRegionMode.Polite },
-        verticalAlignment = Alignment.CenterVertically,
-        horizontalArrangement = Arrangement.spacedBy(4.dp)
-    ) {
-        Icon(
-            imageVector = LbIcons.Info,
-            contentDescription = null,
-            modifier = Modifier.size(13.dp),
-            tint = palette.error
-        )
-        Text(
-            text = text,
-            modifier = Modifier.weight(1f),
-            style = PanelMicro,
-            color = palette.textPrimary,
-            maxLines = 2,
-            overflow = TextOverflow.Ellipsis
-        )
-        Box(
-            modifier = Modifier
-                .size(22.dp)
-                .clip(CircleShape)
-                .clickable(
-                    role = Role.Button,
-                    onClickLabel = "关闭提示",
-                    onClick = onDismiss
-                )
-                .semantics { contentDescription = "关闭提示" },
-            contentAlignment = Alignment.Center
-        ) {
-            Icon(
-                imageVector = LbIcons.Close,
-                contentDescription = null,
-                modifier = Modifier.size(12.dp),
-                tint = palette.textSecondary
-            )
-        }
-    }
-}
-
 /**
  * 消息列表新增一条后要不要跟到最新（纯函数）。
  *
@@ -993,7 +921,7 @@ private fun MessageBubble(
     draggedOffsetY: () -> Float,
     playEnter: Boolean,
     onIntent: (FloatingIntent) -> Unit,
-    onPreviewMedia: (mediaKey: String, bubbleWidthPx: Int) -> Unit,
+    onPreviewMedia: (mediaKey: String) -> Unit,
     modifier: Modifier = Modifier
 ) {
     val palette = LoveBrainTheme.colors
@@ -1129,14 +1057,13 @@ private fun MessageBubbleRowContent(
     bubbleBorder: Color,
     bubbleInk: Color,
     onIntent: (FloatingIntent) -> Unit,
-    onPreviewMedia: (mediaKey: String, bubbleWidthPx: Int) -> Unit,
+    onPreviewMedia: (mediaKey: String) -> Unit,
     rowModifier: Modifier
 ) {
     val palette = LoveBrainTheme.colors
     val hapticView = LocalView.current
     val content = resolveMessageBubbleContent(message)
     val mediaKey = content.mediaKey
-    var thumbBoxWidthPx by remember(message.id, mediaKey) { mutableIntStateOf(0) }
 
     // 对方的行是 [头像][气泡]，我方的行是 [气泡][我的头像]；无裸露删除图标，靠左右滑或点头像操作。
     Row(
@@ -1157,7 +1084,6 @@ private fun MessageBubbleRowContent(
         Column(
             modifier = Modifier
                 .widthIn(max = bubbleMaxWidth)
-                .onSizeChanged { thumbBoxWidthPx = it.width }
                 .testTag(MESSAGE_BUBBLE_TAG_PREFIX + message.id)
                 .background(bubbleColor, shape)
                 .border(1.dp, bubbleBorder, shape)
@@ -1177,7 +1103,7 @@ private fun MessageBubbleRowContent(
                     onClick = if (enabled) {
                         {
                             LoveBrainHaptics.threshold(hapticView)
-                            onPreviewMedia(mediaKey, thumbBoxWidthPx)
+                            onPreviewMedia(mediaKey)
                         }
                     } else {
                         null
@@ -1198,7 +1124,7 @@ private fun MessageBubbleRowContent(
                     onTapThumbnail = mediaKey?.takeIf { enabled }?.let { key ->
                         {
                             LoveBrainHaptics.threshold(hapticView)
-                            onPreviewMedia(key, thumbBoxWidthPx)
+                            onPreviewMedia(key)
                         }
                     },
                     modifier = Modifier.testTag(MESSAGE_MEDIA_SUMMARY_TAG_PREFIX + message.id)

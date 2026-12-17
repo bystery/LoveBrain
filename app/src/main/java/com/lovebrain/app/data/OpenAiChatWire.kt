@@ -402,24 +402,8 @@ internal object OpenAiChatWire {
      * 全仓唯一的错误分类出口：把供应商/网络的原始响应读成一个 typed [ProviderFailure]。
      *
      * 供应商的英文词汇只在这里被解释一次；下游按 kind 决定控制流、按 message 展示，
-     * 不再从字符串前缀或异常 message 反推类型。
-     * 英文原文保留在 logcat（L.w）供排查，不作为 UI 输入。
+     * 日志仅记录状态码、分类与长度元数据，严禁落盘供应商原始报错正文、聊天内容或 base64。
      */
-    private val BEARER_TOKEN_REGEX = Regex("""Bearer\s+\S+""", RegexOption.IGNORE_CASE)
-    private val SK_KEY_REGEX = Regex("""sk-[A-Za-z0-9_-]{6,}""")
-    private val DATA_URI_BASE64_REGEX = Regex(
-        """data:[^;\s"']+;base64,[A-Za-z0-9+/=_-]+""",
-        RegexOption.IGNORE_CASE
-    )
-
-    private fun redactErrorSnippet(raw: String): String =
-        raw.replace('\r', ' ')
-            .replace('\n', ' ')
-            .replace(BEARER_TOKEN_REGEX, "Bearer [REDACTED]")
-            .replace(SK_KEY_REGEX, "sk-[REDACTED]")
-            .replace(DATA_URI_BASE64_REGEX, "data:[REDACTED_BASE64]")
-            .trim()
-            .take(160)
 
     /**
      * 供应商错误码：只有「模型/接口不支持视觉」这一族才认。
@@ -496,12 +480,12 @@ internal object OpenAiChatWire {
 
     internal fun classifyApiError(raw: String, code: Int = 0): ProviderFailure {
         val s = raw.lowercase()
-        val snippet = redactErrorSnippet(raw)
+        val bodyLen = raw.length
         // 视觉/多模态不支持优先于通用参数拒收识别，且绝不标记 thinkingParamRejected / directModeRejected，
         // 防止触发 thinking 降级重试死循环
         if (isVisionUnsupportedError(s, code)) {
             val kind = ReplyFailureKind.VisionUnsupported
-            L.w("provider error classified: code=$code kind=${kind::class.simpleName} snippet=$snippet")
+            L.w("provider error classified: code=$code kind=${kind::class.simpleName} bodyLen=$bodyLen")
             return ProviderFailure(kind)
         }
         // 图片资源故障（坏图 / 过大 / 下载失败）：被拒的是图片本身，不是 thinking 参数——
@@ -509,13 +493,13 @@ internal object OpenAiChatWire {
         // 触发 thinking 降级把同一包坏图整包重传
         if (isImageAssetFault(s, code)) {
             val kind = ReplyFailureKind.Unknown(raw.take(200))
-            L.w("provider error classified: code=$code kind=image_asset_fault snippet=$snippet")
+            L.w("provider error classified: code=$code kind=image_asset_fault bodyLen=$bodyLen")
             return ProviderFailure(kind)
         }
         // 413 Payload Too Large：图片或上下文超出供应商请求体上限。必须先于参数拒收分支短路——
         // 报文常带 "unsupported"/"too large" 字样，落进 ParamUnsupported 会触发 thinking 降级把整包大图重传
         if (code == 413) {
-            L.w("provider error classified: code=$code kind=ContextTooLong snippet=$snippet")
+            L.w("provider error classified: code=$code kind=ContextTooLong bodyLen=$bodyLen")
             return ProviderFailure(ReplyFailureKind.ContextTooLong, PAYLOAD_TOO_LARGE_MESSAGE)
         }
         val field = when {
@@ -556,7 +540,7 @@ internal object OpenAiChatWire {
                 !s.contains("must") &&
                 !s.contains("only")
             val directModeRejected = mentionsThinkingOrDirect && !rejectsUnknownField && !rejectsThinkingOnly
-            L.w("provider error classified: code=$code kind=ParamUnsupported field=${field ?: "none"} directRejected=$directModeRejected snippet=$snippet")
+            L.w("provider error classified: code=$code kind=ParamUnsupported field=${field ?: "none"} directRejected=$directModeRejected bodyLen=$bodyLen")
             return ProviderFailure(
                 kind = ReplyFailureKind.ParamUnsupported,
                 thinkingParamRejected = true,
@@ -592,7 +576,7 @@ internal object OpenAiChatWire {
                 !s.contains("server_error") && code != 503 -> "服务暂时开小差，稍后再试"
             else -> kind.userMessage
         }
-        L.w("provider error classified: code=$code kind=${kind::class.simpleName} snippet=$snippet")
+        L.w("provider error classified: code=$code kind=${kind::class.simpleName} bodyLen=$bodyLen")
         return ProviderFailure(kind, message)
     }
 }

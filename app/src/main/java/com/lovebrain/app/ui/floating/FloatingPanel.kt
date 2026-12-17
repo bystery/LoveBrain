@@ -72,7 +72,9 @@ import com.lovebrain.app.feature.floating.PanelScreen
 import com.lovebrain.app.feature.floating.RoundState
 import com.lovebrain.app.feature.floating.SharePhase
 import com.lovebrain.app.feature.floating.roundMessages
+import com.lovebrain.app.model.CapturedMessage
 import com.lovebrain.app.ui.media.PrivateChatLightbox
+import com.lovebrain.app.ui.media.normalizeLightboxSummary
 import com.lovebrain.app.viewmodel.FloatingWindowViewModel
 import kotlinx.coroutines.delay
 import kotlin.math.abs
@@ -128,6 +130,24 @@ internal class PanelResizeBoundaryTracker(
     }
 }
 
+internal data class FloatingMediaPreview(
+    val mediaKey: String,
+    val summary: String?
+)
+
+/** 按 [previewMediaKey] 从当前轮消息中反查灯箱预览所需的完整对话摘要，避免悬浮窗点击截屏丢失多行描述。 */
+internal fun resolveActiveFloatingMediaPreview(
+    previewMediaKey: String?,
+    messages: List<CapturedMessage>
+): FloatingMediaPreview? {
+    val key = previewMediaKey?.trim()?.takeIf { it.isNotEmpty() } ?: return null
+    val message = messages.lastOrNull { it.mediaKey?.trim() == key } ?: return null
+    return FloatingMediaPreview(
+        mediaKey = key,
+        summary = normalizeLightboxSummary(message.mediaSummary)
+    )
+}
+
 @Composable
 fun FloatingPanelRoot(
     viewModel: FloatingWindowViewModel,
@@ -160,11 +180,11 @@ fun FloatingPanelRoot(
     var noticeVersion by remember { mutableIntStateOf(0) }
     var archiveCelebration by remember { mutableIntStateOf(0) }
     var previewMediaKey by remember(state.activePerson?.id) { mutableStateOf<String?>(null) }
-    val activePreviewMediaKey = previewMediaKey?.takeIf { key ->
-        state.round.roundMessages.any { it.mediaKey == key }
+    val activePreview = remember(previewMediaKey, state.round.roundMessages) {
+        resolveActiveFloatingMediaPreview(previewMediaKey, state.round.roundMessages)
     }
-    LaunchedEffect(previewMediaKey, state.round.roundMessages) {
-        if (previewMediaKey != null && activePreviewMediaKey == null) {
+    LaunchedEffect(previewMediaKey, activePreview) {
+        if (previewMediaKey != null && activePreview == null) {
             previewMediaKey = null
         }
     }
@@ -259,7 +279,7 @@ fun FloatingPanelRoot(
                 captureScreenshot()
             }
         },
-        previewMediaKey = activePreviewMediaKey,
+        previewMediaKey = activePreview?.mediaKey,
         onPreviewMediaDismiss = { previewMediaKey = null },
         onPreviewMediaChange = onPreviewMediaChange,
         onReleaseInput = releaseInput
@@ -356,9 +376,12 @@ internal fun FloatingPanel(
                 LoveBrainCelebration(archiveCelebration, palette.accent, Modifier.matchParentSize().clip(panelShape))
             }
             previewMediaKey?.let { activeKey ->
+                val activePreview = remember(activeKey, state.round.roundMessages) {
+                    resolveActiveFloatingMediaPreview(activeKey, state.round.roundMessages)
+                }
                 PrivateChatLightbox(
                     mediaKey = activeKey,
-                    summary = null,
+                    summary = activePreview?.summary,
                     onDismiss = onPreviewMediaDismiss,
                     usePopup = false,
                     modifier = Modifier.matchParentSize()
@@ -767,7 +790,15 @@ private fun PanelErrorNotice(
                     )
                 }
             }
-            PanelIconButton(LbIcons.Close, "关闭提示", onDismiss, size = 24.dp, radius = 8.dp, glyph = 13.dp)
+            PanelIconButton(
+                LbIcons.Close,
+                "关闭提示",
+                onDismiss,
+                modifier = Modifier.testTag(FloatingTags.NOTICE_ERROR_DISMISS),
+                size = 24.dp,
+                radius = 8.dp,
+                glyph = 13.dp
+            )
         }
         if (showSettingsCta || showRetryCta) {
             Row(
