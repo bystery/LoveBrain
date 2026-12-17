@@ -4,6 +4,7 @@ import com.lovebrain.app.AppConfig
 import com.lovebrain.app.domain.port.AiGateway
 import com.lovebrain.app.model.ConnectionTestResult
 import com.lovebrain.app.model.CostScope
+import com.lovebrain.app.model.InlineImageAttachment
 import com.lovebrain.app.model.ProviderFailure
 import com.lovebrain.app.model.ProviderFailureException
 import com.lovebrain.app.model.ProviderRequestConfig
@@ -106,16 +107,20 @@ class DeepSeekRepository(securePrefs: SecurePrefs) : AiGateway {
      * - 开启思考模式（[enableThinking] = true）：按候选 thinking wire shape 依次尝试，全被拒收则
      *   自动降级为不带 thinking 字段的直出模式重试；
      * - 直出模式（[enableThinking] = false）：直出若被仅支持/强制思考的模型拒收，自动切入思考参数重试；
-     *   若因 stream_options/response_format 等无关字段或配置错误失败，立刻结束，不重复发包。
+     *   若因 stream_options/response_format 等无关字段、视觉不支持或配置错误失败，立刻结束，不重复发包。
      *
      * @param config 请求级不可变配置快照。传 null 时内部自行 resolve。
+     * @param imageAttachments 本轮随消息直传的内联图片列表；为空时按纯文本格式发送。
      */
     override fun generateStream(
         systemPrompt: String,
         userPrompt: String,
         enableThinking: Boolean,
-        config: ProviderRequestConfig?
+        config: ProviderRequestConfig?,
+        imageAttachments: List<InlineImageAttachment>
     ): Flow<StreamEvent> = flow {
+        val imageCount = imageAttachments.size
+        val imageBase64Chars = imageAttachments.sumOf { it.base64Data.length }
         // 一次性冻结请求配置快照——后续 build body / build URL / Authorization / logUsage 全用此快照
         val resolvedConfig = config ?: try {
             configResolver.resolveActive()
@@ -167,12 +172,15 @@ class DeepSeekRepository(securePrefs: SecurePrefs) : AiGateway {
             val attempt = shape.current
             var retry = false
             streamOnce(
-                resolvedConfig,
-                systemPrompt,
-                userPrompt,
-                attempt.enableThinking,
-                attempt.shapeIndex,
-                attempt.escalatedFromDirect
+                config = resolvedConfig,
+                systemPrompt = systemPrompt,
+                userPrompt = userPrompt,
+                enableThinking = attempt.enableThinking,
+                thinkingShapeIndex = attempt.shapeIndex,
+                escalatedFromDirect = attempt.escalatedFromDirect,
+                imageCount = imageCount,
+                imageBase64Chars = imageBase64Chars,
+                imageAttachments = imageAttachments
             ).collect { event ->
                 retry = (event as? StreamEvent.Error)
                     ?.takeIf { it.partialText.isEmpty() }
@@ -187,7 +195,7 @@ class DeepSeekRepository(securePrefs: SecurePrefs) : AiGateway {
                 }
             }
             if (!retry) return@flow
-            L.w("请求形态不兼容，自动切换重试: thinking=${shape.current.enableThinking} shape=${shape.current.shapeIndex}")
+            L.w("请求形态不兼容，自动切换重试: thinking=${shape.current.enableThinking} shape=${shape.current.shapeIndex} images=$imageCount")
         }
     }.flowOn(Dispatchers.IO)
 
@@ -205,17 +213,29 @@ class DeepSeekRepository(securePrefs: SecurePrefs) : AiGateway {
         userPrompt: String,
         enableThinking: Boolean,
         thinkingShapeIndex: Int,
-        escalatedFromDirect: Boolean = false
+        escalatedFromDirect: Boolean = false,
+        imageCount: Int = 0,
+        imageBase64Chars: Int = 0,
+        imageAttachments: List<InlineImageAttachment> = emptyList()
     ): Flow<StreamEvent> = callbackFlow {
         val request = requestFor(
-            config, systemPrompt, userPrompt, AppConfig.TEMPERATURE_MAIN,
-            stream = true, enableThinking, thinkingShapeIndex, escalatedFromDirect
+            config = config,
+            systemPrompt = systemPrompt,
+            userPrompt = userPrompt,
+            temperature = AppConfig.TEMPERATURE_MAIN,
+            stream = true,
+            enableThinking = enableThinking,
+            thinkingShapeIndex = thinkingShapeIndex,
+            escalatedFromDirect = escalatedFromDirect,
+            imageCount = imageCount,
+            imageAttachments = imageAttachments
         )
         val call = CancellableHttpTransport.streamClient(config.streamReadTimeoutSec).newCall(request)
         val reqTag = "${config.ticketId.take(8)}/${config.model}"
         val accumulated = StringBuilder()
         val t2 = System.currentTimeMillis()
-        L.w("[$reqTag] PERF t2 request enqueued")
+        // 脱敏日志：只记图片张数与 base64 字符数，严禁落盘正文或 base64 内容
+        L.w("[$reqTag] PERF t2 request enqueued images=$imageCount base64Chars=$imageBase64Chars")
 
         call.enqueue(object : Callback {
             override fun onFailure(call: Call, e: IOException) {
@@ -348,8 +368,11 @@ class DeepSeekRepository(securePrefs: SecurePrefs) : AiGateway {
         systemPrompt: String,
         userPrompt: String,
         config: ProviderRequestConfig,
-        enableThinking: Boolean
+        enableThinking: Boolean,
+        imageAttachments: List<InlineImageAttachment>
     ): RawGenerationResult {
+        val imageCount = imageAttachments.size
+        val imageBase64Chars = imageAttachments.sumOf { it.base64Data.length }
         // 降级/切换重试是同一次生成内的续发，不是一次新的用户请求：只记一次请求
         val reqTag = "${config.ticketId.take(8)}/${config.model}"
         usageTracker.countRequest()
@@ -357,9 +380,16 @@ class DeepSeekRepository(securePrefs: SecurePrefs) : AiGateway {
         while (true) {
             val attempt = shape.current
             val request = requestFor(
-                config, systemPrompt, userPrompt, AppConfig.TEMPERATURE_RAW,
-                stream = false, attempt.enableThinking, attempt.shapeIndex,
-                attempt.escalatedFromDirect
+                config = config,
+                systemPrompt = systemPrompt,
+                userPrompt = userPrompt,
+                temperature = AppConfig.TEMPERATURE_RAW,
+                stream = false,
+                enableThinking = attempt.enableThinking,
+                thinkingShapeIndex = attempt.shapeIndex,
+                escalatedFromDirect = attempt.escalatedFromDirect,
+                imageCount = imageCount,
+                imageAttachments = imageAttachments
             )
             // CancellationException 必须重新抛出，不计入 failCount
             val attemptFailure = try {
@@ -396,7 +426,11 @@ class DeepSeekRepository(securePrefs: SecurePrefs) : AiGateway {
             }
             // 所有可切换形态均已尝试完毕或无需切换：记一次失败并把分类后的失败原样交给调用方
             if (!shape.advance(attemptFailure)) {
-                L.w("[$reqTag] raw request failed kind=${attemptFailure.kind::class.simpleName}")
+                if (attemptFailure.kind == ReplyFailureKind.VisionUnsupported) {
+                    L.w("[$reqTag] raw request failed code=vision_unsupported images=$imageCount base64Chars=$imageBase64Chars")
+                } else {
+                    L.w("[$reqTag] raw request failed kind=${attemptFailure.kind::class.simpleName} images=$imageCount")
+                }
                 usageTracker.recordFailure()
                 return RawGenerationResult(
                     content = "",
@@ -404,7 +438,7 @@ class DeepSeekRepository(securePrefs: SecurePrefs) : AiGateway {
                     error = ProviderFailureException(attemptFailure)
                 )
             }
-            L.w("[$reqTag] 请求形态不兼容，自动切换重试: thinking=${shape.current.enableThinking} shape=${shape.current.shapeIndex}")
+            L.w("[$reqTag] 请求形态不兼容，自动切换重试: thinking=${shape.current.enableThinking} shape=${shape.current.shapeIndex} images=$imageCount")
         }
     }
 
@@ -468,12 +502,26 @@ class DeepSeekRepository(securePrefs: SecurePrefs) : AiGateway {
         stream: Boolean,
         enableThinking: Boolean,
         thinkingShapeIndex: Int,
-        escalatedFromDirect: Boolean = false
-    ): Request = OpenAiChatWire.buildRequest(
-        config,
-        OpenAiChatWire.buildRequestBody(
-            config, systemPrompt, userPrompt, temperature, stream,
-            enableThinking, thinkingShapeIndex, escalatedFromDirect
+        escalatedFromDirect: Boolean = false,
+        imageCount: Int = 0,
+        imageAttachments: List<InlineImageAttachment> = emptyList()
+    ): Request {
+        require(imageAttachments.size == imageCount) {
+            "imageCount metadata ($imageCount) diverged from imageAttachments (${imageAttachments.size})"
+        }
+        return OpenAiChatWire.buildRequest(
+            config,
+            OpenAiChatWire.buildRequestBody(
+                config = config,
+                systemPrompt = systemPrompt,
+                userPrompt = userPrompt,
+                temperature = temperature,
+                stream = stream,
+                enableThinking = enableThinking,
+                thinkingShapeIndex = thinkingShapeIndex,
+                escalatedFromDirect = escalatedFromDirect,
+                imageAttachments = imageAttachments
+            )
         )
-    )
+    }
 }
