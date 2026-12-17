@@ -58,6 +58,7 @@ class SecurePrefs(context: Context) : SettingsStorePort {
         prefs.edit()
             .remove("saved_messages")
             .remove("saved_user_hint")
+            .remove(LEGACY_KEY_CAPTURE_ALLOWED_PACKAGES)
             .apply()
 
         reconcileLegacyCaptureEnabledOnce(context)
@@ -132,9 +133,10 @@ class SecurePrefs(context: Context) : SettingsStorePort {
         get() = prefs.getInt(KEY_ACCESSIBILITY_DISCLOSURE_VERSION, 0)
         set(value) = prefs.edit().putInt(KEY_ACCESSIBILITY_DISCLOSURE_VERSION, value).apply()
 
+    /** 仅兼容尚未移除该字段的旧版 SettingsStorePort；按需截屏不再使用 App 白名单。 */
     override var captureAllowedPackages: Set<String>
-        get() = prefs.getStringSet(KEY_CAPTURE_ALLOWED_PACKAGES, emptySet())?.toSet() ?: emptySet()
-        set(value) = prefs.edit().putStringSet(KEY_CAPTURE_ALLOWED_PACKAGES, value.toSet()).apply()
+        get() = emptySet()
+        set(_) = Unit
 
     override var inspirationCurrentId: String?
         get() = prefs.getString(KEY_INSPIRATION_CURRENT_ID, null)
@@ -222,8 +224,7 @@ class SecurePrefs(context: Context) : SettingsStorePort {
         if (prefs.contains(KEY_CAPTURE_ENABLED)) return
         val legacyWasActuallyCapturing = runCatching {
             isCaptureServiceEnabledForReconciliation(context) &&
-                accessibilityDisclosureVersion >= CURRENT_ACCESSIBILITY_DISCLOSURE_VERSION &&
-                captureAllowedPackages.isNotEmpty()
+                accessibilityDisclosureVersion >= CURRENT_ACCESSIBILITY_DISCLOSURE_VERSION
         }.getOrDefault(false)
         prefs.edit().putBoolean(KEY_CAPTURE_ENABLED, legacyWasActuallyCapturing).apply()
         L.w("capture_enabled fail-closed reconciliation wrote=$legacyWasActuallyCapturing")
@@ -256,7 +257,7 @@ class SecurePrefs(context: Context) : SettingsStorePort {
     }
 
     companion object {
-        const val CURRENT_ACCESSIBILITY_DISCLOSURE_VERSION = 1
+        const val CURRENT_ACCESSIBILITY_DISCLOSURE_VERSION = AppConfig.CAPTURE_DISCLOSURE_VERSION
 
         private const val KEY_THEME_ID = "v15_theme_id"
         private const val KEY_SELECTED_PERSON_ID = "v15_selected_person_id"
@@ -267,7 +268,7 @@ class SecurePrefs(context: Context) : SettingsStorePort {
         private const val KEY_PERSISTENT_INTENTION = "v15_persistent_intention"
         private const val KEY_CAPTURE_ENABLED = "capture_enabled"
         private const val KEY_ACCESSIBILITY_DISCLOSURE_VERSION = "accessibility_disclosure_version"
-        private const val KEY_CAPTURE_ALLOWED_PACKAGES = "capture_allowed_packages"
+        private const val LEGACY_KEY_CAPTURE_ALLOWED_PACKAGES = "capture_allowed_packages"
         private const val KEY_INSPIRATION_CURRENT_ID = "v15_inspiration_current_id"
         private const val KEY_INSPIRATION_SAVED_IDS = "v15_inspiration_saved_ids"
         private const val KEY_V15_MIGRATION_COMPLETED = "v15_legacy_migration_done"

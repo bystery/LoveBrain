@@ -3,8 +3,13 @@ package com.lovebrain.app.service
 import android.content.Context
 import android.content.Intent
 import android.provider.Settings
+import com.lovebrain.app.domain.CapturePolicy
 import com.lovebrain.app.domain.port.AssistantServicePort
 import com.lovebrain.app.domain.port.CaptureRuntimePort
+import com.lovebrain.app.domain.port.PrivateMediaStorePort
+import com.lovebrain.app.domain.port.ScreenshotCapturePort
+import com.lovebrain.app.domain.port.ScreenshotCaptureResult
+import com.lovebrain.app.domain.port.SettingsStorePort
 import com.lovebrain.app.model.AssistantWindowState
 import com.lovebrain.app.model.CaptureRuntimeDiagnostics
 import com.lovebrain.app.model.PermissionSnapshot
@@ -104,12 +109,40 @@ class AndroidCaptureRuntimePort : CaptureRuntimePort {
     override fun diagnostics(): CaptureRuntimeDiagnostics = CaptureRuntimeDiagnostics(
         isServiceRunning = CopyCaptureService.isRunning,
         lastRejectReason = CopyCaptureService.lastRejectReason,
-        lastRejectUptimeMs = CopyCaptureService.lastRejectUptimeMs,
-        serviceDownDropCount = CopyCaptureService.serviceDownDropCount,
-        declaredPackageNameCount = CopyCaptureService.declaredPackageNameCount
+        lastRejectUptimeMs = CopyCaptureService.lastRejectUptimeMs
     )
 
-    override fun discardPendingCapture() {
-        CopyCaptureService.discardPendingCapture()
+    override fun discardPendingCapture() = Unit
+}
+
+/**
+ * [ScreenshotCapturePort] 的 Android 适配器：经 [CopyCaptureService] 执行按需截屏并写入私有媒体库。
+ */
+class AndroidScreenshotCapturePort(
+    private val privateMediaStore: PrivateMediaStorePort,
+    private val settings: SettingsStorePort,
+    private val serviceRunningProvider: () -> Boolean = { CopyCaptureService.isRunning }
+) : ScreenshotCapturePort {
+
+    override suspend fun captureScreen(): ScreenshotCaptureResult {
+        if (!serviceRunningProvider()) {
+            CopyCaptureService.recordCaptureReject(CapturePolicy.REASON_SERVICE_NOT_RUNNING)
+            return ScreenshotCaptureResult.Failure(
+                reason = CapturePolicy.REASON_SERVICE_NOT_RUNNING,
+                userMessage = CapturePolicy.denyReasonToUserMessage(CapturePolicy.REASON_SERVICE_NOT_RUNNING)
+            )
+        }
+        val service = CopyCaptureService.instance
+        if (service == null) {
+            CopyCaptureService.recordCaptureReject(CapturePolicy.REASON_SERVICE_NOT_RUNNING)
+            return ScreenshotCaptureResult.Failure(
+                reason = CapturePolicy.REASON_SERVICE_NOT_RUNNING,
+                userMessage = CapturePolicy.denyReasonToUserMessage(CapturePolicy.REASON_SERVICE_NOT_RUNNING)
+            )
+        }
+        return service.captureScreenshot(
+            settings = settings,
+            mediaStore = privateMediaStore
+        )
     }
 }

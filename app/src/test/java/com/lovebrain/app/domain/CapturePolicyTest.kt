@@ -8,23 +8,20 @@ import org.junit.Assert.assertTrue
 import org.junit.Test
 
 /**
- * 裁决矩阵。
- *
- *  第7节第2条 的结论是"XML 移除了 flagIncludeNotImportantViews 只是收窄，
- * 代码里没有 allowlist，只有脆弱 blocklist，未命中的任意 App 仍可进入捕获逻辑"。
- * 这组用例就是把"默认 fail-closed"钉成可执行的合同。
+ * 按需「一键截屏」安全裁决矩阵（无 App 白名单）：
+ * - 普通聊天 App 直接放行；
+ * - 空包名 / 自身进程 / 系统窗与系统组件 / 敏感 App（银行支付密码医疗等）/ 密码与验证码节点全部 fail-closed 拒绝；
+ * - 频控冷却与拒绝提示映射完整覆盖。
  */
 class CapturePolicyTest {
 
     private fun observe(
         pkg: String,
-        allowed: Set<String>,
         systemWindow: Boolean = false,
         passwordNode: Boolean = false,
         otpNode: Boolean = false
     ) = Observation(
         sourcePackage = pkg,
-        allowedPackages = allowed,
         ownPackage = "com.lovebrain.app",
         windowIsSystemLevel = systemWindow,
         hasPasswordNode = passwordNode,
@@ -32,134 +29,123 @@ class CapturePolicyTest {
     )
 
     @Test
-    fun `empty allowlist captures nothing - fail closed by default`() {
+    fun `blank source package is denied`() {
+        val decision = CapturePolicy.decide(observe("   "))
+        assertEquals(Decision.Deny(CapturePolicy.REASON_NO_SOURCE_PACKAGE), decision)
+        assertTrue((decision as Decision.Deny).toUserMessage().isNotBlank())
+    }
+
+    @Test
+    fun `own process is always denied`() {
+        val decision = CapturePolicy.decide(observe("com.lovebrain.app"))
+        assertEquals(Decision.Deny(CapturePolicy.REASON_OWN_PROCESS), decision)
+        assertTrue((decision as Decision.Deny).toUserMessage().contains("LoveBrain"))
+    }
+
+    @Test
+    fun `regular chat apps are allowed without any allowlist`() {
+        val chatApps = listOf(
+            "com.tencent.mm",
+            "com.tencent.mobileqq",
+            "com.whatsapp",
+            "org.telegram.messenger",
+            "com.sina.weibo",
+            "com.payne.chatapp",
+            "com.example.payne.chat"
+        )
+        for (pkg in chatApps) {
+            assertEquals("expected Allow for $pkg", Decision.Allow, CapturePolicy.decide(observe(pkg)))
+        }
+    }
+
+    @Test
+    fun `system windows and system component packages are denied`() {
         assertEquals(
-            Decision.Deny("allowlist_empty"),
-            CapturePolicy.decide(observe("com.tencent.mm", emptySet()))
+            Decision.Deny(CapturePolicy.REASON_SYSTEM_WINDOW),
+            CapturePolicy.decide(observe("com.tencent.mm", systemWindow = true))
         )
-    }
-
-    @Test
-    fun `apps outside the allowlist are never captured`() {
-        assertEquals(
-            Decision.Deny("not_in_allowlist"),
-            CapturePolicy.decide(observe("com.any.random.app", setOf("com.tencent.mm")))
+        val systemPackages = listOf(
+            "android",
+            "com.android.systemui",
+            "com.android.settings",
+            "com.android.settings.intelligence",
+            "com.android.keyguard",
+            "com.android.intentresolver"
         )
-    }
-
-    @Test
-    fun `an allowlisted chat app is captured`() {
-        val allowed = setOf("com.tencent.mm")
-        assertEquals(Decision.Allow, CapturePolicy.decide(observe("com.tencent.mm", allowed)))
-    }
-
-    @Test
-    fun `own process events are ignored`() {
-        assertEquals(
-            Decision.Deny("own_process"),
-            CapturePolicy.decide(observe("com.lovebrain.app", setOf("com.lovebrain.app")))
-        )
-    }
-
-    /**
-     * 关键回归：旧实现只有关键词 blocklist，
-     * 所以"地区性银行 / 企业内聊 / 医疗"这些没命中关键词的包会正常被采集。
-     * 新实现靠 allowlist 拦，用户没选就一定不采。
-     */
-    @Test
-    fun `long-tail sensitive apps that a keyword blocklist would miss are denied`() {
-        val sneaky = listOf(
-            "com.hbjy.csbank.mobile",     // 地区性农商行，不含 "bank" 整段之外的常见关键词
-            "corp.internal-im.chat",
-            "com.yiyuan.appointment",     // 挂号 App，包名里没有 health/medical
-            "com.example.embeddedbrowser"
-        )
-        for (pkg in sneaky) {
+        for (pkg in systemPackages) {
+            assertTrue("expected system package check for $pkg", CapturePolicy.isSystemPackage(pkg))
             assertEquals(
-                "must deny $pkg because the user never allowlisted it",
-                Decision.Deny("not_in_allowlist"),
-                CapturePolicy.decide(observe(pkg, setOf("com.tencent.mm")))
+                "expected system_window deny for $pkg",
+                Decision.Deny(CapturePolicy.REASON_SYSTEM_WINDOW),
+                CapturePolicy.decide(observe(pkg))
+            )
+        }
+        assertFalse(CapturePolicy.isSystemPackage("com.android.settings_fake"))
+    }
+
+    @Test
+    fun `sensitive banking payment password medical and enterprise auth apps are denied`() {
+        val sensitiveApps = listOf(
+            "com.eg.android.AlipayGphone",
+            "com.tencent.wx.pay",
+            "com.bankofchina.app",
+            "com.example.paymentstore",
+            "com.example.wallet",
+            "com.bitwarden.android",
+            "com.onepassword.android",
+            "com.google.android.apps.authenticator2",
+            "com.example.medical",
+            "com.example.hospital",
+            "com.example.healthcare",
+            "com.okta.android"
+        )
+        for (pkg in sensitiveApps) {
+            assertTrue("expected sensitive reject for $pkg", CapturePolicy.isSecondRejectApp(pkg))
+            assertEquals(
+                "expected sensitive_app deny for $pkg",
+                Decision.Deny(CapturePolicy.REASON_SENSITIVE_APP),
+                CapturePolicy.decide(observe(pkg))
             )
         }
     }
 
     @Test
-    fun `even an allowlisted sensitive app gets a second refusal`() {
-        // 用户把支付宝加进 allowlist，也仍然不采
-        assertTrue(CapturePolicy.isSecondRejectApp("com.eg.android.AlipayGphone"))
-        assertEquals(
-            Decision.Deny("sensitive_app_in_allowlist"),
-            CapturePolicy.decide(observe("com.eg.android.AlipayGphone", setOf("com.eg.android.AlipayGphone")))
-        )
+    fun `password and verification code nodes are denied even inside normal chat apps`() {
+        val pwdDecision = CapturePolicy.decide(observe("com.tencent.mm", passwordNode = true))
+        assertEquals(Decision.Deny(CapturePolicy.REASON_PASSWORD_FIELD), pwdDecision)
+
+        val otpDecision = CapturePolicy.decide(observe("com.tencent.mm", otpNode = true))
+        assertEquals(Decision.Deny(CapturePolicy.REASON_VERIFICATION_CODE_FIELD), otpDecision)
     }
 
     @Test
-    fun `system windows are refused even for an allowlisted app`() {
-        assertEquals(
-            Decision.Deny("system_window"),
-            CapturePolicy.decide(
-                observe("com.tencent.mm", setOf("com.tencent.mm"), systemWindow = true)
-            )
-        )
+    fun `credential and verification-code detection keys off flags and hints not body text`() {
+        assertFalse(CapturePolicy.looksLikeCredentialNode("android.widget.TextView", false, false))
+        assertTrue(CapturePolicy.looksLikeCredentialNode("android.widget.EditText", false, true))
+        assertTrue(CapturePolicy.looksLikeCredentialNode("android.widget.EditText", true, false))
+
+        assertFalse(CapturePolicy.looksLikeVerificationCodeHint("android.widget.EditText", "输入消息", false))
+        assertTrue(CapturePolicy.looksLikeVerificationCodeHint("android.widget.EditText", "请输入验证码", false))
+        assertTrue(CapturePolicy.looksLikeVerificationCodeHint("android.widget.EditText", "Enter OTP", false))
+        assertTrue(CapturePolicy.looksLikeVerificationCodeHint("android.widget.EditText", "Verification code", false))
+        assertTrue(CapturePolicy.looksLikeVerificationCodeHint("android.widget.EditText", null, isNumberInput = true))
+        assertFalse(CapturePolicy.looksLikeVerificationCodeHint("android.widget.TextView", null, isNumberInput = true))
     }
 
     @Test
-    fun `password and verification-code nodes are refused even inside an allowlisted app`() {
-        val allowed = setOf("com.tencent.mm")
-        assertEquals(
-            Decision.Deny("password_field"),
-            CapturePolicy.decide(observe("com.tencent.mm", allowed, passwordNode = true))
-        )
-        assertEquals(
-            Decision.Deny("verification_code_field"),
-            CapturePolicy.decide(observe("com.tencent.mm", allowed, otpNode = true))
-        )
-    }
-
-    /**
-     * 二次拒绝的关键词只按包名**段**做前缀匹配，且泛化的短词（pay/otp/abc）根本不入表。
-     *
-     * 旧实现用整串 `pkgLower.contains("pay")`：`com.payne.chatapp` 会被当成支付 App，
-     * 用户点了授权却静默不采——"看不见的拒绝"比多一个可选项危险得多。
-     * 真正的边界是 allowlist，不靠这里猜包名。
-     */
-    @Test
-    fun `second reject matches per package segment and does not over-match surnames`() {
-        assertFalse(
-            "Payne is a surname, not a payment app",
-            CapturePolicy.isSecondRejectApp("com.payne.chatapp")
-        )
-        assertFalse(
-            "a surname segment must not contaminate a later app segment either",
-            CapturePolicy.isSecondRejectApp("com.example.payne.chat")
-        )
-        // 这些是真正需要二次拒绝的类型
-        assertTrue(CapturePolicy.isSecondRejectApp("com.example.paymentstore"))
-        assertTrue(CapturePolicy.isSecondRejectApp("com.bankofchina.app"))
-        assertTrue(CapturePolicy.isSecondRejectApp("com.eg.android.AlipayGphone"))
-        assertTrue(CapturePolicy.isSecondRejectApp("com.android.settings"))
-        assertTrue(CapturePolicy.isSecondRejectApp("com.android.settings.intelligence"))
+    fun `rate limit enforces cooldown window and recovers after clock rollback`() {
+        assertEquals(0L, CapturePolicy.rateLimitRemainingMs(nowMs = 1_000L, lastCaptureSuccessAtMs = 0L))
+        assertEquals(500L, CapturePolicy.rateLimitRemainingMs(nowMs = 1_000L, lastCaptureSuccessAtMs = 1_000L))
+        assertEquals(200L, CapturePolicy.rateLimitRemainingMs(nowMs = 1_300L, lastCaptureSuccessAtMs = 1_000L))
+        assertEquals(0L, CapturePolicy.rateLimitRemainingMs(nowMs = 1_500L, lastCaptureSuccessAtMs = 1_000L))
+        assertEquals(0L, CapturePolicy.rateLimitRemainingMs(nowMs = 900L, lastCaptureSuccessAtMs = 1_000L))
     }
 
     @Test
-    fun `blank source package cannot be captured`() {
-        assertEquals(
-            Decision.Deny("no_source_package"),
-            CapturePolicy.decide(observe("", setOf("com.tencent.mm")))
-        )
-    }
-
-    @Test
-    fun `credential node detection keys off input type not body text`() {
-        // 正文里出现 "password" 不应该把正常聊天判成凭据页
-        assertFalse(
-            CapturePolicy.looksLikeCredentialNode("android.widget.TextView", false, false)
-        )
-        assertTrue(
-            CapturePolicy.looksLikeCredentialNode("android.widget.EditText", false, true)
-        )
-        assertTrue(
-            CapturePolicy.looksLikeCredentialNode("android.widget.EditText", true, false)
-        )
+    fun `explicit user messages cover os version, secure window, rate limit, and privacy blocks`() {
+        assertTrue(CapturePolicy.denyReasonToUserMessage(CapturePolicy.REASON_UNSUPPORTED_OS).contains("Android 11"))
+        assertTrue(CapturePolicy.denyReasonToUserMessage(CapturePolicy.REASON_SECURE_WINDOW).contains("安全保护"))
+        assertTrue(CapturePolicy.denyReasonToUserMessage(CapturePolicy.REASON_RATE_LIMITED).contains("频繁"))
+        assertTrue(CapturePolicy.denyReasonToUserMessage(CapturePolicy.REASON_SENSITIVE_APP).contains("敏感"))
     }
 }
