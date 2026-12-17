@@ -1,5 +1,6 @@
 package com.lovebrain.app.util
 
+import com.lovebrain.app.domain.prompt.PromptComposer
 import kotlinx.coroutines.test.runTest
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertTrue
@@ -78,5 +79,62 @@ class IncrementalJsonCandidatesTest {
 
         assertEquals("line1\n\"quoted\"你好", completed)
         assertEquals("line1\n\"quoted\"你好", partials.last())
+    }
+
+    @Test
+    fun `trailing image_summaries array is skipped safely across fine chunks without interrupting 15 cards`() = runTest {
+        val parser = IncrementalJsonCandidates(PromptComposer.REPLY_TONE_LABELS.keys)
+        val cards = mutableListOf<Pair<String, String>>()
+        val partials = mutableListOf<Pair<String, String>>()
+        val raw = """
+            {
+              "recommended": "终于解放了",
+              "tones": {"bad_boy": "这么拼", "playful": "渡劫成功", "warm": "辛苦啦", "calm": "早点歇"},
+              "social_moves": {"courtesy": "赶紧吃晚饭", "share_self": "我昨天也加班"},
+              "escalation": {"flirt": "周末补偿我", "invite": "周末吃火锅？", "boundary": "先顾好身体", "pull_back": "先忙吧晚点聊"},
+              "directions": {"follow": "吃的啥", "expand": "项目上线了吗", "express": "真佩服你", "pivot": "对了周末看展吗"},
+              "image_summaries": [
+                "对方发了一张晚餐照片",
+                "聊天截图：含\"引号\"和[方括号]以及{花括号}\\反斜杠",
+                "表情包\u4f60\u597d\n换行"
+              ]
+            }
+        """.trimIndent()
+
+        raw.chunked(3).forEach { chunk ->
+            parser.append(
+                chunk = chunk,
+                onCandidate = { key, value -> cards.add(key to value) },
+                onPartial = { key, partial -> partials.add(key to partial) }
+            )
+        }
+
+        assertEquals(PromptComposer.REPLY_TONE_LABELS.keys.toList(), cards.map { it.first })
+        assertEquals("终于解放了", cards.first().second)
+        assertEquals("对了周末看展吗", cards.last().second)
+        assertTrue(partials.all { it.first in PromptComposer.REPLY_TONE_LABELS.keys })
+    }
+
+    @Test
+    fun `empty or mid-object image_summaries array never leaks into candidate callbacks`() = runTest {
+        val parser = IncrementalJsonCandidates(setOf("recommended", "tones.playful"))
+        val cards = mutableListOf<Pair<String, String>>()
+        val partials = mutableListOf<Pair<String, String>>()
+
+        val raw = """
+            {"recommended":"主推","image_summaries":[],"tones":{"playful":"接梗"},"extra":[]}
+        """.trimIndent()
+        parser.append(raw, { k, v -> cards.add(k to v) }, { k, p -> partials.add(k to p) })
+
+        assertEquals(listOf("recommended" to "主推", "tones.playful" to "接梗"), cards)
+        assertTrue(partials.all { it.first == "recommended" || it.first == "tones.playful" })
+
+        val parserEmptyTrailing = IncrementalJsonCandidates(PromptComposer.REPLY_TONE_LABELS.keys)
+        val trailingCards = mutableListOf<Pair<String, String>>()
+        val trailingRaw = """
+            {"recommended":"a","tones":{"bad_boy":"b","playful":"c","warm":"d","calm":"e"},"social_moves":{"courtesy":"f","share_self":"g"},"escalation":{"flirt":"h","invite":"i","boundary":"j","pull_back":"k"},"directions":{"follow":"l","expand":"m","express":"n","pivot":"o"},"image_summaries":[]}
+        """.trimIndent()
+        parserEmptyTrailing.append(trailingRaw, { k, v -> trailingCards.add(k to v) })
+        assertEquals(15, trailingCards.size)
     }
 }

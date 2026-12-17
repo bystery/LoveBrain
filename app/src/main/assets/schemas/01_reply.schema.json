@@ -107,6 +107,13 @@
         "pivot"
       ],
       "additionalProperties": false
+    },
+    "image_summaries": {
+      "type": "array",
+      "items": {
+        "type": "string",
+        "minLength": 1
+      }
     }
   },
   "required": [
