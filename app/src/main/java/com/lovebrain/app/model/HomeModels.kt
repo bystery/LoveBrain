@@ -42,8 +42,7 @@ data class ProviderSnapshot(
 
 data class CaptureSettings(
     val consentVersion: Int? = null,
-    val requestedEnabled: Boolean = false,
-    val allowedPackageNames: Set<String> = emptySet()
+    val requestedEnabled: Boolean = false
 )
 
 data class PermissionSnapshot(
@@ -92,7 +91,6 @@ enum class HomePage {
 }
 
 enum class ProviderTab { CURRENT, ALL }
-enum class CaptureTab { SCOPE, PERMISSIONS }
 enum class InspirationTab { TODAY, SAVED }
 enum class WeekTab { SUMMARY, MEMORIES }
 

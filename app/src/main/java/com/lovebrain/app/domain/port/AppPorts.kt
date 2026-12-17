@@ -18,7 +18,6 @@ import com.lovebrain.app.model.UsageSummary
 import com.lovebrain.app.model.UserProfile
 import com.lovebrain.app.model.WeeklySummary
 import kotlinx.coroutines.flow.Flow
-import kotlinx.coroutines.flow.SharedFlow
 import kotlinx.coroutines.flow.StateFlow
 
 /** 全局主题单一权威源（先持久化再发布；悬浮窗只读跟随） */
@@ -103,14 +102,13 @@ interface CaptureRuntimePort {
     fun discardPendingCapture()
 }
 
-/** 无障碍捕获消息总线事件（纯 domain/model 语义） */
-data class CapturedBusEvent(
-    val text: String,
-    val uptimeMillis: Long
-)
+/** 按需截屏采集结果（纯 Kotlin，零 Android 依赖） */
+sealed interface ScreenshotCaptureResult {
+    data class Success(val mediaKey: String) : ScreenshotCaptureResult
+    data class Failure(val reason: String, val userMessage: String) : ScreenshotCaptureResult
+}
 
-/** 进程内无障碍捕获消息总线端口 */
-interface CaptureMessageBusPort {
-    val capturedMessages: SharedFlow<CapturedBusEvent>
-    fun emitCapturedMessage(text: String, uptimeMillis: Long): Boolean
+/** 按需截屏采集端口 */
+interface ScreenshotCapturePort {
+    suspend fun captureScreen(): ScreenshotCaptureResult
 }

@@ -62,3 +62,12 @@ data class ProviderRequestConfig(
     val streamReadTimeoutSec: Long
         get() = maxOf(AppConfig.STREAM_READ_TIMEOUT_SEC, generateTimeoutMs / 1000)
 }
+
+/**
+ * 内联图片附件（纯数据，零 Android 依赖），用于向多模态模型直传 base64 图片。
+ * 严禁将 [base64Data] 写入任何日志。
+ */
+data class InlineImageAttachment(
+    val mimeType: String = "image/jpeg",
+    val base64Data: String
+)

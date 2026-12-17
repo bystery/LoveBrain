@@ -56,9 +56,9 @@ object AppConfig {
     const val CAPTURE_SERVICE_COMPONENT = "com.lovebrain.app.service.CopyCaptureService"
     /**
      * 当前隐私披露版本，递增可强制用户重新确认。
-     * 服务侧拦截与首页「同意」写入必须同一把尺：首页写 1 而这里升到 2，用户会被永久拦在同意之外。
+     * 服务侧拦截与首页「同意」写入必须同一把尺：v2 对应一键截屏采集披露。
      */
-    const val CAPTURE_DISCLOSURE_VERSION = 1
+    const val CAPTURE_DISCLOSURE_VERSION = 2
 }
 
 /**

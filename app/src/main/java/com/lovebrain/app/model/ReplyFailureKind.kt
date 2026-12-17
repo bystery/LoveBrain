@@ -40,6 +40,8 @@ sealed class ReplyFailureKind {
     data object Storage : ReplyFailureKind()
     /** Provider 参数不支持 */
     data object ParamUnsupported : ReplyFailureKind()
+    /** 当前激活模型不支持图片/视觉输入（不归为 ParamUnsupported，不触发 thinking 降级重试） */
+    data object VisionUnsupported : ReplyFailureKind()
     /**
      * Provider 配置在生成冻结之后被改掉了。
      *
@@ -65,6 +67,7 @@ sealed class ReplyFailureKind {
         Parse -> "解析回复失败，请重试"
         Storage -> "保存数据时出错，请重试"
         ParamUnsupported -> "模型不支持当前参数模式，已尝试思考/直出自动切换均失败"
+        VisionUnsupported -> "当前模型不支持图片理解，请在供应商设置切换支持视觉的多模态模型"
         ProviderChanged -> "模型供应商已切换，请重新生成"
         is Unknown -> "生成失败，请重试"
     }
@@ -72,7 +75,7 @@ sealed class ReplyFailureKind {
     /** 是否可重试 */
     val retryable: Boolean get() = when (this) {
         ProviderMissing, Auth, InvalidAddress -> false
-        Network, Timeout, RateLimited, PromptRead, Parse, Storage, ParamUnsupported,
+        Network, Timeout, RateLimited, PromptRead, Parse, Storage, ParamUnsupported, VisionUnsupported,
         ProviderChanged, InsufficientBalance, ContentFiltered, ContextTooLong, ServerBusy -> true
         is Unknown -> true
     }

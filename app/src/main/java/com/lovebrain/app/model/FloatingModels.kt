@@ -18,13 +18,17 @@ enum class PromptTask(val taskId: String) {
     val schemaPath: String get() = "schemas/$taskId.schema.json"
 }
 
-/** 悬浮窗消息条目（支持横滑切换 SELF/OTHER） */
+/** 悬浮窗消息条目（支持横滑切换 SELF/OTHER，及按需截屏图片附件） */
 @Serializable
 data class CapturedMessage(
     val id: String,
     val role: MessageRole,
-    val text: String
-)
+    val text: String,
+    val mediaKey: String? = null,
+    val mediaSummary: String? = null
+) {
+    val hasMedia: Boolean get() = !mediaKey.isNullOrBlank()
+}
 
 data class RoundContext(
     val roundId: RoundId,
@@ -151,7 +155,8 @@ data class ShareGenerationRequest(
 data class GenerationResult(
     val generationId: GenerationId,
     val candidates: List<ReplyCandidate>,
-    val usage: UsageEntry
+    val usage: UsageEntry,
+    val imageSummaries: List<String> = emptyList()
 )
 
 sealed interface GenerationOutcome {
@@ -178,7 +183,8 @@ data class ReplyPromptOutput(
     val tones: ReplyTonesOutput,
     @SerialName("social_moves") val socialMoves: ReplySocialMovesOutput,
     val escalation: ReplyEscalationOutput,
-    val directions: ReplyDirectionsOutput
+    val directions: ReplyDirectionsOutput,
+    @SerialName("image_summaries") val imageSummaries: List<String> = emptyList()
 )
 
 @Serializable

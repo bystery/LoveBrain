@@ -138,7 +138,9 @@ data class ChatRecord(
     val role: MessageRole,
     val text: String,
     val epochMillis: Long,
-    val dayKey: String
+    val dayKey: String,
+    val mediaKey: String? = null,
+    val mediaSummary: String? = null
 )
 
 data class ChatGroup(

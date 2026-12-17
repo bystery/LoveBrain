@@ -6,17 +6,26 @@ import java.util.UUID
 
 object PrivateMediaKey {
     const val AVATAR_PREFIX = "lb_avatar_"
+    const val CHAT_PREFIX = "lb_chat_"
 
     private val suffix = Regex("[A-Za-z0-9_-]{1,120}\\.[a-z0-9]{1,5}")
 
     fun isAvatar(key: String): Boolean = key.startsWith(AVATAR_PREFIX) &&
         suffix.matches(key.removePrefix(AVATAR_PREFIX))
 
+    fun isChatMedia(key: String): Boolean = key.startsWith(CHAT_PREFIX) &&
+        suffix.matches(key.removePrefix(CHAT_PREFIX))
+
+    fun isAnyMedia(key: String): Boolean = isAvatar(key) || isChatMedia(key)
+
     fun avatar(extension: String): String = "$AVATAR_PREFIX${UUID.randomUUID()}.$extension"
+
+    fun chatMedia(extension: String = "jpg"): String = "$CHAT_PREFIX${UUID.randomUUID()}.$extension"
 }
 
 object PrivateMediaFormat {
     const val AVATAR_LIMIT = 8L * 1024 * 1024
+    const val CHAT_IMAGE_LIMIT = 4L * 1024 * 1024
 
     private val canonicalMimes = mapOf(
         "image/jpeg" to "image/jpeg",
@@ -57,6 +66,10 @@ class MediaImportException(message: String, cause: Throwable? = null) : IOExcept
 interface PrivateMediaStorePort {
     suspend fun saveAvatar(sourceUri: String): String
     fun openAvatar(key: String): InputStream?
+    suspend fun saveChatImageBytes(jpegOrPngBytes: ByteArray): String
+    fun openChatMedia(key: String): InputStream?
+    suspend fun readChatMediaBytes(key: String): ByteArray?
     suspend fun discardUnreferenced(keys: Collection<String>)
     suspend fun sweepOrphanAvatars(gracePeriodMs: Long = 5 * 60_000L): Int = 0
+    suspend fun sweepOrphanChatMedia(gracePeriodMs: Long = 5 * 60_000L): Int = 0
 }

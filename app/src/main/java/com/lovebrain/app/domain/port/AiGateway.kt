@@ -1,6 +1,7 @@
 package com.lovebrain.app.domain.port
 
 import com.lovebrain.app.model.ConnectionTestResult
+import com.lovebrain.app.model.InlineImageAttachment
 import com.lovebrain.app.model.ProviderRequestConfig
 import com.lovebrain.app.model.RawGenerationResult
 import com.lovebrain.app.model.StreamEvent
@@ -17,14 +18,16 @@ interface AiGateway {
         systemPrompt: String,
         userPrompt: String,
         enableThinking: Boolean = false,
-        config: ProviderRequestConfig? = null
+        config: ProviderRequestConfig? = null,
+        imageAttachments: List<InlineImageAttachment> = emptyList()
     ): Flow<StreamEvent>
 
     suspend fun generateRawWithMetadata(
         systemPrompt: String,
         userPrompt: String,
         config: ProviderRequestConfig,
-        enableThinking: Boolean = false
+        enableThinking: Boolean = false,
+        imageAttachments: List<InlineImageAttachment> = emptyList()
     ): RawGenerationResult
 
     /**
