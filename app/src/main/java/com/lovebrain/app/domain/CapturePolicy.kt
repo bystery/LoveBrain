@@ -19,8 +19,11 @@ object CapturePolicy {
     /** 截屏采集最低支持的 Android API 版本（Android 11 / API 30 起支持 AccessibilityService.takeScreenshot） */
     const val MIN_SCREENSHOT_API = 30
 
-    /** 两次成功截屏之间的最小冷却间隔（毫秒），防止误连点产生重复图片 */
-    const val MIN_CAPTURE_INTERVAL_MS = 500L
+    /**
+     * 两次截屏请求之间的最小冷却间隔（毫秒），匹配 Android 11+ 系统 1000ms takeScreenshot 频控，
+     * 防止失败/取消后连点撞穿系统 `ERROR_TAKE_SCREENSHOT_INTERVAL_TIME_SHORT`。
+     */
+    const val MIN_CAPTURE_INTERVAL_MS = 1_100L
 
     const val REASON_NO_SOURCE_PACKAGE = "no_source_package"
     const val REASON_OWN_PROCESS = "own_process"
@@ -172,15 +175,16 @@ object CapturePolicy {
 
     /**
      * 计算截屏冷却剩余毫秒数；返回 0 表示允许本次截屏。
-     * 时钟回拨（`nowMs < lastCaptureSuccessAtMs`）时安全归零，不永久锁死。
+     * 基于最近一次发起截屏请求的时刻计算（失败/取消路径亦计入）；
+     * 时钟回拨（`nowMs < lastCaptureAttemptAtMs`）时安全归零，不永久锁死。
      */
     fun rateLimitRemainingMs(
         nowMs: Long,
-        lastCaptureSuccessAtMs: Long,
+        lastCaptureAttemptAtMs: Long,
         minIntervalMs: Long = MIN_CAPTURE_INTERVAL_MS
     ): Long {
-        if (lastCaptureSuccessAtMs <= 0L || minIntervalMs <= 0L) return 0L
-        val elapsed = nowMs - lastCaptureSuccessAtMs
+        if (lastCaptureAttemptAtMs <= 0L || minIntervalMs <= 0L) return 0L
+        val elapsed = nowMs - lastCaptureAttemptAtMs
         if (elapsed < 0L || elapsed >= minIntervalMs) return 0L
         return minIntervalMs - elapsed
     }
