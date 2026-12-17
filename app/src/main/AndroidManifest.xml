@@ -27,7 +27,7 @@
             android:exported="false"
             android:theme="@android:style/Theme.Translucent.NoTitleBar" />
 
-        <!-- 无障碍消息捕获服务（默认 fail-closed，白名单受控） -->
+        <!-- 无障碍服务（默认 fail-closed，按需单次截屏，平时零事件监听） -->
         <service
             android:name=".service.CopyCaptureService"
             android:exported="false"
