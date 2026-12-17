@@ -183,6 +183,31 @@ class SavePersonUseCase(private val repository: KnowledgeRepository) {
 }
 
 private const val MEDIA_READ_FAILED_MESSAGE = "读取聊天图片失败，请重新截屏后再试"
+private const val SCREENSHOT_PLACEHOLDER_TEXT = "[图片]"
+
+private fun formatChatMessageForPrompt(msg: CapturedMessage): String {
+    val speaker = if (msg.role == MessageRole.SELF) "USER" else "PARTNER"
+    val body = if (msg.hasMedia && msg.text.trim() == SCREENSHOT_PLACEHOLDER_TEXT) "" else msg.text
+    return "$speaker: $body"
+}
+
+private fun detectImageMimeType(bytes: ByteArray): String = when {
+    bytes.size >= 4 &&
+        bytes[0] == 0x89.toByte() &&
+        bytes[1] == 0x50.toByte() &&
+        bytes[2] == 0x4E.toByte() &&
+        bytes[3] == 0x47.toByte() -> "image/png"
+    bytes.size >= 12 &&
+        bytes[0] == 0x52.toByte() &&
+        bytes[1] == 0x49.toByte() &&
+        bytes[2] == 0x46.toByte() &&
+        bytes[3] == 0x46.toByte() &&
+        bytes[8] == 0x57.toByte() &&
+        bytes[9] == 0x45.toByte() &&
+        bytes[10] == 0x42.toByte() &&
+        bytes[11] == 0x50.toByte() -> "image/webp"
+    else -> "image/jpeg"
+}
 
 private fun assignImageNumbers(messages: List<CapturedMessage>): List<Int?> {
     var nextIndex = 0
@@ -234,18 +259,8 @@ class GenerateReplyUseCase(
 
         return withContext(Dispatchers.Default) {
             rawBytesList.map { bytes ->
-                val mimeType = if (bytes.size >= 4 &&
-                    bytes[0] == 0x89.toByte() &&
-                    bytes[1] == 0x50.toByte() &&
-                    bytes[2] == 0x4E.toByte() &&
-                    bytes[3] == 0x47.toByte()
-                ) {
-                    "image/png"
-                } else {
-                    "image/jpeg"
-                }
                 InlineImageAttachment(
-                    mimeType = mimeType,
+                    mimeType = detectImageMimeType(bytes),
                     base64Data = Base64.getEncoder().encodeToString(bytes)
                 )
             }
@@ -282,10 +297,7 @@ class GenerateReplyUseCase(
 
         val payload = try {
             promptComposer.buildReplyPayload(
-                chatMessages = request.messages.map { msg ->
-                    val speaker = if (msg.role == MessageRole.SELF) "USER" else "PARTNER"
-                    "$speaker: ${msg.text}"
-                },
+                chatMessages = request.messages.map(::formatChatMessageForPrompt),
                 selfProfile = request.selfProfileSummary,
                 partnerProfile = request.partnerProfileSummary,
                 recentContext = request.recentContextSummary,

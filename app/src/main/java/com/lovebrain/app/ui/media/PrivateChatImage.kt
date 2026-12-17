@@ -11,6 +11,7 @@ import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.WindowInsets
+import androidx.compose.foundation.layout.aspectRatio
 import androidx.compose.foundation.layout.asPaddingValues
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.navigationBars
@@ -72,6 +73,12 @@ internal fun computeChatInSampleSize(width: Int, height: Int, maxEdge: Int): Int
     var sample = 1
     while (longEdge / sample > maxEdge * 2) sample *= 2
     return sample
+}
+
+/** 按解码后的真实像素尺寸计算缩略图宽高比，钳制极端长图/竖屏比例避免撑高卡片。 */
+internal fun computeThumbnailAspectRatio(imageWidth: Int, imageHeight: Int): Float {
+    if (imageWidth <= 0 || imageHeight <= 0) return 1f
+    return (imageWidth.toFloat() / imageHeight.toFloat()).coerceIn(0.45f, 2.2f)
 }
 
 /**
@@ -229,6 +236,7 @@ fun PrivateChatThumbnail(
     mediaKey: String,
     contentDescription: String,
     modifier: Modifier = Modifier,
+    contentScale: ContentScale = ContentScale.Crop,
     onClick: (() -> Unit)? = null
 ) {
     val palette = LoveBrainTheme.colors
@@ -245,9 +253,17 @@ fun PrivateChatThumbnail(
     } else {
         modifier.clip(shape)
     }
+    val imageModifier = when (loadState) {
+        is ChatImageLoadState.Ready -> {
+            val ratio = computeThumbnailAspectRatio(loadState.image.width, loadState.image.height)
+            Modifier.aspectRatio(ratio, matchHeightConstraintsFirst = false)
+        }
+        ChatImageLoadState.Loading, ChatImageLoadState.Unavailable -> Modifier.size(96.dp)
+    }
 
     Box(
         modifier = interactiveModifier
+            .then(imageModifier)
             .background(palette.soft)
             .border(1.dp, palette.line, shape),
         contentAlignment = Alignment.Center
@@ -256,7 +272,7 @@ fun PrivateChatThumbnail(
             is ChatImageLoadState.Ready -> Image(
                 bitmap = loadState.image,
                 contentDescription = contentDescription,
-                contentScale = ContentScale.Crop,
+                contentScale = contentScale,
                 modifier = Modifier.fillMaxSize()
             )
             ChatImageLoadState.Loading -> Icon(

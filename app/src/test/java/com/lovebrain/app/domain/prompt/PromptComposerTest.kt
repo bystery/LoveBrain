@@ -142,6 +142,19 @@ class PromptComposerTest {
         val imageSummariesIdx = systemPrompt.indexOf("\"image_summaries\"")
         assertTrue("01_reply.md 必须保留 directions 字段", directionsIdx >= 0)
         assertTrue("01_reply.md 必须在 directions 之后追加 image_summaries", imageSummariesIdx > directionsIdx)
+        assertTrue("01_reply.md 必须说明全屏聊天截图左右气泡语义", systemPrompt.contains("聊天界面全屏截图") && systemPrompt.contains("左侧气泡为对方"))
+        assertTrue("01_reply.md 必须说明无手打文字时直接生成回复与摘要", systemPrompt.contains("即使 `<chat>` 中没有额外的手打文字"))
+    }
+
+    @Test
+    fun `buildReplyPayload supports screenshot-only input and strips redundant placeholder text`() {
+        val payload = composer.buildReplyPayload(
+            chatMessages = listOf("PARTNER: [图片]"),
+            messageImageNumbers = listOf(1)
+        )
+
+        assertTrue("纯截屏输入应保留干净的 [图片#1] 标记", payload.user.contains("\nPARTNER: [图片#1]\n</chat>"))
+        assertFalse("纯截屏输入不应把冗余 [图片] 占位符喂给模型", payload.user.contains("[图片#1] [图片]"))
     }
 
     @Test

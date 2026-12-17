@@ -12,7 +12,7 @@ import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.fillMaxHeight
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
-import androidx.compose.foundation.layout.heightIn
+import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.widthIn
 import androidx.compose.foundation.shape.RoundedCornerShape
@@ -55,7 +55,7 @@ internal fun DetailCover(detail: PersonDetail?, callbacks: DetailCallbacks) {
         modifier = Modifier
             .fillMaxWidth()
             .padding(top = KnowledgeSpec.COVER_TOP, start = KnowledgeSpec.COVER_HORIZONTAL, end = KnowledgeSpec.COVER_HORIZONTAL)
-            .heightIn(min = coverHeight)
+            .height(coverHeight)
             .clip(RoundedCornerShape(KnowledgeSpec.COVER_RADIUS))
             .testTag(KnowledgeTags.COVER)
     ) {

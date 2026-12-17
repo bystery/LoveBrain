@@ -10,6 +10,7 @@ import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
+import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
@@ -217,6 +218,7 @@ private fun ChatBubbleMediaCard(
             contentDescription = mediaSummary ?: caption ?: "聊天图片",
             modifier = Modifier
                 .widthIn(max = 188.dp)
+                .heightIn(max = 220.dp)
                 .testTag(CHAT_MEDIA_TAG_PREFIX + mediaKey),
             onClick = onPreview
         )

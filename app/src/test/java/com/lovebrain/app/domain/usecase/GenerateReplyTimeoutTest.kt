@@ -8,6 +8,7 @@ import com.lovebrain.app.domain.port.GenerationCommitRepository
 import com.lovebrain.app.domain.port.GuideCacheRepository
 import com.lovebrain.app.domain.port.KnowledgeRepository
 import com.lovebrain.app.domain.port.ProfileInput
+import com.lovebrain.app.domain.port.PrivateMediaStorePort
 import com.lovebrain.app.domain.port.ProfileRepository
 import com.lovebrain.app.domain.port.PromptSourcePort
 import com.lovebrain.app.domain.port.UsageRepository
@@ -18,6 +19,7 @@ import com.lovebrain.app.model.CredentialRef
 import com.lovebrain.app.model.GenerationId
 import com.lovebrain.app.model.GenerationOutcome
 import com.lovebrain.app.model.GenerationRequest
+import com.lovebrain.app.model.InlineImageAttachment
 import com.lovebrain.app.model.MessageRole
 import com.lovebrain.app.model.ModelId
 import com.lovebrain.app.model.PersonDetail
@@ -38,6 +40,7 @@ import com.lovebrain.app.model.StreamUsage
 import com.lovebrain.app.model.UsageEntry
 import com.lovebrain.app.model.UsageKind
 import com.lovebrain.app.model.UserProfile
+import io.mockk.coEvery
 import io.mockk.coEvery
 import io.mockk.coVerify
 import io.mockk.every
@@ -363,5 +366,49 @@ class GenerateReplyTimeoutTest {
         assertEquals(125_000L, recorded.single().amountMicros)
         assertEquals(UsageKind.MEMORY, recorded.single().kind)
         coVerify(exactly = 0) { guideCache.save(any()) }
+    }
+
+    @Test
+    fun `screenshot only message with zero typed text attaches inline image and forwards clean marker`() = runTest {
+        val jpegBytes = byteArrayOf(0xFF.toByte(), 0xD8.toByte(), 0xFF.toByte(), 0xE0.toByte(), 1, 2, 3, 4)
+        val mediaStore = mockk<PrivateMediaStorePort>()
+        coEvery { mediaStore.readChatMediaBytes("lb_chat_only.jpg") } returns jpegBytes
+
+        val capturedAttachments = mutableListOf<List<InlineImageAttachment>>()
+        var capturedUserPrompt = ""
+        val replyWithSummary = REPLY_JSON.trim().trimEnd('}') +
+            ",\"image_summaries\":[\"对方问今晚方便语音吗\"]}"
+
+        every { gateway.generateStream(any(), any(), any(), any(), any()) } answers {
+            capturedUserPrompt = secondArg()
+            capturedAttachments += arg<List<InlineImageAttachment>>(4)
+            flow {
+                emit(StreamEvent.Complete(replyWithSummary))
+            }
+        }
+
+        val multimodalUseCase = GenerateReplyUseCase(gateway, composer, commits, FixedClock(), usage, mediaStore)
+        val screenshotRequest = request().copy(
+            messages = listOf(
+                CapturedMessage(
+                    id = "m_shot",
+                    role = MessageRole.OTHER,
+                    text = "[图片]",
+                    mediaKey = "lb_chat_only.jpg"
+                )
+            )
+        )
+
+        val outcome = multimodalUseCase(screenshotRequest)
+        assertTrue("纯截屏无手打文字应成功完成生成", outcome is GenerationOutcome.Completed)
+        val completed = outcome as GenerationOutcome.Completed
+        assertEquals(15, completed.result.candidates.size)
+        assertEquals(listOf("对方问今晚方便语音吗"), completed.result.imageSummaries)
+        assertTrue("纯截屏应输出干净的 [图片#1] 标记", capturedUserPrompt.contains("\nPARTNER: [图片#1]\n</chat>"))
+        assertTrue("不得将冗余 [图片] 占位符喂给模型", !capturedUserPrompt.contains("[图片#1] [图片]"))
+        assertEquals(1, capturedAttachments.single().size)
+        assertEquals("image/jpeg", capturedAttachments.single().single().mimeType)
+        assertTrue(completed.result.candidates.all { it.text.isNotBlank() })
+        coVerify(exactly = 1) { commits.completeReply(screenshotRequest, any()) }
     }
 }

@@ -1125,6 +1125,36 @@ class FloatingWindowViewModelPhase2Test {
     }
 
     @Test
+    fun `screenshot only round with zero typed text generates 15 replies and archives image summary`() = runBlocking {
+        val replyWithSummary = buildReplyJson("shot").trim().trimEnd('}') +
+            ",\"image_summaries\":[\"对方在微信问今晚几点下班\"]}"
+        val h = createHarness(streamProvider = { flow { emit(StreamEvent.Complete(replyWithSummary)) } })
+        try {
+            assertTrue("仅点一次截屏即应进入可生成态", screenshot(h, "lb_chat_only.jpg"))
+            assertEquals(PanelScreen.MESSAGES, h.vm.uiState.value.screen)
+            assertEquals(1, h.vm.uiState.value.round.roundMessages.size)
+
+            h.vm.dispatch(FloatingIntent.GenerateReply)
+            awaitTrue { h.vm.uiState.value.round is RoundState.Results && !h.vm.uiState.value.generating }
+            val results = h.vm.uiState.value.round as RoundState.Results
+            assertNull("纯截屏无手打文字必须顺利生成，lastError=${h.vm.uiState.value.lastError}", h.vm.uiState.value.lastError)
+            assertEquals(15, results.candidates.size)
+            assertEquals(listOf("对方在微信问今晚几点下班"), results.imageSummaries)
+
+            h.vm.dispatch(FloatingIntent.ToggleSelectCandidate(results.candidates.first().id))
+            h.vm.dispatch(FloatingIntent.NextRound)
+            awaitTrue { !h.vm.uiState.value.committingRound && h.vm.uiState.value.round == RoundState.Empty }
+
+            val archived = slot<List<CapturedMessage>>()
+            coVerify(exactly = 1) { h.knowledge.commitRoundAndArchive(any(), capture(archived), any()) }
+            assertEquals("lb_chat_only.jpg", archived.captured.first().mediaKey)
+            assertEquals("对方在微信问今晚几点下班", archived.captured.first().mediaSummary)
+        } finally {
+            h.close()
+        }
+    }
+
+    @Test
     fun `fewer summaries than images leaves the extra images without a summary`() = runBlocking {
         val replyWithOneSummary = buildReplyJson("one").trim().trimEnd('}') + ",\"image_summaries\":[\"只有第一张\"]}"
         val h = createHarness(streamProvider = { flow { emit(StreamEvent.Complete(replyWithOneSummary)) } })

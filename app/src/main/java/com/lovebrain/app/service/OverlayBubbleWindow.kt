@@ -317,6 +317,7 @@ internal class OverlayBubbleWindow(
         val params = host.overlayParams(w, h, bubbleWindowFlags()).apply {
             x = initX
             y = initY
+            windowAnimations = 0
         }
         bubbleParams = params
 
@@ -426,6 +427,45 @@ internal class OverlayBubbleWindow(
             )
             p.x = x
             p.y = y
+            p.windowAnimations = 0
+            p.alpha = 1f
+            host.updateLayout(bv, p)
+        }
+        bubbleView?.visibility = View.VISIBLE
+    }
+
+    /** 截屏专用瞬隐：零窗口动画 + 窗口层 alpha=0 + INVISIBLE，绕过系统退出动画防残影 */
+    fun hideForScreenshot() {
+        cancelAnimation()
+        velocityTracker.reset()
+        boundaryTracker.reset()
+        dragRemainderX = 0f
+        dragRemainderY = 0f
+        bubbleUi.value = bubbleUi.value.copy(dragging = false)
+        bubbleView?.let { bv ->
+            (bv.layoutParams as? WindowManager.LayoutParams)?.let { p ->
+                if (p.windowAnimations != 0 || p.alpha != 0f) {
+                    p.windowAnimations = 0
+                    p.alpha = 0f
+                    host.updateLayout(bv, p)
+                }
+            }
+            bv.visibility = View.INVISIBLE
+        }
+    }
+
+    /** 截屏专用恢复：保持零窗口动画与 alpha=1，校正位置后直接可见 */
+    fun restoreAfterScreenshot() {
+        val bv = bubbleView
+        val p = bubbleParams
+        if (bv != null && p != null) {
+            val (x, y) = bubbleCorrectedOrigin(
+                p.x, p.y, host.screenWidth(), host.screenHeight(), bubbleSizePx(), host::dp
+            )
+            p.x = x
+            p.y = y
+            p.windowAnimations = 0
+            p.alpha = 1f
             host.updateLayout(bv, p)
         }
         bubbleView?.visibility = View.VISIBLE

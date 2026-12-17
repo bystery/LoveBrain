@@ -59,6 +59,7 @@ import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.input.pointer.pointerInput
+import androidx.compose.ui.layout.ContentScale
 import androidx.compose.ui.layout.onSizeChanged
 import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.platform.LocalHapticFeedback
@@ -184,20 +185,32 @@ internal fun resolveMessageActionBarSpec(
     )
 }
 
+private const val SCREENSHOT_PLACEHOLDER_TEXT = "[图片]"
+private val MessageBubbleScreenshotMaxSize = 160.dp
+
 internal data class MessageBubbleContentSpec(
     val mediaKey: String?,
     val text: String,
     val summary: String?
 )
 
-/** 解析单条消息气泡的渲染载荷：兼容纯文本、纯截屏图片与图文混合消息，并归一化空摘要。 */
+/**
+ * 解析单条消息气泡的渲染载荷：
+ * - 兼容纯文本、纯截屏图片与图文混合消息，并归一化空摘要；
+ * - 带图消息若文本为空或仅为占位符 `[图片]`，不输出冗余占位文字（仅在用户手打文字或存在 `mediaSummary` 时展示文字）。
+ */
 internal fun resolveMessageBubbleContent(message: CapturedMessage): MessageBubbleContentSpec {
     val mediaKey = message.mediaKey?.trim()?.takeIf { it.isNotEmpty() }
-    val text = message.text.trim()
+    val rawText = message.text.trim()
     val summary = message.mediaSummary?.trim()?.takeIf { it.isNotEmpty() }
+    val visibleText = if (mediaKey != null && (rawText.isEmpty() || rawText == SCREENSHOT_PLACEHOLDER_TEXT)) {
+        ""
+    } else {
+        rawText
+    }
     return MessageBubbleContentSpec(
         mediaKey = mediaKey,
-        text = text,
+        text = visibleText,
         summary = summary
     )
 }
@@ -375,11 +388,16 @@ internal fun FloatingMessagesScreen(
     val actionsLocked = state.generating || state.capturingScreenshot
     var previewMediaKey by remember(state.activePerson?.id) { mutableStateOf<String?>(null) }
 
-    BoxWithConstraints(Modifier.fillMaxWidth()) {
-        val previewImageMaxWidth = (maxWidth * 0.56f).coerceIn(120.dp, 176.dp)
-        val previewImageMaxHeight = (maxHeight * 0.50f).coerceIn(120.dp, 240.dp)
+    Box(Modifier.fillMaxWidth()) {
+        val previewImageMaxWidth = MessageBubbleScreenshotMaxSize
+        val previewImageMaxHeight = MessageBubbleScreenshotMaxSize
 
-        Column(Modifier.fillMaxWidth(), verticalArrangement = Arrangement.spacedBy(5.dp)) {
+        Column(
+            Modifier
+                .fillMaxWidth()
+                .padding(bottom = 2.dp),
+            verticalArrangement = Arrangement.spacedBy(5.dp)
+        ) {
             AnimatedContent(
                 targetState = state.editingAdvisorNote,
                 modifier = Modifier.fillMaxWidth(),
@@ -1134,6 +1152,7 @@ private fun MessageBubbleRowContent(
             verticalArrangement = Arrangement.spacedBy(4.dp)
         ) {
             if (mediaKey != null) {
+                val thumbnailDescription = content.summary ?: content.text.ifEmpty { "聊天截图" }
                 Box(
                     modifier = Modifier
                         .widthIn(max = imageMaxWidth)
@@ -1156,10 +1175,11 @@ private fun MessageBubbleRowContent(
                 ) {
                     PrivateChatThumbnail(
                         mediaKey = mediaKey,
-                        contentDescription = if (content.text.isNotEmpty()) content.text else "聊天图片",
+                        contentDescription = thumbnailDescription,
                         modifier = Modifier
                             .widthIn(max = imageMaxWidth)
                             .heightIn(max = imageMaxHeight),
+                        contentScale = ContentScale.Fit,
                         onClick = if (enabled) {
                             { onPreviewMedia(mediaKey, thumbBoxWidthPx) }
                         } else {

@@ -20,6 +20,7 @@ import com.lovebrain.app.domain.port.PrivateMediaKey
 import com.lovebrain.app.ui.media.ChatImageLruCache
 import com.lovebrain.app.ui.media.PrivateChatImageCache
 import com.lovebrain.app.ui.media.computeChatInSampleSize
+import com.lovebrain.app.ui.media.computeThumbnailAspectRatio
 import com.lovebrain.app.ui.media.isValidPrivateMediaKey
 import io.mockk.coEvery
 import io.mockk.coVerify
@@ -235,6 +236,12 @@ class PrivateChatMediaStoreTest {
         assertEquals(1, computeChatInSampleSize(960, 720, PrivateChatImageCache.THUMBNAIL_MAX_EDGE))
         assertEquals(2, computeChatInSampleSize(1920, 1080, PrivateChatImageCache.THUMBNAIL_MAX_EDGE))
         assertEquals(4, computeChatInSampleSize(3840, 2160, PrivateChatImageCache.THUMBNAIL_MAX_EDGE))
+
+        // 缩略图宽高比钳制：标准竖屏手机截图保持原比例，超长滚动截图钳至 0.45f
+        assertEquals(1080f / 2400f, computeThumbnailAspectRatio(1080, 2400), 0.0001f)
+        assertEquals(0.45f, computeThumbnailAspectRatio(1080, 6000), 0.0001f)
+        assertEquals(2.2f, computeThumbnailAspectRatio(3000, 1000), 0.0001f)
+        assertEquals(1f, computeThumbnailAspectRatio(0, 1000), 0.0001f)
     }
 
     // ═══════════ openChatMedia & readChatMediaBytes ═══════════

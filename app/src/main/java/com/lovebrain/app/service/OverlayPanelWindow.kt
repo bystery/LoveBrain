@@ -226,6 +226,7 @@ internal class OverlayPanelWindow(
 
     private var panelExitAnim: ValueAnimator? = null
     private var isPanelHiding = false
+    private var isHiddenForScreenshot = false
 
     /** 焦点与输入框所有权的唯一持有者；本类只当它的那扇真窗口 */
     private val focus = PanelInputFocusOwner(this)
@@ -264,8 +265,8 @@ internal class OverlayPanelWindow(
     var isShowing = false
         private set
 
-    /** 屏幕上是否还看得见这扇窗（淡出动画期间 isShowing 已 false 但窗口仍在屏上） */
-    val isOnScreen: Boolean get() = isShowing || isPanelHiding
+    /** 屏幕上是否还看得见这扇窗（淡出动画或截屏瞬隐期间 isShowing 已 false 但窗口仍在屏上） */
+    val isOnScreen: Boolean get() = isShowing || isPanelHiding || isHiddenForScreenshot
 
     // ═══════════ PanelFocusWindow：焦点状态机对窗口的全部需求 ═══════════
 
@@ -418,13 +419,15 @@ internal class OverlayPanelWindow(
         // 宽度固定，高度保持 WRAP_CONTENT（由 Compose 侧观测 currentMaxHeightCapPx 约束最大高度）
         p.width = pw
         p.height = WindowManager.LayoutParams.WRAP_CONTENT
-        p.windowAnimations = if (host.animatorDisabled()) 0 else R.style.PanelWindowAnimation
+        p.alpha = WINDOW_SHOWN_ALPHA
+        p.windowAnimations = resolveWindowAnimations()
         if (!host.updateLayout(cv, p)) return false
         // 上一次的手势可能被系统打断（来电 / 临时隐藏）而没走到松手：每次打开都从干净的手势态开始，
         // 否则卡在「进行中」的标记会让「点击窗外自动收起」从此失效
         geometryGestureActive = false
         geometryGestureEndedAtMs = -1L
         moveBoundaryTracker.reset()
+        isHiddenForScreenshot = false
         isShowing = true
 
         cv.visibility = View.VISIBLE
@@ -461,6 +464,14 @@ internal class OverlayPanelWindow(
         val finish = {
             cv.visibility = View.GONE
             restoreFadeBaseline(cv)
+            (cv.layoutParams as? WindowManager.LayoutParams)?.let { lp ->
+                val targetAnim = resolveWindowAnimations()
+                if (lp.windowAnimations != targetAnim) {
+                    lp.windowAnimations = targetAnim
+                    host.updateLayout(cv, lp)
+                }
+            }
+            isHiddenForScreenshot = false
             isPanelHiding = false
             panelExitAnim = null
             revealBubble()
@@ -498,15 +509,93 @@ internal class OverlayPanelWindow(
      */
     fun hideInstantly() {
         // 淡出途中认 isPanelHiding；隐藏前必须先释放输入，防孤儿工具栏菜单残留
-        if (!isShowing && !isPanelHiding) return
+        if (!isShowing && !isPanelHiding && !isHiddenForScreenshot) return
         isShowing = false
+        isHiddenForScreenshot = false
         focus.releaseInput("hide_instant")
         composeView?.let { cv ->
             cancelExitAnimation()
             cv.visibility = View.GONE
             restoreFadeBaseline(cv)
+            (cv.layoutParams as? WindowManager.LayoutParams)?.let { p ->
+                val targetAnim = resolveWindowAnimations()
+                if (p.alpha != WINDOW_SHOWN_ALPHA || p.windowAnimations != targetAnim) {
+                    p.alpha = WINDOW_SHOWN_ALPHA
+                    p.windowAnimations = targetAnim
+                    host.updateLayout(cv, p)
+                }
+            }
         }
         isPanelHiding = false
+    }
+
+    /**
+     * 截屏专用瞬隐：清除窗口动画并将窗口层 alpha 置 0 + View 置 INVISIBLE，绕过系统窗口退出动画，
+     * 1 帧即 0% 透明不可见且不销毁/重建 Compose 布局，杜绝截屏残影与恢复闪烁。
+     */
+    fun hideForScreenshot() {
+        if (!isShowing && !isPanelHiding && !isHiddenForScreenshot) return
+        val wasShowing = isShowing
+        isShowing = false
+        isHiddenForScreenshot = wasShowing
+        focus.releaseInput("screenshot")
+        composeView?.let { cv ->
+            cancelExitAnimation()
+            restoreFadeBaseline(cv)
+            (cv.layoutParams as? WindowManager.LayoutParams)?.let { p ->
+                p.windowAnimations = 0
+                p.alpha = 0f
+                host.updateLayout(cv, p)
+            }
+            cv.visibility = View.INVISIBLE
+        }
+        isPanelHiding = false
+    }
+
+    /**
+     * 截屏专用恢复：以 `windowAnimations = 0`、`alpha = 1f`、`PASSIVE` 焦点态无闪烁还原面板；
+     * 不在此处重新挂回 `PanelWindowAnimation`，避免恢复或布局更新触发淡入闪烁，
+     * 后续正常收起（[fadeOut]）或重新打开（[present]）时会恢复标准窗口动画。
+     */
+    fun restoreFromScreenshot(restoreShowing: Boolean = isHiddenForScreenshot): Boolean {
+        val wasHiddenForScreenshot = isHiddenForScreenshot
+        isHiddenForScreenshot = false
+        val cv = composeView ?: return false
+        val p = cv.layoutParams as? WindowManager.LayoutParams ?: return false
+        cancelExitAnimation()
+        restoreFadeBaseline(cv)
+        if (!restoreShowing || !wasHiddenForScreenshot) {
+            p.windowAnimations = resolveWindowAnimations()
+            p.alpha = WINDOW_SHOWN_ALPHA
+            cv.visibility = View.GONE
+            host.updateLayout(cv, p)
+            isShowing = false
+            return false
+        }
+        focus.setMode(PanelFocusMode.PASSIVE, "screenshot_restore")
+        if (focus.mode != PanelFocusMode.PASSIVE) {
+            p.windowAnimations = resolveWindowAnimations()
+            p.alpha = WINDOW_SHOWN_ALPHA
+            cv.visibility = View.GONE
+            host.updateLayout(cv, p)
+            isShowing = false
+            return false
+        }
+        p.windowAnimations = 0
+        p.alpha = WINDOW_SHOWN_ALPHA
+        if (!host.updateLayout(cv, p)) {
+            p.windowAnimations = resolveWindowAnimations()
+            cv.visibility = View.GONE
+            isShowing = false
+            return false
+        }
+        geometryGestureActive = false
+        geometryGestureEndedAtMs = -1L
+        moveBoundaryTracker.reset()
+        isShowing = true
+        cv.visibility = View.VISIBLE
+        clampToMeasuredBounds()
+        return true
     }
 
     /** Service 销毁：取消退出动画（：防动画回调持有已销毁 Service） */
@@ -659,6 +748,9 @@ internal class OverlayPanelWindow(
      * 上一次淡出残留 alpha=0 或 scale=0.92 会让下回"打开"出现透明或缩放跳变；
      * 而这条通道与用户设的背景透明度无关，复位它只把窗口拉回"完全显示"，抹不到用户设的那一位上。
      */
+    private fun resolveWindowAnimations(): Int =
+        if (host.animatorDisabled()) 0 else R.style.PanelWindowAnimation
+
     private fun restoreFadeBaseline(cv: View) {
         cv.alpha = WINDOW_SHOWN_ALPHA
         cv.scaleX = WINDOW_SHOWN_ALPHA

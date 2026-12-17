@@ -302,5 +302,40 @@ class FloatingPolishLogicTest {
         assertEquals("lb_chat_self.jpg", blankSummary.mediaKey)
         assertEquals("看看这张", blankSummary.text)
         assertNull(blankSummary.summary)
+
+        val screenshotPlaceholder = resolveMessageBubbleContent(
+            CapturedMessage(
+                id = "m4",
+                role = MessageRole.OTHER,
+                text = " [图片] ",
+                mediaKey = "lb_chat_shot.jpg",
+                mediaSummary = "   "
+            )
+        )
+        assertEquals("lb_chat_shot.jpg", screenshotPlaceholder.mediaKey)
+        assertEquals("带图消息的 [图片] 占位文案不应冗余渲染", "", screenshotPlaceholder.text)
+        assertNull(screenshotPlaceholder.summary)
+
+        val screenshotWithSummary = resolveMessageBubbleContent(
+            CapturedMessage(
+                id = "m5",
+                role = MessageRole.OTHER,
+                text = "[图片]",
+                mediaKey = "lb_chat_shot2.jpg",
+                mediaSummary = "对方问周末要不要一起看展"
+            )
+        )
+        assertEquals("", screenshotWithSummary.text)
+        assertEquals("对方问周末要不要一起看展", screenshotWithSummary.summary)
+
+        val plainTextPlaceholder = resolveMessageBubbleContent(
+            CapturedMessage(
+                id = "m6",
+                role = MessageRole.OTHER,
+                text = "[图片]"
+            )
+        )
+        assertNull(plainTextPlaceholder.mediaKey)
+        assertEquals("无图纯文本消息保留原文", "[图片]", plainTextPlaceholder.text)
     }
 }

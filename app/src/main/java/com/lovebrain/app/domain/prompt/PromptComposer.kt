@@ -95,8 +95,9 @@ class PromptComposer(
             val colonIdx = trimmed.indexOf(':')
             val hasSpeaker = colonIdx > 0 && trimmed.substring(0, colonIdx).none { it.isWhitespace() }
             val speaker = if (hasSpeaker) trimmed.substring(0, colonIdx + 1) else ""
-            val body = sanitizeLine(if (hasSpeaker) trimmed.substring(colonIdx + 1) else trimmed)
+            val rawBody = sanitizeLine(if (hasSpeaker) trimmed.substring(colonIdx + 1) else trimmed)
             val imageTag = messageImageNumbers.getOrNull(index)?.let { "[图片#$it]" }
+            val body = if (imageTag != null && rawBody == "[图片]") "" else rawBody
             val bodyWithImage = when {
                 imageTag != null && body.isNotEmpty() -> "$imageTag $body"
                 imageTag != null -> imageTag

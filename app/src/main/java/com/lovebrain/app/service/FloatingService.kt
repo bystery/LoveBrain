@@ -83,8 +83,8 @@ class FloatingService : Service(), LifecycleOwner, ViewModelStoreOwner, SavedSta
         const val ACTION_TEMP_HIDE = "com.lovebrain.app.action.TEMP_HIDE"
         const val ACTION_RESTORE = "com.lovebrain.app.action.RESTORE"
 
-        /** 截屏前悬浮窗瞬隐后，留给系统把「窗口已移除」这一帧提交出去的时间 */
-        private const val SCREENSHOT_HIDE_SETTLE_MS = 120L
+        /** 截屏前悬浮窗瞬隐后，留给 SurfaceFlinger 在 60Hz/120Hz 屏幕下 100% 提交透明帧的时间 */
+        private const val SCREENSHOT_HIDE_SETTLE_MS = 200L
 
         @Volatile
         var instance: FloatingService? = null
@@ -273,9 +273,9 @@ class FloatingService : Service(), LifecycleOwner, ViewModelStoreOwner, SavedSta
             try {
                 // 先释放输入：面板带着焦点/IME 消失会让宿主 App 的输入法悬空
                 panel.releaseInput("screenshot")
-                panel.hideInstantly()
-                bubble.hideForTempHidden()
-                // 等约 120ms 让「窗口已移除」这一帧真正提交，否则截屏会把悬浮窗自己拍进去
+                panel.hideForScreenshot()
+                bubble.hideForScreenshot()
+                // 等 200ms 让 SurfaceFlinger 在 60Hz/120Hz 屏幕下 100% 提交透明帧，确保截屏 0% 悬浮窗残影
                 delay(SCREENSHOT_HIDE_SETTLE_MS)
                 when (val result = screenshotCapture.captureScreen()) {
                     is ScreenshotCaptureResult.Success -> renderer.onCapturedScreenshot(result.mediaKey)
@@ -305,11 +305,14 @@ class FloatingService : Service(), LifecycleOwner, ViewModelStoreOwner, SavedSta
      */
     private suspend fun restoreAfterScreenshot() {
         when (windowState) {
-            // 面板被瞬隐时 isShowing 已置 false，球却仍让位给面板（GONE）：必须把面板真正 present 回来
-            WindowState.VISIBLE_PANEL -> if (panel.isPresent()) panel.present(restorePosition = true)
-            WindowState.VISIBLE_BUBBLE -> if (bubble.isPresent) bubble.restoreAfterTempHidden()
-            // 用户已临时隐藏 / 服务已停：不替用户把窗亮回来
-            WindowState.TEMP_HIDDEN, WindowState.STOPPED -> Unit
+            // 截屏瞬隐保留原窗口与布局：无动画原位恢复，避免淡入淡出闪烁
+            WindowState.VISIBLE_PANEL -> panel.restoreFromScreenshot()
+            WindowState.VISIBLE_BUBBLE -> {
+                panel.restoreFromScreenshot(restoreShowing = false)
+                if (bubble.isPresent) bubble.restoreAfterScreenshot()
+            }
+            // 用户已临时隐藏 / 服务已停：仅复位窗口参数，不替用户把窗亮回来
+            WindowState.TEMP_HIDDEN, WindowState.STOPPED -> panel.restoreFromScreenshot(restoreShowing = false)
         }
         renderer.onScreenshotCaptureStateChanged(false)
         resetIdleTimer()
