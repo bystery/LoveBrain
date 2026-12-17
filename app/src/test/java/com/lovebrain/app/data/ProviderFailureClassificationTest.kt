@@ -99,7 +99,6 @@ class ProviderFailureClassificationTest {
     fun `mainstream provider vision rejections map to VisionUnsupported without thinking retry`() {
         val providerErrors = listOf(
             // OpenAI
-            classify("""{"error":{"code":"invalid_image_url","message":"Invalid image URL or unsupported image format"}}""", 400),
             classify("Unsupported content type: 'image_url'", 400),
             classify("This model does not support image inputs.", 400),
             classify("Invalid type for 'messages[1].content[1]': expected one of a supported image format", 400),
@@ -116,10 +115,12 @@ class ProviderFailureClassificationTest {
             classify("该模型仅支持纯文本对话", 400),
             classify("""{"error":{"code":"1210","message":"Invalid parameter: messages[1].content must be a string"}}""", 400),
             classify("messages.1.content: Input should be a valid string", 400),
-            classify("invalid image url: expected image_url.url to be a supported format", 400),
             classify("No endpoints found that support image input", 400),
             classify("Multimodal input is not supported by this model", 400),
             classify("Unsupported value: 'image_url'", 400),
+            // 供应商错误码：只认「模型/接口不支持视觉」族
+            classify("""{"error":{"code":"image_url_not_supported","message":""}}""", 400),
+            classify("""{"error":{"code":"vision_not_supported","message":""}}""", 400),
             // 无 HTTP code（流式/桥接异常文本）
             classify("model does not support vision", 0)
         )
@@ -179,6 +180,133 @@ class ProviderFailureClassificationTest {
 
         val media415 = classify("unsupported media type", 415)
         assertTrue("HTTP 415 非 JSON 多模态数组报错不应误判", media415.kind != ReplyFailureKind.VisionUnsupported)
+    }
+
+    // ═══ 图片资源故障：真多模态模型遇到坏图也会回这些，绝不能误报成「模型不支持视觉」 ═══
+
+    @Test
+    fun `image asset faults are not mistaken for a non-vision model`() {
+        val assetFaults = listOf(
+            // 错误码族：invalid_image_* / unsupported_image_* 是图片本身的问题
+            classify("""{"error":{"code":"invalid_image_url","message":"Invalid image URL or unsupported image format"}}""", 400),
+            classify("""{"error":{"code":"invalid_image_format","message":""}}""", 400),
+            classify("""{"error":{"code":"invalid_image_data","message":""}}""", 400),
+            classify("""{"error":{"code":"unsupported_image_type","message":""}}""", 400),
+            // 格式 / 数据损坏 / 解码失败
+            classify("invalid image url: expected image_url.url to be a supported format", 400),
+            classify("Invalid image data", 400),
+            classify("Could not process image data", 400),
+            classify("The image format is not supported. Supported formats: png, jpeg, webp, gif", 400),
+            classify("Unsupported image format", 400),
+            classify("unsupported image type: image/heic", 400),
+            classify("image_url.url: the image could not be decoded", 400),
+            classify("Unable to process the image", 400),
+            classify("Image parsing failed", 400),
+            // 体积过大
+            classify("The image you provided is too large. Max size is 20MB", 400),
+            classify("image exceeds maximum allowed size", 400),
+            classify("Image is too large to process", 400),
+            // 下载失败
+            classify("Failed to download image from url: 403 Forbidden", 400),
+            classify("Image download timed out", 400),
+            classify("Could not fetch image url", 400),
+            // 中文厂商
+            classify("下载图片失败", 400),
+            classify("图片格式不支持，请上传 jpg/png", 400),
+            classify("图片过大，请压缩后重试", 400),
+            classify("图片损坏，无法解析", 400)
+        )
+        assetFaults.forEach { failure ->
+            assertFalse(
+                "坏图不是模型不支持视觉，不得把用户支去换模型：${failure.message}",
+                failure.kind == ReplyFailureKind.VisionUnsupported
+            )
+            // 被拒的是图片本身：既不是 thinking 参数问题，也不该把英文原文甩给用户
+            assertFalse("图片资源故障不得归为 ParamUnsupported", failure.kind == ReplyFailureKind.ParamUnsupported)
+            assertEquals("图片资源故障只进日志，UI 用固定话术", "生成失败，请重试", failure.message)
+            assertFalse("图片资源故障不得触发 thinking 参数重试", failure.thinkingParamRejected)
+            assertFalse("图片资源故障不得触发直出切思考重试", failure.directModeRejected)
+            assertNull("图片资源故障不归因任何参数", failure.rejectedParameter)
+            assertTrue("坏图可重试（换一张截图即可）", failure.kind.retryable)
+        }
+    }
+
+    @Test
+    fun `an image asset fault never triggers a thinking shape resend`() {
+        // 报文带 "unsupported"/"invalid" 字样：没有早退路径时会被当成 thinking 参数拒收而整包重发坏图
+        listOf(
+            "Unsupported image format" to 400,
+            "unsupported_image_type" to 400,
+            "invalid image data" to 0,
+            "图片格式不支持" to 422
+        ).forEach { (raw, code) ->
+            val failure = classify(raw, code)
+            listOf(false, true).forEach { enabled ->
+                val attempt = OpenAiChatWire.initialThinkingAttempt(enabled)
+                assertFalse(
+                    "坏图不得触发 thinking 重发：$raw",
+                    OpenAiChatWire.isThinkingShapeRejection(attempt, failure)
+                )
+                assertEquals(null, OpenAiChatWire.shouldRetryNextShape(enabled, attempt, failure))
+            }
+        }
+        // 纯文本模型把 content 数组当非法类型——这才是真的不支持视觉，与上面的坏图区分开
+        assertEquals(
+            ReplyFailureKind.VisionUnsupported,
+            classify("""{"error":{"message":"messages[1].content: invalid type: sequence, expected a string"}}""", 400).kind
+        )
+    }
+
+    // ═══ HTTP 413：请求体过大，归 ContextTooLong 且绝不触发 thinking 重发 ═══
+
+    @Test
+    fun `http 413 maps to ContextTooLong and never resends the oversized payload`() {
+        val bodies = listOf(
+            """{"error":{"message":"Payload Too Large","type":"request_too_large"}}""",
+            "request entity too large",
+            // 报文带 "unsupported" 字样：必须先于 ParamUnsupported 短路
+            "unsupported image size, request body too large",
+            ""
+        )
+        bodies.forEach { body ->
+            val failure = classify(body, 413)
+            assertEquals("413 归 ContextTooLong：$body", ReplyFailureKind.ContextTooLong, failure.kind)
+            assertTrue("413 不是配置问题", !failure.isConfigProblem)
+            assertTrue("413 应可重试", failure.kind.retryable)
+            assertFalse("413 绝不触发 thinking 参数重试", failure.thinkingParamRejected)
+            assertFalse("413 绝不触发直出切思考重试", failure.directModeRejected)
+            assertEquals(null, failure.rejectedParameter)
+            // 专用话术：点明是图片体积，且不把英文原文甩给用户
+            assertTrue("话术应指向图片体积：${failure.message}", failure.message.contains("图片"))
+            assertFalse(
+                "不得把英文原文甩给用户：${failure.message}",
+                Regex("[a-z]{8,}").containsMatchIn(failure.message.lowercase())
+            )
+            listOf(false, true).forEach { enabled ->
+                val attempt = OpenAiChatWire.initialThinkingAttempt(enabled)
+                assertEquals(null, OpenAiChatWire.shouldRetryNextShape(enabled, attempt, failure))
+            }
+        }
+        // 同一句话术配 400 仍是坏图（不是 413），不得误归 ContextTooLong
+        assertTrue(classify("unsupported image size, request body too large", 400).kind != ReplyFailureKind.ContextTooLong)
+    }
+
+    // ═══ SSE 帧前缀：标准 `data: {...}` 与无空格 `data:{...}` 都要能读 ═══
+
+    @Test
+    fun `sse data payload accepts both spaced and unspaced data prefixes`() {
+        val frame = """{"choices":[{"delta":{"content":"你好"}}]}"""
+        listOf("data: $frame", "data:$frame", "data:   $frame", "data:$frame   ").forEach { line ->
+            assertEquals("帧前缀空格可省略：$line", frame, OpenAiChatWire.sseDataPayload(line))
+        }
+        assertEquals("[DONE]", OpenAiChatWire.sseDataPayload("data: [DONE]"))
+        assertEquals("[DONE]", OpenAiChatWire.sseDataPayload("data:[DONE]"))
+        // 非 data 行、空行、仅前缀无载荷：都返回 null 由调用方跳过
+        listOf("", "   ", ": keep-alive", "event: message", "id: 3", "datax: {}", " Data: {}").forEach { line ->
+            assertNull("应跳过：'$line'", OpenAiChatWire.sseDataPayload(line))
+        }
+        // 无空格前缀不得误吞其它字段名
+        assertEquals("{}", OpenAiChatWire.sseDataPayload("data: {}"))
     }
 
     // ═══ 运行期错误：可重试，绝不能误判成配置问题 ═══

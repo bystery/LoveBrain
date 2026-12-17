@@ -1180,7 +1180,8 @@ class FloatingWindowViewModel(
     }
 
     /**
-     * 把模型的图片摘要按顺序回填到带图消息：第 n 条带图消息拿第 n 条摘要。
+     * 把模型的图片摘要按顺序回填到带图消息：第 n 条带图消息拿第 n 条摘要（摘要与图片按位对齐）。
+     * 某一位是空白摘要时该图保持无摘要（mediaSummary 不变），游标照常后移——不把后面的摘要前移；
      * 摘要比带图消息少时，多出来的图不带摘要；摘要多了则多余部分丢弃（没有图可挂）。
      */
     private fun backfillImageSummaries(
@@ -1190,7 +1191,9 @@ class FloatingWindowViewModel(
         if (summaries.isEmpty()) return messages
         var next = 0
         return messages.map { msg ->
-            if (!msg.hasMedia || next >= summaries.size) msg else msg.copy(mediaSummary = summaries[next++])
+            if (!msg.hasMedia) return@map msg
+            val summary = summaries.getOrNull(next++) ?: return@map msg
+            if (summary.isBlank()) msg else msg.copy(mediaSummary = summary)
         }
     }
 

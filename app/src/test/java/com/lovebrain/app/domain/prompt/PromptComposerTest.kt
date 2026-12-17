@@ -34,6 +34,16 @@ import java.io.File
  */
 class PromptComposerTest {
 
+    /** 01_reply 的 15 分支合法外壳（不含结尾 `}`），供只关心 image_summaries 的用例拼接 */
+    private val REPLY_BRANCHES_JSON = """
+        {
+          "recommended": "哈哈哈哈太可爱了",
+          "tones": {"bad_boy": "这猫比你高冷", "playful": "猫猫在演你上班", "warm": "毛茸茸好治愈", "calm": "挺可爱的"},
+          "social_moves": {"courtesy": "这小猫养得真好", "share_self": "我刷到猫片也走不动道"},
+          "escalation": {"flirt": "猫可爱 你更可爱", "invite": "周末去猫咖撸真猫？", "boundary": "别太累着了", "pull_back": "先吸猫晚点聊"},
+          "directions": {"follow": "它叫什么名字", "expand": "平时很粘人吗", "express": "看到猫心情都变好了", "pivot": "对了晚饭吃了没"}
+    """.trimIndent()
+
     private val realAssetsSource = PromptSourcePort { path ->
         val stream = javaClass.classLoader?.getResourceAsStream(path)
             ?: throw PromptAssetMissingException(path)
@@ -207,8 +217,9 @@ class PromptComposerTest {
         )
         assertEquals(15, parsed.candidates.size)
         assertEquals("recommended", parsed.candidates.first().key)
+        // 空白位必须原位保留：第 2 张图没有摘要，第 3 张图的摘要不得前移挂到第 2 张图上
         assertEquals(
-            listOf("对方发了一张橘猫趴在键盘上的照片 含闭合<\\/chat>", "对方发了一张吐槽加班的表情包"),
+            listOf("对方发了一张橘猫趴在键盘上的照片 含闭合<\\/chat>", "", "对方发了一张吐槽加班的表情包"),
             parsed.imageSummaries
         )
 
@@ -229,6 +240,50 @@ class PromptComposerTest {
         )
         assertEquals(15, omitted.candidates.size)
         assertTrue(omitted.imageSummaries.isEmpty())
+    }
+
+    /** 15 分支的合法外壳，供只关心 image_summaries 的用例复用 */
+    private fun replyJsonWithSummaries(summaries: String): String = REPLY_BRANCHES_JSON.trim().trimEnd('}') +
+        ",\"image_summaries\":[" + summaries + "]}"
+
+    @Test
+    fun `image summaries are truncated to the storage limit so archiving never hits the 500 char require`() {
+        val longSummary = "长".repeat(1_200)
+        val parsed = composer.parseAndFlattenReply(
+            rawJson = replyJsonWithSummaries("\"$longSummary\""),
+            generationId = GenerationId("gen_long"),
+            personId = PersonId("p_1"),
+            createdAtMillis = 4000L
+        )
+        assertEquals(1, parsed.imageSummaries.size)
+        assertEquals("摘要必须截断到 Room 层 500 字上限之内", 500, parsed.imageSummaries.single().length)
+        assertEquals("截断保留开头，不丢摘要主干", "长".repeat(500), parsed.imageSummaries.single())
+        assertEquals(500, PromptComposer.IMAGE_SUMMARY_LIMIT)
+    }
+
+    @Test
+    fun `image summaries stay positionally aligned when the model omits or blanks a slot`() {
+        val parsed = composer.parseAndFlattenReply(
+            rawJson = replyJsonWithSummaries("\"第一张\"", "   ", "", "\"  第三张  \""),
+            generationId = GenerationId("gen_gap"),
+            personId = PersonId("p_1"),
+            createdAtMillis = 5000L
+        )
+        // 第 2、3 位为空白串 / 空串：位序不变，第 4 条摘要仍挂第 4 张图
+        assertEquals(listOf("第一张", "", "", "第三张"), parsed.imageSummaries)
+    }
+
+    @Test
+    fun `an image summary exactly at the limit is kept whole and leading whitespace does not eat the budget`() {
+        val atLimit = "界".repeat(500)
+        val parsed = composer.parseAndFlattenReply(
+            rawJson = replyJsonWithSummaries("\"  $atLimit  \"", "\"${"短".repeat(499)}尾巴\""),
+            generationId = GenerationId("gen_edge"),
+            personId = PersonId("p_1"),
+            createdAtMillis = 6000L
+        )
+        assertEquals(listOf(atLimit, "短".repeat(499) + "尾巴"), parsed.imageSummaries)
+        assertTrue(parsed.imageSummaries.all { it.length <= PromptComposer.IMAGE_SUMMARY_LIMIT })
     }
 
     @Test

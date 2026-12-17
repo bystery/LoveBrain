@@ -285,7 +285,9 @@ class PromptComposer(
         }
         require(streamed.all { all[it.key] == it }) { "01_reply 流式分支与完整输出不一致" }
         val candidates = (streamed + all.values).distinctBy { normalizedReplyText(it.text) }
-        val imageSummaries = parsed.imageSummaries.map { sanitizeLine(it) }.filter { it.isNotEmpty() }
+        // 摘要与图片按位一一对应，空白位必须原位保留（过滤会让后面的摘要前移挂到错的图上）；
+        // 每条截断到存储上限内，否则「下一轮」归档会被 ChatMediaSummary 上限的 require 卡死
+        val imageSummaries = parsed.imageSummaries.map { sanitizeLine(it).take(IMAGE_SUMMARY_LIMIT) }
         return ParsedReplyOutput(
             candidates = candidates,
             imageSummaries = imageSummaries
@@ -473,6 +475,8 @@ class PromptComposer(
         const val MIN_SHARE_RESULTS = 8
         const val REPLY_CANDIDATE_COUNT = 15
         const val PARTNER_PROFILE_MEMORY_LIMIT = 12
+        /** 每条图片摘要的存储上限（字符数），与 Room 层 CHAT_MEDIA_SUMMARY_LIMIT 的 require 同口径 */
+        const val IMAGE_SUMMARY_LIMIT = 500
         private const val PARTNER_SUPPLEMENT_LIMIT = 8
         /** 05_bg_profile 评估关系阶段时参考的共同记忆条数上限 */
         const val BG_PROFILE_MEMORY_LIMIT = 20
