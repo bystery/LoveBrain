@@ -7,6 +7,7 @@ import androidx.compose.ui.graphics.Shadow
 import androidx.compose.ui.graphics.lerp
 import androidx.compose.ui.text.TextStyle
 import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.unit.Density
 import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
@@ -400,6 +401,35 @@ internal object KnowledgeSpec {
     val COVER_INK: Color = Color(0xFFFFFAF6)
     /** 封面态展牌图高：`.cover-art .kb-in-cover .symbol svg{height:27px}`；图 + 两行字要钉进 177px 封面的左栏底部。 */
     val COVER_SYMBOL_ART: Dp = 27.dp
+    /** 封面展牌与《我的》页同宽：两枚固定宽并排，不按剩余宽度拉伸。 */
+    val COVER_SYMBOL_WIDTH: Dp = 72.dp
+    /** 封面两枚展牌之间的间距，与《我的》页展牌行同款。 */
+    val COVER_SYMBOL_GAP: Dp = 8.dp
+    /** 封面展牌行距上方标签块（无标签时距元信息行），同《我的》页姓名块到展牌行的 7dp。 */
+    val COVER_SYMBOLS_TOP: Dp = 7.dp
+    /** 封面 AI 标签最多折成两行（3 枚长标签在窄屏左栏内的上限）。 */
+    private const val COVER_TAG_ROWS: Float = 2f
+
+    /**
+     * 封面的精确高度。封面躺在 `verticalScroll` 列里（高度上限无穷），必须用 `.height(本值)` 钉死；
+     * 只给下限的话，右侧立绘一解码完成就会按位图固有高度把封面撑到 500dp 上下。
+     *
+     * 基准是设计稿的 [COVER_HEIGHT]（177dp），1 倍字号下装得下左栏最坏情况（姓名 / 元信息 / 两行标签 / 满图展牌 / 内边距）。
+     * 系统大字号下左栏文字按 [Density.fontScale] 变高，封面增高同样的量——内边距、间距、展牌图不随字号变，
+     * 所以任何字号下封面都装得下内容。字号不超过 1 时恒为 [COVER_HEIGHT]，视觉密度不变。
+     *
+     * 文字按 1 倍字号量高再乘增量：`TextUnit.toDp()` 自身已经乘过 [Density.fontScale]，拿当前 density 量再乘就缩了两遍。
+     */
+    fun coverHeight(density: Density): Dp {
+        val grown = (density.fontScale - 1f).coerceAtLeast(0f)
+        // sp 先换成 dp 再相加（与 [catalogArtHeight] 的用法一致）
+        val textHeight = with(Density(1f, 1f)) {
+            COVER_NAME.lineHeight.toDp() + COVER_TRAIT.lineHeight.toDp() +
+                TAG.lineHeight.toDp() * COVER_TAG_ROWS +
+                CatalogSymbolSpec.VALUE_STYLE.lineHeight.toDp() + CatalogSymbolSpec.SUBTITLE_STYLE.lineHeight.toDp()
+        }
+        return COVER_HEIGHT + textHeight * grown
+    }
     /** `07`：`.kb-name-with-ring{--kb-ring-size:60px}`。 */
     val RING_SIZE: Dp = 60.dp
     /** `07`：`--kb-ring-gap:16px`（名字块与能量环的间距）。 */

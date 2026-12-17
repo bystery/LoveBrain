@@ -14,6 +14,7 @@ import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.padding
+import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.layout.widthIn
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material3.Text
@@ -28,7 +29,6 @@ import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
-import androidx.compose.ui.unit.sp
 import com.lovebrain.app.core.designsystem.LoveBrainTheme
 import com.lovebrain.app.feature.knowledge.CatalogKind
 import com.lovebrain.app.model.PersonDetail
@@ -46,11 +46,10 @@ internal fun DetailCover(detail: PersonDetail?, callbacks: DetailCallbacks) {
     val palette = LoveBrainTheme.colors
     val summary = detail?.summary
     val density = LocalDensity.current
-    // 正常字号维持 177dp 视觉密度；系统大字号下按比例增高，避免左侧姓名/标签与底部图鉴展牌重叠裁切
-    val coverHeight = maxOf(
-        KnowledgeSpec.COVER_HEIGHT,
-        with(density) { (96.sp).toDp() + 74.dp }
-    )
+    // 封面高度必须是精确值（禁止只给下限的 heightIn）：它躺在 verticalScroll 列里，高度上限是无穷——
+    // 右侧立绘一解码完成就会按位图固有高度把整张封面撑到 500dp 上下，房间底图只画得到顶部一小条，展牌被顶到下方白底上。
+    // 正常字号维持 177dp 视觉密度；系统大字号下随左栏文字增高，内容不裁切。
+    val coverHeight = KnowledgeSpec.coverHeight(density)
     BoxWithConstraints(
         modifier = Modifier
             .fillMaxWidth()
@@ -82,7 +81,6 @@ internal fun DetailCover(detail: PersonDetail?, callbacks: DetailCallbacks) {
                 callbacks = callbacks,
                 modifier = Modifier
                     .align(Alignment.TopStart)
-                    .fillMaxHeight()
                     .widthIn(max = leftMaxWidth)
                     .padding(start = KnowledgeSpec.NAMEBLOCK_START, top = 14.dp, bottom = 6.dp)
             )
@@ -131,8 +129,8 @@ private fun CoverPortrait(summary: PersonSummary?, modifier: Modifier = Modifier
 /**
  * 封面左侧信息块：姓名 → 年龄·城市·职业 → AI 标签 → MBTI/星座展牌。
  *
- * 展牌行占掉上块之外的剩余高度并把底边钉在左栏底部：上块再高，展牌也只在分到的高度内缩图，
- * 不会把姓名与标签挤出封面。
+ * 展牌行与《我的》页 [com.lovebrain.app.ui.profile.ProfileIdentity] 同款摆放：紧跟标签下方，两枚固定宽并排，
+ * 不吃剩余高度、不按剩余宽度拉伸——封面高度是精确值，展牌沉底只会掉进封面下方的白底里。
  */
 @OptIn(ExperimentalLayoutApi::class)
 @Composable
@@ -148,10 +146,8 @@ private fun CoverLeftIdentity(
         detail.job.trim().takeIf { it.isNotEmpty() }
     ).joinToString(" · ").ifBlank { summary.bio.trim() }
 
-    Column(
-        modifier = modifier,
-        verticalArrangement = Arrangement.Top
-    ) {
+    // 按内容自适应高度：不 fillMaxHeight，否则等于给展牌「剩余高度」可沉
+    Column(modifier = modifier) {
         Column(verticalArrangement = Arrangement.spacedBy(4.dp)) {
             Text(
                 text = summary.name,
@@ -181,12 +177,11 @@ private fun CoverLeftIdentity(
                 }
             }
         }
-        // 占满上块之外的剩余高度、把展牌钉在左栏底部：这个剩余高度同时是展牌的高度上限。
-        // 展牌宽度由调用方给：CatalogSymbol 内部 fillMaxWidth，不限宽时首枚会吃光整行、第二枚宽为 0
+        // 与《我的》页同款：紧跟标签下方、两枚固定宽并排。宽度必须由这里给——CatalogSymbol 内部 fillMaxWidth，
+        // 不限宽时首枚会吃光整行、第二枚宽为 0；也不能再按剩余宽度 weight 平分。
         Row(
-            modifier = Modifier.fillMaxWidth().weight(1f),
-            horizontalArrangement = Arrangement.spacedBy(6.dp),
-            verticalAlignment = Alignment.Bottom
+            modifier = Modifier.padding(top = KnowledgeSpec.COVER_SYMBOLS_TOP),
+            horizontalArrangement = Arrangement.spacedBy(KnowledgeSpec.COVER_SYMBOL_GAP)
         ) {
             CatalogSymbol(
                 kind = CatalogKind.MBTI,
@@ -194,7 +189,7 @@ private fun CoverLeftIdentity(
                 skin = CoverSymbolSkin,
                 artSize = KnowledgeSpec.COVER_SYMBOL_ART,
                 onClick = callbacks.onPickMbti,
-                modifier = Modifier.weight(1f).testTag(KnowledgeTags.MBTI_BADGE)
+                modifier = Modifier.width(KnowledgeSpec.COVER_SYMBOL_WIDTH).testTag(KnowledgeTags.MBTI_BADGE)
             )
             CatalogSymbol(
                 kind = CatalogKind.ZODIAC,
@@ -202,7 +197,7 @@ private fun CoverLeftIdentity(
                 skin = CoverSymbolSkin,
                 artSize = KnowledgeSpec.COVER_SYMBOL_ART,
                 onClick = callbacks.onPickZodiac,
-                modifier = Modifier.weight(1f).testTag(KnowledgeTags.ZODIAC_BADGE)
+                modifier = Modifier.width(KnowledgeSpec.COVER_SYMBOL_WIDTH).testTag(KnowledgeTags.ZODIAC_BADGE)
             )
         }
     }

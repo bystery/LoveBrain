@@ -22,6 +22,8 @@ import com.lovebrain.app.model.SupplementItem
 import com.lovebrain.app.model.SupplementKind
 import com.lovebrain.app.model.TrendPoint
 import androidx.compose.ui.geometry.Offset
+import androidx.compose.ui.unit.Density
+import androidx.compose.ui.unit.dp
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
 import org.junit.Assert.assertNotNull
@@ -29,6 +31,7 @@ import org.junit.Assert.assertNull
 import org.junit.Assert.assertTrue
 import org.junit.Test
 import java.io.ByteArrayInputStream
+import java.io.File
 import java.time.OffsetDateTime
 import java.time.ZoneId
 
@@ -652,5 +655,99 @@ class KnowledgePureLogicTest {
         assertNull(nearestRadarVertexIndex(vertices, tapX = 100f, tapY = 100f, maxDistancePx = 28f))
         assertNull(nearestRadarVertexIndex(emptyList(), tapX = 100f, tapY = 100f, maxDistancePx = 28f))
         assertNull(nearestRadarVertexIndex(vertices, tapX = 100f, tapY = 40f, maxDistancePx = 0f))
+    }
+
+    // ———————————————— 详情封面布局防回归 ————————————————
+
+    /** 详情封面源码，去掉行注释——说明文字里的 `heightIn` / `weight` 不该触发守卫。 */
+    private fun detailCoverSource(): String {
+        val root = File("src/main/java/com/lovebrain/app")
+            .takeIf { it.isDirectory }
+            ?: File("app/src/main/java/com/lovebrain/app")
+        assertTrue("找不到主源码目录：$root", root.isDirectory)
+        val file = File(root, "ui/knowledge/KnowledgeDetailCover.kt")
+        assertTrue("找不到详情封面源码：$file", file.isFile)
+        return file.readLines(Charsets.UTF_8).joinToString("\n") { it.substringBefore("//") }
+    }
+
+    /**
+     * 封面躺在 verticalScroll 列里，高度上限是无穷。只给下限的 `heightIn(min = …)` 会让右侧立绘按位图固有高度
+     * 把封面撑到 500dp 上下（v1.5.3 线上回归），所以封面容器只允许精确的 `.height(coverHeight)`。
+     */
+    @Test
+    fun `detail cover pins an exact height and never uses heightIn`() {
+        val src = detailCoverSource()
+        assertFalse(
+            "KnowledgeDetailCover.kt 不得出现 heightIn（无上限时立绘会把封面撑爆）",
+            Regex("""\.heightIn\(""").containsMatchIn(src)
+        )
+        assertTrue("封面容器必须用精确高度 .height(coverHeight)", ".height(coverHeight)" in src)
+    }
+
+    /**
+     * MBTI / 星座展牌与《我的》页同款：紧跟标签下方，`Row(spacedBy(8.dp))` 里两枚 `width(72.dp)` 并排。
+     * 展牌行 `weight(1f)` 会沉到左栏底部（封面被撑高时即白底区，白字隐身）；展牌 `weight(1f)` 平分宽度会把展牌硬拉宽。
+     */
+    @Test
+    fun `mbti and zodiac symbols sit side by side at a fixed width without weight`() {
+        val src = detailCoverSource()
+        val firstSymbol = src.indexOf("CatalogSymbol(")
+        val rowStart = src.lastIndexOf("Row(", firstSymbol)
+        assertTrue("找不到包着展牌的 Row", rowStart >= 0)
+        val rowBlock = src.substring(rowStart, firstSymbol)
+        assertTrue(
+            "展牌行间距必须是 Arrangement.spacedBy(KnowledgeSpec.COVER_SYMBOL_GAP)",
+            "spacedBy(KnowledgeSpec.COVER_SYMBOL_GAP)" in rowBlock
+        )
+        assertEquals("封面上不应再有任何 weight", 0, Regex("""\.weight\(""").findAll(src).count())
+        assertEquals("两枚展牌都必须固定宽", 2, Regex("""\.width\(KnowledgeSpec\.COVER_SYMBOL_WIDTH\)""").findAll(src).count())
+        assertEquals("展牌点击回调：MBTI", 1, Regex("""onClick = callbacks\.onPickMbti""").findAll(src).count())
+        assertEquals("展牌点击回调：星座", 1, Regex("""onClick = callbacks\.onPickZodiac""").findAll(src).count())
+        assertEquals("展牌 testTag：MBTI", 1, Regex("""testTag\(KnowledgeTags\.MBTI_BADGE\)""").findAll(src).count())
+        assertEquals("展牌 testTag：星座", 1, Regex("""testTag\(KnowledgeTags\.ZODIAC_BADGE\)""").findAll(src).count())
+        assertEquals("展牌与《我的》页同宽", 72.dp, KnowledgeSpec.COVER_SYMBOL_WIDTH)
+        assertEquals("展牌间距与《我的》页同款", 8.dp, KnowledgeSpec.COVER_SYMBOL_GAP)
+    }
+
+    /**
+     * 封面高度是精确值，内容不能把它撑开，所以高度公式必须真的装得下左栏最坏情况：
+     * 姓名 + 元信息 + 两行标签 + 满图展牌 + 内边距。各段与 [KnowledgeDetailCover] 的布局常量一一对应。
+     */
+    private fun worstCaseLeftColumn(density: Density): Float = with(density) {
+        val name = KnowledgeSpec.COVER_NAME.lineHeight.toDp()
+        val meta = 4.dp + KnowledgeSpec.COVER_TRAIT.lineHeight.toDp()
+        val tagRow = KnowledgeSpec.TAG.lineHeight.toDp() + 2.dp * 2
+        val tags = 2.dp + tagRow * 2f + 4.dp
+        val symbol = CatalogSymbolLayout.PLATE_PADDING_V * 2 + KnowledgeSpec.COVER_SYMBOL_ART +
+            CatalogSymbolLayout.TEXT_GAP +
+            CatalogSymbolSpec.VALUE_STYLE.lineHeight.toDp() + CatalogSymbolSpec.SUBTITLE_STYLE.lineHeight.toDp()
+        val symbolRow = KnowledgeSpec.COVER_SYMBOLS_TOP + symbol
+        (14.dp + name + meta + tags + symbolRow + 6.dp).value
+    }
+
+    @Test
+    fun `cover height holds the worst-case left column and grows with font scale`() {
+        val d1 = Density(1f, 1f)
+        val worst = worstCaseLeftColumn(d1)
+        assertTrue(
+            "1 倍字号下封面 ${KnowledgeSpec.coverHeight(d1)} 必须装得下左栏最坏情况 ${worst}dp",
+            KnowledgeSpec.coverHeight(d1).value >= worst
+        )
+        assertEquals("1 倍字号维持 177dp 视觉密度", 177f, KnowledgeSpec.coverHeight(d1).value, 0.01f)
+        assertEquals("字号不超过 1 时同样是 177dp", 177f, KnowledgeSpec.coverHeight(Density(1f, 0.85f)).value, 0.01f)
+
+        val textHeight = with(d1) {
+            KnowledgeSpec.COVER_NAME.lineHeight.toDp() + KnowledgeSpec.COVER_TRAIT.lineHeight.toDp() +
+                KnowledgeSpec.TAG.lineHeight.toDp() * 2f +
+                CatalogSymbolSpec.VALUE_STYLE.lineHeight.toDp() + CatalogSymbolSpec.SUBTITLE_STYLE.lineHeight.toDp()
+        }
+        assertEquals(
+            "2 倍字号下封面恰好增高一份文字高（内边距、间距、展牌图不随字号变）",
+            (177.dp + textHeight).value,
+            KnowledgeSpec.coverHeight(Density(1f, 2f)).value,
+            0.01f
+        )
+        val heights = listOf(1f, 1.15f, 1.3f, 1.5f, 1.8f, 2f).map { KnowledgeSpec.coverHeight(Density(1f, it)).value }
+        assertEquals("封面高度随字号单调不减", heights, heights.sorted())
     }
 }
