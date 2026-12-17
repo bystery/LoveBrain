@@ -223,7 +223,7 @@ class FloatingWindowViewModelPhase2Test {
     }
 
     /** 交给孤儿回收的 key 都记在这里（按调用顺序）；带图测试使用的聊天图同时提供真实可读字节 */
-    private class RecordingMediaStore : PrivateMediaStorePort {
+    private open class RecordingMediaStore : PrivateMediaStorePort {
         val discarded = mutableListOf<Collection<String>>()
         val discardContextWasActive = mutableListOf<Boolean>()
         private val chatBytes = ConcurrentHashMap<String, ByteArray>()
@@ -238,7 +238,7 @@ class FloatingWindowViewModelPhase2Test {
         override fun openChatMedia(key: String): InputStream? =
             chatBytes[key]?.let { ByteArrayInputStream(it) }
         override suspend fun readChatMediaBytes(key: String): ByteArray? = chatBytes[key]
-        override suspend fun discardUnreferenced(keys: Collection<String>) {
+        override open suspend fun discardUnreferenced(keys: Collection<String>) {
             discardContextWasActive += currentCoroutineContext().isActive
             discarded += keys
         }
@@ -254,7 +254,8 @@ class FloatingWindowViewModelPhase2Test {
             CommitResult.Success
         },
         shareOutcomeProvider: (suspend (callIndex: Int) -> com.lovebrain.app.model.ShareGenerationOutcome)? = null,
-        appScope: CoroutineScope? = null
+        appScope: CoroutineScope? = null,
+        media: RecordingMediaStore = RecordingMediaStore()
     ): Harness {
         val selectedPersonFlow = MutableStateFlow<PersonId?>(personA)
         val profileFlow = MutableStateFlow(initialProfile)
@@ -350,7 +351,6 @@ class FloatingWindowViewModelPhase2Test {
         }
         val backgroundCoordinator = mockk<BackgroundKnowledgeCoordinator>(relaxed = true)
         val coordinator = ForegroundOperationCoordinator(CoroutineScope(SupervisorJob() + Dispatchers.Default))
-        val media = RecordingMediaStore()
         val shareRequests = mutableListOf<Pair<String, com.lovebrain.app.model.ShareGenerationRequest>>()
         val generateShare = mockk<GenerateShareUseCase>()
         var shareCalls = 0
@@ -1438,5 +1438,316 @@ class FloatingWindowViewModelPhase2Test {
         assertEquals("想约她看展", h.vm.uiState.value.intentionDraft)
 
         h.close()
+    }
+
+    // ═══════════════════ Round 2 · 竞态根治、摘要防串位与背景回收 ═══════════════════
+
+    @Test
+    fun `screenshot rejected and recycled immediately when person switches deletes or commits mid-capture`() = runBlocking {
+        val h = createHarness()
+        try {
+            val media = h.media as RecordingMediaStore
+
+            // 1) 截屏中途从 personA 切到 personB：拒收并立刻经 backgroundScope 回收，严禁跨人污染
+            h.vm.onScreenshotCaptureStateChanged(true)
+            h.selectedPersonFlow.value = personB
+            awaitTrue { h.vm.uiState.value.activePerson?.id == personB }
+            assertFalse(screenshot(h, "lb_chat_person_a.jpg"))
+            assertEquals(RoundState.Empty, h.vm.uiState.value.round)
+            assertFalse(h.vm.uiState.value.capturingScreenshot)
+            awaitTrue { media.discarded.isNotEmpty() }
+            assertEquals(listOf(listOf("lb_chat_person_a.jpg")), media.discarded)
+
+            // 2) 截屏中途删掉发起人物 personB（回落到 personA）：同样拒收并立刻回收
+            h.vm.onScreenshotCaptureStateChanged(true)
+            h.knowledgeSnapshot.value = KnowledgeSnapshot(listOf(PersonSummary(personA, "安安", "")), null)
+            h.selectedPersonFlow.value = null
+            awaitTrue { h.vm.uiState.value.activePerson?.id == personA }
+            assertFalse(screenshot(h, "lb_chat_deleted_b.jpg"))
+            assertEquals(RoundState.Empty, h.vm.uiState.value.round)
+            assertFalse(h.vm.uiState.value.capturingScreenshot)
+            awaitTrue { media.discarded.size == 2 }
+            assertEquals(listOf("lb_chat_deleted_b.jpg"), media.discarded[1])
+
+            // 3) 正在 committingRound 时截屏回传：拒收并立刻回收
+            val commitEntered = CompletableDeferred<Unit>()
+            val commitGate = CompletableDeferred<Unit>()
+            val committingHarness = createHarness(commitAnswer = { _, _, _ ->
+                commitEntered.complete(Unit)
+                commitGate.await()
+                CommitResult.Success
+            })
+            try {
+                say(committingHarness, "准备归档的消息")
+                committingHarness.vm.dispatch(FloatingIntent.GenerateReply)
+                awaitTrue {
+                    committingHarness.vm.uiState.value.round is RoundState.Results &&
+                        !committingHarness.vm.uiState.value.generating
+                }
+                committingHarness.vm.dispatch(FloatingIntent.NextRound)
+                commitEntered.await()
+                assertTrue(committingHarness.vm.uiState.value.committingRound)
+
+                committingHarness.vm.onScreenshotCaptureStateChanged(true)
+                assertFalse(screenshot(committingHarness, "lb_chat_during_commit.jpg"))
+                assertFalse(committingHarness.vm.uiState.value.capturingScreenshot)
+                val commitMedia = committingHarness.media as RecordingMediaStore
+                awaitTrue { commitMedia.discarded.isNotEmpty() }
+                assertEquals(listOf(listOf("lb_chat_during_commit.jpg")), commitMedia.discarded)
+            } finally {
+                commitGate.complete(Unit)
+                committingHarness.close()
+            }
+        } finally {
+            h.close()
+        }
+    }
+
+    @Test
+    fun `editing messages in results clears stale imageSummaries and mediaSummary`() = runBlocking {
+        val regenChunkClosed = CompletableDeferred<Unit>()
+        val regenGate = CompletableDeferred<Unit>()
+        val summaryA = "对方：第一张摘要\n我：收到"
+        val summaryB = "对方：第二张摘要\n我：好的"
+        val freshSummary1 = "重排后第一张新摘要"
+        val freshSummary2 = "重排后第二张新摘要"
+        val replyWithSummaries = buildReplyJson("edit").trim().trimEnd('}') +
+            ",\"image_summaries\":[\"${summaryA.replace("\n", "\\n")}\",\"${summaryB.replace("\n", "\\n")}\"]}"
+        val regenReplyWithSummaries = buildReplyJson("regen")
+            .replaceFirst("regen-肯定饿坏了", "重排后首条闭合")
+            .trim().trimEnd('}') +
+            ",\"image_summaries\":[\"$freshSummary1\",\"$freshSummary2\"]}"
+
+        val h = createHarness(streamProvider = { call ->
+            if (call == 1) {
+                flow { emit(StreamEvent.Complete(replyWithSummaries)) }
+            } else if (call == 2) {
+                flow {
+                    emit(StreamEvent.Chunk("{\"tones\":{\"warm\":\"重排后首条闭合\""))
+                    regenChunkClosed.complete(Unit)
+                    regenGate.await()
+                    emit(StreamEvent.Complete(regenReplyWithSummaries))
+                }
+            } else {
+                flow { emit(StreamEvent.Complete(replyWithSummaries)) }
+            }
+        })
+        try {
+            assertTrue(screenshot(h, "lb_chat_e1.jpg"))
+            assertTrue(screenshot(h, "lb_chat_e2.jpg"))
+            h.vm.dispatch(FloatingIntent.GenerateReply)
+            awaitTrue { h.vm.uiState.value.round is RoundState.Results && !h.vm.uiState.value.generating }
+            val initial = h.vm.uiState.value.round as RoundState.Results
+            assertEquals(listOf(summaryA, summaryB), initial.imageSummaries)
+            assertEquals(summaryA, initial.capturedMessages[0].mediaSummary)
+            assertEquals(summaryB, initial.capturedMessages[1].mediaSummary)
+
+            // 1) 调整消息顺序（MoveMessage）：立刻清空旧 imageSummaries 与消息上旧 mediaSummary
+            h.vm.dispatch(FloatingIntent.MoveMessage(initial.capturedMessages[0].id, toIndex = 1))
+            val afterMove = h.vm.uiState.value.round as RoundState.Results
+            assertTrue("重排后旧 imageSummaries 必须清空", afterMove.imageSummaries.isEmpty())
+            assertTrue("重排后消息上的旧 mediaSummary 必须清空", afterMove.capturedMessages.all { it.mediaSummary == null })
+            assertTrue(afterMove.isStale)
+
+            // 2) 重生成流式已闭合一卡但尚未 Completed 时再次调序：不得在 Completed 时复活旧摘要
+            h.vm.dispatch(FloatingIntent.RegenerateReply)
+            regenChunkClosed.await()
+            awaitTrue {
+                (h.vm.uiState.value.round as? RoundState.Results)
+                    ?.candidates?.firstOrNull()?.generationId != initial.candidates.first().generationId
+            }
+            val streamingRound = h.vm.uiState.value.round as RoundState.Results
+            h.vm.dispatch(FloatingIntent.MoveMessage(streamingRound.capturedMessages[0].id, toIndex = 1))
+            assertTrue((h.vm.uiState.value.round as RoundState.Results).imageSummaries.isEmpty())
+
+            regenGate.complete(Unit)
+            awaitTrue {
+                !h.vm.uiState.value.generating &&
+                    (h.vm.uiState.value.round as? RoundState.Results)?.isStale == false
+            }
+            val afterRegen = h.vm.uiState.value.round as RoundState.Results
+            assertEquals(listOf(freshSummary1, freshSummary2), afterRegen.imageSummaries)
+            assertEquals(freshSummary1, afterRegen.capturedMessages[0].mediaSummary)
+            assertEquals(freshSummary2, afterRegen.capturedMessages[1].mediaSummary)
+
+            // 3) 删除消息（RemoveMessage）：清空 imageSummaries 与 mediaSummary
+            h.vm.dispatch(FloatingIntent.RemoveMessage(afterRegen.capturedMessages[0].id))
+            val afterRemove = h.vm.uiState.value.round as RoundState.Results
+            assertTrue("删除消息后旧 imageSummaries 必须清空", afterRemove.imageSummaries.isEmpty())
+            assertNull(afterRemove.capturedMessages.single().mediaSummary)
+
+            // 4) 切换归属（ToggleMessageRole）：同样清空
+            h.vm.dispatch(FloatingIntent.ToggleMessageRole(afterRemove.capturedMessages.single().id, MessageRole.SELF))
+            val afterToggle = h.vm.uiState.value.round as RoundState.Results
+            assertTrue(afterToggle.imageSummaries.isEmpty())
+            assertNull(afterToggle.capturedMessages.single().mediaSummary)
+
+            // 5) 再次生成拿到新摘要后，追加手打消息（appendMessage）：同样清空旧 imageSummaries 与 mediaSummary
+            h.vm.dispatch(FloatingIntent.GenerateReply)
+            awaitTrue {
+                !h.vm.uiState.value.generating &&
+                    (h.vm.uiState.value.round as? RoundState.Results)?.imageSummaries?.isNotEmpty() == true
+            }
+            say(h, "补充一句")
+            val afterAppend = h.vm.uiState.value.round as RoundState.Results
+            assertTrue("追加消息后旧 imageSummaries 必须清空", afterAppend.imageSummaries.isEmpty())
+            assertTrue("追加消息后旧 mediaSummary 必须清空", afterAppend.capturedMessages.all { it.mediaSummary == null })
+        } finally {
+            regenGate.complete(Unit)
+            h.close()
+        }
+    }
+
+    @Test
+    fun `dispose always recycles orphan images via backgroundScope NonCancellable even without appScope`() = runBlocking {
+        // 1) 未传外部 appScope（backgroundScope === scope）：dispose 取消 scope 后仍必须触发 NonCancellable 背景回收
+        val noAppScope = createHarness()
+        assertTrue(screenshot(noAppScope, "lb_chat_ns_1.jpg"))
+        assertTrue(screenshot(noAppScope, "lb_chat_ns_2.jpg"))
+        val msgs = (noAppScope.vm.uiState.value.round as RoundState.Editing).messages
+        noAppScope.vm.dispatch(FloatingIntent.RemoveMessage(msgs[0].id))
+
+        noAppScope.close()
+        val noAppMedia = noAppScope.media as RecordingMediaStore
+        awaitTrue { noAppMedia.discarded.isNotEmpty() }
+        assertEquals(listOf(listOf("lb_chat_ns_2.jpg", "lb_chat_ns_1.jpg")), noAppMedia.discarded)
+        assertTrue(
+            "dispose 在 backgroundScope + NonCancellable 中执行时协程上下文必须保持活跃",
+            noAppMedia.discardContextWasActive.all { it }
+        )
+
+        // 2) 传入外部 appScope 且其随后被取消：已进入 NonCancellable 的回收仍完整完成
+        val discardEntered = CompletableDeferred<Unit>()
+        val discardGate = CompletableDeferred<Unit>()
+        val suspendingMedia = object : RecordingMediaStore() {
+            override suspend fun discardUnreferenced(keys: Collection<String>) {
+                discardEntered.complete(Unit)
+                discardGate.await()
+                super.discardUnreferenced(keys)
+            }
+        }
+        val appScope = CoroutineScope(SupervisorJob() + testDispatcher)
+        try {
+            val withAppScope = createHarness(appScope = appScope, media = suspendingMedia)
+            assertTrue(screenshot(withAppScope, "lb_chat_nc_appscope.jpg"))
+            withAppScope.close()
+            discardEntered.await()
+            // 即使外部 appScope 在回收执行中途被取消，NonCancellable 仍保证 discardUnreferenced 完成
+            appScope.cancel()
+            discardGate.complete(Unit)
+            awaitTrue { suspendingMedia.discarded.isNotEmpty() }
+            assertEquals(listOf(listOf("lb_chat_nc_appscope.jpg")), suspendingMedia.discarded)
+            assertTrue(suspendingMedia.discardContextWasActive.all { it })
+        } finally {
+            discardGate.complete(Unit)
+            appScope.cancel()
+        }
+
+        // 3) 截屏进行中触发 dispose：必须复位 capturingScreenshot，避免重建后永久锁死
+        val inFlightCapture = createHarness()
+        inFlightCapture.vm.onScreenshotCaptureStateChanged(true)
+        assertTrue(inFlightCapture.vm.uiState.value.capturingScreenshot)
+        inFlightCapture.close()
+        assertFalse("dispose 后不得残留 capturingScreenshot = true", inFlightCapture.vm.uiState.value.capturingScreenshot)
+    }
+
+    @Test
+    fun `appending manual message or screenshot cancels in-flight share and resets sharePhase to IDLE`() = runBlocking {
+        val enteredShare = CompletableDeferred<Unit>()
+        val shareGate = CompletableDeferred<Unit>()
+        val shareDeferred = CompletableDeferred<com.lovebrain.app.model.ShareGenerationOutcome>()
+        var shareCall = 0
+        val h = createHarness(shareOutcomeProvider = { callIdx ->
+            shareCall = callIdx
+            if (callIdx == 1 || callIdx == 3) {
+                enteredShare.complete(Unit)
+                shareGate.await()
+                shareDeferred.await()
+            } else {
+                com.lovebrain.app.model.ShareGenerationOutcome.Completed(
+                    com.lovebrain.app.model.ShareGenerationResult(
+                        generationId = GenerationId("share_done_$callIdx"),
+                        results = listOf(com.lovebrain.app.model.ShareResult("分享结果", emptyList())),
+                        usage = usageEntry(at = System.currentTimeMillis(), micros = 1_000)
+                    )
+                )
+            }
+        })
+        try {
+            // 1) SHARE 生成中收到新截屏：取消在途 SHARE 并复位 sharePhase = IDLE
+            h.vm.dispatch(FloatingIntent.OpenShareTags)
+            h.vm.dispatch(FloatingIntent.UpdateShareMaterial("准备分享的话题"))
+            h.vm.dispatch(FloatingIntent.ToggleShareType("生活趣事"))
+            h.vm.dispatch(FloatingIntent.GenerateShare)
+            enteredShare.await()
+            assertEquals(SharePhase.RESULTS, h.vm.uiState.value.sharePhase)
+            assertTrue(h.vm.uiState.value.generating)
+
+            assertTrue(screenshot(h, "lb_chat_cancel_share_1.jpg"))
+            assertFalse("新截屏到达必须取消在途 SHARE", h.vm.uiState.value.generating)
+            assertEquals(SharePhase.IDLE, h.vm.uiState.value.sharePhase)
+            assertTrue(h.vm.uiState.value.shareResults.isEmpty())
+            assertEquals(PanelScreen.MESSAGES, h.vm.uiState.value.screen)
+
+            // 2) SHARE 结果态收到新截屏：复位 sharePhase = IDLE 并清空 shareResults
+            h.vm.dispatch(FloatingIntent.OpenShareTags)
+            h.vm.dispatch(FloatingIntent.UpdateShareMaterial("第二次分享"))
+            h.vm.dispatch(FloatingIntent.GenerateShare)
+            awaitTrue { h.vm.uiState.value.sharePhase == SharePhase.RESULTS && !h.vm.uiState.value.generating }
+            assertEquals(1, h.vm.uiState.value.shareResults.size)
+
+            assertTrue(screenshot(h, "lb_chat_cancel_share_2.jpg"))
+            assertEquals(SharePhase.IDLE, h.vm.uiState.value.sharePhase)
+            assertTrue(h.vm.uiState.value.shareResults.isEmpty())
+
+            // 3) SHARE 生成中追加手打消息：同样取消在途 SHARE、复位 sharePhase = IDLE，迟到回包不得落回
+            val enteredShare3 = CompletableDeferred<Unit>()
+            val shareGate3 = CompletableDeferred<Unit>()
+            val hManual = createHarness(shareOutcomeProvider = {
+                enteredShare3.complete(Unit)
+                shareGate3.await()
+                com.lovebrain.app.model.ShareGenerationOutcome.Completed(
+                    com.lovebrain.app.model.ShareGenerationResult(
+                        generationId = GenerationId("share_late_manual"),
+                        results = listOf(com.lovebrain.app.model.ShareResult("迟到分享结果", emptyList())),
+                        usage = usageEntry(at = System.currentTimeMillis(), micros = 1_000)
+                    )
+                )
+            })
+            try {
+                hManual.vm.dispatch(FloatingIntent.OpenShareTags)
+                hManual.vm.dispatch(FloatingIntent.UpdateShareMaterial("手打消息打断分享"))
+                hManual.vm.dispatch(FloatingIntent.GenerateShare)
+                enteredShare3.await()
+                assertEquals(SharePhase.RESULTS, hManual.vm.uiState.value.sharePhase)
+                assertTrue(hManual.vm.uiState.value.generating)
+
+                say(hManual, "新到的手打消息")
+                assertFalse("新手打消息必须取消在途 SHARE", hManual.vm.uiState.value.generating)
+                assertEquals(SharePhase.IDLE, hManual.vm.uiState.value.sharePhase)
+                assertTrue(hManual.vm.uiState.value.shareResults.isEmpty())
+                assertEquals(PanelScreen.MESSAGES, hManual.vm.uiState.value.screen)
+
+                shareGate3.complete(Unit)
+                delay(100)
+                assertEquals(SharePhase.IDLE, hManual.vm.uiState.value.sharePhase)
+                assertTrue(hManual.vm.uiState.value.shareResults.isEmpty())
+            } finally {
+                shareGate3.complete(Unit)
+                hManual.close()
+            }
+        } finally {
+            shareGate.complete(Unit)
+            shareDeferred.complete(
+                com.lovebrain.app.model.ShareGenerationOutcome.Completed(
+                    com.lovebrain.app.model.ShareGenerationResult(
+                        generationId = GenerationId("share_late_1"),
+                        results = listOf(com.lovebrain.app.model.ShareResult("迟到结果", emptyList())),
+                        usage = usageEntry(at = System.currentTimeMillis(), micros = 1_000)
+                    )
+                )
+            )
+            h.close()
+        }
     }
 }
