@@ -277,6 +277,8 @@ internal class OverlayBubbleWindow(
 
     private var bubbleView: ComposeView? = null
     private var bubbleParams: WindowManager.LayoutParams? = null
+    private var isBubbleVisible = false
+    private var isHiddenForScreenshot = false
 
     private var dragRemainderX = 0f
     private var dragRemainderY = 0f
@@ -286,6 +288,12 @@ internal class OverlayBubbleWindow(
     private var bubbleAnim: ValueAnimator? = null   // ：持有引用，onDestroy 取消防泄漏
 
     val isPresent: Boolean get() = bubbleView != null
+
+    /** 气泡当前是否对用户可见（面板展开、临时隐藏或截屏瞬隐期间为 false） */
+    val isVisible: Boolean get() = isBubbleVisible
+
+    /** 气泡是否因截屏瞬隐被隐藏（供 Service 恢复阶段判断是否应亮回，避免误亮原本 GONE 的球） */
+    internal val isHiddenForScreenshotState: Boolean get() = isHiddenForScreenshot
 
     /**
      * 当前球径（像素）——**唯一**一处把档位 dp 换成 px 的地方，
@@ -318,6 +326,7 @@ internal class OverlayBubbleWindow(
             x = initX
             y = initY
             windowAnimations = 0
+            alpha = 1f
         }
         bubbleParams = params
 
@@ -333,12 +342,27 @@ internal class OverlayBubbleWindow(
         }
 
         bubbleView = cv
-        return host.attach(cv, params, "bubble")
+        val result = host.attach(cv, params, "bubble")
+        if (result == OverlayAttach.ATTACHED) {
+            isBubbleVisible = true
+            isHiddenForScreenshot = false
+        } else {
+            bubbleParams = null
+            bubbleView = null
+            isBubbleVisible = false
+            isHiddenForScreenshot = false
+        }
+        return result
     }
 
     fun remove() {
+        cancelAnimation()
+        bubbleView?.visibility = View.GONE
         bubbleView?.let { host.detach(it) }
         bubbleView = null
+        bubbleParams = null
+        isBubbleVisible = false
+        isHiddenForScreenshot = false
     }
 
     /** 统一取消吸边动画——先清引用再 cancel，防 listener 操作已失效引用 */
@@ -393,12 +417,25 @@ internal class OverlayBubbleWindow(
 
     /** 面板显示时球让位（GONE，不 remove：恢复时还要用同一个 view 与位置） */
     fun hideForPanel() {
+        isHiddenForScreenshot = false
+        isBubbleVisible = false
         bubbleView?.visibility = View.GONE
     }
 
     /** 面板收起后球重新可见（：读屏播报由调用方决定时机，这里只负责亮出来） */
     fun makeVisible() {
-        bubbleView?.visibility = View.VISIBLE
+        isHiddenForScreenshot = false
+        isBubbleVisible = true
+        bubbleView?.let { bv ->
+            (bv.layoutParams as? WindowManager.LayoutParams ?: bubbleParams)?.let { p ->
+                if (p.windowAnimations != 0 || p.alpha != 1f) {
+                    p.windowAnimations = 0
+                    p.alpha = 1f
+                    host.updateLayout(bv, p)
+                }
+            }
+            bv.visibility = View.VISIBLE
+        }
     }
 
     /** 读屏播报——气泡重新可见后告知面板已关闭（固定文案） */
@@ -414,11 +451,14 @@ internal class OverlayBubbleWindow(
         dragRemainderX = 0f
         dragRemainderY = 0f
         bubbleUi.value = bubbleUi.value.copy(dragging = false)
+        isHiddenForScreenshot = false
+        isBubbleVisible = false
         bubbleView?.visibility = View.GONE
     }
 
     /** 从临时隐藏恢复到球：校正超屏位置并亮出来 */
     fun restoreAfterTempHidden() {
+        isHiddenForScreenshot = false
         val bv = bubbleView
         val p = bubbleParams
         if (bv != null && p != null) {
@@ -429,12 +469,17 @@ internal class OverlayBubbleWindow(
             p.y = y
             p.windowAnimations = 0
             p.alpha = 1f
-            host.updateLayout(bv, p)
+            bv.visibility = View.VISIBLE
+            if (host.updateLayout(bv, p)) {
+                isBubbleVisible = true
+            }
         }
-        bubbleView?.visibility = View.VISIBLE
     }
 
-    /** 截屏专用瞬隐：零窗口动画 + 窗口层 alpha=0 + INVISIBLE，绕过系统退出动画防残影 */
+    /**
+     * 截屏专用瞬隐：确保 windowAnimations = 0、alpha = 0f、visibility = View.GONE，
+     * 绕过系统退出动画防残影；仅当球当前可见时记录截屏隐藏标记，防止面板打开态误亮球。
+     */
     fun hideForScreenshot() {
         cancelAnimation()
         velocityTracker.reset()
@@ -442,22 +487,31 @@ internal class OverlayBubbleWindow(
         dragRemainderX = 0f
         dragRemainderY = 0f
         bubbleUi.value = bubbleUi.value.copy(dragging = false)
+        val wasVisible = isBubbleVisible
+        isBubbleVisible = false
+        isHiddenForScreenshot = wasVisible
         bubbleView?.let { bv ->
-            (bv.layoutParams as? WindowManager.LayoutParams)?.let { p ->
-                if (p.windowAnimations != 0 || p.alpha != 0f) {
-                    p.windowAnimations = 0
-                    p.alpha = 0f
-                    host.updateLayout(bv, p)
-                }
+            val p = (bv.layoutParams as? WindowManager.LayoutParams) ?: bubbleParams
+            if (p != null) {
+                p.windowAnimations = 0
+                p.alpha = 0f
+                bv.visibility = View.GONE
+                host.updateLayout(bv, p)
+            } else {
+                bv.visibility = View.GONE
             }
-            bv.visibility = View.INVISIBLE
         }
     }
 
-    /** 截屏专用恢复：保持零窗口动画与 alpha=1，校正位置后直接可见 */
-    fun restoreAfterScreenshot() {
+    /**
+     * 截屏专用恢复：复位零窗口动画与 alpha = 1f，校正位置并先提交 updateLayout 再恢复可见；
+     * 若球原本处于 GONE 或外部已临时隐藏，仅复位参数不强行亮回。
+     */
+    fun restoreAfterScreenshot(restoreVisible: Boolean = isHiddenForScreenshot) {
+        val shouldRestore = restoreVisible && isHiddenForScreenshot
+        isHiddenForScreenshot = false
         val bv = bubbleView
-        val p = bubbleParams
+        val p = (bv?.layoutParams as? WindowManager.LayoutParams) ?: bubbleParams
         if (bv != null && p != null) {
             val (x, y) = bubbleCorrectedOrigin(
                 p.x, p.y, host.screenWidth(), host.screenHeight(), bubbleSizePx(), host::dp
@@ -466,9 +520,19 @@ internal class OverlayBubbleWindow(
             p.y = y
             p.windowAnimations = 0
             p.alpha = 1f
-            host.updateLayout(bv, p)
+            if (!host.updateLayout(bv, p)) {
+                bv.visibility = View.GONE
+                isBubbleVisible = false
+                return
+            }
+            if (shouldRestore) {
+                bv.visibility = View.VISIBLE
+                isBubbleVisible = true
+            } else {
+                bv.visibility = View.GONE
+                isBubbleVisible = false
+            }
         }
-        bubbleView?.visibility = View.VISIBLE
     }
 
     /**

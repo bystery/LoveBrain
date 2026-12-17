@@ -10,6 +10,7 @@ import android.os.Build
 import android.os.IBinder
 import android.os.PersistableBundle
 import android.provider.Settings
+import android.view.Choreographer
 import android.widget.Toast
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.DisposableEffect
@@ -42,8 +43,10 @@ import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asStateFlow
 import kotlinx.coroutines.launch
+import kotlinx.coroutines.suspendCancellableCoroutine
 import kotlinx.coroutines.withContext
 import org.koin.android.ext.android.inject
+import kotlin.coroutines.resume
 
 /**
  * 把一条军师回复写进剪贴板，并标成敏感内容（抑制系统自己的剪贴板预览提示）。
@@ -86,8 +89,8 @@ class FloatingService : Service(), LifecycleOwner, ViewModelStoreOwner, SavedSta
         const val ACTION_TEMP_HIDE = "com.lovebrain.app.action.TEMP_HIDE"
         const val ACTION_RESTORE = "com.lovebrain.app.action.RESTORE"
 
-        /** 截屏前悬浮窗瞬隐后，留给 SurfaceFlinger 在 60Hz/120Hz 屏幕下 100% 提交透明帧的时间 */
-        private const val SCREENSHOT_HIDE_SETTLE_MS = 200L
+        /** 截屏前悬浮窗瞬隐并等待 Choreographer 提交 2 帧后，留给 SurfaceFlinger 合成落帧的缓冲时长 */
+        private const val SCREENSHOT_HIDE_SETTLE_MS = 180L
 
         @Volatile
         var instance: FloatingService? = null
@@ -256,7 +259,8 @@ class FloatingService : Service(), LifecycleOwner, ViewModelStoreOwner, SavedSta
     }
 
     /**
-     * 一键截屏编排：瞬隐 → 等一帧提交 → 取屏落盘 → **无论成败都恢复** → 回传。
+     * 一键截屏编排：瞬隐面板+球+OverlayTextToolbar → Choreographer 挂起等待 2 帧渲染提交 →
+     * delay(180L) → 取屏落盘 → **无论成败都经 NonCancellable 恢复** → 回传。
      *
      * 防重入靠 [screenshotJob]：上一次还没走完时再次点击直接忽略，不会叠出两次取屏、
      * 也不会让两次恢复互相把对方刚立起来的窗口状态盖掉。
@@ -277,12 +281,13 @@ class FloatingService : Service(), LifecycleOwner, ViewModelStoreOwner, SavedSta
         renderer.onScreenshotCaptureStateChanged(true)
         screenshotJob = scope.launch {
             try {
-                // 先隐藏选区工具栏 Popup 并释放输入，防止工具栏残影入画或宿主输入法悬空
+                // 先隐藏选区工具栏 Popup、面板与悬浮球并释放输入，防止工具栏残影入画或宿主输入法悬空
                 hideOverlayTextToolbar?.invoke()
                 panel.releaseInput("screenshot")
                 panel.hideForScreenshot()
                 bubble.hideForScreenshot()
-                // 等 200ms 让 SurfaceFlinger 在 60Hz/120Hz 屏幕下 100% 提交透明帧，确保截屏 0% 悬浮窗残影
+                // 挂起等待 Choreographer 提交 2 帧渲染，再等待 180ms 确保 SurfaceFlinger 合成完全落帧无残影
+                awaitScreenshotHideFrames(frameCount = 2)
                 delay(SCREENSHOT_HIDE_SETTLE_MS)
                 when (val result = screenshotCapture.captureScreen()) {
                     is ScreenshotCaptureResult.Success -> renderer.onCapturedScreenshot(result.mediaKey)
@@ -306,6 +311,26 @@ class FloatingService : Service(), LifecycleOwner, ViewModelStoreOwner, SavedSta
     }
 
     /**
+     * 通过 Choreographer 挂起等待指定帧数的渲染提交，确保隐藏面板/悬浮球/工具栏的变更已提交至渲染管线。
+     * 每次挂起均注册 FrameCallback 并在取消时移除回调，绝不吞掉 CancellationException。
+     */
+    private suspend fun awaitScreenshotHideFrames(frameCount: Int) {
+        val choreographer = Choreographer.getInstance()
+        repeat(frameCount) {
+            if (windowState == WindowState.STOPPED) return
+            suspendCancellableCoroutine<Unit> { cont ->
+                val callback = Choreographer.FrameCallback {
+                    if (cont.isActive) cont.resume(Unit)
+                }
+                choreographer.postFrameCallback(callback)
+                cont.invokeOnCancellation {
+                    choreographer.removeFrameCallback(callback)
+                }
+            }
+        }
+    }
+
+    /**
      * 截屏收尾：把瞬隐掉的面板还回去，并解除「截屏中」标记（成、败、取消三条路都走这里）。
      * 以当下的窗口状态为准：取屏期间用户若已把面板收起成球、或临时隐藏，就尊重那个结果。
      * 调用方已把 [screenshotJob] 置空（防重入闸随之打开），这里只管窗口。
@@ -319,15 +344,27 @@ class FloatingService : Service(), LifecycleOwner, ViewModelStoreOwner, SavedSta
                 }
             }
             WindowState.VISIBLE_BUBBLE -> {
+                val panelNeedsFadeOut = panel.isOnScreen
                 panel.restoreFromScreenshot(restoreShowing = false)
-                if (bubble.isPresent) {
-                    bubble.restoreAfterScreenshot()
-                } else {
+                val bubbleWasHiddenForScreenshot = bubble.isHiddenForScreenshotState
+                if (bubbleWasHiddenForScreenshot && bubble.isPresent) {
+                    bubble.restoreAfterScreenshot(restoreVisible = true)
+                } else if (panelNeedsFadeOut) {
+                    panel.fadeOut(revealBubble = {
+                        if (windowState == WindowState.VISIBLE_BUBBLE) {
+                            bubble.makeVisible()
+                            bubble.announcePanelClosed()
+                        }
+                    })
+                } else if (!bubble.isPresent) {
                     showBubble()
                 }
             }
             // 用户已临时隐藏 / 服务已停：仅复位窗口参数，不替用户把窗亮回来
-            WindowState.TEMP_HIDDEN, WindowState.STOPPED -> panel.restoreFromScreenshot(restoreShowing = false)
+            WindowState.TEMP_HIDDEN, WindowState.STOPPED -> {
+                panel.restoreFromScreenshot(restoreShowing = false)
+                bubble.restoreAfterScreenshot(restoreVisible = false)
+            }
         }
         renderer.onScreenshotCaptureStateChanged(false)
         if (windowState != WindowState.STOPPED) {
@@ -387,10 +424,11 @@ class FloatingService : Service(), LifecycleOwner, ViewModelStoreOwner, SavedSta
             return
         }
         if (bubble.isPresent) {
-            if (reason == "temp_hidden_restore") {
+            if (reason == "temp_hidden_restore" || bubble.isHiddenForScreenshotState) {
                 bubble.restoreAfterTempHidden()
             } else {
-                bubble.restoreAfterScreenshot()
+                bubble.restoreAfterScreenshot(restoreVisible = false)
+                bubble.makeVisible()
             }
             setWindowState(WindowState.VISIBLE_BUBBLE)
         } else {

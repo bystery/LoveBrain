@@ -290,7 +290,7 @@ internal class OverlayPanelWindow(
         val enteringEditing =
             (previousFlags and WindowManager.LayoutParams.FLAG_NOT_FOCUSABLE != 0) &&
                 (flags and WindowManager.LayoutParams.FLAG_NOT_FOCUSABLE == 0)
-        params.flags = if (isPanelHiding) {
+        params.flags = if (isPanelHiding || isHiddenForScreenshot) {
             flags or WindowManager.LayoutParams.FLAG_NOT_TOUCHABLE
         } else {
             flags
@@ -411,6 +411,7 @@ internal class OverlayPanelWindow(
      * 不主动 requestFocus——打开 Panel ≠ 开始输入。
      */
     fun present(restorePosition: Boolean = false): Boolean {
+        isHiddenForScreenshot = false
         val cv = composeView ?: return false
         val p = cv.layoutParams as? WindowManager.LayoutParams ?: return false
         cancelExitAnimation()
@@ -424,6 +425,9 @@ internal class OverlayPanelWindow(
         val previousAlpha = p.alpha
         val previousAnimations = p.windowAnimations
 
+        p.windowAnimations = resolveWindowAnimations()
+        p.alpha = WINDOW_SHOWN_ALPHA
+        p.flags = panelFlagsFor(PanelFocusMode.PASSIVE)
         focus.setMode(PanelFocusMode.PASSIVE, "show_panel")
         if (focus.mode != PanelFocusMode.PASSIVE) {
             p.flags = p.flags or WindowManager.LayoutParams.FLAG_NOT_FOCUSABLE
@@ -442,9 +446,6 @@ internal class OverlayPanelWindow(
         // 宽度固定，高度保持 WRAP_CONTENT（由 Compose 侧观测 currentMaxHeightCapPx 约束最大高度）
         p.width = pw
         p.height = WindowManager.LayoutParams.WRAP_CONTENT
-        p.flags = panelFlagsFor(PanelFocusMode.PASSIVE)
-        p.alpha = WINDOW_SHOWN_ALPHA
-        p.windowAnimations = resolveWindowAnimations()
         if (!host.updateLayout(cv, p)) {
             p.flags = previousFlags
             p.width = previousWidth
@@ -460,7 +461,6 @@ internal class OverlayPanelWindow(
         geometryGestureActive = false
         geometryGestureEndedAtMs = -1L
         moveBoundaryTracker.reset()
-        isHiddenForScreenshot = false
         isShowing = true
 
         cv.visibility = View.VISIBLE
@@ -487,6 +487,7 @@ internal class OverlayPanelWindow(
     fun fadeOut(revealBubble: () -> Unit): Boolean {
         // 防重入——退出动画期间重复触发会堆积动画导致卡顿
         if (isPanelHiding) return false
+        isHiddenForScreenshot = false
         isShowing = false
         val cv = composeView ?: return false
         isPanelHiding = true
@@ -499,12 +500,10 @@ internal class OverlayPanelWindow(
             cv.visibility = View.GONE
             restoreFadeBaseline(cv)
             (cv.layoutParams as? WindowManager.LayoutParams)?.let { lp ->
-                val targetAnim = resolveWindowAnimations()
-                val needsClearTouchable = lp.flags and WindowManager.LayoutParams.FLAG_NOT_TOUCHABLE != 0
-                if (lp.windowAnimations != targetAnim || needsClearTouchable) {
-                    lp.windowAnimations = targetAnim
-                    clearNotTouchableFlag(cv, lp)
-                }
+                lp.windowAnimations = resolveWindowAnimations()
+                lp.alpha = WINDOW_SHOWN_ALPHA
+                lp.flags = lp.flags or WindowManager.LayoutParams.FLAG_NOT_TOUCHABLE
+                host.updateLayout(cv, lp)
             }
             isHiddenForScreenshot = false
             isPanelHiding = false
@@ -513,6 +512,8 @@ internal class OverlayPanelWindow(
         }
         val lp = cv.layoutParams as? WindowManager.LayoutParams
         val touchPassivated = if (lp != null) {
+            lp.windowAnimations = resolveWindowAnimations()
+            lp.alpha = WINDOW_SHOWN_ALPHA
             lp.flags = lp.flags or WindowManager.LayoutParams.FLAG_NOT_TOUCHABLE
             host.updateLayout(cv, lp)
         } else {
@@ -547,34 +548,32 @@ internal class OverlayPanelWindow(
 
     /**
      * 立即隐藏（临时隐藏用）：只改可见性，不留拦截层、不跑淡出。
-     * 同样只复位动画那一格；底色透明度不归这一格管。
+     * 入口清零截屏隐藏标记并无条件复位窗口层 alpha=1 与标准窗口动画，防止后续恢复隐形。
      */
     fun hideInstantly() {
-        // 淡出途中认 isPanelHiding；隐藏前必须先释放输入，防孤儿工具栏菜单残留
+        // 淡出或截屏瞬隐途中认 isPanelHiding / isHiddenForScreenshot；隐藏前必须先释放输入，防孤儿工具栏菜单残留
         if (!isShowing && !isPanelHiding && !isHiddenForScreenshot) return
         isShowing = false
         isHiddenForScreenshot = false
         focus.releaseInput("hide_instant")
         composeView?.let { cv ->
             cancelExitAnimation()
-            cv.visibility = View.GONE
             restoreFadeBaseline(cv)
+            cv.visibility = View.GONE
             (cv.layoutParams as? WindowManager.LayoutParams)?.let { p ->
-                val targetAnim = resolveWindowAnimations()
-                val needsClearTouchable = p.flags and WindowManager.LayoutParams.FLAG_NOT_TOUCHABLE != 0
-                if (p.alpha != WINDOW_SHOWN_ALPHA || p.windowAnimations != targetAnim || needsClearTouchable) {
-                    p.alpha = WINDOW_SHOWN_ALPHA
-                    p.windowAnimations = targetAnim
-                    clearNotTouchableFlag(cv, p)
-                }
+                p.windowAnimations = resolveWindowAnimations()
+                p.alpha = WINDOW_SHOWN_ALPHA
+                p.flags = p.flags or WindowManager.LayoutParams.FLAG_NOT_TOUCHABLE
+                host.updateLayout(cv, p)
             }
         }
         isPanelHiding = false
     }
 
     /**
-     * 截屏专用瞬隐：清除窗口动画并将窗口层 alpha 置 0 + View 置 INVISIBLE + FLAG_NOT_TOUCHABLE，
-     * 绕过系统窗口退出动画，1 帧即 0% 透明不可见、不拦截宿主触摸且不销毁/重建 Compose 布局。
+     * 截屏专用瞬隐：cancelExitAnimation → windowAnimations=0 → alpha=0 → FLAG_NOT_TOUCHABLE
+     * → View.INVISIBLE → updateLayout，绕过系统窗口退出动画，1 帧即 0% 透明不可见、
+     * 不拦截宿主触摸且不销毁/重建 Compose 布局。
      */
     fun hideForScreenshot() {
         if (!isShowing && !isPanelHiding && !isHiddenForScreenshot) return
@@ -589,18 +588,20 @@ internal class OverlayPanelWindow(
                 p.windowAnimations = 0
                 p.alpha = 0f
                 p.flags = p.flags or WindowManager.LayoutParams.FLAG_NOT_TOUCHABLE
+                cv.visibility = View.INVISIBLE
                 host.updateLayout(cv, p)
+            } ?: run {
+                cv.visibility = View.INVISIBLE
             }
-            cv.visibility = View.INVISIBLE
         }
         isPanelHiding = false
     }
 
     /**
-     * 截屏专用恢复：以 `windowAnimations = 0`、`alpha = 1f`、`PASSIVE` 焦点态无闪烁还原面板，
-     * 并清除瞬隐与淡出阶段加上的 `FLAG_NOT_TOUCHABLE`；
+     * 截屏专用恢复：windowAnimations=0 → alpha=1f → 清 FLAG_NOT_TOUCHABLE 并恢复 PASSIVE
+     * → updateLayout → View.VISIBLE，无闪烁还原面板；
      * 不在此处重新挂回 `PanelWindowAnimation`，避免恢复或布局更新触发淡入闪烁，
-     * 后续正常收起（[fadeOut]）或重新打开（[present]）时会恢复标准窗口动画。
+     * 后续正常打开（[present]）或收起（[fadeOut]）时会恢复标准窗口动画。
      */
     fun restoreFromScreenshot(restoreShowing: Boolean = isHiddenForScreenshot): Boolean {
         val wasHiddenForScreenshot = isHiddenForScreenshot
@@ -612,8 +613,8 @@ internal class OverlayPanelWindow(
         if (!restoreShowing || !wasHiddenForScreenshot) {
             p.windowAnimations = resolveWindowAnimations()
             p.alpha = WINDOW_SHOWN_ALPHA
-            cv.visibility = View.GONE
             clearNotTouchableFlag(cv, p)
+            cv.visibility = View.GONE
             isShowing = false
             return false
         }
@@ -622,8 +623,8 @@ internal class OverlayPanelWindow(
             p.flags = p.flags or WindowManager.LayoutParams.FLAG_NOT_FOCUSABLE
             p.windowAnimations = resolveWindowAnimations()
             p.alpha = WINDOW_SHOWN_ALPHA
-            cv.visibility = View.GONE
             clearNotTouchableFlag(cv, p)
+            cv.visibility = View.GONE
             isShowing = false
             return false
         }
@@ -633,7 +634,9 @@ internal class OverlayPanelWindow(
         if (!host.updateLayout(cv, p)) {
             p.flags = p.flags or WindowManager.LayoutParams.FLAG_NOT_FOCUSABLE or
                 WindowManager.LayoutParams.FLAG_NOT_TOUCHABLE
+            p.alpha = WINDOW_SHOWN_ALPHA
             p.windowAnimations = resolveWindowAnimations()
+            host.updateLayout(cv, p)
             cv.visibility = View.GONE
             isShowing = false
             return false
