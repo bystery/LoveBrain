@@ -1,25 +1,18 @@
 <?xml version="1.0" encoding="utf-8"?>
 <!--
-     捕获送达面声明。
+     按需「一键截屏」无障碍服务声明（保留组件名 CopyCaptureService，避免老版本系统授权失效）。
 
-     1. 这里**不写 android:packageNames**——范围来自代码层的唯一真源
-        `SecurePrefs.captureAllowedPackages`，由 CopyCaptureService.syncDeclaredPackageScope
-        在服务连上、以及每条事件复检时把 `ServiceInfo.packageNames` 动态设成用户勾选的那一份
-        （范围页保存后即时生效，不用重启服务）。空 allowlist 仍 fail-closed：事件面维持全投，
-        但每一条被 CapturePolicy.decide 的 `allowlist_empty` 全拒——设包名 ≠ 开抓。
-
-     2. flagIncludeNotImportantViews 必须保留。"别扫非重要视图"这一条由上面的**包名收窄**承担：
-        包名圈住后，这颗 flag 的"扫非重要视图"只在已勾选 App 的帧内生效，扫描面比
-        "没有 packageNames＝全 App 都投"的旧配置更窄。它补的是：聊天类气泡常标
-        importantForAccessibility=no，去掉这颗 flag，长按事件会在框架层就被过滤掉。
-
-     3. 事件类型仍是"长按 + 窗口状态变化"两步确认，未做持续读屏（**没有** typeWindowContentChanged）。
-        fail-closed allowlist 与两步确认链一律不动。
+     1. android:canTakeScreenshot="true"：在 Android 11+（API 30+）授权
+        AccessibilityService.takeScreenshot(Display.DEFAULT_DISPLAY, ...) 能力。
+     2. android:canRetrieveWindowContent="true"：仅在用户主动点击「截屏」时按需检查
+        rootInActiveWindow 的包名及密码/验证码节点，不做被动读屏或正文落盘。
+     3. 不声明 android:accessibilityEventTypes（已彻底移除长按/窗口被动事件监听），
+        也不声明 android:packageNames（已取消 App 白名单）。
 -->
 <accessibility-service xmlns:android="http://schemas.android.com/apk/res/android"
-    android:accessibilityEventTypes="typeViewLongClicked|typeWindowStateChanged"
     android:accessibilityFeedbackType="feedbackGeneric"
-    android:accessibilityFlags="flagDefault|flagIncludeNotImportantViews"
+    android:accessibilityFlags="flagDefault"
     android:canRetrieveWindowContent="true"
+    android:canTakeScreenshot="true"
     android:notificationTimeout="50"
     android:description="@string/accessibility_capture_desc" />

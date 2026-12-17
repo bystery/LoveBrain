@@ -166,7 +166,7 @@ class SettingsProviderRepository(
     }
 }
 
-/** 无障碍消息捕获配置仓库 */
+/** 无障碍按需截屏采集配置仓库 */
 class SettingsCaptureRepository(
     private val store: SettingsStorePort
 ) : CaptureRepository {
@@ -176,15 +176,13 @@ class SettingsCaptureRepository(
     override suspend fun save(settings: CaptureSettings): CommitResult {
         store.captureEnabled = settings.requestedEnabled
         store.accessibilityDisclosureVersion = settings.consentVersion ?: 0
-        store.captureAllowedPackages = settings.allowedPackageNames
         _settings.value = read()
         return CommitResult.Success
     }
 
     private fun read(): CaptureSettings = CaptureSettings(
         consentVersion = store.accessibilityDisclosureVersion.takeIf { it > 0 },
-        requestedEnabled = store.captureEnabled,
-        allowedPackageNames = store.captureAllowedPackages
+        requestedEnabled = store.captureEnabled
     )
 }
 
