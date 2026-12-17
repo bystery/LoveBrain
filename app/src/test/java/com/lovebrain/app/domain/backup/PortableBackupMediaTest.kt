@@ -495,6 +495,99 @@ class PortableBackupMediaTest {
         assertEquals(emptySet<String>(), parsed.archiveAttachmentKeys())
     }
 
+    @Test
+    fun `v3 ZIP round-trip and remap preserve 2000-char multiline dialogue mediaSummary`() {
+        assertEquals(2000, CHAT_MEDIA_SUMMARY_LIMIT)
+        val prefix = "对方：刚下班路上看到晚霞\n" +
+            "我：[图片：刚煮好的番茄牛腩面]\n" +
+            "对方：[表情：委屈撇嘴] 我今晚还在加班改方案\n" +
+            "对方：周末补顿火锅吧\n"
+        val exact2000Summary = prefix + "我：" + "好".repeat(CHAT_MEDIA_SUMMARY_LIMIT - prefix.length - 2)
+        assertEquals(CHAT_MEDIA_SUMMARY_LIMIT, exact2000Summary.length)
+
+        val original = sampleV3Envelope(
+            personAvatar = "lb_avatar_p1.jpg",
+            selfAvatar = null,
+            chats = listOf(
+                chat(
+                    id = "m_screen_1",
+                    text = "[图片]",
+                    mediaKey = "lb_chat_dialogue.png",
+                    mediaSummary = exact2000Summary
+                )
+            )
+        )
+        val zipBytes = buildZipBytes(
+            manifestJson = archiveJson.encodeToString(original),
+            extraEntries = listOf(
+                "media/lb_avatar_p1.jpg" to byteArrayOf(1, 2, 3),
+                "media/lb_chat_dialogue.png" to byteArrayOf(0x89.toByte(), 0x50, 0x4E, 0x47)
+            )
+        )
+        val parsed = PortableBackupParser.parseArchiveManifest(readZipManifest(zipBytes))
+        val remapped = parsed.remapArchiveMedia(
+            mapOf(
+                "lb_avatar_p1.jpg" to "lb_avatar_restored.jpg",
+                "lb_chat_dialogue.png" to "lb_chat_restored_dialogue.png"
+            )
+        )
+
+        val restored = remapped.records.single().chatMessages.single()
+        assertEquals("lb_chat_restored_dialogue.png", restored.mediaKey)
+        assertEquals(exact2000Summary, restored.mediaSummary)
+        assertTrue(restored.mediaSummary!!.contains("\n对方：[表情：委屈撇嘴]"))
+        assertTrue(restored.mediaSummary!!.contains("\n我：[图片：刚煮好的番茄牛腩面]"))
+    }
+
+    @Test
+    fun `parseArchiveManifest rejects mediaSummary exceeding 2000 chars and keeps v2 compatible`() {
+        val oversizeSummary = "对方：" + "字".repeat(CHAT_MEDIA_SUMMARY_LIMIT - 2)
+        assertEquals(CHAT_MEDIA_SUMMARY_LIMIT + 1, oversizeSummary.length)
+
+        val v3Oversize = sampleV3Envelope(
+            chats = listOf(
+                chat("m_over", mediaKey = "lb_chat_over.png", mediaSummary = oversizeSummary)
+            )
+        )
+        val v3Err = assertThrows(IOException::class.java) {
+            PortableBackupParser.parseArchiveManifest(archiveJson.encodeToString(v3Oversize))
+        }
+        assertTrue(v3Err.message!!.contains("摘要"))
+
+        // 即使未携带 mediaKey，超长摘要同样在解析阶段立即拒收
+        val v3OversizeWithoutKey = sampleV3Envelope(
+            chats = listOf(
+                chat("m_over_text", mediaKey = null, mediaSummary = oversizeSummary)
+            )
+        )
+        assertThrows(IOException::class.java) {
+            PortableBackupParser.parseArchiveManifest(archiveJson.encodeToString(v3OversizeWithoutKey))
+        }
+
+        // 旧版 v2：无摘要与 <=2000 字单行摘要均保持兼容，超长同样拒收
+        val v2Valid = sampleV3Envelope(
+            personAvatar = null,
+            selfAvatar = null,
+            chats = listOf(
+                chat("m_v2_plain", text = "纯文字", mediaKey = null, mediaSummary = null),
+                chat("m_v2_summary", text = "[图片]", mediaKey = null, mediaSummary = "对方发来一张小猫照片")
+            )
+        ).copy(version = LEGACY_ARCHIVE_VERSION, userProfile = null)
+        val parsedV2 = PortableBackupParser.parseArchiveManifest(archiveJson.encodeToString(v2Valid))
+        assertEquals("对方发来一张小猫照片", parsedV2.records.single().chatMessages[1].mediaSummary)
+
+        val v2Oversize = v2Valid.copy(
+            records = listOf(
+                v2Valid.records.single().copy(
+                    chatMessages = listOf(chat("m_v2_over", mediaKey = null, mediaSummary = oversizeSummary))
+                )
+            )
+        )
+        assertThrows(IOException::class.java) {
+            PortableBackupParser.parseArchiveManifest(archiveJson.encodeToString(v2Oversize))
+        }
+    }
+
     private fun extractZipMedia(zipBytes: ByteArray, expectedKeys: Set<String>): Map<String, ByteArray> {
         val result = linkedMapOf<String, ByteArray>()
         ZipInputStream(ByteArrayInputStream(zipBytes)).use { zip ->

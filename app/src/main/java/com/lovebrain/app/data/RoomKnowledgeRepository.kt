@@ -9,6 +9,7 @@ import com.lovebrain.app.data.db.SupplementEntity
 import com.lovebrain.app.data.db.UsageEventEntity
 import com.lovebrain.app.data.db.UserProfileEntity
 import com.lovebrain.app.domain.backup.ARCHIVE_VERSION
+import com.lovebrain.app.domain.backup.CHAT_MEDIA_SUMMARY_LIMIT
 import com.lovebrain.app.domain.backup.LEGACY_ARCHIVE_VERSION
 import com.lovebrain.app.domain.backup.PORTABLE_FORMAT
 import com.lovebrain.app.domain.backup.PORTABLE_VERSION
@@ -83,7 +84,9 @@ class RoomKnowledgeRepository(
 
     private companion object {
         const val MANUAL_RECORD_LIMIT = 200
-        const val CHAT_MEDIA_SUMMARY_LIMIT = 500
+        val SCREENSHOT_PLACEHOLDERS = setOf("[图片]", "[图片/表情]", "[图片/表情: ]")
+        val PARTNER_PREFIXES = listOf("对方：", "对方:")
+        val USER_PREFIXES = listOf("我：", "我:")
     }
 
     override fun observeSnapshot(): Flow<KnowledgeSnapshot> =
@@ -618,7 +621,7 @@ class RoomKnowledgeRepository(
                             epochMillis = now + seq,
                             dayKey = dayKey,
                             mediaPath = msg.mediaKey,
-                            mediaSummary = msg.mediaSummary
+                            mediaSummary = msg.mediaSummary?.normalizeMediaSummary()
                         )
                     )
                 }
@@ -660,8 +663,8 @@ class RoomKnowledgeRepository(
         val all = db.chatDao().getForPerson(personId.value)
         if (all.isEmpty()) return emptyList()
         val recentRoundIds = all.map { it.roundId }.distinct().takeLast(maxRounds).toSet()
-        return all.filter { it.roundId in recentRoundIds }.map { msg ->
-            msg.promptLine(if (msg.role == MessageRole.SELF.name) "USER" else "PARTNER")
+        return all.filter { it.roundId in recentRoundIds }.flatMap { msg ->
+            msg.promptLines(if (msg.role == MessageRole.SELF.name) "USER" else "PARTNER")
         }
     }
 
@@ -677,11 +680,12 @@ class RoomKnowledgeRepository(
         var lastRound: String? = null
         var includedRounds = 0
         for (round in pending) {
-            val lines = round.map { it.asPromptEvent().take(2_000) }
+            val lines = round.flatMap { it.asPromptEvents() }
             val size = lines.sumOf { it.length + 1 }
             if (size > remaining && includedRounds > 0) break
             // 超长单轮只限制模型输入，完整对话仍保存在 chat_messages。
             val included = boundedPromptLines(lines, remaining)
+            if (included.isEmpty()) break
             events += included
             remaining -= included.sumOf { it.length + 1 }
             lastRound = round.first().roundId
@@ -713,7 +717,7 @@ class RoomKnowledgeRepository(
         require(maxRounds > 0) { "画像窗口轮数必须大于零" }
         val person = db.personDao().getById(personId.value) ?: return@withTransaction ProfileInput(0, null, emptyList())
         val rounds = db.chatDao().getInArchiveOrder(person.id).groupByArchiveRound()
-        val windowEvents = rounds.values.toList().takeLast(maxRounds).flatten().map { it.asPromptEvent() }
+        val windowEvents = rounds.values.toList().takeLast(maxRounds).flatten().flatMap { it.asPromptEvents() }
         val supplements = db.supplementDao().getForPerson(person.id).filter { it.text.isNotBlank() }.takeLast(15)
         ProfileInput(
             pendingRoundCount = rounds.afterCursor(person.profileCursorRoundId).size,
@@ -746,17 +750,84 @@ class RoomKnowledgeRepository(
         return values.drop(index + 1)
     }
 
-    private fun ChatMessageEntity.asPromptEvent(): String =
-        "[$dayKey] ${promptLine(if (role == MessageRole.SELF.name) "USER" else "PARTNER")}"
-
-    /** 近期 historyLines 与 04/05 后台事件共用的单行格式；带图消息追加 [图片/表情: 摘要]。 */
-    private fun ChatMessageEntity.promptLine(speaker: String): String {
-        val media = if (mediaPath == null) "" else {
-            val summary = mediaSummary?.trim().orEmpty()
-            if (summary.isEmpty()) " [图片/表情]" else " [图片/表情: $summary]"
-        }
-        return "$speaker: $text$media"
+    /**
+     * 将单条聊天记录映射为 04_bg_facts / 05_bg_profile 事件行：
+     * 复用 [promptLines]，多行聊天截图摘要（含 `对方：...` / `我：...`）会展开为独立的
+     * `[$dayKey] PARTNER:` / `USER:` 事件行，供事实提炼与画像评估直接读取完整来回对话。
+     */
+    private fun ChatMessageEntity.asPromptEvents(): List<String> {
+        val speaker = if (role == MessageRole.SELF.name) "USER" else "PARTNER"
+        return promptLines(speaker).map { "[$dayKey] $it" }
     }
+
+    /**
+     * 近期 historyLines 与 04/05 后台事件共用的格式化：
+     * 多行截图摘要拆为独立的 `PARTNER:` / `USER:` / 归属描述行，避免折叠或携带冗余 `[图片]` 占位。
+     */
+    private fun ChatMessageEntity.promptLines(speaker: String): List<String> {
+        if (mediaPath == null) return listOf("$speaker: $text")
+        val summary = mediaSummary?.normalizeMediaSummary().orEmpty()
+        if (summary.isEmpty()) {
+            val body = screenshotCaption(text)
+            return listOf(if (body.isEmpty()) "$speaker: [图片/表情]" else "$speaker: $body [图片/表情]")
+        }
+        val summaryLines = summary.split('\n').map(String::trim).filter(String::isNotEmpty)
+        if (summaryLines.size <= 1) {
+            val single = summaryLines.firstOrNull().orEmpty()
+            val body = screenshotCaption(text)
+            return listOf(if (body.isEmpty()) "$speaker: [图片/表情: $single]" else "$speaker: $body [图片/表情: $single]")
+        }
+        val hasDialogue = summaryLines.any { mapScreenshotDialogueLine(it, speaker) != null }
+        if (!hasDialogue) {
+            return summaryLines.map { line ->
+                mapScreenshotDialogueLine(line, speaker) ?: "$speaker: [图片/表情: $line]"
+            }
+        }
+        val caption = screenshotCaption(text)
+        val firstDialogueIndex = summaryLines.indexOfFirst { mapScreenshotDialogueLine(it, speaker) != null }
+        return summaryLines.mapIndexed { index, line ->
+            val mapped = mapScreenshotDialogueLine(line, speaker)
+            when {
+                mapped != null && index == firstDialogueIndex && caption.isNotEmpty() ->
+                    "$mapped [图片/表情: $caption]"
+                mapped != null -> mapped
+                else -> "$speaker: [图片/表情: $line]"
+            }
+        }
+    }
+
+    private fun mapScreenshotDialogueLine(line: String, defaultSpeaker: String): String? {
+        val partnerText = stripSpeakerPrefix(line, PARTNER_PREFIXES)
+        if (partnerText != null) {
+            return if (partnerText.isEmpty()) "PARTNER: [图片/表情]" else "PARTNER: $partnerText"
+        }
+        val userText = stripSpeakerPrefix(line, USER_PREFIXES)
+        if (userText != null) {
+            return if (userText.isEmpty()) "USER: [图片/表情]" else "USER: $userText"
+        }
+        val prefixedSpeaker = stripSpeakerPrefix(line, listOf("$defaultSpeaker:"))
+        if (prefixedSpeaker != null && prefixedSpeaker.isNotEmpty()) {
+            return "$defaultSpeaker: $prefixedSpeaker"
+        }
+        return null
+    }
+
+    private fun stripSpeakerPrefix(line: String, prefixes: List<String>): String? {
+        for (prefix in prefixes) {
+            if (line.startsWith(prefix)) {
+                return line.removePrefix(prefix).trim()
+            }
+        }
+        return null
+    }
+
+    private fun screenshotCaption(text: String): String {
+        val trimmed = text.trim()
+        return if (trimmed.isEmpty() || trimmed in SCREENSHOT_PLACEHOLDERS) "" else trimmed
+    }
+
+    private fun String.normalizeMediaSummary(): String =
+        replace("\r\n", "\n").replace('\r', '\n').trim()
 
     private fun SupplementEntity.asPromptEvent(): String =
         "[$date] 线下补充(${SupplementKind.fromWire(kind).label}): $text"
@@ -1255,9 +1326,12 @@ class RoomKnowledgeRepository(
             require(memoryItems.orEmpty().all { it.id.isNotBlank() && it.fullDate.isNotBlank() && it.title.isNotBlank() }) {
                 "${prefix}共同记忆字段不完整"
             }
-            return copy(supplements = supplements.mapIndexed { index, item ->
-                item.validated("${prefix}补充互动 ${index + 1}", preserveText = true)
-            })
+            return copy(
+                chatMessages = chatMessages.map { it.copy(mediaSummary = it.mediaSummary?.normalizeMediaSummary()) },
+                supplements = supplements.mapIndexed { index, item ->
+                    item.validated("${prefix}补充互动 ${index + 1}", preserveText = true)
+                }
+            )
         }
         require(chatMessages.isEmpty() && archivedRoundCount == 0 && manuallyEditedFields.isEmpty() &&
             memoryItems == null && lifeItems == null && observationPatch == null &&
