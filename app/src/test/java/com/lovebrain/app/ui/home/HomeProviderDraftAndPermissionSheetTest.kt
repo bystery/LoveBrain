@@ -1,5 +1,6 @@
 package com.lovebrain.app.ui.home
 
+import com.lovebrain.app.AppConfig
 import com.lovebrain.app.domain.port.AssistantServicePort
 import com.lovebrain.app.domain.port.CaptureRepository
 import com.lovebrain.app.domain.port.CaptureRuntimePort
@@ -10,6 +11,7 @@ import com.lovebrain.app.domain.port.ProviderRepository
 import com.lovebrain.app.domain.port.ThemeRepository
 import com.lovebrain.app.domain.port.UsageRepository
 import com.lovebrain.app.domain.usecase.SelectThemeUseCase
+import com.lovebrain.app.feature.home.CaptureUiState
 import com.lovebrain.app.feature.home.HomeEffect
 import com.lovebrain.app.feature.home.HomeIntent
 import com.lovebrain.app.feature.home.ProviderEditorState
@@ -69,9 +71,13 @@ class HomeProviderDraftAndPermissionSheetTest {
     private val providers: ProviderRepository = mockk()
     /** 供应商快照的可变真源：VM 在 init 里就订阅了 configurations，用例改这个流的值，走真实的「快照变更 → 状态更新」路径。 */
     private val providerSnapshots: MutableStateFlow<ProviderSnapshot> = MutableStateFlow(ProviderSnapshot())
+    private val captureSettings: MutableStateFlow<CaptureSettings> = MutableStateFlow(CaptureSettings())
     private val permissions: MutableStateFlow<PermissionSnapshot> = MutableStateFlow(PermissionSnapshot())
     private val windowState: MutableStateFlow<AssistantWindowState> = MutableStateFlow(AssistantWindowState.STOPPED)
     private var starts = 0
+    private var supportsScreenshotCapture = true
+    private var captureDiagnostics = CaptureRuntimeDiagnostics()
+    private val captureRepo: CaptureRepository = mockk()
     private val assistantService: AssistantServicePort = mockk()
     private lateinit var viewModel: HomeViewModel
 
@@ -95,6 +101,12 @@ class HomeProviderDraftAndPermissionSheetTest {
         mainDispatcher = StandardTestDispatcher()
         Dispatchers.setMain(mainDispatcher)
         every { providers.configurations } returns providerSnapshots
+        every { captureRepo.settings } returns captureSettings
+        coEvery { captureRepo.save(any()) } answers {
+            val next = firstArg<CaptureSettings>()
+            captureSettings.value = next
+            CommitResult.Success
+        }
         every { assistantService.permissions } returns permissions
         every { assistantService.windowState } returns windowState
         // 权限由用例直接写 permissions 流模拟「去系统设置授权后返回」；refreshPermissions 本身是同步非挂起调用
@@ -105,7 +117,7 @@ class HomeProviderDraftAndPermissionSheetTest {
             knowledge = mockk<KnowledgeRepository> { every { observeSnapshot() } returns flowOf(KnowledgeSnapshot()) },
             personContext = mockk<PersonContextRepository> { every { selectedPerson } returns MutableStateFlow(null) },
             providers = providers,
-            capture = mockk<CaptureRepository> { every { settings } returns flowOf(CaptureSettings()) },
+            capture = captureRepo,
             inspiration = mockk<InspirationRepository> { every { state } returns flowOf(InspirationState()) },
             usage = mockk<UsageRepository> {
                 every { usage } returns flowOf(UsageSummary())
@@ -115,7 +127,10 @@ class HomeProviderDraftAndPermissionSheetTest {
             themeRepository = mockk<ThemeRepository> { every { selectedTheme } returns MutableStateFlow(ThemeId.ROSE) },
             selectTheme = mockk<SelectThemeUseCase>(),
             assistantService = assistantService,
-            captureRuntime = mockk<CaptureRuntimePort> { every { diagnostics() } returns CaptureRuntimeDiagnostics() }
+            captureRuntime = mockk<CaptureRuntimePort> {
+                every { diagnostics() } answers { captureDiagnostics }
+                every { supportsScreenshotCapture() } answers { supportsScreenshotCapture }
+            }
         )
     }
 
@@ -605,6 +620,124 @@ class HomeProviderDraftAndPermissionSheetTest {
             drain()
 
             assertEquals(1, effects.count { it is HomeEffect.RequestOverlayPermission })
+        } finally {
+            stopCollecting()
+        }
+    }
+
+    // ═══════════ 截屏采集 v2 隐私披露、权限联动与 Android 11+ 检测 ═══════════
+
+    @Test
+    fun `effectiveEnabled does not require app allowlist when v2 consent accessibility and api 30 are met`() {
+        captureSettings.value = CaptureSettings(
+            consentVersion = AppConfig.CAPTURE_DISCLOSURE_VERSION,
+            requestedEnabled = true
+        )
+        permissions.value = PermissionSnapshot(overlayGranted = true, accessibilityGranted = true)
+        drain()
+
+        val capture = viewModel.uiState.value.capture
+        assertTrue("v2 披露已同意", capture.consentAgreed)
+        assertTrue("不再依赖白名单，满足披露+无障碍+系统版本即生效", capture.effectiveEnabled)
+    }
+
+    @Test
+    fun `legacy v1 consent is treated as not agreed until v2 disclosure is accepted`() {
+        captureSettings.value = CaptureSettings(
+            consentVersion = 1,
+            requestedEnabled = true
+        )
+        permissions.value = PermissionSnapshot(overlayGranted = true, accessibilityGranted = true)
+        drain()
+
+        val capture = viewModel.uiState.value.capture
+        assertFalse("v1 老披露不得继续视为有效同意", capture.consentAgreed)
+        assertFalse("缺 v2 同意时有效开关必须为关", capture.effectiveEnabled)
+
+        viewModel.dispatch(HomeIntent.AcceptCaptureConsent(AppConfig.CAPTURE_DISCLOSURE_VERSION))
+        drain()
+
+        assertEquals(AppConfig.CAPTURE_DISCLOSURE_VERSION, captureSettings.value.consentVersion)
+        assertTrue(viewModel.uiState.value.capture.consentAgreed)
+        assertTrue(viewModel.uiState.value.capture.effectiveEnabled)
+    }
+
+    @Test
+    fun `toggling capture on saves v2 consent and requests accessibility permission when missing`() {
+        val (effects, stopCollecting) = collectEffects()
+        try {
+            drain()
+            viewModel.dispatch(HomeIntent.ToggleCapture)
+            drain()
+
+            assertTrue("点击开启时记录开启意愿", captureSettings.value.requestedEnabled)
+            assertEquals("未同意披露时同步写入当前披露版本", AppConfig.CAPTURE_DISCLOSURE_VERSION, captureSettings.value.consentVersion)
+            assertEquals(1, effects.count { it is HomeEffect.RequestAccessibilityPermission })
+            assertFalse("未授无障碍前有效态仍为关", viewModel.uiState.value.capture.effectiveEnabled)
+        } finally {
+            stopCollecting()
+        }
+    }
+
+    @Test
+    fun `toggling capture on when fully authorized enables without re-requesting accessibility`() {
+        captureSettings.value = CaptureSettings(
+            consentVersion = AppConfig.CAPTURE_DISCLOSURE_VERSION,
+            requestedEnabled = false
+        )
+        permissions.value = PermissionSnapshot(overlayGranted = true, accessibilityGranted = true)
+        val (effects, stopCollecting) = collectEffects()
+        try {
+            drain()
+            assertFalse(CaptureUiState(captureSettings.value, permissions.value).effectiveEnabled)
+
+            viewModel.dispatch(HomeIntent.ToggleCapture)
+            drain()
+
+            assertTrue(captureSettings.value.requestedEnabled)
+            assertTrue(viewModel.uiState.value.capture.effectiveEnabled)
+            assertTrue(effects.none { it is HomeEffect.RequestAccessibilityPermission })
+        } finally {
+            stopCollecting()
+        }
+    }
+
+    @Test
+    fun `toggling capture off turns off requestedEnabled while preserving v2 consent`() {
+        captureSettings.value = CaptureSettings(
+            consentVersion = AppConfig.CAPTURE_DISCLOSURE_VERSION,
+            requestedEnabled = true
+        )
+        permissions.value = PermissionSnapshot(overlayGranted = true, accessibilityGranted = true)
+        drain()
+        assertTrue(viewModel.uiState.value.capture.effectiveEnabled)
+
+        viewModel.dispatch(HomeIntent.ToggleCapture)
+        drain()
+
+        assertFalse(captureSettings.value.requestedEnabled)
+        assertEquals(AppConfig.CAPTURE_DISCLOSURE_VERSION, captureSettings.value.consentVersion)
+        assertFalse(viewModel.uiState.value.capture.effectiveEnabled)
+    }
+
+    @Test
+    fun `toggling capture below Android 11 surfaces explicit error message without enabling or saving`() {
+        supportsScreenshotCapture = false
+        val (effects, stopCollecting) = collectEffects()
+        try {
+            drain()
+            assertFalse(viewModel.uiState.value.capture.supportsScreenshotCapture)
+
+            viewModel.dispatch(HomeIntent.ToggleCapture)
+            drain()
+
+            assertFalse(captureSettings.value.requestedEnabled)
+            assertFalse(viewModel.uiState.value.capture.effectiveEnabled)
+            coVerify(exactly = 0) { captureRepo.save(any()) }
+            assertEquals(
+                1,
+                effects.count { it is HomeEffect.ShowMessage && it.message.contains("Android 11") }
+            )
         } finally {
             stopCollecting()
         }

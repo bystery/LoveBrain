@@ -16,7 +16,6 @@ import com.lovebrain.app.model.ProviderConfig
 import com.lovebrain.app.model.ProviderId
 import com.lovebrain.app.model.ProviderSnapshot
 import com.lovebrain.app.model.ProviderTab
-import com.lovebrain.app.model.CaptureTab
 import com.lovebrain.app.model.ThemeId
 import com.lovebrain.app.model.UsageEntry
 import com.lovebrain.app.model.UsageFilter
@@ -27,7 +26,8 @@ import com.lovebrain.app.model.WeeklySummary
 data class CaptureUiState(
     val settings: CaptureSettings = CaptureSettings(),
     val permissions: PermissionSnapshot = PermissionSnapshot(),
-    val diagnostics: CaptureRuntimeDiagnostics = CaptureRuntimeDiagnostics()
+    val diagnostics: CaptureRuntimeDiagnostics = CaptureRuntimeDiagnostics(),
+    val supportsScreenshotCapture: Boolean = true
 ) {
     /**
      * 披露同意与服务侧拦截同一把尺。Why 不能只判「非空」：披露版本升级后老用户底层已被全量拦截，
@@ -40,7 +40,7 @@ data class CaptureUiState(
         get() = settings.requestedEnabled &&
             consentAgreed &&
             permissions.accessibilityGranted &&
-            settings.allowedPackageNames.isNotEmpty()
+            supportsScreenshotCapture
 }
 
 sealed interface ProviderEditorState {
@@ -69,8 +69,6 @@ data class HomeUiState(
     /** 最近一发探测的状态；进行中与否以 [verifyingModelIds] 为准。 */
     val verificationStatus: ConnectionVerification = ConnectionVerification.UNTESTED,
     val capture: CaptureUiState = CaptureUiState(),
-    val captureTab: CaptureTab = CaptureTab.SCOPE,
-    val captureSearch: String = "",
     val inspiration: InspirationState = InspirationState(),
     val inspirationTab: InspirationTab = InspirationTab.TODAY,
     val weekTab: WeekTab = WeekTab.SUMMARY,
@@ -105,8 +103,6 @@ sealed interface HomeIntent {
     data class VerifyProviderModel(val providerId: ProviderId, val modelId: ModelId) : HomeIntent
     data object ToggleCapture : HomeIntent
     data class AcceptCaptureConsent(val version: Int) : HomeIntent
-    data class SetCaptureScope(val packageName: String, val allowed: Boolean) : HomeIntent
-    data class UpdateCaptureSearch(val query: String) : HomeIntent
     data class SelectPerson(val id: PersonId) : HomeIntent
     /** 切换人物页空态里的「去知识库添加」：没有可选人物，直接把用户送到知识库列表。 */
     data object NavigateToKnowledgeList : HomeIntent
@@ -116,7 +112,6 @@ sealed interface HomeIntent {
     data class SelectInspiration(val id: String) : HomeIntent
     data class ToggleInspirationFavorite(val id: String? = null) : HomeIntent
     data class SelectProviderTab(val tab: ProviderTab) : HomeIntent
-    data class SelectCaptureTab(val tab: CaptureTab) : HomeIntent
     data class SelectInspirationTab(val tab: InspirationTab) : HomeIntent
     data class SelectWeekTab(val tab: WeekTab) : HomeIntent
     data class FilterUsage(val filter: UsageFilter) : HomeIntent

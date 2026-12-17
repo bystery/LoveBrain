@@ -1,6 +1,6 @@
 package com.lovebrain.app.ui.home
 
-import android.util.Log
+import android.os.Build
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
@@ -14,14 +14,11 @@ import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.padding
-import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
-import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
-import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
@@ -29,8 +26,6 @@ import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.Brush
-import androidx.compose.ui.graphics.vector.ImageVector
-import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.LocalHapticFeedback
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.res.stringResource
@@ -52,43 +47,26 @@ import com.lovebrain.app.feature.home.CaptureUiState
 import com.lovebrain.app.feature.home.HomeIntent
 import com.lovebrain.app.feature.home.HomeUiState
 import com.lovebrain.app.model.CaptureRuntimeDiagnostics
-import com.lovebrain.app.model.CaptureTab
 import com.lovebrain.app.ui.home.HomeSpec as Spec
-import kotlinx.coroutines.CancellationException
-import kotlinx.coroutines.Dispatchers
-import kotlinx.coroutines.withContext
 
-private const val TAG = "HomeCapturePage"
+private const val CAPTURE_COMPAT_TAG = "home7_capture_compat"
 private val CardTitleStyle = HomeText.Small.copy(fontWeight = FontWeight.SemiBold)
 
 private val DisclosureParagraphs = listOf(
     R.string.capture_disclosure_reads_events,
-    R.string.capture_disclosure_purpose,
+    R.string.capture_disclosure_rejects_sensitive,
     R.string.capture_disclosure_sends_provider,
     R.string.capture_disclosure_writes_kb,
     R.string.capture_disclosure_no_autoclick
 )
 
-/** 首页「消息捕获」二级页：只渲染 [state]、把用户动作翻译成 [HomeIntent]，不持有任何业务状态。 */
+/** 首页「截屏采集」二级页：单页直出总开关、v2 隐私披露、无障碍权限与 Android 11+ 环境检测。 */
 @Composable
-fun HomeCapturePage(state: HomeUiState, onIntent: (HomeIntent) -> Unit) {
-    val appContext = LocalContext.current.applicationContext
-    var retryTick by remember { mutableIntStateOf(0) }
-    var scan by remember { mutableStateOf<AppScan?>(null) }
-
-    // 枚举走 binder IPC 且要逐包解码 label：放 IO，组合期不碰系统调用。
-    LaunchedEffect(retryTick) {
-        scan = AppScan.Loading
-        scan = try {
-            withContext(Dispatchers.IO) { scanLauncherApps(appContext) }
-        } catch (e: CancellationException) {
-            throw e
-        } catch (e: Exception) {
-            Log.w(TAG, "Launcher app enumeration failed", e)
-            AppScan.Failed
-        }
-    }
-
+fun HomeCapturePage(
+    state: HomeUiState,
+    onIntent: (HomeIntent) -> Unit,
+    supportsScreenshotCapture: Boolean = Build.VERSION.SDK_INT >= Build.VERSION_CODES.R
+) {
     HomeSubPage(
         title = stringResource(R.string.home7_page_capture),
         backLabel = stringResource(R.string.home7_page_close),
@@ -103,29 +81,34 @@ fun HomeCapturePage(state: HomeUiState, onIntent: (HomeIntent) -> Unit) {
             artPath = themeArtPath(state.themeId, ThemeArtSlot.FLOWERS),
             modifier = Modifier.padding(bottom = Spec.HERO_BOTTOM)
         )
-        CaptureStatusPanel(state = state, onIntent = onIntent)
-        HomeSegmentTabs(
-            options = CaptureTab.entries,
-            selected = state.captureTab,
-            label = { tab -> stringResource(if (tab == CaptureTab.SCOPE) R.string.home7_tab_scope else R.string.home7_tab_permissions) },
-            onSelect = { onIntent(HomeIntent.SelectCaptureTab(it)) },
-            modifier = Modifier.padding(bottom = Spec.SEG_BUTTON_BOTTOM)
-        )
-        when (state.captureTab) {
-            CaptureTab.SCOPE -> ScopeTab(state = state, scan = scan, onRetry = { retryTick++ }, onIntent = onIntent)
-            CaptureTab.PERMISSIONS -> PermissionsTab(capture = state.capture, onIntent = onIntent)
+        val effectiveCapture = if (supportsScreenshotCapture == state.capture.supportsScreenshotCapture) {
+            state.capture
+        } else {
+            state.capture.copy(supportsScreenshotCapture = supportsScreenshotCapture)
         }
+        CaptureStatusPanel(
+            capture = effectiveCapture,
+            onIntent = onIntent
+        )
+        CapturePermissionsSection(
+            capture = effectiveCapture,
+            supportsScreenshotCapture = supportsScreenshotCapture,
+            onIntent = onIntent
+        )
     }
 }
 
 /** 只报「离可用还差的第一件」；有效开启优先于任何缺口，否则开着时还会显示「待授权」。 */
 @Composable
-private fun captureStateWord(capture: CaptureUiState): String = stringResource(
+private fun captureStateWord(
+    capture: CaptureUiState,
+    supportsScreenshotCapture: Boolean
+): String = stringResource(
     when {
+        !supportsScreenshotCapture -> R.string.home7_capture_state_unsupported
         capture.effectiveEnabled -> R.string.home7_capture_state_on
         !capture.consentAgreed -> R.string.home7_capture_state_consent
         !capture.permissions.accessibilityGranted -> R.string.home7_capture_state_a11y
-        capture.settings.allowedPackageNames.isEmpty() -> R.string.home7_capture_state_scope
         else -> R.string.home7_capture_state_off
     }
 )
@@ -167,35 +150,32 @@ private fun CardRow(
 }
 
 /**
- * 捕获开关面板：图标底座 + 「允许捕获」读数 + 右端紧凑开关。
- * 开关画的是有效态而非用户意愿：缺同意 / 缺无障碍 / 没选应用时意愿可以已是开，但开关必须显示为关。
+ * 截屏采集开关面板：图标底座 + 「截屏采集」状态读数 + 右端紧凑开关。
+ * 开关画的是有效态而非用户意愿：缺披露同意 / 缺无障碍 / 低于 Android 11 时开关必须显示为关。
  */
 @Composable
-private fun CaptureStatusPanel(state: HomeUiState, onIntent: (HomeIntent) -> Unit) {
+private fun CaptureStatusPanel(capture: CaptureUiState, onIntent: (HomeIntent) -> Unit) {
     CardRow(modifier = Modifier.padding(bottom = Spec.PANEL_BOTTOM)) {
         IconBox(LbIcons.Capture)
         TitleSubtitle(
             title = stringResource(R.string.home7_capture_allow),
-            subtitle = stringResource(
-                R.string.home7_capture_scope_count,
-                captureStateWord(state.capture),
-                state.capture.settings.allowedPackageNames.size
-            ),
+            subtitle = captureStateWord(capture, capture.supportsScreenshotCapture),
             titleStyle = CardTitleStyle,
             subtitleStyle = HomeText.Caption
         )
         // `toggleable` 落在轨道自身，读屏与测试是同一个节点
         HomeSwitch(
-            checked = state.capture.effectiveEnabled,
+            checked = capture.effectiveEnabled,
             onCheckedChange = { onIntent(HomeIntent.ToggleCapture) },
+            enabled = capture.supportsScreenshotCapture,
             modifier = Modifier.testTag(HomeTags.CAPTURE_SWITCH)
         )
     }
 }
 
-/** 卡片与应用行共用的「标题 + 副文案」列，占满剩余宽度。 */
+/** 卡片行共用的「标题 + 副文案」列，占满剩余宽度。 */
 @Composable
-internal fun RowScope.TitleSubtitle(
+private fun RowScope.TitleSubtitle(
     title: String,
     subtitle: String,
     titleStyle: TextStyle,
@@ -228,7 +208,11 @@ private fun SoftPanel(modifier: Modifier = Modifier, content: @Composable Column
 }
 
 @Composable
-private fun PermissionsTab(capture: CaptureUiState, onIntent: (HomeIntent) -> Unit) {
+private fun CapturePermissionsSection(
+    capture: CaptureUiState,
+    supportsScreenshotCapture: Boolean,
+    onIntent: (HomeIntent) -> Unit
+) {
     val haptics = LocalHapticFeedback.current
     var showConsent by remember { mutableStateOf(false) }
     var showDiagnostics by remember { mutableStateOf(false) }
@@ -237,6 +221,16 @@ private fun PermissionsTab(capture: CaptureUiState, onIntent: (HomeIntent) -> Un
     val toggleConsent: () -> Unit = { showConsent = !showConsent }
     val requestA11y: () -> Unit = { onIntent(HomeIntent.RequestAccessibilityPermission) }
     Column {
+        if (!supportsScreenshotCapture) {
+            PermissionRow(
+                icon = LbIcons.Info,
+                title = stringResource(R.string.home7_capture_compat_title),
+                subtitle = stringResource(R.string.home7_capture_compat_desc),
+                badge = stringResource(R.string.home7_capture_compat_badge),
+                tone = TagTone.WARN,
+                modifier = Modifier.testTag(CAPTURE_COMPAT_TAG)
+            )
+        }
         PermissionRow(
             icon = LbIcons.ShieldCheck,
             title = stringResource(R.string.home7_perm_consent),
@@ -254,7 +248,9 @@ private fun PermissionsTab(capture: CaptureUiState, onIntent: (HomeIntent) -> Un
                 onAgree = {
                     LoveBrainHaptics.confirm(haptics)
                     onIntent(HomeIntent.AcceptCaptureConsent(AppConfig.CAPTURE_DISCLOSURE_VERSION))
-                    if (!a11yGranted) onIntent(HomeIntent.RequestAccessibilityPermission)
+                    if (supportsScreenshotCapture && !a11yGranted) {
+                        onIntent(HomeIntent.RequestAccessibilityPermission)
+                    }
                     showConsent = false
                 },
                 // 披露面板展开时与上下两行各留一行的间距
@@ -326,7 +322,7 @@ private fun ConsentPanel(agreed: Boolean, onCancel: () -> Unit, onAgree: () -> U
     }
 }
 
-/** 只读诊断读数：只有数量与类别标签，绝不展示任何捕获到的消息正文。 */
+/** 只读诊断读数：只有服务存活、拒因与未启动丢弃计数，绝不展示任何截屏内容或聊天正文。 */
 @Composable
 private fun DiagnosticsPanel(diagnostics: CaptureRuntimeDiagnostics, expanded: Boolean, onToggle: () -> Unit) {
     val palette = LoveBrainTheme.colors
@@ -334,11 +330,7 @@ private fun DiagnosticsPanel(diagnostics: CaptureRuntimeDiagnostics, expanded: B
     val yes = stringResource(R.string.home7_capture_diag_yes)
     val no = stringResource(R.string.home7_capture_diag_no)
     val readings = listOf(
-        // 最后一行是「无障碍服务在跑、也确认了长按复制，但悬浮窗助手没启动而当场不记」的次数。
-        // Why 措辞必须点明悬浮窗：写成「服务未运行」会与上一行「服务存活：是」自相矛盾，把排障引向重启无障碍
         stringResource(R.string.home7_capture_diag_service) to if (diagnostics.isServiceRunning) yes else no,
-        stringResource(R.string.home7_capture_diag_declared) to
-            if (diagnostics.declaredPackageNameCount == -1) unknown else diagnostics.declaredPackageNameCount.toString(),
         stringResource(R.string.home7_capture_diag_reject) to (diagnostics.lastRejectReason ?: unknown),
         stringResource(R.string.home7_capture_diag_dropped) to diagnostics.serviceDownDropCount.toString()
     )
@@ -367,11 +359,9 @@ private fun DiagnosticsPanel(diagnostics: CaptureRuntimeDiagnostics, expanded: B
                     verticalAlignment = Alignment.Top
                 ) {
                     // Why 弹性权重给标签而不是值：带 weight 的子项会先量满剩余宽度，无权重的一侧只剩最小宽度。
-                    // 之前权重在值那边，四个标签被压成几像素，真机上只能看到右边的数值、看不到标签名
-                    // 标签字号不得低于 11sp：HomeCaptureTruthTest 以它估算「标签显示得下」
                     Text(label, style = HomeText.Small, color = Spec.stateText(palette), modifier = Modifier.weight(1f))
                     Spacer(Modifier.width(Spacing.md))
-                    // 拒因是英文标识（allowlist_empty / consent_pending …），不许它被折行或截断
+                    // 拒因是英文标识（consent_pending / secure_window …），不许它被折行或截断
                     Text(value, style = HomeText.Caption, color = Spec.subText(palette), maxLines = 1, softWrap = false)
                 }
             }

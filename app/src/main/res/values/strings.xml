@@ -6,26 +6,21 @@
     <string name="shell_profile">我的</string>
     <string name="shell_settings_unavailable">找不到系统设置页面</string>
 
-    <string name="accessibility_capture_desc">LoveBrain 消息捕获服务：在你开启消息捕获后，监听聊天应用中的长按与窗口变化事件，并读取相关节点文本，用于识别你主动长按且出现"复制"菜单的消息。捕获到的文字会进入 LoveBrain 悬浮窗；当你请求 AI 回复时，相关内容会发送给你配置的模型供应商；当你完成一轮并保存时，部分内容可能写入本地知识库。服务不会自动点击或发送消息。你可以随时关闭消息捕获或在系统设置中撤销无障碍权限。</string>
+    <string name="accessibility_capture_desc">LoveBrain 截屏采集服务：不后台常驻读屏，仅在你主动点击悬浮窗「截屏」按钮时截取当前屏幕 1 帧并加入本轮对话，同时自动拒绝系统、锁屏、支付/银行及密码/验证码等敏感页面。当你请求 AI 回复时，相关聊天内容与截屏图片会发送给你配置的模型供应商；当你完成一轮并保存时，图片与 AI 摘要可能写入本地知识库。服务不会自动点击或发送消息，你可以随时关闭截屏采集或在系统设置中撤销无障碍权限。</string>
     <string name="provider_add">＋ 添加供应商</string>
 
     <string name="cost_unknown">—</string>
 
-    <string name="capture_apps_search">搜索应用</string>
-    <string name="capture_apps_no_results">没有匹配的应用</string>
-
     <string name="a11y_action_cancel">取消</string>
 
-    <!-- 无障碍披露长文（与供应商页同源的那一族组件，含 AccessibilityDisclosureDialog）。
-         标题与"同意并继续"进资源；"取消"复用上面的 a11y_action_cancel。
-         五段正文逐字照搬原内联字面量，中文里"节点/供应商/撤销"那几个子串是披露测试的点。 -->
-    <string name="capture_disclosure_title">开启消息捕获前，请确认</string>
+    <!-- 截屏采集隐私披露 v2 长文（内联面板 ConsentPanel，禁 AlertDialog）。 -->
+    <string name="capture_disclosure_title">开启截屏采集前，请确认</string>
     <string name="capture_disclosure_agree">同意并继续</string>
-    <string name="capture_disclosure_reads_events">LoveBrain 会接收长按与窗口变化事件，并读取相关界面节点文字，用于判断你主动长按的消息以及"复制"菜单。</string>
-    <string name="capture_disclosure_purpose">用于把你主动选择的聊天内容加入悬浮窗，从而生成回复建议。</string>
-    <string name="capture_disclosure_sends_provider">当你请求 AI 回复时，相关聊天文字和所需知识上下文会发送给你在 LoveBrain 中配置的 AI 模型供应商。</string>
-    <string name="capture_disclosure_writes_kb">捕获内容可在后续操作中写入 LoveBrain 本地知识库，例如聊天归档和画像更新所需的数据。</string>
-    <string name="capture_disclosure_no_autoclick">LoveBrain 不会通过无障碍服务自动点击、自动发送消息。你可以随时关闭"消息捕获"，或在系统设置中撤销无障碍权限。</string>
+    <string name="capture_disclosure_reads_events">LoveBrain 不会在后台常驻读屏，仅在你主动点击悬浮窗「截屏」按钮时截取当前屏幕 1 帧，并立即收起悬浮窗以避免截入自身。</string>
+    <string name="capture_disclosure_rejects_sensitive">截屏前会自动检查当前窗口，拒绝系统界面、锁屏、银行/支付/密码器等敏感应用、含密码或验证码的输入页面以及受系统保护的安全窗口（FLAG_SECURE）。</string>
+    <string name="capture_disclosure_sends_provider">当你请求 AI 回复时，相关聊天文字、截屏图片和所需知识上下文会发送给你在 LoveBrain 中配置的 AI 模型供应商。</string>
+    <string name="capture_disclosure_writes_kb">截屏图片与 AI 生成的图片摘要可在你点击「下一轮」归档时写入 LoveBrain 本地知识库，用于后续聊天回看与画像记忆更新。</string>
+    <string name="capture_disclosure_no_autoclick">LoveBrain 不会通过无障碍服务自动点击或自动发送消息。你可以随时关闭「截屏采集」，或在系统设置中撤销无障碍权限。</string>
 
     <!-- home7_: home page and the seven secondary pages of the v1.5 shell -->
     <string name="home7_brand_head" translatable="false">Love</string>
@@ -48,10 +43,10 @@
     <string name="home7_provider_add_config">添加模型配置</string>
     <string name="home7_provider_ready">已配置</string>
     <string name="home7_provider_pending">待配置</string>
-    <string name="home7_capture_on">长按消息捕获</string>
-    <string name="home7_capture_pick">选择捕获应用</string>
+    <string name="home7_capture_on">截屏采集</string>
+    <string name="home7_capture_pick">截屏采集</string>
     <string name="home7_capture_enabled">已开启</string>
-    <string name="home7_capture_disabled">已关闭</string>
+    <string name="home7_capture_disabled">未开启</string>
     <string name="home7_card_inspiration">今日灵感</string>
     <string name="home7_card_recent">最近人物</string>
     <string name="home7_card_week">本周回顾</string>
@@ -71,8 +66,8 @@
     <string name="home7_page_close">关闭</string>
     <string name="home7_page_providers">模型供应商</string>
     <string name="home7_page_providers_en">MODEL STUDIO</string>
-    <string name="home7_page_capture">消息捕获</string>
-    <string name="home7_page_capture_en">CAPTURE SCOPE</string>
+    <string name="home7_page_capture">截屏采集</string>
+    <string name="home7_page_capture_en">SCREENSHOT CAPTURE</string>
     <string name="home7_page_inspiration">今日灵感</string>
     <string name="home7_page_inspiration_en">DAILY EDITION</string>
     <string name="home7_page_week">本周回顾</string>
@@ -142,36 +137,30 @@
     <string name="home7_form_back">返回供应商</string>
     <string name="home7_form_add_model">添加模型</string>
 
-    <string name="home7_capture_hero_title">只捕获你选择的消息</string>
-    <string name="home7_capture_hero_body">长按消息捕获，不做后台自动监听。</string>
+    <string name="home7_capture_hero_title">主动截屏，一键发给 AI</string>
+    <string name="home7_capture_hero_body">仅在点击悬浮窗「截屏」按钮时截取 1 帧，不后台常驻读屏。</string>
     <string name="home7_capture_hero_eyebrow">YOUR PRIVACY\n/ CONTROL</string>
-    <string name="home7_capture_allow">允许捕获</string>
+    <string name="home7_capture_allow">截屏采集</string>
     <string name="home7_capture_state_on">已开启</string>
-    <string name="home7_capture_state_consent">待授权说明</string>
+    <string name="home7_capture_state_consent">待确认隐私披露</string>
     <string name="home7_capture_state_a11y">待无障碍授权</string>
-    <string name="home7_capture_state_scope">未选择应用</string>
+    <string name="home7_capture_state_unsupported">需 Android 11 及以上</string>
     <string name="home7_capture_state_off">已关闭</string>
-    <string name="home7_capture_scope_count">%1$s · 已选 %2$d 个应用</string>
-    <string name="home7_tab_scope">捕获范围</string>
-    <string name="home7_tab_permissions">权限说明</string>
-    <string name="home7_scope_no_apps">这台设备没有列出可启动的应用，暂时没有可授权的对象。</string>
-    <string name="home7_scope_scan_failed">读不出已安装的应用，请重试。</string>
-    <string name="home7_scope_scan_retry">重试</string>
-    <string name="home7_scope_allowed">已允许捕获</string>
-    <string name="home7_scope_blocked">不捕获此应用</string>
-    <string name="home7_perm_consent">授权说明</string>
-    <string name="home7_perm_consent_agreed">已阅读并同意</string>
-    <string name="home7_perm_consent_pending">了解捕获范围及权限</string>
+    <string name="home7_capture_compat_title">系统版本检测</string>
+    <string name="home7_capture_compat_desc">截屏采集需要 Android 11 及以上系统</string>
+    <string name="home7_capture_compat_badge">不支持</string>
+    <string name="home7_perm_consent">隐私披露与授权说明</string>
+    <string name="home7_perm_consent_agreed">已阅读并同意 v2 说明</string>
+    <string name="home7_perm_consent_pending">了解一键截屏范围与隐私保护</string>
     <string name="home7_perm_consent_badge_agreed">已同意</string>
     <string name="home7_perm_consent_badge_pending">待确认</string>
     <string name="home7_perm_a11y">无障碍权限</string>
     <string name="home7_perm_a11y_granted">已授权</string>
-    <string name="home7_perm_a11y_pending">需在系统中授权</string>
+    <string name="home7_perm_a11y_pending">需在系统中开启以支持一键截屏</string>
     <string name="home7_perm_a11y_badge_granted">已授权</string>
     <string name="home7_perm_a11y_badge_go">去授权</string>
     <string name="home7_capture_diagnostics">开发者诊断</string>
     <string name="home7_capture_diag_service">服务存活</string>
-    <string name="home7_capture_diag_declared">声明包数</string>
     <string name="home7_capture_diag_reject">最近拒因</string>
     <string name="home7_capture_diag_dropped">悬浮窗未启动丢弃</string>
     <string name="home7_capture_diag_yes">是</string>
