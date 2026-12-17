@@ -91,7 +91,6 @@ import com.lovebrain.app.model.MessageRole
 import com.lovebrain.app.model.PersonSummary
 import com.lovebrain.app.model.UserProfile
 import com.lovebrain.app.ui.knowledge.PersonPortrait
-import com.lovebrain.app.ui.media.PrivateChatLightbox
 import com.lovebrain.app.ui.media.PrivateChatThumbnail
 import kotlinx.coroutines.delay
 import kotlin.math.abs
@@ -99,6 +98,7 @@ import kotlin.math.roundToInt
 
 internal const val MESSAGE_LIST_CONTAINER_TAG = "floating_message_list_container"
 internal const val MESSAGE_BUBBLE_TAG_PREFIX = "floating_message_bubble_"
+internal const val MESSAGE_MEDIA_TAG_PREFIX = "floating_message_media_"
 internal const val MESSAGE_AVATAR_TAG_PREFIX = "floating_message_avatar_"
 internal const val MESSAGE_DELETE_TAG_PREFIX = "floating_message_delete_"
 internal const val MESSAGE_SUPPLEMENT_TAG = "floating_supplement"
@@ -215,8 +215,6 @@ internal fun resolveMessageBubbleContent(message: CapturedMessage): MessageBubbl
     )
 }
 
-private val MessageBubbleImageShape = RoundedCornerShape(8.dp)
-
 /** 顶部输入与底部动作区按内容测量，消息列表按内容撑开，超出窗口上限才内部滚动。 */
 @OptIn(ExperimentalFoundationApi::class)
 @Composable
@@ -225,7 +223,8 @@ internal fun FloatingMessagesScreen(
     inputEvents: PanelInputEvents,
     onIntent: (FloatingIntent) -> Unit,
     onOpenAppPage: () -> Unit,
-    resizeHandle: (@Composable () -> Unit)? = null,
+    onReleaseInput: () -> Unit = {},
+    onPreviewMediaChange: ((String?) -> Unit)? = null,
     onCaptureScreenshot: () -> Unit = {}
 ) {
     // 使用共享契约扩展属性兼容 Editing 与 Results（从回复页滑回消息页时完整保留列表与补充）
@@ -386,7 +385,6 @@ internal fun FloatingMessagesScreen(
     }
 
     val actionsLocked = state.generating || state.capturingScreenshot
-    var previewMediaKey by remember(state.activePerson?.id) { mutableStateOf<String?>(null) }
 
     Box(Modifier.fillMaxWidth()) {
         val previewImageMaxWidth = MessageBubbleScreenshotMaxSize
@@ -525,7 +523,8 @@ internal fun FloatingMessagesScreen(
                             playEnter = shouldPlayEnter,
                             onIntent = onIntent,
                             onPreviewMedia = { key, _ ->
-                                previewMediaKey = key
+                                onReleaseInput()
+                                onPreviewMediaChange?.invoke(key)
                             },
                             modifier = if (isDragged) Modifier.zIndex(1f) else Modifier.animateItemPlacement()
                         )
@@ -548,30 +547,14 @@ internal fun FloatingMessagesScreen(
                 hasNote = note.isNotBlank(),
                 onIntent = onIntent,
                 onOpenAppPage = onOpenAppPage,
-                onCaptureScreenshot = onCaptureScreenshot,
-                resizeHandle = resizeHandle
+                onCaptureScreenshot = onCaptureScreenshot
             )
-        }
-
-        // 纯 Compose 灯箱挂在未裁剪的外层 Box，全屏覆盖且严禁使用 AlertDialog
-        previewMediaKey?.let { activeKey ->
-            val liveMessage = messages.firstOrNull { it.mediaKey == activeKey }
-            if (liveMessage != null) {
-                val summary = liveMessage.mediaSummary?.trim()?.takeIf { it.isNotEmpty() }
-                PrivateChatLightbox(
-                    mediaKey = activeKey,
-                    summary = summary,
-                    onDismiss = { previewMediaKey = null }
-                )
-            } else {
-                previewMediaKey = null
-            }
         }
     }
 }
 
 /**
- * 底部严格 `1 : 2 : 1` 三键紧凑贴底操作栏《补充》《生成回复》《截屏》 + 最右侧贴边收纳 `//` 缩放手柄。
+ * 底部严格 `1 : 2 : 1` 三键紧凑贴底操作栏《补充》《生成回复》《截屏》。
  *
  * 左侧次级按钮为「补充 / 退出补充 / 改补充」，中间主按钮互斥复用「生成回复 / 停止生成 / 确认补充」，
  * 右侧按钮为「截屏」；截屏进行中（`state.capturingScreenshot`）三键全部禁用防连点，不抢宿主焦点。
@@ -584,8 +567,7 @@ private fun MessageActionBar(
     hasNote: Boolean,
     onIntent: (FloatingIntent) -> Unit,
     onOpenAppPage: () -> Unit,
-    onCaptureScreenshot: () -> Unit,
-    resizeHandle: (@Composable () -> Unit)? = null
+    onCaptureScreenshot: () -> Unit
 ) {
     val hapticView = LocalView.current
     val spec = resolveMessageActionBarSpec(
@@ -749,7 +731,6 @@ private fun MessageActionBar(
                     )
                 }
             }
-            resizeHandle?.invoke()
         }
     }
 }
@@ -1119,10 +1100,9 @@ private fun MessageBubbleRowContent(
     rowModifier: Modifier
 ) {
     val palette = LoveBrainTheme.colors
+    val hapticView = LocalView.current
     val content = resolveMessageBubbleContent(message)
     val mediaKey = content.mediaKey
-    val thumbInteraction = remember(message.id, mediaKey) { MutableInteractionSource() }
-    val thumbPressScale by panelPressScale(thumbInteraction)
     var thumbBoxWidthPx by remember(message.id, mediaKey) { mutableIntStateOf(0) }
 
     // 对方的行是 [头像][气泡]，我方的行是 [气泡][我的头像]；无裸露删除图标，靠左右滑或点头像操作。
@@ -1153,40 +1133,23 @@ private fun MessageBubbleRowContent(
         ) {
             if (mediaKey != null) {
                 val thumbnailDescription = content.summary ?: content.text.ifEmpty { "聊天截图" }
-                Box(
+                PrivateChatThumbnail(
+                    mediaKey = mediaKey,
+                    contentDescription = thumbnailDescription,
                     modifier = Modifier
                         .widthIn(max = imageMaxWidth)
                         .heightIn(max = imageMaxHeight)
-                        .graphicsLayer {
-                            scaleX = thumbPressScale
-                            scaleY = thumbPressScale
+                        .testTag(MESSAGE_MEDIA_TAG_PREFIX + mediaKey),
+                    contentScale = ContentScale.Fit,
+                    onClick = if (enabled) {
+                        {
+                            LoveBrainHaptics.threshold(hapticView)
+                            onPreviewMedia(mediaKey, thumbBoxWidthPx)
                         }
-                        .clip(MessageBubbleImageShape)
-                        .background(panelSurfaceColor(palette.soft, LocalPanelSurfaceAlpha.current))
-                        .border(1.dp, panelBorderColor(bubbleBorder, LocalPanelSurfaceAlpha.current), MessageBubbleImageShape)
-                        .clickable(
-                            enabled = enabled,
-                            interactionSource = thumbInteraction,
-                            indication = null,
-                            role = Role.Button,
-                            onClickLabel = "查看大图",
-                            onClick = { onPreviewMedia(mediaKey, thumbBoxWidthPx) }
-                        )
-                ) {
-                    PrivateChatThumbnail(
-                        mediaKey = mediaKey,
-                        contentDescription = thumbnailDescription,
-                        modifier = Modifier
-                            .widthIn(max = imageMaxWidth)
-                            .heightIn(max = imageMaxHeight),
-                        contentScale = ContentScale.Fit,
-                        onClick = if (enabled) {
-                            { onPreviewMedia(mediaKey, thumbBoxWidthPx) }
-                        } else {
-                            null
-                        }
-                    )
-                }
+                    } else {
+                        null
+                    }
+                )
             }
             if (content.text.isNotEmpty()) {
                 Text(

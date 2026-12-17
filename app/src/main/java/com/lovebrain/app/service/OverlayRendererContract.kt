@@ -26,7 +26,9 @@ data class OverlayPanelCallbacks(
     val onCloseWindow: () -> Unit,
     /** 面板「截屏」键：宿主负责瞬隐→截屏→恢复→回传，面板自身不碰无障碍 */
     val onCaptureScreenshot: () -> Unit = {},
-    val maxHeightCapPx: () -> Int = { 0 }
+    val maxHeightCapPx: () -> Int = { 0 },
+    /** 悬浮窗内图片灯箱显隐回调：非空表示打开对应 mediaKey 预览，null 表示关闭 */
+    val onPreviewMediaChange: ((String?) -> Unit)? = null
 )
 
 /**

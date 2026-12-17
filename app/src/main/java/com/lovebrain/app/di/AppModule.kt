@@ -214,7 +214,8 @@ val appModule = module {
                         onTemporarilyHide = callbacks.onTemporarilyHide,
                         onCloseWindow = callbacks.onCloseWindow,
                         onCaptureScreenshot = callbacks.onCaptureScreenshot,
-                        maxHeightCapPx = callbacks.maxHeightCapPx
+                        maxHeightCapPx = callbacks.maxHeightCapPx,
+                        onPreviewMediaChange = callbacks.onPreviewMediaChange
                     )
                 }
             }

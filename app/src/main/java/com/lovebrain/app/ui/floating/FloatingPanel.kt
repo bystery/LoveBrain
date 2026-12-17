@@ -25,6 +25,7 @@ import androidx.compose.material3.Icon
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.CompositionLocalProvider
+import androidx.compose.runtime.DisposableEffect
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.collectAsState
 import androidx.compose.runtime.getValue
@@ -71,6 +72,7 @@ import com.lovebrain.app.feature.floating.PanelScreen
 import com.lovebrain.app.feature.floating.RoundState
 import com.lovebrain.app.feature.floating.SharePhase
 import com.lovebrain.app.feature.floating.roundMessages
+import com.lovebrain.app.ui.media.PrivateChatLightbox
 import com.lovebrain.app.viewmodel.FloatingWindowViewModel
 import kotlinx.coroutines.delay
 import kotlin.math.abs
@@ -144,7 +146,8 @@ fun FloatingPanelRoot(
     onTemporarilyHide: () -> Unit,
     onCloseWindow: () -> Unit,
     maxHeightCapPx: () -> Int = { 0 },
-    onCaptureScreenshot: () -> Unit = {}
+    onCaptureScreenshot: () -> Unit = {},
+    onPreviewMediaChange: ((String?) -> Unit)? = null
 ) {
     val state by viewModel.uiState.collectAsState()
     val focusManager = LocalFocusManager.current
@@ -156,6 +159,15 @@ fun FloatingPanelRoot(
     var notice by remember { mutableStateOf<String?>(null) }
     var noticeVersion by remember { mutableIntStateOf(0) }
     var archiveCelebration by remember { mutableIntStateOf(0) }
+    var previewMediaKey by remember(state.activePerson?.id) { mutableStateOf<String?>(null) }
+    val activePreviewMediaKey = previewMediaKey?.takeIf { key ->
+        state.round.roundMessages.any { it.mediaKey == key }
+    }
+    LaunchedEffect(previewMediaKey, state.round.roundMessages) {
+        if (previewMediaKey != null && activePreviewMediaKey == null) {
+            previewMediaKey = null
+        }
+    }
 
     LaunchedEffect(focusManager) {
         onClearComposeFocus { focusManager.clearFocus(force = true) }
@@ -246,7 +258,10 @@ fun FloatingPanelRoot(
                 releaseInput()
                 captureScreenshot()
             }
-        }
+        },
+        previewMediaKey = activePreviewMediaKey,
+        onPreviewMediaDismiss = { previewMediaKey = null },
+        onPreviewMediaChange = onPreviewMediaChange
     )
 }
 
@@ -268,7 +283,10 @@ internal fun FloatingPanel(
     notice: String? = null,
     archiveCelebration: Int = 0,
     maxHeightCapPx: () -> Int = { 0 },
-    onCaptureScreenshot: () -> Unit = {}
+    onCaptureScreenshot: () -> Unit = {},
+    previewMediaKey: String? = null,
+    onPreviewMediaDismiss: () -> Unit = {},
+    onPreviewMediaChange: ((String?) -> Unit)? = null
 ) {
     LoveBrainTheme(theme = state.theme) {
         val palette = LoveBrainTheme.colors
@@ -281,37 +299,69 @@ internal fun FloatingPanel(
             readabilityFloor = false
         )
         val shape = RoundedCornerShape(PANEL_RADIUS_XL)
+        val lightboxOpen = previewMediaKey != null
+        if (onPreviewMediaChange != null) {
+            val latestPreviewChange by rememberUpdatedState(onPreviewMediaChange)
+            DisposableEffect(previewMediaKey) {
+                latestPreviewChange(previewMediaKey)
+                onDispose { latestPreviewChange(null) }
+            }
+        }
+        val panelShape = if (lightboxOpen) RoundedCornerShape(0.dp) else shape
         // 自适应高度外壳：严禁对根容器使用 fillMaxSize()；内容少时紧贴内容，内容多时封顶在 maxHeightCapPx 内部滚动。
-        // matchParentSize 仅覆盖已测量的外壳区域用于庆祝层，不撑开根容器。
+        // 悬浮窗内图片灯箱以非聚焦内联模式（usePopup = false）挂载于顶层 Box，严禁使用 Popup(focusable = true) 抢焦点。
         Box(
             Modifier
                 .fillMaxWidth()
-                .then(if (capDp > 0.dp) Modifier.heightIn(max = capDp) else Modifier)
+                .then(
+                    if (lightboxOpen) {
+                        Modifier
+                    } else if (capDp > 0.dp) {
+                        Modifier.heightIn(max = capDp)
+                    } else {
+                        Modifier
+                    }
+                )
+                .then(if (lightboxOpen) Modifier.clipToBounds() else Modifier)
                 .testTag(FloatingTags.PANEL_ROOT)
         ) {
-            CompositionLocalProvider(LocalPanelSurfaceAlpha provides opacity) {
-                PanelBody(
-                    state = state,
-                    opacity = opacity,
-                    shape = shape,
-                    effectiveCapPx = capPx,
-                    inputEvents = inputEvents,
-                    onIntent = onIntent,
-                    onCopy = onCopy,
-                    onOpenAppPage = onOpenAppPage,
-                    onCollapse = onCollapse,
-                    onMove = onMove,
-                    onGeometryGestureStart = onGeometryGestureStart,
-                    onGeometryGestureEnd = onGeometryGestureEnd,
-                    onResize = onResize,
-                    onResizeEnd = onResizeEnd,
-                    onTemporarilyHide = onTemporarilyHide,
-                    onCloseWindow = onCloseWindow,
-                    notice = notice,
-                    onCaptureScreenshot = onCaptureScreenshot
+            val bodyModifier = if (lightboxOpen) Modifier.matchParentSize() else Modifier.fillMaxWidth()
+            Box(modifier = bodyModifier) {
+                CompositionLocalProvider(LocalPanelSurfaceAlpha provides opacity) {
+                    PanelBody(
+                        state = state,
+                        opacity = opacity,
+                        shape = shape,
+                        effectiveCapPx = capPx,
+                        inputEvents = inputEvents,
+                        onIntent = onIntent,
+                        onReleaseInput = onReleaseInput,
+                        onCopy = onCopy,
+                        onOpenAppPage = onOpenAppPage,
+                        onCollapse = onCollapse,
+                        onMove = onMove,
+                        onGeometryGestureStart = onGeometryGestureStart,
+                        onGeometryGestureEnd = onGeometryGestureEnd,
+                        onResize = onResize,
+                        onResizeEnd = onResizeEnd,
+                        onTemporarilyHide = onTemporarilyHide,
+                        onCloseWindow = onCloseWindow,
+                        notice = notice,
+                        onCaptureScreenshot = onCaptureScreenshot,
+                        onPreviewMediaChange = onPreviewMediaChange
+                    )
+                }
+                LoveBrainCelebration(archiveCelebration, palette.accent, Modifier.matchParentSize().clip(panelShape))
+            }
+            previewMediaKey?.let { activeKey ->
+                PrivateChatLightbox(
+                    mediaKey = activeKey,
+                    summary = null,
+                    onDismiss = onPreviewMediaDismiss,
+                    usePopup = false,
+                    modifier = Modifier.matchParentSize()
                 )
             }
-            LoveBrainCelebration(archiveCelebration, palette.accent, Modifier.matchParentSize().clip(shape))
         }
     }
 }
@@ -324,6 +374,7 @@ private fun PanelBody(
     effectiveCapPx: Int,
     inputEvents: PanelInputEvents,
     onIntent: (FloatingIntent) -> Unit,
+    onReleaseInput: () -> Unit,
     onCopy: (String) -> Unit,
     onOpenAppPage: () -> Unit,
     onCollapse: () -> Unit,
@@ -335,7 +386,8 @@ private fun PanelBody(
     onTemporarilyHide: () -> Unit,
     onCloseWindow: () -> Unit,
     notice: String?,
-    onCaptureScreenshot: () -> Unit
+    onCaptureScreenshot: () -> Unit,
+    onPreviewMediaChange: ((String?) -> Unit)?
 ) {
     val palette = LoveBrainTheme.colors
     var panelSize by remember { mutableStateOf(IntSize.Zero) }
@@ -448,7 +500,8 @@ private fun PanelBody(
                                 inputEvents = inputEvents,
                                 onIntent = onIntent,
                                 onOpenAppPage = onOpenAppPage,
-                                resizeHandle = resizeHandleSlot,
+                                onReleaseInput = onReleaseInput,
+                                onPreviewMediaChange = onPreviewMediaChange,
                                 onCaptureScreenshot = onCaptureScreenshot
                             )
                         PanelScreen.RESULTS ->

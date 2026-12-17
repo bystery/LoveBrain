@@ -9,9 +9,12 @@ import android.content.Intent
 import android.os.Build
 import android.os.IBinder
 import android.os.PersistableBundle
+import android.provider.Settings
 import android.widget.Toast
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.DisposableEffect
+import androidx.compose.runtime.getValue
+import androidx.compose.runtime.rememberUpdatedState
 import androidx.lifecycle.Lifecycle
 import androidx.lifecycle.LifecycleOwner
 import androidx.lifecycle.LifecycleRegistry
@@ -143,6 +146,8 @@ class FloatingService : Service(), LifecycleOwner, ViewModelStoreOwner, SavedSta
     private var idleJob: Job? = null
     /** 在途的那一次截屏；非空即「截屏进行中」，同时是防重入闸与取消句柄 */
     private var screenshotJob: Job? = null
+    /** 面板内 OverlayTextToolbar 隐藏句柄：截屏与临时隐藏前主动隐藏选区工具栏，防止残影入画 */
+    private var hideOverlayTextToolbar: (() -> Unit)? = null
 
     override fun onBind(intent: Intent?): IBinder? = null
     override fun onStartCommand(intent: Intent?, flags: Int, startId: Int): Int {
@@ -228,6 +233,7 @@ class FloatingService : Service(), LifecycleOwner, ViewModelStoreOwner, SavedSta
         screenshotJob = null
         bubble.cancelAnimation()
         panel.cancelExitAnimation()
+        hideOverlayTextToolbar = null
         bubble.remove()
         panel.destroy()
         renderer.onServiceDestroyed()
@@ -271,7 +277,8 @@ class FloatingService : Service(), LifecycleOwner, ViewModelStoreOwner, SavedSta
         renderer.onScreenshotCaptureStateChanged(true)
         screenshotJob = scope.launch {
             try {
-                // 先释放输入：面板带着焦点/IME 消失会让宿主 App 的输入法悬空
+                // 先隐藏选区工具栏 Popup 并释放输入，防止工具栏残影入画或宿主输入法悬空
+                hideOverlayTextToolbar?.invoke()
                 panel.releaseInput("screenshot")
                 panel.hideForScreenshot()
                 bubble.hideForScreenshot()
@@ -305,23 +312,34 @@ class FloatingService : Service(), LifecycleOwner, ViewModelStoreOwner, SavedSta
      */
     private suspend fun restoreAfterScreenshot() {
         when (windowState) {
-            // 截屏瞬隐保留原窗口与布局：无动画原位恢复，避免淡入淡出闪烁
-            WindowState.VISIBLE_PANEL -> panel.restoreFromScreenshot()
+            // 截屏瞬隐保留原窗口与布局：无动画原位恢复，失败时安全回落恢复悬浮球，避免两窗同时消失卡死
+            WindowState.VISIBLE_PANEL -> {
+                if (!panel.restoreFromScreenshot()) {
+                    fallbackToBubbleAfterPanelRestoreFailure("screenshot_restore")
+                }
+            }
             WindowState.VISIBLE_BUBBLE -> {
                 panel.restoreFromScreenshot(restoreShowing = false)
-                if (bubble.isPresent) bubble.restoreAfterScreenshot()
+                if (bubble.isPresent) {
+                    bubble.restoreAfterScreenshot()
+                } else {
+                    showBubble()
+                }
             }
             // 用户已临时隐藏 / 服务已停：仅复位窗口参数，不替用户把窗亮回来
             WindowState.TEMP_HIDDEN, WindowState.STOPPED -> panel.restoreFromScreenshot(restoreShowing = false)
         }
         renderer.onScreenshotCaptureStateChanged(false)
-        resetIdleTimer()
+        if (windowState != WindowState.STOPPED) {
+            resetIdleTimer()
+        }
     }
 
     private fun tempHide() {
         if (windowState == WindowState.TEMP_HIDDEN) return
         // 已开始收起的面板恢复为球。
         preHiddenState = if (panel.isShowing) WindowState.VISIBLE_PANEL else WindowState.VISIBLE_BUBBLE
+        hideOverlayTextToolbar?.invoke()
         panel.releaseInput("temp_hide")
         setWindowState(WindowState.TEMP_HIDDEN)
         panel.hideInstantly()
@@ -332,25 +350,52 @@ class FloatingService : Service(), LifecycleOwner, ViewModelStoreOwner, SavedSta
     private fun restoreFromTempHidden() {
         if (windowState != WindowState.TEMP_HIDDEN) return
         if (preHiddenState == WindowState.VISIBLE_PANEL) {
-            showPanel(restorePosition = true)
+            if (showPanel(restorePosition = true)) return
+            if (windowState != WindowState.TEMP_HIDDEN) return
+            L.w("panel restore from temp_hidden failed, falling back to bubble")
+            fallbackToBubbleAfterPanelRestoreFailure("temp_hidden_restore")
             return
         }
-        bubble.restoreAfterTempHidden()
-        resetIdleTimer()
-        setWindowState(WindowState.VISIBLE_BUBBLE)
+        if (bubble.isPresent) {
+            bubble.restoreAfterTempHidden()
+            resetIdleTimer()
+            setWindowState(WindowState.VISIBLE_BUBBLE)
+        } else {
+            showBubble()
+        }
     }
 
-    private fun showPanel(restorePosition: Boolean = false) {
+    private fun showPanel(restorePosition: Boolean = false): Boolean {
         val attached = panel.ensureCreated()
         if (attached == OverlayAttach.PERMISSION_REVOKED || attached == OverlayAttach.FAILED) {
             stopSelf()
-            return
+            return false
         }
-        if (!panel.present(restorePosition)) return
+        if (!panel.present(restorePosition)) return false
         bubble.clearBadge()
         bubble.hideForPanel()
         setWindowState(WindowState.VISIBLE_PANEL)
         renderer.onPanelOpened()
+        return true
+    }
+
+    private fun fallbackToBubbleAfterPanelRestoreFailure(reason: String) {
+        if (windowState == WindowState.STOPPED) return
+        if (!Settings.canDrawOverlays(this)) {
+            L.w("overlay permission revoked during $reason, stopping service")
+            stopSelf()
+            return
+        }
+        if (bubble.isPresent) {
+            if (reason == "temp_hidden_restore") {
+                bubble.restoreAfterTempHidden()
+            } else {
+                bubble.restoreAfterScreenshot()
+            }
+            setWindowState(WindowState.VISIBLE_BUBBLE)
+        } else {
+            showBubble()
+        }
     }
 
     private fun hidePanel() {
@@ -372,10 +417,15 @@ class FloatingService : Service(), LifecycleOwner, ViewModelStoreOwner, SavedSta
     @Composable
     private fun PanelContent() {
         val overlayToolbar = rememberOverlayTextToolbar()
-        // 注册工具栏显示探针，防止 ACTION_OUTSIDE 拆掉正在显示的选区菜单
-        DisposableEffect(overlayToolbar) {
-            panel.registerTextToolbarShowingProbe { overlayToolbar.isShowing }
-            onDispose { panel.registerTextToolbarShowingProbe(null) }
+        val latestToolbarState = rememberUpdatedState(overlayToolbar)
+        // 注册工具栏显示/隐藏桥接：ACTION_OUTSIDE 豁免正在显示的选区菜单，截屏/临隐前主动隐藏防残影
+        DisposableEffect(panel) {
+            panel.registerTextToolbarShowingProbe { latestToolbarState.value.isShowing }
+            hideOverlayTextToolbar = { latestToolbarState.value.hide() }
+            onDispose {
+                panel.registerTextToolbarShowingProbe(null)
+                hideOverlayTextToolbar = null
+            }
         }
         OverlayTextToolbarHost(toolbar = overlayToolbar) {
             renderer.PanelContent(
@@ -401,7 +451,14 @@ class FloatingService : Service(), LifecycleOwner, ViewModelStoreOwner, SavedSta
                         stopSelf()
                     },
                     onCaptureScreenshot = ::captureScreenshot,
-                    maxHeightCapPx = { panel.currentMaxHeightCapPx }
+                    maxHeightCapPx = { panel.currentMaxHeightCapPx },
+                    onPreviewMediaChange = { mediaKey ->
+                        if (mediaKey != null) {
+                            panel.registerLightboxShowingProbe { true }
+                        } else {
+                            panel.registerLightboxShowingProbe(null)
+                        }
+                    }
                 )
             )
         }

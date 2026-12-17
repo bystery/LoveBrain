@@ -241,6 +241,16 @@ internal class OverlayPanelWindow(
 
     private fun isTextToolbarShowing(): Boolean = textToolbarShowingProbe?.invoke() ?: false
 
+    /** 悬浮窗内图片灯箱"正在显示"探针：灯箱预览期间 ACTION_OUTSIDE 不得释放输入或自动收起面板 */
+    @Volatile
+    private var lightboxShowingProbe: (() -> Boolean)? = null
+
+    fun registerLightboxShowingProbe(probe: (() -> Boolean)?) {
+        lightboxShowingProbe = probe
+    }
+
+    private fun isLightboxShowing(): Boolean = lightboxShowingProbe?.invoke() ?: false
+
     /** 悬浮窗拖动条 / 缩放手柄的手势正在进行中；期间窗外触摸不算「点到外面」 */
     private var geometryGestureActive = false
     private var geometryGestureEndedAtMs = -1L
@@ -280,7 +290,11 @@ internal class OverlayPanelWindow(
         val enteringEditing =
             (previousFlags and WindowManager.LayoutParams.FLAG_NOT_FOCUSABLE != 0) &&
                 (flags and WindowManager.LayoutParams.FLAG_NOT_FOCUSABLE == 0)
-        params.flags = flags
+        params.flags = if (isPanelHiding) {
+            flags or WindowManager.LayoutParams.FLAG_NOT_TOUCHABLE
+        } else {
+            flags
+        }
         if (enteringEditing) {
             params.y = panelEditingTopSafeY(
                 currentY = previousY,
@@ -339,7 +353,7 @@ internal class OverlayPanelWindow(
 
             setOnTouchListener { _, event ->
                 if (event.action == MotionEvent.ACTION_OUTSIDE) {
-                    if (!isTextToolbarShowing()) {
+                    if (!isLightboxShowing() && !isTextToolbarShowing()) {
                         if (focus.mode == PanelFocusMode.EDITING) {
                             releaseInput("outside_touch")
                         }
@@ -402,8 +416,17 @@ internal class OverlayPanelWindow(
         cancelExitAnimation()
         restoreFadeBaseline(cv)
 
+        val previousFlags = p.flags
+        val previousWidth = p.width
+        val previousHeight = p.height
+        val previousX = p.x
+        val previousY = p.y
+        val previousAlpha = p.alpha
+        val previousAnimations = p.windowAnimations
+
         focus.setMode(PanelFocusMode.PASSIVE, "show_panel")
         if (focus.mode != PanelFocusMode.PASSIVE) {
+            p.flags = p.flags or WindowManager.LayoutParams.FLAG_NOT_FOCUSABLE
             cv.visibility = View.GONE
             isShowing = false
             return false
@@ -419,9 +442,19 @@ internal class OverlayPanelWindow(
         // 宽度固定，高度保持 WRAP_CONTENT（由 Compose 侧观测 currentMaxHeightCapPx 约束最大高度）
         p.width = pw
         p.height = WindowManager.LayoutParams.WRAP_CONTENT
+        p.flags = panelFlagsFor(PanelFocusMode.PASSIVE)
         p.alpha = WINDOW_SHOWN_ALPHA
         p.windowAnimations = resolveWindowAnimations()
-        if (!host.updateLayout(cv, p)) return false
+        if (!host.updateLayout(cv, p)) {
+            p.flags = previousFlags
+            p.width = previousWidth
+            p.height = previousHeight
+            p.x = previousX
+            p.y = previousY
+            p.alpha = previousAlpha
+            p.windowAnimations = previousAnimations
+            return false
+        }
         // 上一次的手势可能被系统打断（来电 / 临时隐藏）而没走到松手：每次打开都从干净的手势态开始，
         // 否则卡在「进行中」的标记会让「点击窗外自动收起」从此失效
         geometryGestureActive = false
@@ -441,7 +474,8 @@ internal class OverlayPanelWindow(
 
     /**
      * 缩放淡出收起：180ms（FastOutSlowIn）以中心为轴从 1.0 缩至 0.92、同时从完全显示淡至 0，
-     * 结束后才真正隐藏并复位基准态。焦点释放在动画开始之前已完成。
+     * 结束后才真正隐藏并复位基准态。焦点释放与加 FLAG_NOT_TOUCHABLE 均在动画开始之前完成，
+     * 防止 180ms 淡出期间拦截宿主 App 触摸。
      *
      * 这条动画走的只有窗口级 alpha/scale：面板底色的透明程度是用户设的、
      * 存在颜色自己的 alpha 通道里，动画把整扇窗淡下去再复位，改不到那一位。
@@ -466,9 +500,10 @@ internal class OverlayPanelWindow(
             restoreFadeBaseline(cv)
             (cv.layoutParams as? WindowManager.LayoutParams)?.let { lp ->
                 val targetAnim = resolveWindowAnimations()
-                if (lp.windowAnimations != targetAnim) {
+                val needsClearTouchable = lp.flags and WindowManager.LayoutParams.FLAG_NOT_TOUCHABLE != 0
+                if (lp.windowAnimations != targetAnim || needsClearTouchable) {
                     lp.windowAnimations = targetAnim
-                    host.updateLayout(cv, lp)
+                    clearNotTouchableFlag(cv, lp)
                 }
             }
             isHiddenForScreenshot = false
@@ -476,7 +511,14 @@ internal class OverlayPanelWindow(
             panelExitAnim = null
             revealBubble()
         }
-        if (focus.mode != PanelFocusMode.PASSIVE || host.animatorDisabled()) {
+        val lp = cv.layoutParams as? WindowManager.LayoutParams
+        val touchPassivated = if (lp != null) {
+            lp.flags = lp.flags or WindowManager.LayoutParams.FLAG_NOT_TOUCHABLE
+            host.updateLayout(cv, lp)
+        } else {
+            false
+        }
+        if (!touchPassivated || focus.mode != PanelFocusMode.PASSIVE || host.animatorDisabled()) {
             finish()
             return true
         }
@@ -519,10 +561,11 @@ internal class OverlayPanelWindow(
             restoreFadeBaseline(cv)
             (cv.layoutParams as? WindowManager.LayoutParams)?.let { p ->
                 val targetAnim = resolveWindowAnimations()
-                if (p.alpha != WINDOW_SHOWN_ALPHA || p.windowAnimations != targetAnim) {
+                val needsClearTouchable = p.flags and WindowManager.LayoutParams.FLAG_NOT_TOUCHABLE != 0
+                if (p.alpha != WINDOW_SHOWN_ALPHA || p.windowAnimations != targetAnim || needsClearTouchable) {
                     p.alpha = WINDOW_SHOWN_ALPHA
                     p.windowAnimations = targetAnim
-                    host.updateLayout(cv, p)
+                    clearNotTouchableFlag(cv, p)
                 }
             }
         }
@@ -530,8 +573,8 @@ internal class OverlayPanelWindow(
     }
 
     /**
-     * 截屏专用瞬隐：清除窗口动画并将窗口层 alpha 置 0 + View 置 INVISIBLE，绕过系统窗口退出动画，
-     * 1 帧即 0% 透明不可见且不销毁/重建 Compose 布局，杜绝截屏残影与恢复闪烁。
+     * 截屏专用瞬隐：清除窗口动画并将窗口层 alpha 置 0 + View 置 INVISIBLE + FLAG_NOT_TOUCHABLE，
+     * 绕过系统窗口退出动画，1 帧即 0% 透明不可见、不拦截宿主触摸且不销毁/重建 Compose 布局。
      */
     fun hideForScreenshot() {
         if (!isShowing && !isPanelHiding && !isHiddenForScreenshot) return
@@ -545,6 +588,7 @@ internal class OverlayPanelWindow(
             (cv.layoutParams as? WindowManager.LayoutParams)?.let { p ->
                 p.windowAnimations = 0
                 p.alpha = 0f
+                p.flags = p.flags or WindowManager.LayoutParams.FLAG_NOT_TOUCHABLE
                 host.updateLayout(cv, p)
             }
             cv.visibility = View.INVISIBLE
@@ -553,7 +597,8 @@ internal class OverlayPanelWindow(
     }
 
     /**
-     * 截屏专用恢复：以 `windowAnimations = 0`、`alpha = 1f`、`PASSIVE` 焦点态无闪烁还原面板；
+     * 截屏专用恢复：以 `windowAnimations = 0`、`alpha = 1f`、`PASSIVE` 焦点态无闪烁还原面板，
+     * 并清除瞬隐与淡出阶段加上的 `FLAG_NOT_TOUCHABLE`；
      * 不在此处重新挂回 `PanelWindowAnimation`，避免恢复或布局更新触发淡入闪烁，
      * 后续正常收起（[fadeOut]）或重新打开（[present]）时会恢复标准窗口动画。
      */
@@ -568,22 +613,26 @@ internal class OverlayPanelWindow(
             p.windowAnimations = resolveWindowAnimations()
             p.alpha = WINDOW_SHOWN_ALPHA
             cv.visibility = View.GONE
-            host.updateLayout(cv, p)
+            clearNotTouchableFlag(cv, p)
             isShowing = false
             return false
         }
         focus.setMode(PanelFocusMode.PASSIVE, "screenshot_restore")
         if (focus.mode != PanelFocusMode.PASSIVE) {
+            p.flags = p.flags or WindowManager.LayoutParams.FLAG_NOT_FOCUSABLE
             p.windowAnimations = resolveWindowAnimations()
             p.alpha = WINDOW_SHOWN_ALPHA
             cv.visibility = View.GONE
-            host.updateLayout(cv, p)
+            clearNotTouchableFlag(cv, p)
             isShowing = false
             return false
         }
+        p.flags = panelFlagsFor(PanelFocusMode.PASSIVE)
         p.windowAnimations = 0
         p.alpha = WINDOW_SHOWN_ALPHA
         if (!host.updateLayout(cv, p)) {
+            p.flags = p.flags or WindowManager.LayoutParams.FLAG_NOT_FOCUSABLE or
+                WindowManager.LayoutParams.FLAG_NOT_TOUCHABLE
             p.windowAnimations = resolveWindowAnimations()
             cv.visibility = View.GONE
             isShowing = false
@@ -612,6 +661,10 @@ internal class OverlayPanelWindow(
      */
     fun destroy() {
         isShowing = false
+        cancelExitAnimation()
+        isHiddenForScreenshot = false
+        textToolbarShowingProbe = null
+        lightboxShowingProbe = null
         focus.releaseInput("service_destroy")
         focus.resetForDestroy()
         composeView?.let { cv ->
@@ -619,6 +672,14 @@ internal class OverlayPanelWindow(
             host.detach(cv)
         }
         composeView = null
+    }
+
+    private fun clearNotTouchableFlag(cv: View, lp: WindowManager.LayoutParams): Boolean {
+        if (lp.flags and WindowManager.LayoutParams.FLAG_NOT_TOUCHABLE == 0) return true
+        lp.flags = lp.flags and WindowManager.LayoutParams.FLAG_NOT_TOUCHABLE.inv()
+        if (host.updateLayout(cv, lp)) return true
+        lp.flags = lp.flags or WindowManager.LayoutParams.FLAG_NOT_TOUCHABLE
+        return false
     }
 
     // ═══════════ 几何：重算位置 / 缩放 / 移动 ═══════════

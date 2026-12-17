@@ -14,6 +14,8 @@ import androidx.compose.foundation.layout.WindowInsets
 import androidx.compose.foundation.layout.aspectRatio
 import androidx.compose.foundation.layout.asPaddingValues
 import androidx.compose.foundation.layout.fillMaxSize
+import androidx.compose.foundation.layout.fillMaxWidth
+import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.navigationBars
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
@@ -292,140 +294,194 @@ fun PrivateChatThumbnail(
 }
 
 /**
- * 全屏聊天图片灯箱预览：纯 Compose [Popup] 覆盖层，兼容主界面与悬浮窗，不依赖弹窗组件。
- * 支持点击遮罩、右上角关闭按钮及系统返回键关闭，并在存在摘要时于底部悬浮展示摘要文本。
+ * 全屏聊天图片灯箱预览：
+ * - 默认 `usePopup = true` 供主壳 Activity（知识库）使用，支持点击遮罩、右上角关闭按钮及系统返回键关闭；
+ * - 悬浮窗侧传入 `usePopup = false` 直接在宿主顶层容器内渲染非聚焦覆盖层（零 `Popup`、零 `AlertDialog`、
+ *   零抢宿主输入法焦点），通过点击遮罩或右上角关闭按钮关闭。
  */
 @Composable
 fun PrivateChatLightbox(
     mediaKey: String,
     summary: String? = null,
-    onDismiss: () -> Unit
+    onDismiss: () -> Unit,
+    usePopup: Boolean = true,
+    modifier: Modifier = Modifier
 ) {
     val latestOnDismiss by rememberUpdatedState(onDismiss)
     val loadState = rememberPrivateChatImage(mediaKey, PrivateChatImageCache.LIGHTBOX_MAX_EDGE)
     val trimmedSummary = summary?.trim()?.takeIf { it.isNotEmpty() }
+    val surfaceModifier = if (usePopup) {
+        modifier.fillMaxSize()
+    } else if (modifier == Modifier) {
+        Modifier
+            .fillMaxWidth()
+            .heightIn(min = 240.dp)
+    } else {
+        modifier
+    }
 
-    Popup(
-        alignment = Alignment.Center,
-        onDismissRequest = { latestOnDismiss() },
-        properties = PopupProperties(
-            focusable = true,
-            dismissOnBackPress = true,
-            dismissOnClickOutside = false
+    if (usePopup) {
+        Popup(
+            alignment = Alignment.Center,
+            onDismissRequest = { latestOnDismiss() },
+            properties = PopupProperties(
+                focusable = true,
+                dismissOnBackPress = true,
+                dismissOnClickOutside = false
+            )
+        ) {
+            PrivateChatLightboxSurface(
+                loadState = loadState,
+                trimmedSummary = trimmedSummary,
+                onDismiss = { latestOnDismiss() },
+                usePopup = true,
+                rootModifier = surfaceModifier
+            )
+        }
+    } else {
+        PrivateChatLightboxSurface(
+            loadState = loadState,
+            trimmedSummary = trimmedSummary,
+            onDismiss = { latestOnDismiss() },
+            usePopup = false,
+            rootModifier = surfaceModifier
         )
+    }
+}
+
+@Composable
+private fun PrivateChatLightboxSurface(
+    loadState: ChatImageLoadState,
+    trimmedSummary: String?,
+    onDismiss: () -> Unit,
+    usePopup: Boolean,
+    rootModifier: Modifier
+) {
+    Box(
+        modifier = rootModifier
+            .background(Color.Black.copy(alpha = 0.92f))
+            .clickable(
+                interactionSource = remember { MutableInteractionSource() },
+                indication = null,
+                onClick = onDismiss
+            )
+            .testTag(PRIVATE_CHAT_LIGHTBOX_TAG)
     ) {
+        val topInset = if (usePopup) {
+            WindowInsets.statusBars.asPaddingValues().calculateTopPadding()
+        } else {
+            0.dp
+        }
+        val bottomInset = if (usePopup) {
+            WindowInsets.navigationBars.asPaddingValues().calculateBottomPadding()
+        } else {
+            0.dp
+        }
+
         Box(
             modifier = Modifier
+                .align(Alignment.Center)
                 .fillMaxSize()
-                .background(Color.Black.copy(alpha = 0.92f))
+                .padding(
+                    start = if (usePopup) 16.dp else 12.dp,
+                    end = if (usePopup) 16.dp else 12.dp,
+                    top = if (usePopup) topInset + 64.dp else 56.dp,
+                    bottom = if (usePopup) {
+                        bottomInset + if (trimmedSummary != null) 136.dp else 64.dp
+                    } else {
+                        if (trimmedSummary != null) 80.dp else 16.dp
+                    }
+                )
                 .clickable(
                     interactionSource = remember { MutableInteractionSource() },
                     indication = null,
-                    onClick = { latestOnDismiss() }
-                )
-                .testTag(PRIVATE_CHAT_LIGHTBOX_TAG)
+                    onClick = {}
+                ),
+            contentAlignment = Alignment.Center
         ) {
-            val topInset = WindowInsets.statusBars.asPaddingValues().calculateTopPadding()
-            val bottomInset = WindowInsets.navigationBars.asPaddingValues().calculateBottomPadding()
+            when (loadState) {
+                is ChatImageLoadState.Ready -> Image(
+                    bitmap = loadState.image,
+                    contentDescription = "聊天图片预览",
+                    contentScale = ContentScale.Fit,
+                    modifier = Modifier.fillMaxSize()
+                )
+                ChatImageLoadState.Loading -> Text(
+                    text = "图片加载中…",
+                    style = LoveBrainText.Body,
+                    color = Color.White.copy(alpha = 0.78f)
+                )
+                ChatImageLoadState.Unavailable -> Column(
+                    horizontalAlignment = Alignment.CenterHorizontally,
+                    verticalArrangement = Arrangement.spacedBy(8.dp)
+                ) {
+                    Icon(
+                        imageVector = LbIcons.Info,
+                        contentDescription = null,
+                        tint = Color.White.copy(alpha = 0.72f),
+                        modifier = Modifier.size(28.dp)
+                    )
+                    Text(
+                        text = "图片已失效或无法读取",
+                        style = LoveBrainText.Body,
+                        color = Color.White.copy(alpha = 0.85f)
+                    )
+                }
+            }
+        }
 
+        Box(
+            modifier = Modifier
+                .align(Alignment.TopEnd)
+                .padding(
+                    top = if (usePopup) topInset + 12.dp else 10.dp,
+                    end = if (usePopup) 16.dp else 12.dp
+                )
+                .size(if (usePopup) 44.dp else 40.dp)
+                .clip(CircleShape)
+                .background(Color.Black.copy(alpha = 0.48f))
+                .border(1.dp, Color.White.copy(alpha = 0.24f), CircleShape)
+                .clickable(
+                    role = Role.Button,
+                    onClickLabel = "关闭预览",
+                    onClick = onDismiss
+                ),
+            contentAlignment = Alignment.Center
+        ) {
+            Icon(
+                imageVector = LbIcons.Close,
+                contentDescription = "关闭预览",
+                tint = Color.White,
+                modifier = Modifier.size(20.dp)
+            )
+        }
+
+        if (trimmedSummary != null) {
             Box(
                 modifier = Modifier
-                    .align(Alignment.Center)
-                    .fillMaxSize()
+                    .align(Alignment.BottomCenter)
                     .padding(
-                        start = 16.dp,
-                        end = 16.dp,
-                        top = topInset + 64.dp,
-                        bottom = bottomInset + if (trimmedSummary != null) 136.dp else 64.dp
+                        start = if (usePopup) 16.dp else 12.dp,
+                        end = if (usePopup) 16.dp else 12.dp,
+                        bottom = if (usePopup) bottomInset + 16.dp else 10.dp
                     )
+                    .clip(RoundedCornerShape(14.dp))
+                    .background(Color.Black.copy(alpha = 0.68f))
+                    .border(1.dp, Color.White.copy(alpha = 0.16f), RoundedCornerShape(14.dp))
                     .clickable(
                         interactionSource = remember { MutableInteractionSource() },
                         indication = null,
                         onClick = {}
-                    ),
-                contentAlignment = Alignment.Center
-            ) {
-                when (loadState) {
-                    is ChatImageLoadState.Ready -> Image(
-                        bitmap = loadState.image,
-                        contentDescription = "聊天图片预览",
-                        contentScale = ContentScale.Fit,
-                        modifier = Modifier.fillMaxSize()
                     )
-                    ChatImageLoadState.Loading -> Text(
-                        text = "图片加载中…",
-                        style = LoveBrainText.Body,
-                        color = Color.White.copy(alpha = 0.78f)
-                    )
-                    ChatImageLoadState.Unavailable -> Column(
-                        horizontalAlignment = Alignment.CenterHorizontally,
-                        verticalArrangement = Arrangement.spacedBy(8.dp)
-                    ) {
-                        Icon(
-                            imageVector = LbIcons.Info,
-                            contentDescription = null,
-                            tint = Color.White.copy(alpha = 0.72f),
-                            modifier = Modifier.size(28.dp)
-                        )
-                        Text(
-                            text = "图片已失效或无法读取",
-                            style = LoveBrainText.Body,
-                            color = Color.White.copy(alpha = 0.85f)
-                        )
-                    }
-                }
-            }
-
-            Box(
-                modifier = Modifier
-                    .align(Alignment.TopEnd)
-                    .padding(top = topInset + 12.dp, end = 16.dp)
-                    .size(44.dp)
-                    .clip(CircleShape)
-                    .background(Color.Black.copy(alpha = 0.48f))
-                    .border(1.dp, Color.White.copy(alpha = 0.24f), CircleShape)
-                    .clickable(
-                        role = Role.Button,
-                        onClickLabel = "关闭预览",
-                        onClick = { latestOnDismiss() }
-                    ),
-                contentAlignment = Alignment.Center
             ) {
-                Icon(
-                    imageVector = LbIcons.Close,
-                    contentDescription = "关闭预览",
-                    tint = Color.White,
-                    modifier = Modifier.size(20.dp)
+                Text(
+                    text = trimmedSummary,
+                    style = LoveBrainText.Body,
+                    color = Color.White.copy(alpha = 0.94f),
+                    maxLines = 4,
+                    overflow = TextOverflow.Ellipsis,
+                    modifier = Modifier.padding(horizontal = 14.dp, vertical = 10.dp)
                 )
-            }
-
-            if (trimmedSummary != null) {
-                Box(
-                    modifier = Modifier
-                        .align(Alignment.BottomCenter)
-                        .padding(
-                            start = 16.dp,
-                            end = 16.dp,
-                            bottom = bottomInset + 16.dp
-                        )
-                        .clip(RoundedCornerShape(14.dp))
-                        .background(Color.Black.copy(alpha = 0.68f))
-                        .border(1.dp, Color.White.copy(alpha = 0.16f), RoundedCornerShape(14.dp))
-                        .clickable(
-                            interactionSource = remember { MutableInteractionSource() },
-                            indication = null,
-                            onClick = {}
-                        )
-                ) {
-                    Text(
-                        text = trimmedSummary,
-                        style = LoveBrainText.Body,
-                        color = Color.White.copy(alpha = 0.94f),
-                        maxLines = 4,
-                        overflow = TextOverflow.Ellipsis,
-                        modifier = Modifier.padding(horizontal = 14.dp, vertical = 10.dp)
-                    )
-                }
             }
         }
     }
