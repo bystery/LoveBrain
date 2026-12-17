@@ -56,6 +56,7 @@ import kotlinx.coroutines.test.setMain
 import org.junit.After
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
+import org.junit.Assert.assertNull
 import org.junit.Assert.assertTrue
 import org.junit.Before
 import org.junit.Test
@@ -663,7 +664,7 @@ class HomeProviderDraftAndPermissionSheetTest {
     }
 
     @Test
-    fun `toggling capture on saves v2 consent and requests accessibility permission when missing`() {
+    fun `toggling capture on without v2 consent never auto-writes consentVersion and prompts disclosure`() {
         val (effects, stopCollecting) = collectEffects()
         try {
             drain()
@@ -671,9 +672,63 @@ class HomeProviderDraftAndPermissionSheetTest {
             drain()
 
             assertTrue("点击开启时记录开启意愿", captureSettings.value.requestedEnabled)
-            assertEquals("未同意披露时同步写入当前披露版本", AppConfig.CAPTURE_DISCLOSURE_VERSION, captureSettings.value.consentVersion)
-            assertEquals(1, effects.count { it is HomeEffect.RequestAccessibilityPermission })
-            assertFalse("未授无障碍前有效态仍为关", viewModel.uiState.value.capture.effectiveEnabled)
+            assertNull("未同意披露时禁止自动写入 consentVersion", captureSettings.value.consentVersion)
+            assertFalse("未同意披露时 consentAgreed 必须保持 false", viewModel.uiState.value.capture.consentAgreed)
+            assertEquals(0, effects.count { it is HomeEffect.RequestAccessibilityPermission })
+            assertEquals(
+                1,
+                effects.count { it is HomeEffect.ShowMessage && it.message.contains("隐私披露") }
+            )
+            assertFalse("未同意披露前有效态仍为关", viewModel.uiState.value.capture.effectiveEnabled)
+        } finally {
+            stopCollecting()
+        }
+    }
+
+    @Test
+    fun `toggling capture on with accessibility granted still stays blocked until AcceptCaptureConsent`() {
+        permissions.value = PermissionSnapshot(overlayGranted = true, accessibilityGranted = true)
+        val (effects, stopCollecting) = collectEffects()
+        try {
+            drain()
+            viewModel.dispatch(HomeIntent.ToggleCapture)
+            drain()
+
+            assertTrue(captureSettings.value.requestedEnabled)
+            assertNull("仅拨动开关不得绕过 v2 披露写入 consentVersion", captureSettings.value.consentVersion)
+            assertFalse(viewModel.uiState.value.capture.consentAgreed)
+            assertFalse(viewModel.uiState.value.capture.effectiveEnabled)
+            assertTrue(effects.none { it is HomeEffect.RequestAccessibilityPermission })
+            assertEquals(1, effects.count { it is HomeEffect.ShowMessage })
+
+            viewModel.dispatch(HomeIntent.AcceptCaptureConsent(AppConfig.CAPTURE_DISCLOSURE_VERSION))
+            drain()
+
+            assertEquals(AppConfig.CAPTURE_DISCLOSURE_VERSION, captureSettings.value.consentVersion)
+            assertTrue(viewModel.uiState.value.capture.consentAgreed)
+            assertTrue("经 AcceptCaptureConsent 同意后且已有无障碍权限即生效", viewModel.uiState.value.capture.effectiveEnabled)
+        } finally {
+            stopCollecting()
+        }
+    }
+
+    @Test
+    fun `toggling capture on with legacy v1 consent does not silently upgrade to v2`() {
+        captureSettings.value = CaptureSettings(
+            consentVersion = 1,
+            requestedEnabled = true
+        )
+        permissions.value = PermissionSnapshot(overlayGranted = true, accessibilityGranted = true)
+        val (effects, stopCollecting) = collectEffects()
+        try {
+            drain()
+            viewModel.dispatch(HomeIntent.ToggleCapture)
+            drain()
+
+            assertEquals("旧版 v1 同意记录不得被开关自动升级为 v2", 1, captureSettings.value.consentVersion)
+            assertFalse(viewModel.uiState.value.capture.consentAgreed)
+            assertFalse(viewModel.uiState.value.capture.effectiveEnabled)
+            assertEquals(1, effects.count { it is HomeEffect.ShowMessage })
         } finally {
             stopCollecting()
         }

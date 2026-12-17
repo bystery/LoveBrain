@@ -46,15 +46,17 @@ class LoveBrainApp : Application() {
         }
 
         // 后台一次性老库迁移（v1.4.2 -> v1.5 Room，不阻塞启动，保留 SecurePrefs 凭据）
-        // 迁移完成后顺带清理孤儿头像文件（保留宽限期防止误删在途选图）
+        // 迁移完成后顺带清理孤儿头像与聊天截图文件（保留宽限期防止误删在途选图/截屏）
         applicationScope.launch(Dispatchers.IO) {
             try {
                 getKoin().get<LegacyV142Migrator>().migrateIfNeeded()
-                getKoin().get<PrivateMediaStorePort>().sweepOrphanAvatars()
+                val mediaStore = getKoin().get<PrivateMediaStorePort>()
+                mediaStore.sweepOrphanAvatars()
+                mediaStore.sweepOrphanChatMedia()
             } catch (e: CancellationException) {
                 throw e
             } catch (e: Exception) {
-                L.e("LegacyV142Migrator startup migration failed", e)
+                L.e("Startup migration or orphan media sweep failed", e)
             }
         }
     }

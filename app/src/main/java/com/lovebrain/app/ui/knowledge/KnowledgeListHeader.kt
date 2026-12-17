@@ -9,7 +9,6 @@ import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.absoluteOffset
 import androidx.compose.foundation.layout.fillMaxWidth
-import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
@@ -114,7 +113,6 @@ internal fun EmptyLibrary(modifier: Modifier = Modifier, onAddPerson: () -> Unit
     Column(
         modifier = modifier
             .fillMaxWidth()
-            .heightIn(min = KnowledgeSpec.EMPTY_MIN_HEIGHT)
             .padding(KnowledgeSpec.EMPTY_PADDING)
             .testTag(KnowledgeTags.EMPTY_STATE),
         horizontalAlignment = Alignment.CenterHorizontally,

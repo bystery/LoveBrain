@@ -28,10 +28,12 @@ import kotlinx.coroutines.channels.Channel
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.suspendCancellableCoroutine
 import kotlinx.coroutines.withContext
+import kotlinx.coroutines.withTimeoutOrNull
 import org.koin.android.ext.android.inject
 import java.io.ByteArrayOutputStream
 import java.io.File
 import java.util.concurrent.atomic.AtomicBoolean
+import java.util.concurrent.atomic.AtomicLong
 import kotlin.coroutines.resume
 
 /**
@@ -62,8 +64,8 @@ class CopyCaptureService : AccessibilityService() {
         private const val DIAG_FILE = "capture_diag.log"
         private const val DIAG_MAX_BYTES = 200 * 1024L
 
-        /** 凭据节点探测最多访问节点数，防止大页面无限遍历 */
-        private const val CREDENTIAL_SCAN_MAX_NODES = 120
+        /** 凭据节点探测最多访问节点数，防止超大页面无限遍历；触顶时正常早退不抛异常 */
+        private const val CREDENTIAL_SCAN_MAX_NODES = 600
 
         /** JPEG 初始压缩质量；若超过 3.5MB 则逐档压缩以稳定落在 4MB 聊天图上限内 */
         private const val SCREENSHOT_JPEG_QUALITY_PRIMARY = 85
@@ -107,6 +109,7 @@ class CopyCaptureService : AccessibilityService() {
         }
 
         internal fun resetForTest() {
+            instance?.lastCaptureAttemptUptimeMs?.set(0L)
             instance = null
             isRunning = false
             lastRejectReason = null
@@ -173,8 +176,8 @@ class CopyCaptureService : AccessibilityService() {
 
     private val captureInFlight = AtomicBoolean(false)
 
-    @Volatile
-    private var lastSuccessUptimeMs: Long = 0L
+    /** 最近一次发起 OS 截屏请求的 uptime 毫秒（含失败/取消路径，防止连点撞穿系统 1000ms 频控） */
+    private val lastCaptureAttemptUptimeMs = AtomicLong(0L)
 
     /** 诊断日志异步写入——有界 channel + IO worker，不阻塞主线程，仅 debug 生效 */
     private var diagScope: CoroutineScope? = null
@@ -239,9 +242,10 @@ class CopyCaptureService : AccessibilityService() {
             return deny(CapturePolicy.REASON_UNSUPPORTED_OS, clock)
         }
 
+        val nowMs = clock()
         val remainingMs = CapturePolicy.rateLimitRemainingMs(
-            nowMs = clock(),
-            lastCaptureSuccessAtMs = lastSuccessUptimeMs
+            nowMs = nowMs,
+            lastCaptureAttemptAtMs = lastCaptureAttemptUptimeMs.get()
         )
         if (remainingMs > 0L) {
             return deny(CapturePolicy.REASON_RATE_LIMITED, clock)
@@ -264,8 +268,26 @@ class CopyCaptureService : AccessibilityService() {
         }
 
         return try {
+            val attemptNowMs = clock()
+            // 发起截屏前二次核验冷却窗口，避免窗口检查期间并发/时钟推进绕过频控
+            val recheckRemainingMs = CapturePolicy.rateLimitRemainingMs(
+                nowMs = attemptNowMs,
+                lastCaptureAttemptAtMs = lastCaptureAttemptUptimeMs.get()
+            )
+            if (recheckRemainingMs > 0L) {
+                return deny(CapturePolicy.REASON_RATE_LIMITED, clock)
+            }
             val startMs = clock()
-            val rawOutcome = platformCapture?.invoke() ?: takeScreenshotViaOsApi()
+            val rawOutcome = platformCapture?.invoke() ?: run {
+                // 发起 OS takeScreenshot() 前即记录冷却时间戳（失败/取消亦计入），
+                // CAS 避免拒绝路径顺延已有冷却窗口
+                while (true) {
+                    val prev = lastCaptureAttemptUptimeMs.get()
+                    val next = if (prev > 0L && attemptNowMs < prev) 0L else attemptNowMs.coerceAtLeast(1L)
+                    if (lastCaptureAttemptUptimeMs.compareAndSet(prev, next)) break
+                }
+                takeScreenshotViaOsApi(startMs)
+            }
             when (rawOutcome) {
                 is RawScreenshotOutcome.Error -> {
                     recordCaptureReject(rawOutcome.reason, clock())
@@ -287,7 +309,6 @@ class CopyCaptureService : AccessibilityService() {
                         return deny(CapturePolicy.REASON_STORAGE_FAILED, clock)
                     }
                     val elapsedMs = (clock() - startMs).coerceAtLeast(0L)
-                    lastSuccessUptimeMs = clock()
                     appendDiag("SCREENSHOT_OK|bytes=${rawOutcome.byteCount}|elapsedMs=$elapsedMs")
                     ScreenshotCaptureResult.Success(mediaKey = mediaKey)
                 }
@@ -358,51 +379,69 @@ class CopyCaptureService : AccessibilityService() {
         }
     }
 
-    private suspend fun takeScreenshotViaOsApi(): RawScreenshotOutcome {
+    private suspend fun takeScreenshotViaOsApi(startMs: Long): RawScreenshotOutcome {
         if (Build.VERSION.SDK_INT < CapturePolicy.MIN_SCREENSHOT_API) {
             return RawScreenshotOutcome.Error(
                 reason = CapturePolicy.REASON_UNSUPPORTED_OS,
                 userMessage = CapturePolicy.denyReasonToUserMessage(CapturePolicy.REASON_UNSUPPORTED_OS)
             )
         }
-        val callbackResult = suspendCancellableCoroutine<OsScreenshotCallbackResult> { cont ->
-            val callback = object : TakeScreenshotCallback {
-                override fun onSuccess(screenshot: ScreenshotResult) {
-                    val buffer = screenshot.hardwareBuffer
-                    val colorSpace = screenshot.colorSpace
-                    if (!cont.isActive) {
-                        runCatching { buffer.close() }
-                        return
+        val remainingBudgetMs = (CapturePolicy.MIN_CAPTURE_INTERVAL_MS - (clock() - startMs)).coerceAtLeast(1L)
+        val callbackResult = withTimeoutOrNull(remainingBudgetMs) {
+            suspendCancellableCoroutine<OsScreenshotCallbackResult> { cont ->
+                val callback = object : TakeScreenshotCallback {
+                    override fun onSuccess(screenshot: ScreenshotResult) {
+                        val buffer = screenshot.hardwareBuffer
+                        val colorSpace = screenshot.colorSpace
+                        if (!cont.isActive) {
+                            // 超时边界竞态下若 onSuccess 仍送达，交由同一次恢复的 onCancellation 统一关闭避免双关
+                            cont.resume(
+                                OsScreenshotCallbackResult.Captured(buffer, colorSpace)
+                            ) { _ ->
+                                runCatching { buffer.close() }
+                            }
+                            return
+                        }
+                        cont.resume(
+                            OsScreenshotCallbackResult.Captured(buffer, colorSpace)
+                        ) { _ ->
+                            runCatching { buffer.close() }
+                        }
                     }
-                    cont.resume(OsScreenshotCallbackResult.Captured(buffer, colorSpace))
-                }
 
-                override fun onFailure(errorCode: Int) {
-                    val reason = mapScreenshotErrorCodeToReason(errorCode)
-                    val result = OsScreenshotCallbackResult.Error(
-                        reason = reason,
-                        userMessage = mapScreenshotErrorCodeToMessage(errorCode, reason)
-                    )
+                    override fun onFailure(errorCode: Int) {
+                        val reason = mapScreenshotErrorCodeToReason(errorCode)
+                        val result = OsScreenshotCallbackResult.Error(
+                            reason = reason,
+                            userMessage = mapScreenshotErrorCodeToMessage(errorCode, reason)
+                        )
+                        if (cont.isActive) {
+                            cont.resume(result) { _ -> }
+                        }
+                    }
+                }
+                try {
+                    takeScreenshot(Display.DEFAULT_DISPLAY, mainExecutor, callback)
+                } catch (e: CancellationException) {
+                    throw e
+                } catch (e: Exception) {
+                    L.e("takeScreenshot invocation failed (${e.javaClass.simpleName})")
                     if (cont.isActive) {
-                        cont.resume(result)
+                        cont.resume(
+                            OsScreenshotCallbackResult.Error(
+                                reason = CapturePolicy.REASON_CAPTURE_FAILED,
+                                userMessage = CapturePolicy.denyReasonToUserMessage(CapturePolicy.REASON_CAPTURE_FAILED)
+                            )
+                        ) { _ -> }
                     }
                 }
             }
-            try {
-                takeScreenshot(Display.DEFAULT_DISPLAY, mainExecutor, callback)
-            } catch (e: CancellationException) {
-                throw e
-            } catch (e: Exception) {
-                L.e("takeScreenshot invocation failed (${e.javaClass.simpleName})")
-                if (cont.isActive) {
-                    cont.resume(
-                        OsScreenshotCallbackResult.Error(
-                            reason = CapturePolicy.REASON_CAPTURE_FAILED,
-                            userMessage = CapturePolicy.denyReasonToUserMessage(CapturePolicy.REASON_CAPTURE_FAILED)
-                        )
-                    )
-                }
-            }
+        } ?: run {
+            L.w("takeScreenshot callback timed out")
+            return RawScreenshotOutcome.Error(
+                reason = CapturePolicy.REASON_CAPTURE_FAILED,
+                userMessage = CapturePolicy.denyReasonToUserMessage(CapturePolicy.REASON_CAPTURE_FAILED)
+            )
         }
 
         return when (callbackResult) {
@@ -410,15 +449,18 @@ class CopyCaptureService : AccessibilityService() {
                 reason = callbackResult.reason,
                 userMessage = callbackResult.userMessage
             )
-            is OsScreenshotCallbackResult.Captured -> convertHardwareBufferToJpeg(
-                hardwareBuffer = callbackResult.hardwareBuffer,
-                colorSpace = callbackResult.colorSpace
-            )
+            is OsScreenshotCallbackResult.Captured -> withContext(Dispatchers.Default) {
+                convertHardwareBufferToJpeg(
+                    hardwareBuffer = callbackResult.hardwareBuffer,
+                    colorSpace = callbackResult.colorSpace
+                )
+            }
         }
     }
 
     /**
-     * 安全拷贝 [HardwareBuffer] 至软件 `ARGB_8888` 位图、立即释放底层缓冲并编码为 JPEG。
+     * 在后台线程安全拷贝 [HardwareBuffer] 至软件 `ARGB_8888` 位图并编码为 JPEG，
+     * 绝不阻塞主线程悬浮窗恢复；无论成败、取消或线程中断，均在 `finally` 中回收位图并关闭缓冲。
      */
     private fun convertHardwareBufferToJpeg(
         hardwareBuffer: HardwareBuffer,
@@ -426,15 +468,17 @@ class CopyCaptureService : AccessibilityService() {
     ): RawScreenshotOutcome {
         var hardwareBitmap: Bitmap? = null
         var softwareBitmap: Bitmap? = null
+        var bufferClosed = false
         return try {
             val wrapped = Bitmap.wrapHardwareBuffer(hardwareBuffer, colorSpace)
             hardwareBitmap = wrapped
             val copied = wrapped?.copy(Bitmap.Config.ARGB_8888, false)
             softwareBitmap = copied
-            // 底层缓冲已拷贝完成，立即释放硬件资源，避免长时间占用 BufferQueue 槽位
+            // 底层缓冲已拷贝完成，立即释放硬件位图与 HardwareBuffer，避免长时间占用 BufferQueue 槽位
             runCatching { hardwareBitmap?.recycle() }
             hardwareBitmap = null
-            runCatching { hardwareBuffer.close() }
+            bufferClosed = true
+            hardwareBuffer.close()
 
             if (copied == null) {
                 return RawScreenshotOutcome.Error(
@@ -464,7 +508,9 @@ class CopyCaptureService : AccessibilityService() {
         } finally {
             runCatching { softwareBitmap?.recycle() }
             runCatching { hardwareBitmap?.recycle() }
-            runCatching { hardwareBuffer.close() }
+            if (!bufferClosed) {
+                runCatching { hardwareBuffer.close() }
+            }
         }
     }
 

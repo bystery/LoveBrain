@@ -2,7 +2,6 @@ package com.lovebrain.app.viewmodel
 
 import androidx.lifecycle.ViewModel
 import androidx.lifecycle.viewModelScope
-import com.lovebrain.app.AppConfig
 import com.lovebrain.app.domain.port.AssistantServicePort
 import com.lovebrain.app.domain.port.CaptureRepository
 import com.lovebrain.app.domain.port.CaptureRuntimePort
@@ -350,12 +349,10 @@ class HomeViewModel(
         val nextEnabled = !captureUi.effectiveEnabled
         val cur = captureUi.settings
         if (nextEnabled) {
-            val updated = cur.copy(
-                requestedEnabled = true,
-                consentVersion = if (captureUi.consentAgreed) cur.consentVersion else AppConfig.CAPTURE_DISCLOSURE_VERSION
-            )
+            val updated = cur.copy(requestedEnabled = true)
             val changed = updated != cur
-            // 先同步反映目标状态，避免流异步回写前二次连点按旧 effectiveEnabled 反复判定
+            // 先同步反映目标状态，避免流异步回写前二次连点按旧 effectiveEnabled 反复判定；
+            // 未同意披露前绝不自动写入 consentVersion，只允许经 AcceptCaptureConsent 写入
             _uiState.update {
                 it.copy(
                     capture = it.capture.copy(
@@ -369,6 +366,10 @@ class HomeViewModel(
                     val result = capture.save(updated)
                     if (result is CommitResult.Failure) _effects.tryEmit(HomeEffect.ShowMessage(result.message))
                 }
+            }
+            if (!captureUi.consentAgreed) {
+                _effects.tryEmit(HomeEffect.ShowMessage("请先阅读并同意隐私披露与授权说明"))
+                return
             }
             if (!captureUi.permissions.accessibilityGranted) {
                 _effects.tryEmit(HomeEffect.RequestAccessibilityPermission)

@@ -246,7 +246,11 @@ private fun DetailPanel(
     edits: DetailEditCallbacks
 ) {
     val tone = LoveBrainDesignTokens.personPalette(detail.summary.paletteIndex)
-    val bottomPad = if (tab == KnowledgeTab.RECORD) KnowledgeSpec.RECORD_FAB_CLEARANCE else KnowledgeSpec.CONTENT_BOTTOM
+    val bottomPad = if (tab == KnowledgeTab.RECORD) {
+        KnowledgeSpec.RECORD_FAB_CLEARANCE
+    } else {
+        maxOf(KnowledgeSpec.CONTENT_BOTTOM, 32.dp)
+    }
     Column(
         modifier = Modifier
             .fillMaxWidth()

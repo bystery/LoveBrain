@@ -134,11 +134,13 @@ class CapturePolicyTest {
 
     @Test
     fun `rate limit enforces cooldown window and recovers after clock rollback`() {
-        assertEquals(0L, CapturePolicy.rateLimitRemainingMs(nowMs = 1_000L, lastCaptureSuccessAtMs = 0L))
-        assertEquals(500L, CapturePolicy.rateLimitRemainingMs(nowMs = 1_000L, lastCaptureSuccessAtMs = 1_000L))
-        assertEquals(200L, CapturePolicy.rateLimitRemainingMs(nowMs = 1_300L, lastCaptureSuccessAtMs = 1_000L))
-        assertEquals(0L, CapturePolicy.rateLimitRemainingMs(nowMs = 1_500L, lastCaptureSuccessAtMs = 1_000L))
-        assertEquals(0L, CapturePolicy.rateLimitRemainingMs(nowMs = 900L, lastCaptureSuccessAtMs = 1_000L))
+        assertEquals(1_100L, CapturePolicy.MIN_CAPTURE_INTERVAL_MS)
+        assertEquals(0L, CapturePolicy.rateLimitRemainingMs(nowMs = 1_000L, lastCaptureAttemptAtMs = 0L))
+        assertEquals(1_100L, CapturePolicy.rateLimitRemainingMs(nowMs = 1_000L, lastCaptureAttemptAtMs = 1_000L))
+        assertEquals(800L, CapturePolicy.rateLimitRemainingMs(nowMs = 1_300L, lastCaptureAttemptAtMs = 1_000L))
+        assertEquals(100L, CapturePolicy.rateLimitRemainingMs(nowMs = 2_000L, lastCaptureAttemptAtMs = 1_000L))
+        assertEquals(0L, CapturePolicy.rateLimitRemainingMs(nowMs = 2_100L, lastCaptureAttemptAtMs = 1_000L))
+        assertEquals(0L, CapturePolicy.rateLimitRemainingMs(nowMs = 900L, lastCaptureAttemptAtMs = 1_000L))
     }
 
     @Test
