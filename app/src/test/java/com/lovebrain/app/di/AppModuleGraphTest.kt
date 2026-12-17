@@ -11,7 +11,9 @@ import com.lovebrain.app.domain.port.AiGateway
 import com.lovebrain.app.domain.port.AssistantServicePort
 import com.lovebrain.app.domain.port.CaptureRuntimePort
 import com.lovebrain.app.domain.port.KnowledgeRepository
+import com.lovebrain.app.domain.port.PrivateMediaStorePort
 import com.lovebrain.app.domain.port.ProfileRepository
+import com.lovebrain.app.domain.port.ScreenshotCapturePort
 import com.lovebrain.app.domain.port.SettingsStorePort
 import com.lovebrain.app.domain.port.ThemeRepository
 import com.lovebrain.app.domain.port.UsageRepository
@@ -111,6 +113,9 @@ class AppModuleGraphTest {
         resolve<ThemeRepository>()
         resolve<AssistantServicePort>()
         resolve<CaptureRuntimePort>()
+        // 一键截屏端口与私密媒体库：截屏图经媒体库落盘，带图回复经它读回 base64
+        resolve<ScreenshotCapturePort>()
+        resolve<PrivateMediaStorePort>()
         resolve<PromptComposer>()
         resolve<ForegroundOperationCoordinator>()
         resolve<GenerateReplyUseCase>()

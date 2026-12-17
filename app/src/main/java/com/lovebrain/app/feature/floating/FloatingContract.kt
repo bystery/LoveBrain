@@ -58,12 +58,12 @@ data class StreamingCandidate(
 )
 
 /**
- * 本轮指纹：把「生成这批候选时的输入」压成一个字符串——每条消息的 `id + role + text`（按顺序）
- * 加上军师备注。消息增删改序、换归属或改备注都会让指纹变化，与 `Results.isStale` 配对使用：
+ * 本轮指纹：把「生成这批候选时的输入」压成一个字符串——每条消息的 `id + role + text + mediaKey`（按顺序）
+ * 加上军师备注。消息增删改序、换归属、换图或改备注都会让指纹变化，与 `Results.isStale` 配对使用：
  * 指纹不一致 ⇒ 候选已过期，下一轮不许拿旧候选直接入库。
  */
 fun roundFingerprint(messages: List<CapturedMessage>, advisorNote: String): String =
-    messages.joinToString(separator = "\u0000") { "${it.id}\u0001${it.role}\u0001${it.text}" } +
+    messages.joinToString(separator = "\u0000") { "${it.id}\u0001${it.role}\u0001${it.text}\u0001${it.mediaKey.orEmpty()}" } +
         "\u0000note\u0001$advisorNote"
 
 /** 轮次当前的消息列表，三种状态各自的消息承载字段的统一出口（UI 只问这个，不摸内部字段名） */
@@ -97,7 +97,9 @@ sealed interface RoundState {
         val advisorNote: String = "",
         val generatedMessageIds: Set<String> = emptySet(),
         /** 生成这批候选时的 [roundFingerprint]；空 = 旧数据没有指纹，回退到 id 集合比对 */
-        val generatedFingerprint: String = ""
+        val generatedFingerprint: String = "",
+        /** 模型对每张图的中文摘要，与 `capturedMessages` 里带图消息的出现顺序一一对应；点「下一轮」回填 `mediaSummary` */
+        val imageSummaries: List<String> = emptyList()
     ) : RoundState {
         val isStale: Boolean
             get() = if (generatedFingerprint.isNotEmpty()) {
@@ -187,7 +189,9 @@ data class FloatingUiState(
     /** 顶部花费统计行；null = 逐条账本尚未加载 */
     val usageStat: FloatingUsageStat? = null,
     /** 气泡态下捕获被拒（如未选人物）时的待展示提示，打开面板后消费展示 */
-    val pendingCaptureNotice: String? = null
+    val pendingCaptureNotice: String? = null,
+    /** 一键截屏进行中（面板已瞬隐、正在取屏或落盘）：为真时再次点击「截屏」必须被防重入挡住 */
+    val capturingScreenshot: Boolean = false
 ) {
     /** 当前结果屏上是否正挂着「确认放弃」条 */
     val confirmDiscardRound: Boolean
@@ -211,7 +215,6 @@ sealed interface FloatingIntent {
     data object BackToMessages : FloatingIntent
     data class UpdateInputDraft(val text: String) : FloatingIntent
     data class AddManualMessage(val role: MessageRole = MessageRole.OTHER) : FloatingIntent
-    data class CaptureMessage(val text: String, val role: MessageRole = MessageRole.OTHER) : FloatingIntent
     data class ToggleMessageRole(val messageId: String, val role: MessageRole) : FloatingIntent
     data class RemoveMessage(val messageId: String) : FloatingIntent
     data object UndoRemoveMessage : FloatingIntent
