@@ -7,7 +7,8 @@ import kotlinx.serialization.json.Json
  * - [append] 的 [onCandidate] 在某条已知 key 的字符串**闭合**时触发一次（完整文本）；
  * - [onPartial] 在已知 key 的字符串值内部**每解码出一个字符**时实时触发（当前已解码文本），
  *   供 UI 逐字打字机边收边显；
- * - 顶层 `image_summaries` 数组字段整体安全跳过，不触发 [onCandidate]/[onPartial]，
+ * - 顶层 `image_summaries` 数组字段（含多行转义 `\n`、中文冒号/引号、方括号及嵌套结构）在对象层
+ *   整体安全跳过，不进入字符串解码与 `Json.decodeFromString`，不触发 [onCandidate]/[onPartial]，
  *   绝不打断前 15 条流式候选且不抛 `SerializationException`。
  * 两个回调都是 `suspend`：消费方要切回主线程并让取消原样穿透（不吞 CancellationException），
  * 解析器同步跑在流的 collect 里，挂起回调在这里天然成立。

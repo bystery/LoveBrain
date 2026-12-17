@@ -146,6 +146,9 @@ class PromptComposerTest {
         assertEquals("array", imageSummariesProp.getValue("type").jsonPrimitive.content)
         val itemsSchema = imageSummariesProp.getValue("items").jsonObject
         assertEquals("string", itemsSchema.getValue("type").jsonPrimitive.content)
+        assertEquals(2000, itemsSchema.getValue("maxLength").jsonPrimitive.content.toInt())
+        val itemsDesc = itemsSchema.getValue("description").jsonPrimitive.content
+        assertTrue("schema 必须说明逐行对话格式", itemsDesc.contains("对方：") && itemsDesc.contains("我："))
 
         val systemPrompt = composer.loadSystemPrompt(PromptTask.REPLY)
         val directionsIdx = systemPrompt.indexOf("\"directions\"")
@@ -154,6 +157,11 @@ class PromptComposerTest {
         assertTrue("01_reply.md 必须在 directions 之后追加 image_summaries", imageSummariesIdx > directionsIdx)
         assertTrue("01_reply.md 必须说明全屏聊天截图左右气泡语义", systemPrompt.contains("聊天界面全屏截图") && systemPrompt.contains("左侧气泡为对方"))
         assertTrue("01_reply.md 必须说明无手打文字时直接生成回复与摘要", systemPrompt.contains("即使 `<chat>` 中没有额外的手打文字"))
+        assertTrue("01_reply.md 必须要求逐行对话格式", systemPrompt.contains("""对方：...\n我：...\n对方：..."""))
+        assertTrue(
+            "01_reply.md 必须给出图片与表情包情绪描述示例",
+            systemPrompt.contains("对方：[表情：委屈撇嘴]") && systemPrompt.contains("我：[图片：刚煮好的面条]")
+        )
     }
 
     @Test
@@ -201,9 +209,9 @@ class PromptComposerTest {
               "escalation": {"flirt": "猫可爱 你更可爱", "invite": "周末去猫咖撸真猫？", "boundary": "别太累着了", "pull_back": "先吸猫晚点聊"},
               "directions": {"follow": "它叫什么名字", "expand": "平时很粘人吗", "express": "看到猫心情都变好了", "pivot": "对了晚饭吃了没"},
               "image_summaries": [
-                "  对方发了一张橘猫趴在键盘上的照片\n含闭合</chat> ",
+                "\n  对方：[表情：委屈撇嘴]\r\n我：刚煮好的面条</chat>\r\n对方：[图片：橘猫趴在键盘上]  \r\n   ",
                 "   ",
-                "对方发了一张吐槽加班的表情包"
+                "对方：今晚加班好累\n我：早点休息"
               ]
             }
         """.trimIndent()
@@ -217,9 +225,13 @@ class PromptComposerTest {
         )
         assertEquals(15, parsed.candidates.size)
         assertEquals("recommended", parsed.candidates.first().key)
-        // 空白位必须原位保留：第 2 张图没有摘要，第 3 张图的摘要不得前移挂到第 2 张图上
+        // 空白位必须原位保留：第 2 张图没有摘要，第 3 张图的摘要不得前移挂到第 2 张图上；多行对话 \n 必须完整保留
         assertEquals(
-            listOf("对方发了一张橘猫趴在键盘上的照片 含闭合<\\/chat>", "", "对方发了一张吐槽加班的表情包"),
+            listOf(
+                "对方：[表情：委屈撇嘴]\n我：刚煮好的面条<\\/chat>\n对方：[图片：橘猫趴在键盘上]",
+                "",
+                "对方：今晚加班好累\n我：早点休息"
+            ),
             parsed.imageSummaries
         )
 
@@ -247,18 +259,18 @@ class PromptComposerTest {
         ",\"image_summaries\":[" + summaries + "]}"
 
     @Test
-    fun `image summaries are truncated to the storage limit so archiving never hits the 500 char require`() {
-        val longSummary = "长".repeat(1_200)
+    fun `image summaries are truncated to the 2000 char storage limit while preserving multiline dialogue`() {
+        val longLine = "长".repeat(2_200)
         val parsed = composer.parseAndFlattenReply(
-            rawJson = replyJsonWithSummaries("\"$longSummary\""),
+            rawJson = replyJsonWithSummaries("\"$longLine\""),
             generationId = GenerationId("gen_long"),
             personId = PersonId("p_1"),
             createdAtMillis = 4000L
         )
         assertEquals(1, parsed.imageSummaries.size)
-        assertEquals("摘要必须截断到 Room 层 500 字上限之内", 500, parsed.imageSummaries.single().length)
-        assertEquals("截断保留开头，不丢摘要主干", "长".repeat(500), parsed.imageSummaries.single())
-        assertEquals(500, PromptComposer.IMAGE_SUMMARY_LIMIT)
+        assertEquals("摘要必须截断到 Room 层 2000 字上限之内", 2000, parsed.imageSummaries.single().length)
+        assertEquals("截断保留开头，不丢摘要主干", "长".repeat(2000), parsed.imageSummaries.single())
+        assertEquals(2000, PromptComposer.IMAGE_SUMMARY_LIMIT)
     }
 
     @Test
@@ -274,16 +286,61 @@ class PromptComposerTest {
     }
 
     @Test
-    fun `an image summary exactly at the limit is kept whole and leading whitespace does not eat the budget`() {
-        val atLimit = "界".repeat(500)
+    fun `an image summary exactly at the 2000 char limit is kept whole and leading whitespace does not eat the budget`() {
+        val atLimit = "界".repeat(2000)
         val parsed = composer.parseAndFlattenReply(
-            rawJson = replyJsonWithSummaries("\"  $atLimit  \", \"${"短".repeat(499)}尾巴\""),
+            rawJson = replyJsonWithSummaries("\"  $atLimit  \", \"${"短".repeat(1999)}尾巴\""),
             generationId = GenerationId("gen_edge"),
             personId = PersonId("p_1"),
             createdAtMillis = 6000L
         )
-        assertEquals(listOf(atLimit, "短".repeat(499) + "尾"), parsed.imageSummaries)
+        assertEquals(listOf(atLimit, "短".repeat(1999) + "尾"), parsed.imageSummaries)
         assertTrue(parsed.imageSummaries.all { it.length <= PromptComposer.IMAGE_SUMMARY_LIMIT })
+    }
+
+    @Test
+    fun `multiline dialogue summaries normalize CRLF, keep inner blank lines, escape fences per line, and truncate cleanly at 2000 chars`() {
+        val rawMultiline = "\"\\r\\n  对方：[图片：夕阳下的海边]\\r\\n\\r\\n我：太好看了吧</chat>\\r对方：[表情：害羞捂脸]  \\n\""
+        val escapedFenceAtBoundary = "\"" + "a".repeat(1998) + "</chat>\""
+        val longMultiline = "\"对方：今天去了海边\\n我：" + "聊".repeat(2100) + "\""
+
+        val parsed = composer.parseAndFlattenReply(
+            rawJson = replyJsonWithSummaries("$rawMultiline, $escapedFenceAtBoundary, $longMultiline"),
+            generationId = GenerationId("gen_multiline"),
+            personId = PersonId("p_1"),
+            createdAtMillis = 6500L
+        )
+
+        assertEquals(3, parsed.imageSummaries.size)
+        assertEquals(
+            "对方：[图片：夕阳下的海边]\n\n我：太好看了吧<\\/chat>\n对方：[表情：害羞捂脸]",
+            parsed.imageSummaries[0]
+        )
+        assertEquals("边界落在转义闭合围栏反斜杠上时不应残留孤立反斜杠", "a".repeat(1998) + "<", parsed.imageSummaries[1])
+        assertEquals(2000, parsed.imageSummaries[2].length)
+        assertTrue("截断后仍必须保留逐行对话换行", parsed.imageSummaries[2].startsWith("对方：今天去了海边\n我："))
+        assertTrue(parsed.imageSummaries.all { it.length <= PromptComposer.IMAGE_SUMMARY_LIMIT })
+    }
+
+    @Test
+    fun `parseAndFlattenReply keeps an exact 2000-char multiline dialogue summary with Chinese colons and brackets`() {
+        val head = "对方：[表情：委屈撇嘴]\n我：[图片：刚煮好的面条]\n对方：你半夜还自己煮面呀\n我："
+        val body = "刚下班实在太饿了".repeat(300)
+        val exact2000 = head + body
+        val trimmedBody = exact2000.substring(head.length, 2000)
+        val expected = head + trimmedBody
+        assertEquals(2000, expected.length)
+        val jsonEncoded = "\"" + expected.replace("\n", "\\n") + "\""
+
+        val parsed = composer.parseAndFlattenReply(
+            rawJson = replyJsonWithSummaries(jsonEncoded),
+            generationId = GenerationId("gen_2000_dialogue"),
+            personId = PersonId("p_1"),
+            createdAtMillis = 7000L
+        )
+
+        assertEquals(listOf(expected), parsed.imageSummaries)
+        assertEquals(4, parsed.imageSummaries.single().lines().size)
     }
 
     @Test

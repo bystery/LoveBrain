@@ -41,18 +41,28 @@ class AssetPromptSourceTest {
     }
 
     @Test
-    fun `real 01_reply prompt and schema assets include optional trailing image_summaries`() {
+    fun `real 01_reply prompt and schema assets include optional trailing multiline image_summaries`() {
         val source = AssetPromptSource { path ->
             javaClass.classLoader?.getResourceAsStream(path) ?: throw FileNotFoundException(path)
         }
         val prompt = source.read("prompts/01_reply.md")
         assertTrue(prompt.indexOf("\"directions\"") < prompt.indexOf("\"image_summaries\""))
+        assertTrue(prompt.contains("""对方：...\n我：...\n对方：..."""))
+        assertTrue(prompt.contains("对方：[表情：委屈撇嘴]"))
+        assertTrue(prompt.contains("我：[图片：刚煮好的面条]"))
+        assertTrue(prompt.contains("2000"))
 
         val schema = Json.parseToJsonElement(source.read("schemas/01_reply.schema.json")).jsonObject
         val properties = schema.getValue("properties").jsonObject
         val required = schema.getValue("required").jsonArray.map { it.jsonPrimitive.content }
         assertEquals("image_summaries", properties.keys.last())
         assertFalse("image_summaries" in required)
-        assertEquals("array", properties.getValue("image_summaries").jsonObject.getValue("type").jsonPrimitive.content)
+        val imageSummariesProp = properties.getValue("image_summaries").jsonObject
+        assertEquals("array", imageSummariesProp.getValue("type").jsonPrimitive.content)
+        val items = imageSummariesProp.getValue("items").jsonObject
+        assertEquals("string", items.getValue("type").jsonPrimitive.content)
+        assertEquals(2000, items.getValue("maxLength").jsonPrimitive.content.toInt())
+        val description = items.getValue("description").jsonPrimitive.content
+        assertTrue(description.contains("对方：") && description.contains("我："))
     }
 }
