@@ -128,11 +128,14 @@ class FloatingWindowViewModel(
     private var activeReplyRequestId: GenerationId? = null
     /** 撤销条的超时任务：换一条待撤销记录时取消旧的，人物/轮次作废时也取消 */
     private var removalExpiryJob: Job? = null
+    /** 本次进行中截屏发起时的人物 ID：用于回传时防跨人污染，截屏结束/失败/放弃/销毁时清空 */
+    private var captureInitiatedForPersonId: PersonId? = null
 
     private data class ReplyPreview(
         val id: GenerationId,
         val originalRound: RoundState,
-        val originalScreen: PanelScreen
+        val originalScreen: PanelScreen,
+        val imageSummaries: List<String> = emptyList()
     )
 
     init {
@@ -192,7 +195,8 @@ class FloatingWindowViewModel(
                         selectedTopicId = if (personChanged) null else state.selectedTopicId,
                         // 同理：旧人物的「放弃本轮」确认态不带到新人物身上
                         confirmDiscardRoundId = if (roundValid && !personChanged) state.confirmDiscardRoundId else null,
-                        pendingCaptureNotice = if (resolved != null) null else state.pendingCaptureNotice
+                        pendingCaptureNotice = if (resolved != null) null else state.pendingCaptureNotice,
+                        capturingScreenshot = if (personChanged) false else state.capturingScreenshot
                     )
                 }
                 if (resolved?.id != prevId) {
@@ -233,6 +237,11 @@ class FloatingWindowViewModel(
     /** 取消在途的 REPLY / SHARE 并清掉分享态——人物的在途上下文已不再可信。 */
     private fun stopForegroundOperations() {
         stopReplyGeneration()
+        resetShareState()
+    }
+
+    /** 取消在途 SHARE 并复位分享状态：换人、退出分享、或有新消息/新截屏到达时复用。 */
+    private fun resetShareState() {
         coordinator.stopCurrent(ForegroundOperationCoordinator.OperationType.SHARE)
         _uiState.update {
             it.copy(
@@ -280,17 +289,26 @@ class FloatingWindowViewModel(
     fun onCapturedScreenshot(mediaKey: String): Boolean {
         val state = _uiState.value
         val person = state.activePerson
+        val capturedForPersonId = captureInitiatedForPersonId
         if (person == null) {
             L.w("screenshot dropped: no active person")
             recycleImages(emptyList(), listOf(capturedImage(mediaKey)))
-            _uiState.update { it.copy(capturingScreenshot = false, pendingCaptureNotice = NO_ACTIVE_PERSON_NOTICE) }
+            clearInFlightScreenshotCapture(personId = null, clearCapturingFlag = true)
+            _uiState.update { it.copy(pendingCaptureNotice = NO_ACTIVE_PERSON_NOTICE) }
             _effects.tryEmit(FloatingEffect.ShowMessage(NO_ACTIVE_PERSON_NOTICE))
+            return false
+        }
+        if (capturedForPersonId != null && person.id != capturedForPersonId) {
+            L.w("screenshot dropped: active person changed since capture started")
+            recycleImages(emptyList(), listOf(capturedImage(mediaKey)))
+            clearInFlightScreenshotCapture(personId = null, clearCapturingFlag = false)
+            _effects.tryEmit(FloatingEffect.ShowMessage(CAPTURE_PERSON_CHANGED_NOTICE))
             return false
         }
         if (state.committingRound) {
             L.w("screenshot dropped: round is committing")
             recycleImages(emptyList(), listOf(capturedImage(mediaKey)))
-            _uiState.update { it.copy(capturingScreenshot = false) }
+            clearInFlightScreenshotCapture(personId = capturedForPersonId, clearCapturingFlag = true)
             _effects.tryEmit(FloatingEffect.ShowMessage(CAPTURE_BLOCKED_NOTICE))
             return false
         }
@@ -299,8 +317,8 @@ class FloatingWindowViewModel(
             recycleImages(emptyList(), listOf(capturedImage(mediaKey)))
             return false
         }
+        clearInFlightScreenshotCapture(personId = capturedForPersonId, clearCapturingFlag = true)
         appendMessage("", MessageRole.OTHER, mediaKey)
-        _uiState.update { it.copy(capturingScreenshot = false) }
         val pending = _uiState.value.pendingMessageRemoval
         if (pending != null) {
             scheduleRemovalExpiry(pending.message, pending.originalIndex)
@@ -311,11 +329,22 @@ class FloatingWindowViewModel(
     private fun capturedImage(mediaKey: String): CapturedMessage =
         CapturedMessage(id = "", role = MessageRole.OTHER, text = "", mediaKey = mediaKey)
 
+    private fun clearInFlightScreenshotCapture(personId: PersonId?, clearCapturingFlag: Boolean) {
+        if (captureInitiatedForPersonId == personId) {
+            captureInitiatedForPersonId = null
+        }
+        if (clearCapturingFlag) {
+            _uiState.update { it.copy(capturingScreenshot = false) }
+        }
+    }
+
     fun onScreenshotCaptureStateChanged(capturing: Boolean) {
+        captureInitiatedForPersonId = if (capturing) _uiState.value.activePerson?.id else null
         _uiState.update { it.copy(capturingScreenshot = capturing) }
     }
 
     fun onScreenshotCaptureFailed(message: String) {
+        captureInitiatedForPersonId = null
         _uiState.update { it.copy(capturingScreenshot = false, lastError = message) }
     }
 
@@ -338,17 +367,20 @@ class FloatingWindowViewModel(
         personScopedJob = null
         coordinator.shutdownAll()
         scope.cancel()
+        val inFlightCapturePersonId = captureInitiatedForPersonId
+        captureInitiatedForPersonId = null
+        _uiState.update { it.copy(capturingScreenshot = false) }
         val state = _uiState.value
         if (state.committingRound) return null
         val candidates = buildList {
             addAll(state.round.roundMessages)
             state.pendingMessageRemoval?.message?.let(::add)
+            inFlightCapturePersonId?.let(::capturedImage)
         }
         return collectUnreferencedMediaKeys(emptyList(), candidates).takeIf { it.isNotEmpty() }
     }
 
     private fun launchDetachedCleanup(orphans: List<String>) {
-        if (backgroundScope === scope) return
         backgroundScope.launch {
             discardOrphansNonCancellable(orphans)
         }
@@ -389,7 +421,7 @@ class FloatingWindowViewModel(
             FloatingIntent.BackToMessages -> returnToMessages(allowEmptyToMessages = false)
             is FloatingIntent.UpdateInputDraft -> _uiState.update { it.copy(inputDraft = intent.text) }
             is FloatingIntent.AddManualMessage -> {
-                if (_uiState.value.committingRound) return
+                if (_uiState.value.committingRound || _uiState.value.capturingScreenshot) return
                 val text = _uiState.value.inputDraft.trim()
                 if (text.isEmpty()) _effects.tryEmit(FloatingEffect.ShowMessage("请输入一条消息。"))
                 else appendMessage(text, intent.role, mediaKey = null)
@@ -576,17 +608,7 @@ class FloatingWindowViewModel(
             }
             FloatingIntent.ExitShare -> {
                 // 退出分享：在途的分享生成一并作废，否则回包会把界面强切回分享结果页
-                coordinator.stopCurrent(ForegroundOperationCoordinator.OperationType.SHARE)
-                _uiState.update {
-                    it.copy(
-                        sharePhase = SharePhase.IDLE,
-                        shareMaterial = "",
-                        selectedShareTypes = emptySet(),
-                        selectedShareStyles = emptySet(),
-                        selectedShareGoals = emptySet(),
-                        shareResults = emptyList()
-                    )
-                }
+                resetShareState()
             }
             is FloatingIntent.UpdateShareMaterial -> _uiState.update { it.copy(shareMaterial = intent.text) }
             is FloatingIntent.ToggleShareType -> _uiState.update {
@@ -618,6 +640,7 @@ class FloatingWindowViewModel(
         stopReplyGeneration()
         recycleImages(emptyList(), _uiState.value.round.roundMessages)
         clearPendingRemoval()
+        clearInFlightScreenshotCapture(personId = null, clearCapturingFlag = true)
         if (_uiState.value.screen == PanelScreen.SETTINGS) {
             screenBeforeSettings = PanelScreen.INITIAL
         }
@@ -677,6 +700,12 @@ class FloatingWindowViewModel(
             return
         }
         stopReplyGeneration()
+        val state = _uiState.value
+        if (state.sharePhase != SharePhase.IDLE ||
+            coordinator.isBusy(ForegroundOperationCoordinator.OperationType.SHARE)
+        ) {
+            resetShareState()
+        }
         val msg = CapturedMessage(
             id = "msg_${UUID.randomUUID().toString().take(8)}",
             role = role,
@@ -762,7 +791,17 @@ class FloatingWindowViewModel(
                             editingAdvisorNote = false
                         )
                     } else {
-                        state.copy(round = r.copy(capturedMessages = updated))
+                        val changed = updated != r.capturedMessages
+                        state.copy(
+                            round = r.copy(
+                                capturedMessages = if (changed) {
+                                    updated.map { it.copy(mediaSummary = null) }
+                                } else {
+                                    updated
+                                },
+                                imageSummaries = if (changed) emptyList() else r.imageSummaries
+                            )
+                        )
                     }
                 }
                 RoundState.Empty -> state
@@ -821,7 +860,7 @@ class FloatingWindowViewModel(
     private fun recycleImages(stillReferenced: List<CapturedMessage>, candidates: List<CapturedMessage>) {
         val orphans = collectUnreferencedMediaKeys(stillReferenced, candidates)
         if (orphans.isEmpty()) return
-        scope.launch {
+        backgroundScope.launch {
             discardOrphansNonCancellable(orphans)
         }
     }
@@ -863,13 +902,15 @@ class FloatingWindowViewModel(
                     } else {
                         activeReplyRequestId = generationId
                         val current = _uiState.value
+                        val existingResults = current.round as? RoundState.Results
                         // 预览轮次要在切屏**之前**立起来：它记的 originalScreen 是「停止/失败后回哪儿」，
                         // 等首字到达再记，那时屏已经是 RESULTS，停止就回不到消息页了。
                         // 从设置页发起时屏本身不动，记的是「关设置本该回的那一屏」
                         replyPreview = ReplyPreview(
                             id = generationId,
                             originalRound = current.round,
-                            originalScreen = if (current.screen == PanelScreen.SETTINGS) screenBeforeSettings else current.screen
+                            originalScreen = if (current.screen == PanelScreen.SETTINGS) screenBeforeSettings else current.screen,
+                            imageSummaries = existingResults?.imageSummaries.orEmpty()
                         )
                         // 生成一开始就切到结果屏：用户不该死停在消息页干等，流式首字直接落在结果屏上。
                         // 停在设置页时不打断——记下「关设置回结果屏」，与 publishReplyResults 同一口径
@@ -1043,11 +1084,24 @@ class FloatingWindowViewModel(
             val preservedSelectedId = current?.selectedId?.takeIf { sel -> candidates.any { it.id == sel } }
             val generatedMessageIds = request.messages.map { it.id }.toSet()
             val fingerprint = roundFingerprint(latestMessages, latestAdvisorNote)
-            val normalizedSummaries = imageSummaries?.map(::normalizeMediaSummary).orEmpty()
+            val normalizedSummaries = when {
+                imageSummaries != null -> imageSummaries.map(::normalizeMediaSummary)
+                current != null &&
+                    current.generatedFingerprint.isNotEmpty() &&
+                    roundFingerprint(latestMessages, latestAdvisorNote) == current.generatedFingerprint ->
+                    replyPreview?.takeIf { it.id == request.id }?.imageSummaries ?: current.imageSummaries
+                else -> emptyList()
+            }
             val resolvedMessages = if (imageSummaries != null) {
                 backfillImageSummaries(latestMessages, normalizedSummaries)
             } else {
                 latestMessages
+            }
+            val resolvedSummaries = if (imageSummaries != null && normalizedSummaries.isNotEmpty()) {
+                val mediaCount = resolvedMessages.count { it.hasMedia }
+                List(mediaCount) { idx -> normalizedSummaries.getOrNull(idx).orEmpty() }
+            } else {
+                normalizedSummaries
             }
             state.copy(
                 round = current?.copy(
@@ -1057,7 +1111,7 @@ class FloatingWindowViewModel(
                     advisorNote = latestAdvisorNote,
                     generatedMessageIds = generatedMessageIds,
                     generatedFingerprint = fingerprint,
-                    imageSummaries = normalizedSummaries
+                    imageSummaries = resolvedSummaries
                 ) ?: RoundState.Results(
                     context = request.round,
                     capturedMessages = resolvedMessages,
@@ -1066,7 +1120,7 @@ class FloatingWindowViewModel(
                     advisorNote = latestAdvisorNote,
                     generatedMessageIds = generatedMessageIds,
                     generatedFingerprint = fingerprint,
-                    imageSummaries = normalizedSummaries
+                    imageSummaries = resolvedSummaries
                 ),
                 screen = if (state.screen == PanelScreen.SETTINGS) state.screen else PanelScreen.RESULTS,
                 lastError = null
@@ -1287,6 +1341,7 @@ class FloatingWindowViewModel(
         internal const val SCREENSHOT_MESSAGE_TEXT = "[图片]"
         internal const val IMAGE_SUMMARY_MAX_LENGTH = 2000
         internal const val CAPTURE_BLOCKED_NOTICE = "正在保存本轮对话，请稍后再截屏"
+        internal const val CAPTURE_PERSON_CHANGED_NOTICE = "当前人物已切换，本次截屏未导入"
         internal const val NO_ACTIVE_PERSON_NOTICE = "请先在知识库中创建或选择人物"
         /** 横滑删掉一条消息后，「撤销」条停留的时长 */
         internal const val REMOVAL_UNDO_WINDOW_MS = 4_000L

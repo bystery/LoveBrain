@@ -9,7 +9,7 @@ import com.lovebrain.app.data.db.SupplementEntity
 import com.lovebrain.app.data.db.UsageEventEntity
 import com.lovebrain.app.data.db.UserProfileEntity
 import com.lovebrain.app.domain.backup.ARCHIVE_VERSION
-import com.lovebrain.app.domain.backup.CHAT_MEDIA_SUMMARY_LIMIT
+import com.lovebrain.app.domain.backup.CHAT_MEDIA_SUMMARY_LIMIT as BACKUP_CHAT_MEDIA_SUMMARY_LIMIT
 import com.lovebrain.app.domain.backup.LEGACY_ARCHIVE_VERSION
 import com.lovebrain.app.domain.backup.PORTABLE_FORMAT
 import com.lovebrain.app.domain.backup.PORTABLE_VERSION
@@ -82,11 +82,13 @@ class RoomKnowledgeRepository(
     private val dayFmt = DateTimeFormatter.ofPattern("yyyy-MM-dd").withZone(ZoneId.systemDefault())
     private val candidateRetentionMillis = Duration.ofDays(1).toMillis()
 
-    private companion object {
-        const val MANUAL_RECORD_LIMIT = 200
-        val SCREENSHOT_PLACEHOLDERS = setOf("[图片]", "[图片/表情]", "[图片/表情: ]")
-        val PARTNER_PREFIXES = listOf("对方：", "对方:")
-        val USER_PREFIXES = listOf("我：", "我:")
+    companion object {
+        /** 聊天图片摘要的存储与归档校验上限（字符数），与 PromptComposer.IMAGE_SUMMARY_LIMIT 同口径 */
+        const val CHAT_MEDIA_SUMMARY_LIMIT: Int = BACKUP_CHAT_MEDIA_SUMMARY_LIMIT
+        private const val MANUAL_RECORD_LIMIT = 200
+        private val SCREENSHOT_PLACEHOLDERS = setOf("[图片]", "[图片/表情]", "[图片/表情: ]")
+        private val PARTNER_PREFIXES = listOf("对方：", "对方:")
+        private val USER_PREFIXES = listOf("我：", "我:")
     }
 
     override fun observeSnapshot(): Flow<KnowledgeSnapshot> =
@@ -774,14 +776,17 @@ class RoomKnowledgeRepository(
         val summaryLines = summary.split('\n').map(String::trim).filter(String::isNotEmpty)
         if (summaryLines.size <= 1) {
             val single = summaryLines.firstOrNull().orEmpty()
+            val mappedSingle = mapScreenshotDialogueLine(single, speaker)
+            if (mappedSingle != null) {
+                val body = screenshotCaption(text)
+                return listOf(if (body.isEmpty()) mappedSingle else "$mappedSingle [图片/表情: $body]")
+            }
             val body = screenshotCaption(text)
             return listOf(if (body.isEmpty()) "$speaker: [图片/表情: $single]" else "$speaker: $body [图片/表情: $single]")
         }
         val hasDialogue = summaryLines.any { mapScreenshotDialogueLine(it, speaker) != null }
         if (!hasDialogue) {
-            return summaryLines.map { line ->
-                mapScreenshotDialogueLine(line, speaker) ?: "$speaker: [图片/表情: $line]"
-            }
+            return summaryLines.map { line -> "$speaker: [图片/表情: $line]" }
         }
         val caption = screenshotCaption(text)
         val firstDialogueIndex = summaryLines.indexOfFirst { mapScreenshotDialogueLine(it, speaker) != null }
@@ -806,16 +811,17 @@ class RoomKnowledgeRepository(
             return if (userText.isEmpty()) "USER: [图片/表情]" else "USER: $userText"
         }
         val prefixedSpeaker = stripSpeakerPrefix(line, listOf("$defaultSpeaker:"))
-        if (prefixedSpeaker != null && prefixedSpeaker.isNotEmpty()) {
-            return "$defaultSpeaker: $prefixedSpeaker"
+        if (prefixedSpeaker != null) {
+            return if (prefixedSpeaker.isEmpty()) "$defaultSpeaker: [图片/表情]" else "$defaultSpeaker: $prefixedSpeaker"
         }
         return null
     }
 
     private fun stripSpeakerPrefix(line: String, prefixes: List<String>): String? {
+        val trimmed = line.trim()
         for (prefix in prefixes) {
-            if (line.startsWith(prefix)) {
-                return line.removePrefix(prefix).trim()
+            if (trimmed.startsWith(prefix)) {
+                return trimmed.removePrefix(prefix).trim()
             }
         }
         return null

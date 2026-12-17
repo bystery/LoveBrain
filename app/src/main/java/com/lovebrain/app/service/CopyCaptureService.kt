@@ -392,15 +392,7 @@ class CopyCaptureService : AccessibilityService() {
                     override fun onSuccess(screenshot: ScreenshotResult) {
                         val buffer = screenshot.hardwareBuffer
                         val colorSpace = screenshot.colorSpace
-                        if (!cont.isActive) {
-                            // 超时边界竞态下若 onSuccess 仍送达，交由同一次恢复的 onCancellation 统一关闭避免双关
-                            cont.resume(
-                                OsScreenshotCallbackResult.Captured(buffer, colorSpace)
-                            ) { _ ->
-                                runCatching { buffer.close() }
-                            }
-                            return
-                        }
+                        // 超时或外部取消竞态下若 onSuccess 仍送达，交由同一次恢复的 onCancellation 统一关闭避免双关
                         cont.resume(
                             OsScreenshotCallbackResult.Captured(buffer, colorSpace)
                         ) { _ ->
@@ -443,17 +435,26 @@ class CopyCaptureService : AccessibilityService() {
             )
         }
 
-        return when (callbackResult) {
-            is OsScreenshotCallbackResult.Error -> RawScreenshotOutcome.Error(
-                reason = callbackResult.reason,
-                userMessage = callbackResult.userMessage
-            )
-            is OsScreenshotCallbackResult.Captured -> withContext(Dispatchers.Default) {
-                convertHardwareBufferToJpeg(
-                    hardwareBuffer = callbackResult.hardwareBuffer,
-                    colorSpace = callbackResult.colorSpace
+        return try {
+            when (callbackResult) {
+                is OsScreenshotCallbackResult.Error -> RawScreenshotOutcome.Error(
+                    reason = callbackResult.reason,
+                    userMessage = callbackResult.userMessage
                 )
+                is OsScreenshotCallbackResult.Captured -> withContext(Dispatchers.Default) {
+                    convertHardwareBufferToJpeg(
+                        hardwareBuffer = callbackResult.hardwareBuffer,
+                        colorSpace = callbackResult.colorSpace
+                    )
+                }
             }
+        } catch (t: Throwable) {
+            // 若 withTimeoutOrNull 已返回 Captured，但切入 Dispatchers.Default 前协程被取消或抛出异常，
+            // convertHardwareBufferToJpeg 的 finally 尚未接管所有权，必须立刻关闭以防原生 HardwareBuffer 泄漏。
+            if (callbackResult is OsScreenshotCallbackResult.Captured) {
+                runCatching { callbackResult.hardwareBuffer.close() }
+            }
+            throw t
         }
     }
 
