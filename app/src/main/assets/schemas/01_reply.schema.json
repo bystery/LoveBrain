@@ -6,124 +6,31 @@
       "type": "string",
       "minLength": 1
     },
-    "tones": {
-      "type": "object",
-      "properties": {
-        "bad_boy": {
-          "type": "string",
-          "minLength": 1
-        },
-        "playful": {
-          "type": "string",
-          "minLength": 1
-        },
-        "warm": {
-          "type": "string",
-          "minLength": 1
-        },
-        "calm": {
-          "type": "string",
-          "minLength": 1
-        }
-      },
-      "required": [
-        "bad_boy",
-        "playful",
-        "warm",
-        "calm"
-      ],
-      "additionalProperties": false
-    },
-    "social_moves": {
-      "type": "object",
-      "properties": {
-        "courtesy": {
-          "type": "string",
-          "minLength": 1
-        },
-        "share_self": {
-          "type": "string",
-          "minLength": 1
-        }
-      },
-      "required": [
-        "courtesy",
-        "share_self"
-      ],
-      "additionalProperties": false
-    },
-    "escalation": {
-      "type": "object",
-      "properties": {
-        "flirt": {
-          "type": "string",
-          "minLength": 1
-        },
-        "invite": {
-          "type": "string",
-          "minLength": 1
-        },
-        "boundary": {
-          "type": "string",
-          "minLength": 1
-        },
-        "pull_back": {
-          "type": "string",
-          "minLength": 1
-        }
-      },
-      "required": [
-        "flirt",
-        "invite",
-        "boundary",
-        "pull_back"
-      ],
-      "additionalProperties": false
-    },
-    "directions": {
-      "type": "object",
-      "properties": {
-        "follow": {
-          "type": "string",
-          "minLength": 1
-        },
-        "expand": {
-          "type": "string",
-          "minLength": 1
-        },
-        "express": {
-          "type": "string",
-          "minLength": 1
-        },
-        "pivot": {
-          "type": "string",
-          "minLength": 1
-        }
-      },
-      "required": [
-        "follow",
-        "expand",
-        "express",
-        "pivot"
-      ],
-      "additionalProperties": false
-    },
-    "image_summaries": {
+    "ideas": {
       "type": "array",
+      "minItems": 1,
       "items": {
-        "type": "string",
-        "minLength": 1,
-        "maxLength": 2000,
-        "description": "按图片顺序完整描述每张聊天记录截图，严格使用逐行对话格式（对方：...\\n我：...\\n对方：...）；遇图片或表情包在对应发言人后写清画面与情绪（如 对方：[表情：委屈撇嘴] 或 我：[图片：刚煮好的面条]），忠实还原关键对话顺序与内容，单张不超过 2000 字。"
+        "type": "object",
+        "properties": {
+          "text": {
+            "type": "string",
+            "minLength": 1
+          },
+          "tag": {
+            "type": "string"
+          }
+        },
+        "required": [
+          "text",
+          "tag"
+        ],
+        "additionalProperties": false
       }
     }
   },
   "required": [
     "recommended",
-    "tones",
-    "social_moves",
-    "escalation",
-    "directions"
+    "ideas"
   ],
   "additionalProperties": false
 }
