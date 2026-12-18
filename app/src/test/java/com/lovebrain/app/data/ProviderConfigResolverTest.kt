@@ -1,6 +1,5 @@
 package com.lovebrain.app.data
 
-import io.mockk.every
 import io.mockk.mockk
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertThrows

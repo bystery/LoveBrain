@@ -33,24 +33,6 @@ internal fun bubbleWindowFlags(): Int =
 internal fun bubbleWindowSizePx(sizeDp: Int, dp: (Int) -> Int): Pair<Int, Int> =
     dp(sizeDp) to dp(sizeDp)
 
-/**
- * 吸附 / 回弹的目标位：横向贴最近的屏幕边缘（留 BUBBLE_EDGE_MARGIN 白，
- * 近乎贴边又不被系统手势区遮挡），纵向只 clamp 在安全区内、不强制吸附。
- */
-internal fun bubbleDockTarget(
-    x: Int,
-    y: Int,
-    screenW: Int,
-    screenH: Int,
-    mainSize: Int,
-    dp: (Int) -> Int
-): Pair<Int, Int> {
-    val cx = x + mainSize / 2
-    val targetX = if (cx < screenW / 2) dp(AppConfig.BUBBLE_EDGE_MARGIN)
-    else screenW - mainSize - dp(AppConfig.BUBBLE_EDGE_MARGIN)
-    return bubbleCorrectedOrigin(targetX, y, screenW, screenH, mainSize, dp)
-}
-
 /** 拖拽每一帧：整颗球不许离开屏幕 */
 internal fun bubbleInsideScreen(
     x: Int,
@@ -285,7 +267,7 @@ internal class OverlayBubbleWindow(
     private val velocityTracker = BubbleVelocityTracker()
     private val boundaryTracker = BubbleBoundaryTracker()
 
-    private var bubbleAnim: ValueAnimator? = null   // ：持有引用，onDestroy 取消防泄漏
+    private var bubbleAnim: ValueAnimator? = null   // 持有引用，onDestroy 取消防泄漏
 
     val isPresent: Boolean get() = bubbleView != null
 
@@ -398,17 +380,10 @@ internal class OverlayBubbleWindow(
         val (x, y) = bubbleInsideScreen(p.x, p.y, host.screenWidth(), host.screenHeight(), mainSize)
         p.x = x
         p.y = y
-        val ok = host.updateLayout(cv, p)
-        return ok
+        return host.updateLayout(cv, p, tag = "bubble")
     }
 
     // ═══════════ 状态对外：角标与可见性（Service 的窗口状态机要用） ═══════════
-
-    /** 捕获消息已入库：亮红点 */
-    fun markCaptured() {
-        // 仅在消息真正入库时才亮红点（去重丢弃时不亮）——判"要不要亮"归调用方
-        bubbleUi.value = bubbleUi.value.copy(badgeCount = bubbleUi.value.badgeCount + 1)
-    }
 
     /** 打开面板 → 未读角标清零 */
     fun clearBadge() {
@@ -422,7 +397,7 @@ internal class OverlayBubbleWindow(
         bubbleView?.visibility = View.GONE
     }
 
-    /** 面板收起后球重新可见（：读屏播报由调用方决定时机，这里只负责亮出来） */
+    /** 面板收起后球重新可见（读屏播报由调用方决定时机，这里只负责亮出来） */
     fun makeVisible() {
         isHiddenForScreenshot = false
         isBubbleVisible = true
@@ -431,7 +406,7 @@ internal class OverlayBubbleWindow(
                 if (p.windowAnimations != 0 || p.alpha != 1f) {
                     p.windowAnimations = 0
                     p.alpha = 1f
-                    host.updateLayout(bv, p)
+                    host.updateLayout(bv, p, tag = "bubble")
                 }
             }
             bv.visibility = View.VISIBLE
@@ -440,7 +415,7 @@ internal class OverlayBubbleWindow(
 
     /** 读屏播报——气泡重新可见后告知面板已关闭（固定文案） */
     fun announcePanelClosed() {
-        bubbleView?.announceForAccessibility("军师面板已关闭")
+        bubbleView?.announceForAccessibility("助手面板已关闭")
     }
 
     /** 临时隐藏：只改可见性，保留视图与位置 */
@@ -470,7 +445,7 @@ internal class OverlayBubbleWindow(
             p.windowAnimations = 0
             p.alpha = 1f
             bv.visibility = View.VISIBLE
-            if (host.updateLayout(bv, p)) {
+            if (host.updateLayout(bv, p, tag = "bubble")) {
                 isBubbleVisible = true
             }
         }
@@ -496,7 +471,7 @@ internal class OverlayBubbleWindow(
                 p.windowAnimations = 0
                 p.alpha = 0f
                 bv.visibility = View.GONE
-                host.updateLayout(bv, p)
+                host.updateLayout(bv, p, tag = "bubble")
             } else {
                 bv.visibility = View.GONE
             }
@@ -504,11 +479,13 @@ internal class OverlayBubbleWindow(
     }
 
     /**
-     * 截屏专用恢复：复位零窗口动画与 alpha = 1f，校正位置并先提交 updateLayout 再恢复可见；
-     * 若球原本处于 GONE 或外部已临时隐藏，仅复位参数不强行亮回。
+     * 截屏专用恢复：复位零窗口动画与 alpha = 1f，校正位置并先提交 updateLayout；
+     * 仅当 `shouldRestore` 为真时恢复可见，否则保持当前可见态（如面板瞬隐恢复后正在淡出时避免闪烁亮球，
+     * 球真正亮回由 `fadeOut` 完成回调触发 `makeVisible()` 负责）。
      */
     fun restoreAfterScreenshot(restoreVisible: Boolean = isHiddenForScreenshot) {
         val shouldRestore = restoreVisible && isHiddenForScreenshot
+        val wasVisible = isBubbleVisible
         isHiddenForScreenshot = false
         val bv = bubbleView
         val p = (bv?.layoutParams as? WindowManager.LayoutParams) ?: bubbleParams
@@ -520,7 +497,7 @@ internal class OverlayBubbleWindow(
             p.y = y
             p.windowAnimations = 0
             p.alpha = 1f
-            if (!host.updateLayout(bv, p)) {
+            if (!host.updateLayout(bv, p, tag = "bubble")) {
                 bv.visibility = View.GONE
                 isBubbleVisible = false
                 return
@@ -528,9 +505,9 @@ internal class OverlayBubbleWindow(
             if (shouldRestore) {
                 bv.visibility = View.VISIBLE
                 isBubbleVisible = true
-            } else {
-                bv.visibility = View.GONE
-                isBubbleVisible = false
+            } else if (wasVisible) {
+                bv.visibility = View.VISIBLE
+                isBubbleVisible = true
             }
         }
     }
@@ -581,7 +558,7 @@ internal class OverlayBubbleWindow(
             val actualDy = (y - p.y).toFloat()
             p.x = x
             p.y = y
-            host.updateLayout(cv, p)
+            host.updateLayout(cv, p, tag = "bubble")
             velocityTracker.record(actualDx, actualDy, SystemClock.uptimeMillis())
             // 离散触觉：仅在刚触及屏幕边界时触发一次极轻离散反馈，绝不逐像素震动
             val edge = bubbleBoundaryEdge(x, y, screenW, screenH, mainSize)
@@ -660,7 +637,7 @@ internal class OverlayBubbleWindow(
             val f = it.animatedValue as Float
             p.x = startX + ((targetX - startX) * f).toInt()
             p.y = startY + ((targetY - startY) * f).toInt()
-            host.updateLayout(cv, p)
+            host.updateLayout(cv, p, tag = "bubble")
         }
         animator.addListener(object : AnimatorListenerAdapter() {
             override fun onAnimationCancel(animation: Animator) {
@@ -676,7 +653,7 @@ internal class OverlayBubbleWindow(
                 }
                 p.x = targetX
                 p.y = targetY
-                host.updateLayout(cv, p)
+                host.updateLayout(cv, p, tag = "bubble")
                 onDone?.invoke(targetX, targetY)
             }
         })

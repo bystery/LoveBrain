@@ -30,6 +30,7 @@ import io.mockk.mockkStatic
 import io.mockk.unmockkStatic
 import java.io.File
 import java.io.IOException
+import java.io.OutputStream
 import java.util.concurrent.atomic.AtomicInteger
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.CoroutineStart
@@ -222,6 +223,192 @@ class PrivateChatMediaStoreTest {
         } finally {
             unmockkStatic(Bitmap::class)
         }
+    }
+
+    @Test
+    fun `saveChatImageBytes passes normalized 1280px 0-degree JPEG through without re-encoding`() = runTest {
+        val normalizedJpeg = validJpegHeader + ByteArray(128) { (it + 7).toByte() }
+
+        // 1) compressChatImage 命中快路径：只做 probeBounds，绝不触发 decodeSampled / compressJpeg
+        var decodeCalls = 0
+        var compressCalls = 0
+        val passthroughCodec = object : ChatImageCodec {
+            override fun probeBounds(bytes: ByteArray): ImageDimensions = ImageDimensions(1280, 960)
+            override fun decodeSampled(bytes: ByteArray, sampleSize: Int): Bitmap {
+                decodeCalls++
+                return mockk(relaxed = true)
+            }
+            override fun compressJpeg(bitmap: Bitmap, quality: Int): ByteArray {
+                compressCalls++
+                return byteArrayOf(1, 2, 3)
+            }
+        }
+        val compressed = PrivateMediaStore.compressChatImage(normalizedJpeg, passthroughCodec)
+        assertArrayEquals(normalizedJpeg, compressed)
+        assertEquals("已规范化的 1280px 0° JPEG 不得触发二次解码", 0, decodeCalls)
+        assertEquals("已规范化的 1280px 0° JPEG 不得触发二次有损重编码", 0, compressCalls)
+
+        // 2) 经真实 BitmapFactory + ExifInterface 走完整 saveChatImageBytes 落盘，落盘字节逐位一致
+        mockkStatic(BitmapFactory::class)
+        try {
+            every { BitmapFactory.decodeByteArray(any(), any(), any(), any()) } answers {
+                val opts = arg<BitmapFactory.Options>(3)
+                opts.outWidth = 1280
+                opts.outHeight = 960
+                if (opts.inJustDecodeBounds) null else error("快路径不应调用全量 decodeByteArray")
+            }
+            val key = store.saveChatImageBytes(normalizedJpeg)
+            assertTrue(PrivateMediaKey.isChatMedia(key))
+            val savedBytes = File(chatDir(), key).readBytes()
+            assertArrayEquals("已规范化 JPEG 应直接透传落盘", normalizedJpeg, savedBytes)
+        } finally {
+            unmockkStatic(BitmapFactory::class)
+        }
+    }
+
+    @Test
+    fun `saveChatImageBytes still downscales oversized JPEG and rotates EXIF-oriented JPEG`() = runTest {
+        // 1) 超过 1280px 的 JPEG：不得命中快路径，必须走缩放与重编码
+        val oversizedJpeg = validJpegHeader + ByteArray(64) { 1 }
+        val reencodedOversized = validJpegHeader + byteArrayOf(9, 9)
+        var oversizedDecodeCalls = 0
+        var oversizedCompressCalls = 0
+        val largeBitmap = mockk<Bitmap>(relaxed = true) {
+            every { width } returns 2000
+            every { height } returns 1000
+            every { config } returns Bitmap.Config.ARGB_8888
+        }
+        val scaledBitmap = mockk<Bitmap>(relaxed = true) {
+            every { width } returns 1280
+            every { height } returns 640
+            every { config } returns Bitmap.Config.ARGB_8888
+        }
+        val oversizedCodec = object : ChatImageCodec {
+            override fun probeBounds(bytes: ByteArray): ImageDimensions = ImageDimensions(2000, 1000)
+            override fun decodeSampled(bytes: ByteArray, sampleSize: Int): Bitmap {
+                oversizedDecodeCalls++
+                return largeBitmap
+            }
+            override fun compressJpeg(bitmap: Bitmap, quality: Int): ByteArray {
+                oversizedCompressCalls++
+                assertEquals(1280, bitmap.width)
+                assertEquals(PrivateMediaStore.CHAT_JPEG_QUALITY, quality)
+                return reencodedOversized
+            }
+        }
+
+        mockkStatic(Bitmap::class)
+        try {
+            every { Bitmap.createScaledBitmap(largeBitmap, 1280, 640, true) } returns scaledBitmap
+            val out = PrivateMediaStore.compressChatImage(oversizedJpeg, oversizedCodec)
+            assertEquals(1, oversizedDecodeCalls)
+            assertEquals(1, oversizedCompressCalls)
+            assertArrayEquals(reencodedOversized, out)
+        } finally {
+            unmockkStatic(Bitmap::class)
+        }
+
+        // 2) 带真实 EXIF Orientation=6 (ROTATE_90) 的 800x600 JPEG：不得命中快路径，必须旋转为 600x800 并重编码
+        val rotatedExifJpeg = buildJpegWithExifOrientation(orientation = 6)
+        val reencodedRotated = validJpegHeader + byteArrayOf(6, 6)
+        var rotatedCompressedWidth = -1
+        var rotatedCompressedHeight = -1
+        val rawBitmap = mockk<Bitmap>(relaxed = true) {
+            every { width } returns 800
+            every { height } returns 600
+            every { config } returns Bitmap.Config.ARGB_8888
+        }
+        val uprightBitmap = mockk<Bitmap>(relaxed = true) {
+            every { width } returns 600
+            every { height } returns 800
+            every { config } returns Bitmap.Config.ARGB_8888
+        }
+        val exifCodec = object : ChatImageCodec {
+            override fun probeBounds(bytes: ByteArray): ImageDimensions = ImageDimensions(800, 600)
+            override fun decodeSampled(bytes: ByteArray, sampleSize: Int): Bitmap = rawBitmap
+            override fun compressJpeg(bitmap: Bitmap, quality: Int): ByteArray {
+                rotatedCompressedWidth = bitmap.width
+                rotatedCompressedHeight = bitmap.height
+                return reencodedRotated
+            }
+        }
+
+        mockkStatic(Bitmap::class)
+        try {
+            every { Bitmap.createBitmap(rawBitmap, 0, 0, 800, 600, any(), true) } returns uprightBitmap
+            val rotatedOut = PrivateMediaStore.compressChatImage(rotatedExifJpeg, exifCodec)
+            assertEquals("旋转后的宽应为 600", 600, rotatedCompressedWidth)
+            assertEquals("旋转后的高应为 800", 800, rotatedCompressedHeight)
+            assertArrayEquals(reencodedRotated, rotatedOut)
+        } finally {
+            unmockkStatic(Bitmap::class)
+        }
+
+        // 3) 经完整 saveChatImageBytes（含 AndroidChatImageCodec + 真实 ExifInterface）验证超尺寸与需旋转落盘均走重编码
+        mockkStatic(BitmapFactory::class)
+        mockkStatic(Bitmap::class)
+        try {
+            every { Bitmap.createScaledBitmap(largeBitmap, 1280, 640, true) } returns scaledBitmap
+            every { scaledBitmap.compress(Bitmap.CompressFormat.JPEG, PrivateMediaStore.CHAT_JPEG_QUALITY, any()) } answers {
+                arg<OutputStream>(2).write(reencodedOversized)
+                true
+            }
+            every { BitmapFactory.decodeByteArray(any(), any(), any(), any()) } answers {
+                val opts = arg<BitmapFactory.Options>(3)
+                if (opts.inJustDecodeBounds) {
+                    opts.outWidth = 2000
+                    opts.outHeight = 1000
+                    null
+                } else {
+                    largeBitmap
+                }
+            }
+            val oversizedKey = store.saveChatImageBytes(oversizedJpeg)
+            assertArrayEquals(reencodedOversized, File(chatDir(), oversizedKey).readBytes())
+
+            every { Bitmap.createBitmap(rawBitmap, 0, 0, 800, 600, any(), true) } returns uprightBitmap
+            every { uprightBitmap.compress(Bitmap.CompressFormat.JPEG, PrivateMediaStore.CHAT_JPEG_QUALITY, any()) } answers {
+                arg<OutputStream>(2).write(reencodedRotated)
+                true
+            }
+            every { BitmapFactory.decodeByteArray(any(), any(), any(), any()) } answers {
+                val opts = arg<BitmapFactory.Options>(3)
+                if (opts.inJustDecodeBounds) {
+                    opts.outWidth = 800
+                    opts.outHeight = 600
+                    null
+                } else {
+                    rawBitmap
+                }
+            }
+            val rotatedKey = store.saveChatImageBytes(rotatedExifJpeg)
+            assertArrayEquals(reencodedRotated, File(chatDir(), rotatedKey).readBytes())
+        } finally {
+            unmockkStatic(Bitmap::class)
+            unmockkStatic(BitmapFactory::class)
+        }
+    }
+
+    /** 构造含真实 Little-Endian TIFF/EXIF Orientation 标签的最小合法 JPEG 字节流。 */
+    private fun buildJpegWithExifOrientation(orientation: Int): ByteArray {
+        val tiff = byteArrayOf(
+            0x49, 0x49,             // Intel Little-Endian ("II")
+            0x2A, 0x00,             // TIFF magic 42
+            0x08, 0x00, 0x00, 0x00, // IFD0 offset = 8
+            0x01, 0x00,             // 1 IFD entry
+            0x12, 0x01,             // Tag 0x0112 (Orientation)
+            0x03, 0x00,             // Type SHORT (3)
+            0x01, 0x00, 0x00, 0x00, // Count = 1
+            (orientation and 0xFF).toByte(), ((orientation ushr 8) and 0xFF).toByte(), 0x00, 0x00,
+            0x00, 0x00, 0x00, 0x00  // Next IFD = 0
+        )
+        val exifBody = byteArrayOf('E'.code.toByte(), 'x'.code.toByte(), 'i'.code.toByte(), 'f'.code.toByte(), 0x00, 0x00) + tiff
+        val segLen = exifBody.size + 2
+        return byteArrayOf(
+            0xFF.toByte(), 0xD8.toByte(), // SOI
+            0xFF.toByte(), 0xE1.toByte(), // APP1 (Exif)
+            ((segLen ushr 8) and 0xFF).toByte(), (segLen and 0xFF).toByte()
+        ) + exifBody + byteArrayOf(0xFF.toByte(), 0xD9.toByte()) // EOI
     }
 
     @Test

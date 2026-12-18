@@ -5,8 +5,10 @@ import com.lovebrain.app.AppConfig
 import com.lovebrain.app.model.InlineImageAttachment
 import com.lovebrain.app.model.ProviderFailureException
 import com.lovebrain.app.model.ProviderRequestConfig
+import com.lovebrain.app.model.RawGenerationResult
 import com.lovebrain.app.model.ReplyFailureKind
 import com.lovebrain.app.model.StreamEvent
+import com.lovebrain.app.model.normalizeFinishReason
 import com.lovebrain.app.util.L
 import io.mockk.coEvery
 import io.mockk.every
@@ -17,6 +19,7 @@ import io.mockk.unmockkObject
 import io.mockk.unmockkStatic
 import kotlinx.coroutines.flow.toList
 import kotlinx.coroutines.runBlocking
+import kotlinx.coroutines.withTimeout
 import kotlinx.serialization.json.Json
 import kotlinx.serialization.json.JsonArray
 import kotlinx.serialization.json.JsonObject
@@ -31,16 +34,23 @@ import okhttp3.OkHttpClient
 import okhttp3.Protocol
 import okhttp3.Request
 import okhttp3.Response
+import okhttp3.ResponseBody
 import okhttp3.ResponseBody.Companion.toResponseBody
 import okio.Buffer
+import okio.BufferedSource
+import okio.source
 import org.junit.After
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
+import org.junit.Assert.assertNotNull
 import org.junit.Assert.assertNull
+import org.junit.Assert.assertSame
 import org.junit.Assert.assertTrue
 import org.junit.Assert.fail
 import org.junit.Before
 import org.junit.Test
+import java.io.IOException
+import java.io.InputStream
 
 /**
  * OpenAI 兼容协议多模态图片请求体构造、[DeepSeekRepository] 流式/非流式图片贯通、
@@ -643,5 +653,256 @@ class OpenAiMultimodalWireTest {
         assertEquals(ReplyFailureKind.ServerBusy, err.failure.kind)
         assertEquals(0, latestStats()?.get("successCount")?.jsonPrimitive?.int)
         assertEquals(1, latestStats()?.get("failCount")?.jsonPrimitive?.int)
+    }
+
+    // ═══════════ finish_reason 归并、API Key 异常防泄露、测连文案与传输层连接池/读体断流回归 ═══════════
+
+    @Test
+    fun `normalizeFinishReason folds case and provider aliases consistently across stream and raw paths`() = runBlocking {
+        assertNull(normalizeFinishReason(null))
+        assertNull(normalizeFinishReason("   "))
+        assertEquals("stop", normalizeFinishReason("STOP"))
+        assertEquals("length", normalizeFinishReason("length"))
+        assertEquals("length", normalizeFinishReason("MAX_TOKENS"))
+        assertEquals("length", normalizeFinishReason(" max_tokens "))
+        assertEquals("content_filter", normalizeFinishReason("content_filter"))
+        assertEquals("content_filter", normalizeFinishReason("SAFETY"))
+        assertEquals("content_filter", normalizeFinishReason("Sensitive"))
+        assertEquals("content_filter", normalizeFinishReason("RECITATION"))
+
+        assertTrue(RawGenerationResult("半截", "MAX_TOKENS").isTruncatedByTokenLimit)
+        assertFalse(RawGenerationResult("半截", "MAX_TOKENS").isContentFiltered)
+        assertTrue(RawGenerationResult("拦截", "SAFETY").isContentFiltered)
+        assertTrue(RawGenerationResult("拦截", "Sensitive").isContentFiltered)
+        assertTrue(RawGenerationResult("拦截", "RECITATION").isContentFiltered)
+        assertFalse(RawGenerationResult("拦截", "SAFETY").isTruncatedByTokenLimit)
+
+        val maxTokensStats = captureSavedStats()
+        stubStreamWire { _, _ ->
+            httpResponse(
+                200,
+                "data: {\"choices\":[{\"delta\":{\"content\":\"半截\"},\"finish_reason\":null}]}\n\n" +
+                    "data: {\"choices\":[{\"delta\":{},\"finish_reason\":\"MAX_TOKENS\"}]}\n\n" +
+                    "data: [DONE]\n\n",
+                "text/event-stream"
+            )
+        }
+        val maxTokensEvents = repo.generateStream("sys", "usr", enableThinking = false, config = config).toList()
+        val maxTokensErr = maxTokensEvents.last() as StreamEvent.Error
+        assertEquals(ReplyFailureKind.ContextTooLong, maxTokensErr.failure.kind)
+        assertEquals(0, maxTokensStats()?.get("successCount")?.jsonPrimitive?.int)
+        assertEquals(1, maxTokensStats()?.get("failCount")?.jsonPrimitive?.int)
+
+        stubStreamWire { _, _ ->
+            httpResponse(
+                200,
+                "data: {\"choices\":[{\"delta\":{\"content\":\"敏感\"},\"finish_reason\":null}]}\n\n" +
+                    "data: {\"choices\":[{\"delta\":{},\"finish_reason\":\"SAFETY\"}]}\n\n" +
+                    "data: [DONE]\n\n",
+                "text/event-stream"
+            )
+        }
+        val safetyEvents = repo.generateStream("sys", "usr", enableThinking = false, config = config).toList()
+        val safetyErr = safetyEvents.last() as StreamEvent.Error
+        assertEquals(ReplyFailureKind.ContentFiltered, safetyErr.failure.kind)
+
+        val client = OkHttpClient()
+        coEvery { CancellableHttpTransport.execute(any(), any()) } returns
+            """{"choices":[{"message":{"content":"截断内容"},"finish_reason":"MAX_TOKENS"}]}"""
+        every { CancellableHttpTransport.streamClient(any()) } returns client
+        val rawResult = repo.generateRawWithMetadata(
+            systemPrompt = "sys",
+            userPrompt = "usr",
+            config = config,
+            enableThinking = false
+        )
+        assertEquals("length", rawResult.finishReason)
+        assertTrue(rawResult.isTruncatedByTokenLimit)
+        assertFalse(rawResult.isContentFiltered)
+    }
+
+    @Test
+    fun `buildBearerRequest catches invalid api key characters and never leaks plaintext key`() {
+        val logged = mutableListOf<String>()
+        mockkObject(L)
+        every { L.w(any()) } answers { logged.add(firstArg<String>()) }
+
+        val secretKeyWithNewline = "sk-live-SUPER_SECRET_TOKEN_998877\nInjected-Header: yes"
+        val secretKeyWithControl = "sk-live-CTRL_SECRET_TOKEN_112233\u0007"
+
+        try {
+            listOf(secretKeyWithNewline, secretKeyWithControl).forEach { badKey ->
+                try {
+                    OpenAiChatWire.buildBearerRequest(config.baseUrl, badKey, "{}")
+                    fail("含非法字符的 API Key 必须抛出脱敏后的 ProviderFailureException")
+                } catch (e: ProviderFailureException) {
+                    assertEquals(ReplyFailureKind.Auth, e.failure.kind)
+                    val msg = e.message.orEmpty()
+                    assertFalse("异常消息严禁泄露明文 Key", msg.contains(badKey))
+                    assertFalse("异常消息严禁泄露 Key 片段", msg.contains("SUPER_SECRET_TOKEN") || msg.contains("CTRL_SECRET_TOKEN"))
+                }
+                val thrown = runCatching {
+                    OpenAiChatWire.buildBearerRequest(config.baseUrl, badKey, "{}")
+                }.exceptionOrNull()
+                assertTrue(thrown is ProviderFailureException)
+                assertFalse(
+                    "Throwable.message 严禁包含明文 Key",
+                    thrown!!.message.orEmpty().contains(badKey)
+                )
+            }
+
+            assertTrue(
+                "应记录脱敏原因标签 invalid_api_key_header",
+                logged.any { it.contains("invalid_api_key_header") }
+            )
+            assertTrue(
+                "日志严禁落盘任何 Key 原文",
+                logged.none { it.contains("SUPER_SECRET_TOKEN") || it.contains("CTRL_SECRET_TOKEN") }
+            )
+        } finally {
+            unmockkObject(L)
+        }
+    }
+
+    @Test
+    fun `buildBearerRequest catches malformed url without leaking input`() {
+        val badUrl = "ht!tp://bad host/sk-secret-in-url"
+        val thrown = runCatching {
+            OpenAiChatWire.buildBearerRequest(badUrl, "sk-valid-key", "{}")
+        }.exceptionOrNull()
+        assertTrue(thrown is ProviderFailureException)
+        assertEquals(ReplyFailureKind.InvalidAddress, (thrown as ProviderFailureException).failure.kind)
+        assertFalse(thrown.message.orEmpty().contains("sk-secret-in-url"))
+    }
+
+    @Test
+    fun `testConnection handles invalid api key characters safely and omits raw http codes from user copy`() = runBlocking {
+        val logged = mutableListOf<String>()
+        mockkObject(L)
+        every { L.w(any()) } answers { logged.add(firstArg<String>()) }
+
+        val badKey = "sk-probe-SECRET_KEY_XYZ\r\nEvil: 1"
+        try {
+            val authRes = repo.testConnection(badKey, "gpt-4o-mini", config.baseUrl)
+            assertFalse(authRes.success)
+            assertFalse("测连失败文案严禁泄露明文 Key", authRes.message.contains("SECRET_KEY_XYZ"))
+            assertEquals(ReplyFailureKind.Auth.userMessage, authRes.message)
+            assertTrue(logged.any { it.contains("testConnection") && it.contains("Auth") })
+            assertTrue(logged.none { it.contains("SECRET_KEY_XYZ") })
+
+            coEvery { CancellableHttpTransport.executeWithCode(any(), any()) } throws
+                CancellableHttpTransport.HttpCodeException(404, "not found")
+            val notFoundRes = repo.testConnection("sk-valid", "gpt-4o-mini", config.baseUrl)
+            assertFalse(notFoundRes.success)
+            assertFalse("测连失败文案不得暴露裸 HTTP 状态码：${notFoundRes.message}", notFoundRes.message.contains("404"))
+            assertTrue(logged.any { it.contains("http_code=404") })
+
+            coEvery { CancellableHttpTransport.executeWithCode(any(), any()) } throws
+                CancellableHttpTransport.HttpCodeException(502, "bad gateway")
+            val serverErrRes = repo.testConnection("sk-valid", "gpt-4o-mini", config.baseUrl)
+            assertFalse(serverErrRes.success)
+            assertFalse("测连 5xx 文案不得暴露裸 HTTP 状态码：${serverErrRes.message}", serverErrRes.message.contains("502"))
+            assertTrue(logged.any { it.contains("http_code=502") })
+        } finally {
+            unmockkObject(L)
+        }
+    }
+
+    @Test
+    fun `snapshotProviderConfig and configForTicket log sanitized reason tags when missing`() {
+        val logged = mutableListOf<String>()
+        mockkObject(L)
+        every { L.w(any()) } answers { logged.add(firstArg<String>()) }
+
+        try {
+            every { prefs.activeTicketId } returns null
+            assertNull(repo.snapshotProviderConfig())
+            assertTrue(logged.any { it.contains("missing_ticket") })
+
+            every { prefs.activeTicketId } returns "t-nokey"
+            every { prefs.getWorkerTickets() } returns listOf(
+                com.lovebrain.app.model.ProviderTicket(
+                    id = "t-nokey",
+                    name = "Test",
+                    baseUrl = "https://api.example.com/v1/chat/completions",
+                    model = "m"
+                )
+            )
+            every { prefs.getWorkerApiKey("t-nokey") } returns null
+            assertNull(repo.configForTicket("t-nokey"))
+            assertTrue(logged.any { it.contains("missing_key") })
+            assertTrue(logged.none { it.contains("sk-") })
+        } finally {
+            unmockkObject(L)
+        }
+    }
+
+    @Test
+    fun `generateRawWithMetadata ignores benign JsonNull error field and parses valid choices`() = runBlocking {
+        val client = OkHttpClient()
+        coEvery { CancellableHttpTransport.execute(any(), any()) } returns
+            """{"error":null,"choices":[{"message":{"content":"正常返回"},"finish_reason":"STOP"}]}"""
+        every { CancellableHttpTransport.streamClient(any()) } returns client
+
+        val res = repo.generateRawWithMetadata(
+            systemPrompt = "sys",
+            userPrompt = "usr",
+            config = config,
+            enableThinking = false
+        )
+        assertTrue("error:null 不得被误判为接口报错", res.isSuccess)
+        assertEquals("正常返回", res.content)
+        assertEquals("stop", res.finishReason)
+    }
+
+    @Test
+    fun `CancellableHttpTransport shares base connection pool and does not hang when 2xx body read throws`() = runBlocking {
+        val probeClient = CancellableHttpTransport.client(AppConfig.READ_TIMEOUT_SEC)
+        val stream120 = CancellableHttpTransport.streamClient(120L)
+        assertSame("所有超时档位与测连必须共享同一 ConnectionPool", probeClient.connectionPool, stream120.connectionPool)
+        assertSame("所有超时档位与测连必须共享同一 Dispatcher", probeClient.dispatcher, stream120.dispatcher)
+
+        val client60 = CancellableHttpTransport.client(60L)
+        val client300 = CancellableHttpTransport.client(300L)
+        assertSame(client60.connectionPool, client300.connectionPool)
+        assertSame(client60.dispatcher, client300.dispatcher)
+        assertEquals(60_000, client60.readTimeoutMillis)
+        assertEquals(120_000, stream120.readTimeoutMillis)
+        assertEquals(180_000, CancellableHttpTransport.client(180L).readTimeoutMillis)
+        assertEquals(300_000, client300.readTimeoutMillis)
+
+        // 模拟 OkHttp 4.12 已进入 onResponse 后读 2xx 响应体中途断流（不回调 onFailure）：
+        // execute 必须立即以 IOException 恢复协程，绝不挂死至 300s 超时
+        val brokenClient = OkHttpClient.Builder()
+            .addInterceptor(Interceptor { chain ->
+                val failingStream = object : InputStream() {
+                    override fun read(): Int = throw IOException("simulated mid-body connection reset")
+                    override fun read(b: ByteArray, off: Int, len: Int): Int =
+                        throw IOException("simulated mid-body connection reset")
+                }
+                Response.Builder()
+                    .request(chain.request())
+                    .protocol(Protocol.HTTP_1_1)
+                    .code(200)
+                    .message("OK")
+                    .body(
+                        object : ResponseBody() {
+                            override fun contentType() = "application/json".toMediaType()
+                            override fun contentLength(): Long = 1024L
+                            override fun source(): BufferedSource = failingStream.source().buffer()
+                        }
+                    )
+                    .build()
+            })
+            .build()
+        val req = Request.Builder().url(config.baseUrl).build()
+
+        val thrown = withTimeout(3_000L) {
+            runCatching {
+                CancellableHttpTransport.execute(brokenClient, req)
+            }.exceptionOrNull()
+        }
+        assertNotNull("2xx 读体断流必须立即抛出异常而非挂死", thrown)
+        assertTrue("读体 IOException 应原样上抛，实际：$thrown", thrown is IOException)
     }
 }

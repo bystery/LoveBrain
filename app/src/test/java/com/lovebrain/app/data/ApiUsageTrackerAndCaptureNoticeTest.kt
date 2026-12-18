@@ -2,7 +2,6 @@ package com.lovebrain.app.data
 
 import android.util.Log
 import com.lovebrain.app.domain.ForegroundOperationCoordinator
-import com.lovebrain.app.domain.port.AiGateway
 import com.lovebrain.app.domain.port.AssistantServicePort
 import com.lovebrain.app.domain.port.CaptureRepository
 import com.lovebrain.app.domain.port.GuideCacheRepository

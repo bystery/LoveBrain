@@ -268,7 +268,6 @@ internal data class ProfileDiagnosticsLabels(
     val compatLabel: String,
     val rejectReasonLabel: String,
     val rejectTimeLabel: String,
-    val droppedLabel: String,
     val unknownText: String,
     val yesText: String,
     val noText: String,
@@ -344,16 +343,12 @@ internal fun buildProfileDiagnosticsRows(
     ProfileDiagnosticRow(
         label = labels.rejectTimeLabel,
         value = formatRejectUptime(snapshot.diagnostics.lastRejectUptimeMs, currentUptimeMs, labels.unknownText)
-    ),
-    ProfileDiagnosticRow(
-        label = labels.droppedLabel,
-        value = snapshot.diagnostics.serviceDownDropCount.toString()
     )
 )
 
 /**
  * 「我的」页底部深层「开发者诊断」折叠抽屉：默认低调收起，展开后展示无障碍服务存活、
- * 系统授权、系统兼容检测、最近拒截原因/时间与丢弃计数等只读信息，绝不落盘或展示正文。
+ * 系统授权、系统兼容检测、最近拒截原因/时间等只读信息，绝不落盘或展示正文。
  */
 @Composable
 internal fun ProfileDeveloperDiagnosticsDrawer(
@@ -371,7 +366,6 @@ internal fun ProfileDeveloperDiagnosticsDrawer(
         compatLabel = stringResource(R.string.home7_capture_diag_compat),
         rejectReasonLabel = stringResource(R.string.home7_capture_diag_reject),
         rejectTimeLabel = stringResource(R.string.home7_capture_diag_reject_time),
-        droppedLabel = stringResource(R.string.home7_capture_diag_dropped),
         unknownText = stringResource(R.string.cost_unknown),
         yesText = stringResource(R.string.home7_capture_diag_yes),
         noText = stringResource(R.string.home7_capture_diag_no),

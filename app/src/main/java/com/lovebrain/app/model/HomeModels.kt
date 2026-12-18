@@ -53,14 +53,11 @@ data class PermissionSnapshot(
 data class CaptureRuntimeDiagnostics(
     val isServiceRunning: Boolean = false,
     val lastRejectReason: String? = null,
-    val lastRejectUptimeMs: Long = 0L,
-    val serviceDownDropCount: Int = 0,
-    val declaredPackageNameCount: Int = -1
+    val lastRejectUptimeMs: Long = 0L
 )
 
 enum class AssistantBlocker {
     OVERLAY_PERMISSION,
-    PROVIDER_CONFIGURATION,
     SERVICE_FAILURE
 }
 

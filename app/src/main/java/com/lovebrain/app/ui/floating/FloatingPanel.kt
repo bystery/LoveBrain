@@ -72,6 +72,7 @@ import com.lovebrain.app.feature.floating.RoundState
 import com.lovebrain.app.feature.floating.SharePhase
 import com.lovebrain.app.feature.floating.roundMessages
 import com.lovebrain.app.model.CapturedMessage
+import com.lovebrain.app.model.ReplyFailureKind
 import com.lovebrain.app.ui.media.PrivateChatLightbox
 import com.lovebrain.app.ui.media.normalizeLightboxSummary
 import com.lovebrain.app.viewmodel.FloatingWindowViewModel
@@ -467,6 +468,7 @@ private fun PanelBody(
             val retryIntent = resolveErrorRetryIntent(state)
             PanelErrorNotice(
                 text = errorText,
+                kind = state.lastErrorKind,
                 providerReady = state.providerReady,
                 onRetry = retryIntent?.let { intent -> { onIntent(intent) } },
                 onOpenAppPage = onOpenAppPage,
@@ -706,11 +708,13 @@ private fun PanelNotice(text: String) {
 }
 
 /**
- * 错误提示条：区分配置 / 网络 / 限流 / 内容类异常，给出清晰标题、展开详情与一键重试或直达供应商设置引导。
+ * 错误提示条：按强类型 [ReplyFailureKind] 区分配置 / 网络 / 限流 / 内容类异常，
+ * 给出清晰标题、展开详情与「去主应用检查配置」或「重试」其中之一（配置类优先引导去改配置，不并排重试）。
  */
 @Composable
 private fun PanelErrorNotice(
     text: String,
+    kind: ReplyFailureKind?,
     providerReady: Boolean,
     onRetry: (() -> Unit)?,
     onOpenAppPage: () -> Unit,
@@ -718,7 +722,9 @@ private fun PanelErrorNotice(
 ) {
     val palette = LoveBrainTheme.colors
     val alpha = LocalPanelSurfaceAlpha.current
-    val presentation = remember(text, providerReady) { resolvePanelErrorPresentation(text, providerReady) }
+    val presentation = remember(text, kind, providerReady) {
+        resolvePanelErrorPresentation(text, providerReady, kind)
+    }
     var expanded by remember(text) { mutableStateOf(false) }
     val interaction = remember { MutableInteractionSource() }
     val pressScale by panelPressScale(interaction)
@@ -728,7 +734,7 @@ private fun PanelErrorNotice(
         else -> palette.error
     }
     val showSettingsCta = presentation.offerProviderSettings
-    val showRetryCta = !showSettingsCta && onRetry != null && presentation.tone != PanelErrorTone.RATE_LIMIT
+    val showRetryCta = !showSettingsCta && presentation.offerRetry && onRetry != null
     Column(
         Modifier
             .fillMaxWidth()

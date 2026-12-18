@@ -227,43 +227,6 @@ internal fun FloatingSettingsScreen(
     }
 }
 
-/**
- * 当前人物切换的紧凑横排（供外部复用保留原签名）。
- *
- * 只读 [people] / [activePersonId] 两组读数，选中时把 [PersonId] 原样交给 [onSelect]。
- * 这是纯 UI 件——不碰 service、data，也不自己决定选谁；空列表给出可读占位而不是画一排空胶囊。
- */
-@Composable
-internal fun FloatingPersonSwitcher(
-    people: List<PersonSummary>,
-    activePersonId: PersonId?,
-    onSelect: (PersonId) -> Unit,
-    modifier: Modifier = Modifier,
-    enabled: Boolean = true
-) {
-    if (people.isEmpty()) {
-        Text("还没有人物档案", style = PanelMicro, color = LoveBrainTheme.colors.textSecondary)
-    } else {
-        Row(
-            modifier.fillMaxWidth().horizontalScroll(rememberScrollState()),
-            horizontalArrangement = Arrangement.spacedBy(5.dp),
-            verticalAlignment = Alignment.CenterVertically
-        ) {
-            people.forEach { person ->
-                PanelAction(
-                    person.name,
-                    onClick = { onSelect(person.id) },
-                    selected = person.id == activePersonId,
-                    enabled = enabled,
-                    height = 28.dp,
-                    shape = CircleShape,
-                    horizontalPadding = 8.dp
-                )
-            }
-        }
-    }
-}
-
 // ═══ 间距（原型 `Spacing` 的数，只在这一族行里成立，故私有） ═══
 private object Gap {
     val xs = 4.dp
@@ -284,7 +247,7 @@ private object Dimens {
     val CellMinWidth = 37.dp
     val CellMinWidthCompact = 49.dp
 
-    /** 分段格可见高 28。 */
+    /** 分段轨道可见高（[SettingsSegmentedPill] 自绘的 soft 浅底条带高度；格子本身见 [SegmentCell.Height]）。 */
     val TrackVisible = 34.dp
 
     /** 自绘滑杆：可视槽 28 / 轨 4 / 球 15 / 白圈 2 / 最大宽 125 / 读数最小宽 27。 */
@@ -1019,7 +982,7 @@ private fun SettingsIntentionEntry(
             PanelField(
                 inputId = "settings_intention",
                 value = draft,
-                placeholder = "输入希望军师参考的意图…",
+                placeholder = "输入希望助手参考的意图…",
                 inputEvents = inputEvents,
                 onChange = onDraftChange,
                 modifier = Modifier

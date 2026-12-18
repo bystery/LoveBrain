@@ -5,6 +5,7 @@ import com.lovebrain.app.core.designsystem.LoveBrainDesignTokens
 import com.lovebrain.app.model.CapturedMessage
 import com.lovebrain.app.model.MediaParseStatus
 import com.lovebrain.app.model.MessageRole
+import com.lovebrain.app.model.ReplyFailureKind
 import com.lovebrain.app.model.ThemeId
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
@@ -106,6 +107,182 @@ class FloatingPolishLogicTest {
         assertFalse(shortGeneric.expandable)
         assertFalse(shortGeneric.offerProviderSettings)
         assertNull(shortGeneric.hint)
+    }
+
+    // ── 强类型 ReplyFailureKind 穷举映射：分类与 CTA 只看 kind，不做文本匹配 ───────
+
+    @Test
+    fun `typed kind maps VisionUnsupported InvalidAddress and ParamUnsupported to config tone with settings CTA`() {
+        val vision = resolvePanelErrorPresentation(
+            rawMessage = ReplyFailureKind.VisionUnsupported.userMessage,
+            providerReady = true,
+            kind = ReplyFailureKind.VisionUnsupported
+        )
+        assertEquals(PanelErrorTone.CONFIG, vision.tone)
+        assertEquals("当前模型不支持看图", vision.title)
+        assertTrue("文案必须明确引导更换支持视觉的模型", vision.hint.orEmpty().contains("视觉"))
+        assertTrue("不支持看图必须带去主应用的配置跳转按钮", vision.offerProviderSettings)
+        assertFalse("配置跳转与重试不并排", vision.offerRetry)
+
+        val invalidAddress = resolvePanelErrorPresentation(
+            rawMessage = ReplyFailureKind.InvalidAddress.userMessage,
+            providerReady = true,
+            kind = ReplyFailureKind.InvalidAddress
+        )
+        assertEquals(PanelErrorTone.CONFIG, invalidAddress.tone)
+        assertEquals("接口地址不可用", invalidAddress.title)
+        assertTrue("接口地址不可用必须带配置跳转", invalidAddress.offerProviderSettings)
+        assertFalse(invalidAddress.offerRetry)
+
+        val paramUnsupported = resolvePanelErrorPresentation(
+            rawMessage = ReplyFailureKind.ParamUnsupported.userMessage,
+            providerReady = true,
+            kind = ReplyFailureKind.ParamUnsupported
+        )
+        assertEquals(PanelErrorTone.CONFIG, paramUnsupported.tone)
+        assertEquals("模型不支持当前参数", paramUnsupported.title)
+        assertTrue("参数不支持必须带配置跳转", paramUnsupported.offerProviderSettings)
+        assertFalse(paramUnsupported.offerRetry)
+    }
+
+    @Test
+    fun `typed kind keeps balance errors on balance guidance and never offers config CTA`() {
+        val balance = resolvePanelErrorPresentation(
+            rawMessage = ReplyFailureKind.InsufficientBalance.userMessage,
+            providerReady = true,
+            kind = ReplyFailureKind.InsufficientBalance
+        )
+        assertEquals(PanelErrorTone.CONFIG, balance.tone)
+        assertEquals("账户余额不足", balance.title)
+        assertTrue("余额不足要说充值，而不是「检查 Key 或地址」", balance.hint.orEmpty().contains("充值"))
+        assertFalse("余额是供应商账户问题，去主应用改配置解决不了", balance.offerProviderSettings)
+        assertFalse(balance.offerRetry)
+    }
+
+    @Test
+    fun `typed kind maps Auth and ProviderMissing to config tone with settings CTA`() {
+        val auth = resolvePanelErrorPresentation(
+            rawMessage = ReplyFailureKind.Auth.userMessage,
+            providerReady = true,
+            kind = ReplyFailureKind.Auth
+        )
+        assertEquals(PanelErrorTone.CONFIG, auth.tone)
+        assertTrue(auth.offerProviderSettings)
+        assertTrue(auth.hint.orEmpty().contains("API Key"))
+        assertFalse(auth.offerRetry)
+
+        val missing = resolvePanelErrorPresentation(
+            rawMessage = ReplyFailureKind.ProviderMissing.userMessage,
+            providerReady = false,
+            kind = ReplyFailureKind.ProviderMissing
+        )
+        assertEquals(PanelErrorTone.CONFIG, missing.tone)
+        assertTrue(missing.offerProviderSettings)
+        assertFalse(missing.offerRetry)
+    }
+
+    @Test
+    fun `typed kind maps Network Timeout and RateLimited to retry guidance without settings CTA`() {
+        val network = resolvePanelErrorPresentation(
+            rawMessage = ReplyFailureKind.Network.userMessage,
+            providerReady = true,
+            kind = ReplyFailureKind.Network
+        )
+        assertEquals(PanelErrorTone.NETWORK, network.tone)
+        assertTrue(network.offerRetry)
+        assertFalse(network.offerProviderSettings)
+
+        val timeout = resolvePanelErrorPresentation(
+            rawMessage = ReplyFailureKind.Timeout.userMessage,
+            providerReady = true,
+            kind = ReplyFailureKind.Timeout
+        )
+        assertEquals(PanelErrorTone.NETWORK, timeout.tone)
+        assertTrue(timeout.offerRetry)
+        assertFalse(timeout.offerProviderSettings)
+
+        val rateLimit = resolvePanelErrorPresentation(
+            rawMessage = ReplyFailureKind.RateLimited.userMessage,
+            providerReady = true,
+            kind = ReplyFailureKind.RateLimited
+        )
+        assertEquals(PanelErrorTone.RATE_LIMIT, rateLimit.tone)
+        assertFalse("限流靠等待而非重试按钮，沿用既有口径", rateLimit.offerRetry)
+        assertFalse(rateLimit.offerProviderSettings)
+    }
+
+    @Test
+    fun `typed kind is authoritative even when message text carries misleading keywords`() {
+        // 根因回归守卫：旧实现按文本匹配，「API Key」会把余额不足吞成 Key 问题、「模型不支持」会把看图问题吞成泛配置错。
+        val balanceWithKeyLookingText = resolvePanelErrorPresentation(
+            rawMessage = "API Key 校验返回余额不足",
+            providerReady = true,
+            kind = ReplyFailureKind.InsufficientBalance
+        )
+        assertEquals("账户余额不足", balanceWithKeyLookingText.title)
+        assertFalse(balanceWithKeyLookingText.offerProviderSettings)
+
+        val visionWithVendorWording = resolvePanelErrorPresentation(
+            rawMessage = "模型不支持当前请求，请检查供应商配置",
+            providerReady = true,
+            kind = ReplyFailureKind.VisionUnsupported
+        )
+        assertEquals("当前模型不支持看图", visionWithVendorWording.title)
+        assertTrue(visionWithVendorWording.offerProviderSettings)
+    }
+
+    @Test
+    fun `every ReplyFailureKind resolves to a presentation with exactly one primary CTA`() {
+        // 穷举完整性：新增 kind 而忘记映射时，这里会因 when 不穷举而编译失败。
+        val kinds = listOf(
+            ReplyFailureKind.ProviderMissing,
+            ReplyFailureKind.InvalidAddress,
+            ReplyFailureKind.Auth,
+            ReplyFailureKind.Network,
+            ReplyFailureKind.Timeout,
+            ReplyFailureKind.RateLimited,
+            ReplyFailureKind.InsufficientBalance,
+            ReplyFailureKind.ContentFiltered,
+            ReplyFailureKind.ContextTooLong,
+            ReplyFailureKind.ServerBusy,
+            ReplyFailureKind.PromptRead,
+            ReplyFailureKind.Parse,
+            ReplyFailureKind.Storage,
+            ReplyFailureKind.ParamUnsupported,
+            ReplyFailureKind.VisionUnsupported,
+            ReplyFailureKind.ProviderChanged,
+            ReplyFailureKind.Unknown("raw")
+        )
+        kinds.forEach { kind ->
+            val presentation = resolvePanelErrorPresentation(kind.userMessage, providerReady = true, kind = kind)
+            assertTrue("kind=$kind 必须有标题", presentation.title.isNotBlank())
+            assertFalse("kind=$kind 配置跳转与重试不得同时出现", presentation.offerProviderSettings && presentation.offerRetry)
+        }
+    }
+
+    @Test
+    fun `untyped fallback no longer swallows vision param and address errors into generic`() {
+        // 修正前的兜底匹配不到「参数模式」/「接口地址」之外的这三条真实文案，统一掉进 GENERIC。
+        val vision = resolvePanelErrorPresentation("当前模型不支持图片理解，请在供应商设置切换支持视觉的多模态模型", providerReady = true)
+        assertEquals(PanelErrorTone.CONFIG, vision.tone)
+        assertTrue(vision.offerProviderSettings)
+
+        val address = resolvePanelErrorPresentation("接口地址不可用，请检查设置里的地址", providerReady = true)
+        assertEquals(PanelErrorTone.CONFIG, address.tone)
+        assertTrue(address.offerProviderSettings)
+
+        val param = resolvePanelErrorPresentation("模型不支持当前参数模式，已尝试思考/直出自动切换均失败", providerReady = true)
+        assertEquals(PanelErrorTone.CONFIG, param.tone)
+        assertTrue(param.offerProviderSettings)
+    }
+
+    @Test
+    fun `untyped fallback stops treating parse-worded local notices as content errors`() {
+        // 旧兜底 contains("解析") 过宽：本地提示里带「解析」二字就被误归 CONTENT，现在归 GENERIC。
+        val parseWorded = resolvePanelErrorPresentation("图片解析任务已取消", providerReady = true)
+        assertEquals(PanelErrorTone.GENERIC, parseWorded.tone)
+        assertFalse(parseWorded.offerProviderSettings)
+        assertTrue(parseWorded.offerRetry)
     }
 
     // ── 快速连点防抖门 ───────────────────────────────────────────────

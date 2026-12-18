@@ -270,11 +270,6 @@ class HomeViewModel(
             is HomeIntent.VerifyProviderModel -> verifyProviderModel(intent.providerId, intent.modelId)
             HomeIntent.OpenCaptureConfirm -> openCaptureConfirm()
             HomeIntent.ConfirmCaptureAction -> confirmCaptureAction()
-            is HomeIntent.AcceptCaptureConsent -> viewModelScope.launch {
-                val cur = _uiState.value.capture.settings
-                val result = capture.save(cur.copy(consentVersion = intent.version))
-                if (result is CommitResult.Failure) _effects.tryEmit(HomeEffect.ShowMessage(result.message))
-            }
             is HomeIntent.SelectPerson -> selectPerson(intent.id)
             HomeIntent.NavigateToKnowledgeList -> {
                 personNavigationRequestId++
@@ -355,10 +350,23 @@ class HomeViewModel(
         }
     }
 
+    private fun refreshCaptureUiState(): CaptureUiState {
+        val livePermissions = assistantService.permissions.value
+        val liveDiagnostics = captureRuntime.diagnostics()
+        val supportsCapture = captureRuntime.supportsScreenshotCapture()
+        val liveCapture = _uiState.value.capture.copy(
+            permissions = livePermissions,
+            diagnostics = liveDiagnostics,
+            supportsScreenshotCapture = supportsCapture
+        )
+        _uiState.update { it.copy(capture = liveCapture) }
+        return liveCapture
+    }
+
     private fun openCaptureConfirm() {
         assistantService.refreshPermissions()
-        val cur = _uiState.value.capture
-        val freshCapture = cur.copy(diagnostics = captureRuntime.diagnostics())
+        // 同步读取最新权限快照：不依赖异步 combine 流是否已把新权限发射进 _uiState
+        val freshCapture = refreshCaptureUiState()
         if (freshCapture.effectiveEnabled) {
             _uiState.update {
                 it.copy(
@@ -368,10 +376,10 @@ class HomeViewModel(
             }
             return
         }
-        if (!captureRuntime.supportsScreenshotCapture()) {
+        if (!freshCapture.supportsScreenshotCapture) {
             _uiState.update {
                 it.copy(
-                    capture = freshCapture.copy(supportsScreenshotCapture = false),
+                    capture = freshCapture,
                     activeSheet = HomeSheetMode.None
                 )
             }
@@ -460,20 +468,17 @@ class HomeViewModel(
      * 2. 用户在系统设置中手动关闭无障碍服务：若服务仍存活则停用，并将 requestedEnabled 同步落盘为 false。
      */
     private fun reconcileCaptureAfterPermissionRefresh() {
-        val latestPermissions = assistantService.permissions.value
-        val latestDiagnostics = captureRuntime.diagnostics()
-        val curSettings = _uiState.value.capture.settings
-        if (!latestPermissions.accessibilityGranted) {
-            if (latestDiagnostics.isServiceRunning) {
+        val freshCapture = refreshCaptureUiState()
+        if (!freshCapture.permissions.accessibilityGranted) {
+            if (freshCapture.diagnostics.isServiceRunning) {
                 assistantService.disableCaptureServiceIfRunning()
             }
-            if (curSettings.requestedEnabled) {
-                val cleaned = curSettings.copy(requestedEnabled = false)
+            if (freshCapture.settings.requestedEnabled) {
+                val cleaned = freshCapture.settings.copy(requestedEnabled = false)
                 _uiState.update { state ->
                     state.copy(
-                        capture = state.capture.copy(
+                        capture = freshCapture.copy(
                             settings = cleaned,
-                            permissions = latestPermissions,
                             diagnostics = captureRuntime.diagnostics()
                         )
                     )
@@ -484,16 +489,7 @@ class HomeViewModel(
                         _effects.tryEmit(HomeEffect.ShowMessage(result.message))
                     }
                 }
-                return
             }
-        }
-        _uiState.update { state ->
-            state.copy(
-                capture = state.capture.copy(
-                    permissions = latestPermissions,
-                    diagnostics = latestDiagnostics
-                )
-            )
         }
     }
 

@@ -1,6 +1,8 @@
 package com.lovebrain.app.data
 
+import com.lovebrain.app.model.RawGenerationResult
 import com.lovebrain.app.model.ReplyFailureKind
+import com.lovebrain.app.model.normalizeFinishReason
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
 import org.junit.Assert.assertNotNull
@@ -55,19 +57,44 @@ class ProviderFailureClassificationTest {
     }
 
     @Test
-    fun `unsupported parameter of unknown field still allows degradation`() {
-        val failure = classify("unsupported request", 0)
-        assertTrue(failure.thinkingParamRejected)
-        assertEquals(null, failure.rejectedParameter)
-    }
-
-    @Test
     fun `400 mentioning thinking family stays degradable toward direct or thinking fallback`() {
         val failure = classify("Invalid value for thinking", code = 400)
         assertEquals(ReplyFailureKind.ParamUnsupported, failure.kind)
         assertTrue("400 提及 thinking 族时应继续尝试候选 shape 直至直出", failure.thinkingParamRejected)
         assertTrue("直出下收到该 400 也应允许切入思考", failure.directModeRejected)
         assertEquals(ReplyFailureKind.ParamUnsupported.userMessage, failure.message)
+    }
+
+    @Test
+    fun `unrelated 400 errors like unsupported model or temperature never trigger thinking retry`() {
+        listOf(
+            "Unsupported model: gpt-5-ultra" to 400,
+            "Model does not support temperature parameter" to 400,
+            "does not support temperature" to 422,
+            "Unsupported request format" to 0,
+            "Thinking is not supported" to 500
+        ).forEach { (raw, code) ->
+            val failure = classify(raw, code)
+            assertFalse(
+                "非 thinking 400/422 绝不得误判 thinkingParamRejected：$raw ($code)",
+                failure.thinkingParamRejected
+            )
+            assertFalse(
+                "非 thinking 400/422 绝不得误判 directModeRejected：$raw ($code)",
+                failure.directModeRejected
+            )
+            listOf(false, true).forEach { enabled ->
+                val attempt = OpenAiChatWire.initialThinkingAttempt(enabled)
+                assertFalse(
+                    "不得触发 thinking 重试：$raw ($code)",
+                    OpenAiChatWire.isThinkingShapeRejection(attempt, failure)
+                )
+                assertNull(
+                    "shouldRetryNextShape 必须返回 null：$raw ($code)",
+                    OpenAiChatWire.shouldRetryNextShape(enabled, attempt, failure)
+                )
+            }
+        }
     }
 
     @Test
@@ -117,8 +144,17 @@ class ProviderFailureClassificationTest {
             classify("""{"error":{"code":"1210","message":"Invalid parameter: messages[1].content must be a string"}}""", 400),
             classify("messages.1.content: Input should be a valid string", 400),
             classify("No endpoints found that support image input", 400),
+            // OpenRouter 纯文本模型传图返回 404
+            classify("""{"error":{"message":"No endpoints found that support image input","code":404}}""", 404),
+            classify("No endpoints found that support image input", 404),
             classify("Multimodal input is not supported by this model", 400),
             classify("Unsupported value: 'image_url'", 400),
+            // 400/422 明确指向视觉字段的 schema/参数拒收：必须归 VisionUnsupported，绝不落入 ParamUnsupported
+            classify("Unknown parameter: 'image_url'", 400),
+            classify("Unrecognized request argument: image_url", 400),
+            classify("Extra inputs are not permitted: image_url", 422),
+            classify("Unknown parameter: 'input_image'", 400),
+            classify("Extra inputs are not permitted: messages[1].content[1]", 400),
             // 供应商错误码：只认「模型/接口不支持视觉」族
             classify("""{"error":{"code":"image_url_not_supported","message":""}}""", 400),
             classify("""{"error":{"code":"vision_not_supported","message":""}}""", 400),
@@ -179,6 +215,9 @@ class ProviderFailureClassificationTest {
         val imageGen = classify("This model does not support image generation", 400)
         assertTrue("生图接口不支持不应误判为视觉理解不支持", imageGen.kind != ReplyFailureKind.VisionUnsupported)
 
+        val notFound404 = classify("No endpoints found for model foo/bar", 404)
+        assertTrue("普通 404 模型不存在不应误判为视觉不支持", notFound404.kind != ReplyFailureKind.VisionUnsupported)
+
         val media415 = classify("unsupported media type", 415)
         assertTrue("HTTP 415 非 JSON 多模态数组报错不应误判", media415.kind != ReplyFailureKind.VisionUnsupported)
     }
@@ -224,7 +263,7 @@ class ProviderFailureClassificationTest {
             )
             // 被拒的是图片本身：既不是 thinking 参数问题，也不该把英文原文甩给用户
             assertFalse("图片资源故障不得归为 ParamUnsupported", failure.kind == ReplyFailureKind.ParamUnsupported)
-            assertEquals("图片资源故障只进日志，UI 用固定话术", "生成失败，请重试", failure.message)
+            assertEquals("图片资源故障应使用专用中文提示", "图片无法被模型读取，请换一张或重新上传", failure.message)
             assertFalse("图片资源故障不得触发 thinking 参数重试", failure.thinkingParamRejected)
             assertFalse("图片资源故障不得触发直出切思考重试", failure.directModeRejected)
             assertNull("图片资源故障不归因任何参数", failure.rejectedParameter)

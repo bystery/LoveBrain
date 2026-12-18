@@ -71,13 +71,31 @@ class PrivateMediaStore(
             throw MediaImportException("图片超过 4MB 大小限制，无法保存。")
         }
         return importFile {
-            val compressed = compressChatImage(jpegOrPngBytes)
-            val key = PrivateMediaKey.chatMedia("jpg")
-            write(key, CHAT_IMAGE_LIMIT) { stream ->
-                stream.write(compressed)
-            }
-            key
+            writeCompressedChatImage(jpegOrPngBytes, AndroidChatImageCodec)
         }
+    }
+
+    internal fun saveChatImageBytesWithCodec(
+        jpegOrPngBytes: ByteArray,
+        codec: ChatImageCodec = AndroidChatImageCodec
+    ): String {
+        if (jpegOrPngBytes.isEmpty()) throw MediaImportException("图片数据为空，无法保存。")
+        if (jpegOrPngBytes.size > CHAT_IMAGE_LIMIT) {
+            throw MediaImportException("图片超过 4MB 大小限制，无法保存。")
+        }
+        return writeCompressedChatImage(jpegOrPngBytes, codec)
+    }
+
+    private fun writeCompressedChatImage(
+        jpegOrPngBytes: ByteArray,
+        codec: ChatImageCodec
+    ): String {
+        val compressed = compressChatImage(jpegOrPngBytes, codec)
+        val key = PrivateMediaKey.chatMedia("jpg")
+        write(key, CHAT_IMAGE_LIMIT) { stream ->
+            stream.write(compressed)
+        }
+        return key
     }
 
     override fun openAvatar(key: String): InputStream? {
@@ -365,6 +383,7 @@ class PrivateMediaStore(
             if (bytes.size > CHAT_IMAGE_LIMIT) {
                 throw MediaImportException("图片超过 4MB 大小限制，无法保存。")
             }
+            if (isNormalizedJpeg(bytes, codec)) return bytes
             val bitmap = try {
                 decodeChatBitmap(bytes, codec)
             } catch (e: IOException) {
@@ -377,6 +396,25 @@ class PrivateMediaStore(
             } finally {
                 bitmap.recycle()
             }
+        }
+
+        /**
+         * 判断输入是否已是规范化 JPEG（0xFF 0xD8 魔数、<= 4MB、尺寸合法且长边 <= 1280px、
+         * EXIF 方向无需旋转），满足条件时直接透传落盘以跳过二次全量解码与有损重编码。
+         */
+        internal fun isNormalizedJpeg(
+            bytes: ByteArray,
+            codec: ChatImageCodec = AndroidChatImageCodec
+        ): Boolean {
+            if (bytes.size < 2 || bytes.size > CHAT_IMAGE_LIMIT) return false
+            if (bytes[0] != 0xFF.toByte() || bytes[1] != 0xD8.toByte()) return false
+            val bounds = codec.probeBounds(bytes) ?: return false
+            if (bounds.width <= 0 || bounds.height <= 0) return false
+            if (maxOf(bounds.width, bounds.height) > CHAT_IMAGE_MAX_EDGE) return false
+            val headerSize = minOf(bytes.size, EXIF_HEADER_BYTES)
+            val orientation = readJpegExifOrientation(bytes, headerSize)
+            return orientation == ExifInterface.ORIENTATION_UNDEFINED ||
+                orientation == ExifInterface.ORIENTATION_NORMAL
         }
 
         private fun decodeChatBitmap(bytes: ByteArray, codec: ChatImageCodec): Bitmap? {
@@ -427,6 +465,21 @@ class PrivateMediaStore(
             }
         }
 
+        private fun readJpegExifOrientation(header: ByteArray, headerSize: Int): Int {
+            if (headerSize < 2 || header[0] != 0xFF.toByte() || header[1] != 0xD8.toByte()) {
+                return ExifInterface.ORIENTATION_UNDEFINED
+            }
+            return try {
+                val exif = ExifInterface(ByteArrayInputStream(header, 0, headerSize))
+                exif.getAttributeInt(
+                    ExifInterface.TAG_ORIENTATION,
+                    ExifInterface.ORIENTATION_UNDEFINED
+                )
+            } catch (_: IOException) {
+                ExifInterface.ORIENTATION_UNDEFINED
+            }
+        }
+
         private fun readOrientationDegrees(
             header: ByteArray,
             headerSize: Int,
@@ -451,7 +504,7 @@ class PrivateMediaStore(
                     ExifInterface.ORIENTATION_NORMAL -> 0
                     else -> fallback
                 }
-            } catch (_: Throwable) {
+            } catch (_: IOException) {
                 fallback
             }
         }

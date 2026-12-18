@@ -50,7 +50,6 @@ import kotlinx.coroutines.flow.flow
 import kotlinx.coroutines.flow.flowOf
 import kotlinx.coroutines.flow.map
 import kotlinx.serialization.encodeToString
-import kotlinx.serialization.json.Json
 import java.time.Instant
 import java.time.LocalDate
 import java.time.ZoneId
@@ -347,5 +346,5 @@ class RoomGenerationAndUsageRepository(
         toRoomEntity(defaultPersonLabel)
 
     private suspend fun safeCommit(block: suspend () -> Unit): CommitResult =
-        safeRoomCommit("存储失败，请重试", block)
+        safeRoomCommit("存储失败，请重试", block = block)
 }

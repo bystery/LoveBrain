@@ -28,6 +28,8 @@ import com.lovebrain.app.model.PersonDetail
 import com.lovebrain.app.model.PersonDraft
 import com.lovebrain.app.model.PersonId
 import com.lovebrain.app.model.UserProfile
+import com.lovebrain.app.util.L
+import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Job
 import kotlinx.coroutines.flow.MutableSharedFlow
@@ -41,6 +43,37 @@ import kotlinx.coroutines.flow.update
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.sync.Mutex
 import kotlinx.coroutines.sync.withLock
+import java.io.IOException
+
+/** 备份导入预览（由 [KnowledgeViewModel] 持有，配置变更/屏幕旋转时不丢失）。 */
+data class BackupPreview(
+    val source: String,
+    val envelope: KnowledgeExportEnvelope,
+    val personId: PersonId?
+)
+
+/**
+ * 导出/预览/导入在 [KnowledgeViewModel.viewModelScope] 中运行的状态快照：
+ * 屏幕旋转或重组不取消写盘协程，也不丢失进度、预览与错误提示。
+ */
+data class BackupTransferState(
+    val stage: TransferStage? = null,
+    val exportPending: Boolean = false,
+    val preview: BackupPreview? = null,
+    val error: String? = null,
+    val completedExport: Boolean = false,
+    val completedImport: Boolean = false
+)
+
+private val TRANSFER_CJK_REGEX = Regex("""[\u4E00-\u9FFF]""")
+
+private fun isUserFacingTransferMessage(message: String?): Boolean {
+    val trimmed = message?.trim() ?: return false
+    return trimmed.isNotEmpty() &&
+        !trimmed.contains('\n') &&
+        !trimmed.contains('\r') &&
+        TRANSFER_CJK_REGEX.containsMatchIn(trimmed)
+}
 
 /**
  * 知识库双视图（列表 / 人物详情 3 Tab）与编辑/导入导出 ViewModel。
@@ -65,12 +98,17 @@ class KnowledgeViewModel(
     private val _effects = MutableSharedFlow<KnowledgeEffect>(extraBufferCapacity = 16)
     val effects: SharedFlow<KnowledgeEffect> = _effects.asSharedFlow()
 
+    private val _transferState = MutableStateFlow(BackupTransferState())
+    val transferState: StateFlow<BackupTransferState> = _transferState.asStateFlow()
+
     private var detailJob: Job? = null
     private var detailRequestId = 0L
     private var editorOpenRequestId: Long = 0L
     private val personWrites = Mutex()
     private var catalogRequestId = 0L
     private val catalogRequestIds = mutableMapOf<Pair<PersonId, CatalogKind>, Long>()
+    private var transferJob: Job? = null
+    private var transferRequestId = 0L
 
     init {
         selfProfile = MutableStateFlow<UserProfile?>(null).also { flow ->
@@ -206,13 +244,215 @@ class KnowledgeViewModel(
         }
     }
 
-    suspend fun exportBackup(target: String, personId: PersonId?) =
-        archive.exportTo(target, personId?.let(::listOf))
+    fun beginExportPicker() {
+        if (transferJob?.isActive == true || _transferState.value.stage != null) return
+        _transferState.update {
+            it.copy(
+                stage = TransferStage.EXPORTING,
+                exportPending = true,
+                error = null,
+                completedExport = false,
+                completedImport = false
+            )
+        }
+    }
 
-    suspend fun previewBackup(source: String) = archive.preview(source)
+    fun cancelPendingExport() {
+        if (_transferState.value.exportPending) {
+            _transferState.update {
+                it.copy(
+                    stage = null,
+                    exportPending = false
+                )
+            }
+        }
+    }
 
-    suspend fun importBackup(source: String, preview: KnowledgeExportEnvelope) =
-        personWrites.withLock { archive.importFrom(source, preview) }
+    fun startExportBackup(targetUri: String, personId: PersonId?) {
+        if (transferJob?.isActive == true) return
+        val requestId = ++transferRequestId
+        _transferState.update {
+            it.copy(
+                stage = TransferStage.EXPORTING,
+                exportPending = false,
+                error = null,
+                completedExport = false,
+                completedImport = false
+            )
+        }
+        transferJob = viewModelScope.launch {
+            val errorMessage = runTransferIo(
+                op = "export",
+                fallbackError = "导出失败，请换个位置重试。",
+                ioFallbackError = "导出失败，请检查存储空间或更换位置重试。"
+            ) {
+                archive.exportTo(targetUri, personId?.let(::listOf))
+            }
+            if (requestId != transferRequestId) return@launch
+            _transferState.update { state ->
+                if (errorMessage == null) {
+                    state.copy(
+                        stage = null,
+                        exportPending = false,
+                        error = null,
+                        completedExport = true
+                    )
+                } else {
+                    state.copy(
+                        stage = null,
+                        exportPending = false,
+                        error = errorMessage
+                    )
+                }
+            }
+        }
+    }
+
+    fun beginImportPicker() {
+        if (transferJob?.isActive == true || _transferState.value.stage != null) return
+        _transferState.update {
+            it.copy(
+                stage = TransferStage.READING,
+                exportPending = false,
+                preview = null,
+                error = null,
+                completedExport = false,
+                completedImport = false
+            )
+        }
+    }
+
+    fun cancelPendingImport() {
+        val current = _transferState.value
+        if (!current.exportPending &&
+            current.stage == TransferStage.READING &&
+            current.preview == null &&
+            transferJob?.isActive != true
+        ) {
+            _transferState.update { it.copy(stage = null) }
+        }
+    }
+
+    fun startPreviewBackup(sourceUri: String, personId: PersonId?) {
+        val requestId = ++transferRequestId
+        transferJob?.cancel()
+        _transferState.update {
+            it.copy(
+                stage = TransferStage.READING,
+                exportPending = false,
+                preview = null,
+                error = null,
+                completedExport = false,
+                completedImport = false
+            )
+        }
+        transferJob = viewModelScope.launch {
+            var loaded: BackupPreview? = null
+            val errorMessage = runTransferIo(
+                op = "preview",
+                fallbackError = "无法读取备份。",
+                ioFallbackError = "无法读取备份文件，请确认文件完整且有访问权限。"
+            ) {
+                val envelope = archive.preview(sourceUri)
+                loaded = BackupPreview(source = sourceUri, envelope = envelope, personId = personId)
+            }
+            if (requestId != transferRequestId) return@launch
+            _transferState.update { state ->
+                if (errorMessage == null && loaded != null) {
+                    state.copy(
+                        stage = null,
+                        preview = loaded,
+                        error = null
+                    )
+                } else {
+                    state.copy(
+                        stage = null,
+                        preview = null,
+                        error = errorMessage ?: "无法读取备份。"
+                    )
+                }
+            }
+        }
+    }
+
+    fun startImportBackup() {
+        val current = _transferState.value.preview ?: return
+        if (transferJob?.isActive == true) return
+        val requestId = ++transferRequestId
+        _transferState.update {
+            it.copy(
+                stage = TransferStage.IMPORTING,
+                exportPending = false,
+                error = null,
+                completedExport = false,
+                completedImport = false
+            )
+        }
+        transferJob = viewModelScope.launch {
+            var failureMessage: String? = null
+            var unexpectedError: String? = null
+            try {
+                when (val result = personWrites.withLock { archive.importFrom(current.source, current.envelope) }) {
+                    CommitResult.Success -> Unit
+                    is CommitResult.Failure -> failureMessage = result.message
+                }
+            } catch (e: CancellationException) {
+                throw e
+            } catch (e: IOException) {
+                unexpectedError = e.message?.takeIf(::isUserFacingTransferMessage) ?: "导入失败。"
+            } catch (e: Exception) {
+                L.w("backup transfer failed op=import cause=${e.javaClass.simpleName}")
+                unexpectedError = "导入失败。"
+            }
+            if (requestId != transferRequestId) return@launch
+            val finalError = unexpectedError ?: failureMessage
+            _transferState.update { state ->
+                if (finalError == null) {
+                    state.copy(
+                        stage = null,
+                        preview = null,
+                        error = null,
+                        completedImport = true
+                    )
+                } else {
+                    state.copy(
+                        stage = null,
+                        error = finalError
+                    )
+                }
+            }
+        }
+    }
+
+    fun clearTransferPreview() {
+        if (_transferState.value.stage == TransferStage.IMPORTING) return
+        _transferState.update { it.copy(preview = null, error = null) }
+    }
+
+    fun resetTransferState() {
+        val current = _transferState.value
+        if (!current.exportPending && current.stage != null) return
+        transferRequestId++
+        if (current.exportPending) transferJob?.cancel()
+        _transferState.value = BackupTransferState()
+    }
+
+    private suspend fun runTransferIo(
+        op: String,
+        fallbackError: String,
+        ioFallbackError: String,
+        block: suspend () -> Unit
+    ): String? = try {
+        block()
+        null
+    } catch (e: CancellationException) {
+        throw e
+    } catch (e: IOException) {
+        e.message?.takeIf(::isUserFacingTransferMessage) ?: ioFallbackError
+    } catch (e: Exception) {
+        L.w("backup transfer failed op=$op cause=${e.javaClass.simpleName}")
+        fallbackError
+    }
 
     private fun saveForm(
         requestId: String,

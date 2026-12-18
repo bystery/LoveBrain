@@ -38,7 +38,6 @@ internal class ApiUsageTracker(private val securePrefs: SecurePrefs) {
         restoreStats()
     }
 
-    /** 从持久化存储恢复统计数据 */
     fun restoreStats() {
         securePrefs.loadApiStats()?.let { json ->
             runCatching {
@@ -57,14 +56,12 @@ internal class ApiUsageTracker(private val securePrefs: SecurePrefs) {
         }
     }
 
-    /** 持久化统计数据 */
     private fun persistStats() {
         val s = _stats.value
         val json = """{"totalRequests":${s.totalRequests},"successCount":${s.successCount},"failCount":${s.failCount},"totalPromptTokens":${s.totalPromptTokens},"totalCompletionTokens":${s.totalCompletionTokens},"totalCacheHitTokens":${s.totalCacheHitTokens},"totalCacheMissTokens":${s.totalCacheMissTokens}}"""
         securePrefs.saveApiStats(json)
     }
 
-    /** 刷新统计快照 */
     private fun refreshStats() {
         _stats.value = ApiStats(
             totalRequests = _totalRequests.get(),
@@ -134,7 +131,6 @@ internal class ApiUsageTracker(private val securePrefs: SecurePrefs) {
         val miss = usage.intOrZero("prompt_cache_miss_tokens")
         val prompt = usage.intOrZero("prompt_tokens")
         val completion = usage.intOrZero("completion_tokens")
-        // 更新统计计数器
         _totalPromptTokens.addAndGet(prompt.toLong())
         _totalCompletionTokens.addAndGet(completion.toLong())
         _totalCacheHitTokens.addAndGet(hit.toLong())

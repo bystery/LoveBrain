@@ -70,8 +70,7 @@ class HomeViewModelCaptureAndProfileDiagnosticsTest {
         var diag = CaptureRuntimeDiagnostics(
             isServiceRunning = false,
             lastRejectReason = "secure_window",
-            lastRejectUptimeMs = 12_345L,
-            serviceDownDropCount = 2
+            lastRejectUptimeMs = 12_345L
         )
         val runtime = mockk<CaptureRuntimePort> {
             every { diagnostics() } answers { diag }
@@ -103,13 +102,12 @@ class HomeViewModelCaptureAndProfileDiagnosticsTest {
     }
 
     @Test
-    fun `buildProfileDiagnosticsRows formats service, permission, compatibility, reject reason, time and drops`() {
+    fun `buildProfileDiagnosticsRows formats service, permission, compatibility, reject reason and time`() {
         val snapshot = ProfileDiagnosticsSnapshot(
             diagnostics = CaptureRuntimeDiagnostics(
                 isServiceRunning = true,
                 lastRejectReason = "secure_window",
-                lastRejectUptimeMs = 100_000L,
-                serviceDownDropCount = 3
+                lastRejectUptimeMs = 100_000L
             ),
             permissions = PermissionSnapshot(overlayGranted = true, accessibilityGranted = true),
             supportsScreenshotCapture = true,
@@ -121,7 +119,6 @@ class HomeViewModelCaptureAndProfileDiagnosticsTest {
             compatLabel = "系统兼容检测",
             rejectReasonLabel = "最近拒截原因",
             rejectTimeLabel = "最近拒截时间",
-            droppedLabel = "悬浮窗未启动丢弃",
             unknownText = "—",
             yesText = "是",
             noText = "否",
@@ -136,8 +133,7 @@ class HomeViewModelCaptureAndProfileDiagnosticsTest {
                 "无障碍系统授权" to "是",
                 "系统兼容检测" to "支持（Android 34）",
                 "最近拒截原因" to "secure_window",
-                "最近拒截时间" to "2 分钟前",
-                "悬浮窗未启动丢弃" to "3"
+                "最近拒截时间" to "2 分钟前"
             ),
             rows.map { it.label to it.value }
         )
@@ -149,12 +145,12 @@ class HomeViewModelCaptureAndProfileDiagnosticsTest {
             sdkInt = 29
         )
         val unsupportedRows = buildProfileDiagnosticsRows(unsupported, labels, currentUptimeMs = 225_000L)
+        assertEquals(5, unsupportedRows.size)
         assertEquals("否", unsupportedRows[0].value)
         assertEquals("否", unsupportedRows[1].value)
         assertEquals("不支持（Android 29，需 Android 11+）", unsupportedRows[2].value)
         assertEquals("—", unsupportedRows[3].value)
         assertEquals("—", unsupportedRows[4].value)
-        assertEquals("0", unsupportedRows[5].value)
     }
 
     @Test

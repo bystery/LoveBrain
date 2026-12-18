@@ -66,7 +66,6 @@ private fun launchFace(state: HomeUiState): LaunchFace {
         is AssistantState.Blocked -> when (assistant.reason) {
             AssistantBlocker.OVERLAY_PERMISSION -> LaunchFace(stringResource(R.string.home7_launch), stringResource(R.string.home7_hint_overlay), Spec.Lamp.GRAY)
             AssistantBlocker.SERVICE_FAILURE -> LaunchFace(stringResource(R.string.home7_launch), stringResource(R.string.home7_status_idle), Spec.Lamp.GRAY)
-            AssistantBlocker.PROVIDER_CONFIGURATION -> LaunchFace(stringResource(R.string.home7_launch), needsSetup, Spec.Lamp.AMBER)
         }
     }
 }

@@ -2,6 +2,7 @@ package com.lovebrain.app.data
 
 import com.lovebrain.app.model.InlineImageAttachment
 import com.lovebrain.app.model.ProviderFailure
+import com.lovebrain.app.model.ProviderFailureException
 import com.lovebrain.app.model.ProviderRequestConfig
 import com.lovebrain.app.model.ReplyFailureKind
 import com.lovebrain.app.util.L
@@ -17,6 +18,7 @@ import kotlinx.serialization.json.jsonObject
 import kotlinx.serialization.json.jsonPrimitive
 import kotlinx.serialization.json.put
 import kotlinx.serialization.json.putJsonObject
+import okhttp3.HttpUrl.Companion.toHttpUrl
 import okhttp3.MediaType.Companion.toMediaType
 import okhttp3.Request
 import okhttp3.RequestBody.Companion.toRequestBody
@@ -46,6 +48,9 @@ internal object OpenAiChatWire {
 
     /** HTTP 413 的用户话术：kind 仍是 ContextTooLong，但点明是图片体积而非对话条数 */
     private const val PAYLOAD_TOO_LARGE_MESSAGE = "图片或内容过大，请减少截图张数或压缩后再试"
+
+    /** 图片资源本身无法被模型读取时的用户话术 */
+    private const val IMAGE_ASSET_FAULT_MESSAGE = "图片无法被模型读取，请换一张或重新上传"
 
     /** 流式 finish_reason == "length" 截断的用户话术：kind 仍是 ContextTooLong，但点明是输出截断 */
     internal const val STREAM_LENGTH_TRUNCATED_MESSAGE = "生成内容过长被截断，请减少截图数量或重试"
@@ -289,14 +294,33 @@ internal object OpenAiChatWire {
     /**
      * 一个 Bearer 鉴权的 POST JSON 请求。
      * 连接探测走这条（那次还没有 config 快照），正式生成走 [buildRequest]。
+     *
+     * OkHttp 在 URL 或 Header 含非法字符/换行时会抛 `IllegalArgumentException` 且把明文 Header 值
+     * （即 API Key 原文）拼进异常 message；此处统一拦截并翻译为脱敏的 [ProviderFailureException]，绝不泄露明文 Key。
      */
-    fun buildBearerRequest(url: String, apiKey: String, body: String): Request =
-        Request.Builder()
-            .url(url)
-            .header("Authorization", "Bearer $apiKey")
-            .header("Content-Type", "application/json")
-            .post(body.toRequestBody(JSON_MEDIA_TYPE))
-            .build()
+    fun buildBearerRequest(url: String, apiKey: String, body: String): Request {
+        val parsedUrl = try {
+            url.toHttpUrl()
+        } catch (e: IllegalArgumentException) {
+            L.w("buildBearerRequest rejected reason=invalid_url cause=${e.javaClass.simpleName}")
+            throw ProviderFailureException(ProviderFailure(ReplyFailureKind.InvalidAddress))
+        }
+        if (apiKey.isBlank() || apiKey.any { it.code < 0x20 || it.code >= 0x7F }) {
+            L.w("buildBearerRequest rejected reason=invalid_api_key_header")
+            throw ProviderFailureException(ProviderFailure(ReplyFailureKind.Auth))
+        }
+        return try {
+            Request.Builder()
+                .url(parsedUrl)
+                .header("Authorization", "Bearer $apiKey")
+                .header("Content-Type", "application/json")
+                .post(body.toRequestBody(JSON_MEDIA_TYPE))
+                .build()
+        } catch (e: IllegalArgumentException) {
+            L.w("buildBearerRequest rejected reason=invalid_request cause=${e.javaClass.simpleName}")
+            throw ProviderFailureException(ProviderFailure(ReplyFailureKind.InvalidAddress))
+        }
+    }
 
     /**
      * 连通性探测用的极小请求体：一句 "hi"、8 个 token 上限。
@@ -417,11 +441,27 @@ internal object OpenAiChatWire {
     )
 
     /**
-     * 英文话术：只认「模型/端点不支持图片输入」与「纯文本模型拒收 content 数组」两类。
-     * 图片自身的下载失败、过大、损坏、解码失败一律不在此列，交给通用分类。
+     * 英文话术：只认「模型/端点不支持图片输入」与「纯文本模型拒收 content 数组 / 视觉字段」两类。
+     * 图片自身的下载失败、过大、损坏、解码失败一律不在此列，交给图片资源故障与通用分类。
      */
     private val VISION_UNSUPPORTED_EN_REGEX = Regex(
         """\b(?:does not|doesn't|do not|don't|cannot|can't|not|no)\s+(?:currently\s+)?(?:support|accept)\s+(?:the\s+)?(?:image_url\.url|image_url|images|image|vision|visual|multimodal|multi-modal|multi_modal)(?:\s+(?:inputs?|content|messages?|urls?|attachments?))?\b|\b(?:unsupported|invalid|unrecognized|unexpected|disallowed|unknown)\s+(?:(?:content|variant|value|field|item|part)(?:\s*[:=]\s*['"`]?|\s+['"`]?)?|(?:(?:content|input)\s+)?type\s*[:=]\s*['"`]?)?(?:image_urls|image_url|input_image|vision(?:\s+input)?|multimodal(?:\s+input)?)\b|\b(?:image_urls|image_url|images|image|vision|visual|multimodal|multi-modal|multi_modal)\s+(?:inputs?\s+|content\s+|understanding\s+|messages?\s+|urls?\s+)?(?:is|are)\s+(?:not supported|not allowed|disabled|not enabled)\b|\b(?:image_url\s+is\s+only\s+supported\s+by\s+vision\s+models|only\s+supported\s+(?:by|for|on)\s+vision\s+models|no\s+endpoints?\s+found\s+that\s+support\s+(?:images|image|vision|multimodal))\b|\b(?:text[- ]only|non[- ]vision|non[- ]multimodal)\s+(?:model|models|endpoint)\b|\b(?:messages\[\d+\]\.content|messages\.\d+\.content)(?:\[\d+\])?['"`]?\s*(?::|(?:must be a string|should be a string|input should be a valid string)\b)|\bmessages\[\d+\]\s*:\s*content:\s*invalid type:\s*sequence,\s*expected a string\b|\bcontent:\s*invalid type:\s*sequence,\s*expected a string\b"""
+    )
+
+    /**
+     * 400/422 报错明确指向视觉字段（`image_url` / `input_image` 或 `messages[...].content` 多模态数组类型拒收）。
+     * 这类 schema/字段拒收即使措辞未出现 "unsupported"，也属于当前模型/接口不支持视觉输入，绝不落入 `ParamUnsupported`。
+     */
+    private val VISION_FIELD_TARGET_REGEX = Regex(
+        """\b(?:image_urls|image_url|input_image)\b|\b(?:messages\[\d+\]\.content|messages\.\d+\.content)(?:\[\d+\])?\b"""
+    )
+
+    /**
+     * 400/422 明确指向视觉字段时的排除词：仅排除鉴权/余额/限流/安全过滤、生图接口及图片资源本身格式/体积/下载故障，
+     * 允许 "extra inputs are not permitted" / "unrecognized request argument" / "unknown parameter" 命中视觉不支持。
+     */
+    private val VISION_FIELD_NON_VISION_FAULT_REGEX = Regex(
+        """(?:\b(?:invalid|unsupported|corrupted?|corrupt)\s+image(?:_(?:url|format|data|type|input))?\b|\b(?:download|fetch|retrieve)\s+(?:the\s+)?image\b|\bimage\s+(?:download|fetch|parsing|decoding)\s+(?:failed|timed\s+out|error)\b|\b(?:decode|parse|process|read)\s+(?:the\s+)?image\b|\bnot\s+a\s+valid\s+image\b|\b(?:max(?:imum)?\s+(?:image\s+)?(?:size|pixels|dimension)|file\s+too\s+large|payload\s+too\s+large|request\s+entity\s+too\s+large)\b|\b(?:invalid\s+api\s+key|authentication|unauthorized|forbidden|insufficient\s+balance|insufficient_balance|quota|billing|rate\s+limit|too\s+many\s+requests|content_filter|content\s+filter|image\s+generation|image_generation|images/generations)\b)"""
     )
 
     private val VISION_UNSUPPORTED_ZH_REGEX = Regex(
@@ -436,24 +476,27 @@ internal object OpenAiChatWire {
         """(?:invalid_image(?:_url|_format|_data|_type|_input)?|unsupported_image(?:_url|_format|_type|_input)?|failed\s+to\s+(?:download|fetch|retrieve)\s+(?:the\s+)?image|image\s+(?:download|fetch)\s+(?:failed|timed\s+out|error)|could\s+not\s+(?:download|fetch)\s+image|download\s+image\s+(?:failed|error)|image\s+(?:is\s+|was\s+)?(?:too\s+(?:large|big)|exceeds|larger\s+than)|max(?:imum)?\s+(?:image\s+)?(?:size|pixels|dimension)|file\s+too\s+large|payload\s+too\s+large|request\s+entity\s+too\s+large|invalid\s+image\s+(?:url|data|format|file)|unsupported\s+image\s+(?:format|type)|image\s+(?:format|type)\s+(?:is\s+)?(?:not\s+supported|unsupported)|could\s+not\s+(?:process|parse|decode|read)\s+image|image\s+(?:could\s+not\s+be\s+(?:decoded|parsed|processed)|parsing\s+failed|decoding\s+failed|is\s+(?:corrupt|damaged|broken))|unable\s+to\s+(?:process|decode|parse)\s+(?:the\s+)?image|not\s+a\s+valid\s+image|corrupted?\s+image|下载图片失败|获取图片失败|拉取图片失败|图片下载超时|图片?(?:格式|类型)(?:不支持|错误|有误)|不支持的图片(?:格式|类型)|图片?(?:过大|太大|超限|超过(?:了)?(?:大小|体积|尺寸)限制)|(?:大小|体积)超过限制的图片|图片?(?:损坏|解析失败|解码失败|无法解析|无法解码|无法识别|不是有效的图片))"""
     )
 
+    private fun isVisionCandidateCode(code: Int): Boolean =
+        code == 0 || code == 400 || code == 403 || code == 404 || code == 422
+
     /**
      * 是否「图片资源本身出了问题」（下载失败 / 过大 / 损坏 / 格式或解码失败）。
      * 与 [isVisionUnsupportedError] 共用同一组候选码：413 与 5xx 各有归宿，不走这里。
      */
-    private fun isImageAssetFault(s: String, code: Int): Boolean {
-        val isVisionCandidateCode = code == 0 || code == 400 || code == 422 || code == 403
-        return isVisionCandidateCode && IMAGE_ASSET_FAULT_REGEX.containsMatchIn(s)
-    }
+    private fun isImageAssetFault(s: String, code: Int): Boolean =
+        isVisionCandidateCode(code) && IMAGE_ASSET_FAULT_REGEX.containsMatchIn(s)
 
     /**
      * 是否「当前模型/端点不支持图片输入」。
      *
-     * 先剔图片资源故障（坏图、过大、下载失败）——真多模态模型遇坏图也回这些，不能误报成不支持视觉；
-     * 再按码表与话术判「模型不支持」。`code=0` 是流式 onFailure / 异常文本的唯一通道，予以保留。
+     * - 纳入 404（如 OpenRouter 对纯文本模型传图返回 404 + "No endpoints found that support image input"）；
+     * - 仍前置保留 [isImageAssetFault] 与鉴权/配额/限流排除；
+     * - 400/422 明确指向视觉字段（`image_url` / `input_image` / `messages[...].content` 类型拒收）时，
+     *   即使措辞为 `Unknown parameter` / `Unrecognized request argument` / `Extra inputs are not permitted`，
+     *   也归类为 [ReplyFailureKind.VisionUnsupported]，绝不落入 `ParamUnsupported`。
      */
     private fun isVisionUnsupportedError(s: String, code: Int): Boolean {
-        val isVisionCandidateCode = code == 0 || code == 400 || code == 422 || code == 403
-        if (!isVisionCandidateCode) return false
+        if (!isVisionCandidateCode(code)) return false
         if (isImageAssetFault(s, code)) return false
 
         // 排除鉴权/余额/限流/安全过滤与生图接口等非视觉输入理解的误判
@@ -475,10 +518,25 @@ internal object OpenAiChatWire {
                 s.contains("image_generation") ||
                 s.contains("images/generations")
         if (hasNonVisionProtocolError) return false
-        return VISION_ERROR_CODE_REGEX.containsMatchIn(s) ||
+        if (code == 404 && s.contains("model not found")) return false
+
+        if (VISION_ERROR_CODE_REGEX.containsMatchIn(s) ||
             VISION_UNSUPPORTED_EN_REGEX.containsMatchIn(s) ||
             VISION_UNSUPPORTED_ZH_REGEX.containsMatchIn(s)
+        ) {
+            return true
+        }
+
+        val isBadRequestCode = code == 400 || code == 422
+        return isBadRequestCode &&
+            VISION_FIELD_TARGET_REGEX.containsMatchIn(s) &&
+            !VISION_FIELD_NON_VISION_FAULT_REGEX.containsMatchIn(s)
     }
+
+    private val ENABLE_THINKING_REGEX = Regex("""\benable_thinking\b""")
+    private val REASONING_EFFORT_REGEX = Regex("""\breasoning_effort\b""")
+    private val THINKING_REGEX = Regex("""\bthinking\b""")
+    private val REASONING_REGEX = Regex("""\breasoning\b""")
 
     internal fun classifyApiError(raw: String, code: Int = 0): ProviderFailure {
         val s = raw.lowercase()
@@ -494,9 +552,9 @@ internal object OpenAiChatWire {
         // 必须先于参数拒收分支短路，否则报文里的 "unsupported"/"invalid" 会被当成参数拒收，
         // 触发 thinking 降级把同一包坏图整包重传
         if (isImageAssetFault(s, code)) {
-            val kind = ReplyFailureKind.Unknown(raw.take(200))
+            val kind = ReplyFailureKind.Unknown(null)
             L.w("provider error classified: code=$code kind=image_asset_fault bodyLen=$bodyLen")
-            return ProviderFailure(kind)
+            return ProviderFailure(kind, IMAGE_ASSET_FAULT_MESSAGE)
         }
         // 413 Payload Too Large：图片或上下文超出供应商请求体上限。必须先于参数拒收分支短路——
         // 报文常带 "unsupported"/"too large" 字样，落进 ParamUnsupported 会触发 thinking 降级把整包大图重传
@@ -505,43 +563,37 @@ internal object OpenAiChatWire {
             return ProviderFailure(ReplyFailureKind.ContextTooLong, PAYLOAD_TOO_LARGE_MESSAGE)
         }
         val field = when {
-            s.contains("enable_thinking") -> "enable_thinking"
-            s.contains("reasoning_effort") -> "reasoning_effort"
-            s.contains("thinking") -> "thinking"
-            s.contains("reasoning") -> "reasoning"
+            ENABLE_THINKING_REGEX.containsMatchIn(s) -> "enable_thinking"
+            REASONING_EFFORT_REGEX.containsMatchIn(s) -> "reasoning_effort"
+            THINKING_REGEX.containsMatchIn(s) -> "thinking"
+            REASONING_REGEX.containsMatchIn(s) -> "reasoning"
             else -> null
         }
         val mentionsThinkingOrDirect =
             field != null || s.contains("direct mode") || s.contains("思考") || s.contains("直出")
-        val hasParamRejectPhrase =
-            s.contains("unknown parameter") ||
-            s.contains("unsupported") ||
-            s.contains("invalid field") ||
-            s.contains("invalid parameter") ||
-            s.contains("unrecognized request argument") ||
-            s.contains("extra inputs are not permitted")
         val isHardProtocolFailureCode =
             code == 401 || code == 402 || code == 403 || code == 429 || code in 500..599
         val isBadRequestCode = code == 400 || code == 422
 
-        // 参数 / 思考与直出模式不兼容族 → 交由 shouldRetryNextShape 决定切换思考格式或自动切直出/切思考
-        if (!isHardProtocolFailureCode && (hasParamRejectPhrase || (isBadRequestCode && mentionsThinkingOrDirect))) {
+        // 收紧 ParamUnsupported：仅限 400/422 且报错明确提及 thinking 族字段或思考模式开关要求，
+        // 避免 "Unsupported model" / "does not support temperature" 触发 5 轮无效重试并吞掉真实错误
+        if (isBadRequestCode && mentionsThinkingOrDirect) {
             // 明确拒收未定义入参（并非要求开启思考），直出模式切入思考无意义
             val rejectsUnknownField =
                 s.contains("unknown parameter") ||
-                s.contains("unrecognized request argument") ||
-                s.contains("extra inputs are not permitted")
+                    s.contains("unrecognized request argument") ||
+                    s.contains("extra inputs are not permitted")
             // 仅表达“不支持思考”而非“不支持非思考/需要开启思考/禁止关闭”时，不从直出切入思考
             val rejectsThinkingOnly =
                 (s.contains("not supported") || s.contains("unsupported")) &&
-                !s.contains("non-thinking") &&
-                !s.contains("non_thinking") &&
-                !s.contains("direct") &&
-                !s.contains("disable") &&
-                !s.contains("required") &&
-                !s.contains("must") &&
-                !s.contains("only")
-            val directModeRejected = mentionsThinkingOrDirect && !rejectsUnknownField && !rejectsThinkingOnly
+                    !s.contains("non-thinking") &&
+                    !s.contains("non_thinking") &&
+                    !s.contains("direct") &&
+                    !s.contains("disable") &&
+                    !s.contains("required") &&
+                    !s.contains("must") &&
+                    !s.contains("only")
+            val directModeRejected = !rejectsUnknownField && !rejectsThinkingOnly
             L.w("provider error classified: code=$code kind=ParamUnsupported field=${field ?: "none"} directRejected=$directModeRejected bodyLen=$bodyLen")
             return ProviderFailure(
                 kind = ReplyFailureKind.ParamUnsupported,
@@ -562,7 +614,9 @@ internal object OpenAiChatWire {
             s.contains("context_length") || s.contains("context length") ||
                 s.contains("too long") || s.contains("max_tokens") ||
                 s.contains("\"finish_reason\":\"length\"") ||
-                s.contains("\"finish_reason\": \"length\"") -> ReplyFailureKind.ContextTooLong
+                s.contains("\"finish_reason\": \"length\"") ||
+                s.contains("\"finish_reason\":\"max_tokens\"") ||
+                s.contains("\"finish_reason\": \"max_tokens\"") -> ReplyFailureKind.ContextTooLong
             s.contains("server is busy") || s.contains("overloaded") ||
                 s.contains("server_error") || code == 503 -> ReplyFailureKind.ServerBusy
             s.contains("timeout") || s.contains("timed out") -> ReplyFailureKind.Timeout
@@ -570,9 +624,9 @@ internal object OpenAiChatWire {
                 s.contains("network is unreachable") -> ReplyFailureKind.Network
             code == 502 -> ReplyFailureKind.ServerBusy
             code in 500..599 -> ReplyFailureKind.ServerBusy
-            else -> ReplyFailureKind.Unknown(raw.take(200))
+            else -> ReplyFailureKind.Unknown(null)
         }
-        // 502 / 其它 5xx 保留原有更具体的话术，其余用 kind 的固定文案
+        // 502 / 其它 5xx 保留原有更具体的话术，其余用 kind 的固定文案（原始英文报文只进脱敏日志，不进 UI）
         val message = when {
             code == 502 && kind == ReplyFailureKind.ServerBusy -> "网关错误，稍后再试"
             code in 500..599 && kind == ReplyFailureKind.ServerBusy &&

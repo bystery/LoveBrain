@@ -68,7 +68,7 @@ sealed interface ProviderEditorState {
     ) : ProviderEditorState
 }
 
-/** 首页及 6 个二级详情页状态（修正 themeId 为强类型 ThemeId，默认 GREEN） */
+/** 首页及 6 个二级详情页状态。 */
 data class HomeUiState(
     val page: HomePage = HomePage.OVERVIEW,
     val assistant: AssistantState = AssistantState.Idle,
@@ -118,7 +118,6 @@ sealed interface HomeIntent {
     data object OpenCaptureConfirm : HomeIntent
     /** 确认截屏采集弹层主动作（开启态下同步落盘同意与开启并按需跳无障碍设置；关闭态下落盘并停用服务）。 */
     data object ConfirmCaptureAction : HomeIntent
-    data class AcceptCaptureConsent(val version: Int) : HomeIntent
     data class SelectPerson(val id: PersonId) : HomeIntent
     /** 切换人物页空态里的「去知识库添加」：没有可选人物，直接把用户送到知识库列表。 */
     data object NavigateToKnowledgeList : HomeIntent

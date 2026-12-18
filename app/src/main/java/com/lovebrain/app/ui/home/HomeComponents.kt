@@ -1,9 +1,6 @@
 package com.lovebrain.app.ui.home
 
 import androidx.activity.compose.BackHandler
-import androidx.compose.animation.animateColorAsState
-import androidx.compose.animation.core.animateDpAsState
-import androidx.compose.animation.core.tween
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
 import androidx.compose.foundation.layout.Arrangement
@@ -19,10 +16,8 @@ import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.heightIn
-import androidx.compose.foundation.layout.offset
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
-import androidx.compose.foundation.layout.sizeIn
 import androidx.compose.foundation.layout.statusBars
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.layout.widthIn
@@ -31,14 +26,12 @@ import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.ScrollState
 import androidx.compose.foundation.selection.selectable
 import androidx.compose.foundation.selection.selectableGroup
-import androidx.compose.foundation.selection.toggleable
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material3.Icon
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
-import androidx.compose.runtime.getValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.alpha
@@ -67,11 +60,9 @@ import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
-import com.lovebrain.app.core.designsystem.AppDimens
 import com.lovebrain.app.core.designsystem.LbIcons
 import com.lovebrain.app.core.designsystem.LoveBrainGlass
 import com.lovebrain.app.core.designsystem.LoveBrainHaptics
-import com.lovebrain.app.core.designsystem.LoveBrainMotion
 import com.lovebrain.app.core.designsystem.LoveBrainPalette
 import com.lovebrain.app.core.designsystem.LoveBrainTheme
 import com.lovebrain.app.core.designsystem.LoveBrainType
@@ -137,9 +128,7 @@ object HomeTags {
     const val PERMISSION_SHEET = "home7_permission_sheet"
     const val PROVIDER_FORM = "home7_provider_form"
     const val DELETE_CONFIRM = "home7_delete_confirm"
-    const val CAPTURE_SWITCH = "home7_capture_switch"
     const val CONSENT_PANEL = "home7_consent_panel"
-    const val A11Y_GO = "home7_a11y_go"
     const val TIMEOUT_OPTIONS = "home7_timeout_options"
     const val USAGE_AMOUNT = "home7_usage_amount"
     const val USAGE_SPLIT_REPLY = "home7_usage_split_reply"
@@ -149,8 +138,6 @@ object HomeTags {
     const val PEOPLE_EMPTY_ACTION = "home7_people_empty_action"
     const val THEME_OPTION = "home7_theme_option"
     const val LAUNCH_GUIDE = "home7_launch_guide"
-    const val DIAGNOSTICS_TOGGLE = "home7_diagnostics_toggle"
-    const val CONSENT_REVIEW = "home7_consent_review"
     const val VERIFY_LOADING = "home7_verify_loading"
     const val KEY_FIELD = "home7_key_field"
     const val KEY_TOGGLE = "home7_key_toggle"
@@ -171,7 +158,7 @@ internal fun homeTopInset(): Dp = WindowInsets.statusBars.asPaddingValues().calc
  * 二级页容器：盖满内容区的自绘纸色面板，上沿让出 [HomeSpec.SUBPAGE_TOP] 露出下层封面，
  * 正文可滚动；有页脚时页脚钉在滚动区下方，末尾是 15dp 把手条。
  *
- * 返回键由本层 [BackHandler] 接住；顶栏高度由 `HomeRouteOverlayGestureTest` 以 57dp 定位，改动须同步测试。
+ * 返回键由本层 [BackHandler] 接住，顶栏高度与 [HomeSpec.SUBPAGE_HEADER_HEIGHT] 对齐。
  */
 @Composable
 fun HomeSubPage(
@@ -441,7 +428,7 @@ fun SubCard(
 /**
  * 胶囊标签：[tone] 四档对应默认 / good / warn / active。
  * good / warn 是「浅彩底 + 深字」，不能把同一个饱和色既当底又当字；
- * 具体取值由 [pillColours] 给出，四档在五套主题下文字对比度均 ≥ 4.5:1（HomePresentationTest 逐一实算锁定）。
+ * 具体取值由 [pillColours] 给出，保证各主题下的文字可读对比度。
  */
 enum class TagTone { NEUTRAL, GOOD, WARN, ACTIVE }
 
@@ -472,9 +459,8 @@ internal fun pillColours(tone: TagTone, palette: LoveBrainPalette): PillColours 
  *
  * `warning(#C08435)` 直接当字色在暖底上只有 2.10~2.27:1（纸面本身上也才约 3.0:1），小字号下发虚。
  * 承托是关键：提示条没有自己的不透明底，`warning@14%` 直接叠在首页整页底色 `wall` 上
- * （[HomeSpec.pageBackground]），`wall` 比 paper/card 都深，所以比例必须按 wall 定：
- * 向 dark 调深 60% 在 paper 上勉强过线、在 wall 上只有 3.91~4.13:1；调深 76% 五套主题在 wall 上
- * 实算 4.59~4.95:1，同时保住暖调辨识度。五套主题逐一实算，见 HomePresentationTest。
+ * （[HomeSpec.pageBackground]），`wall` 比 paper/card 都深，所以比例按 wall 定：
+ * 向 dark 调深 76% 兼顾暖调辨识度与可读对比度。
  */
 internal data class HintColours(val ink: Color, val background: Color, val border: Color)
 
@@ -488,13 +474,10 @@ internal fun hintColours(palette: LoveBrainPalette): HintColours {
 }
 
 /**
- * 加密存储降级警示的三色：底 / 标题 / 正文。纯函数，便于对五套主题逐一算对比度。
+ * 加密存储降级警示的三色：底 / 标题 / 正文。纯函数，便于对五套主题校验对比度。
  *
- * 承托是二级页的纸色 `paper`，底色 `error@8%` 叠在其上。`error` 原色在这层自身 8% 的红底上只有
- * 4.23~4.32:1（五套主题全不达标）；标题向 dark 调深 35% 后实算 5.28~5.47:1，仍是红调。
- * 正文必须用 [HomeSpec.stateText] 而不是 `subText`：后者在这层红底上只有 3.08~3.38:1。
- * 这是 11sp 小字，却是「API Key 重启即丢」这条关键信息的唯一载体，所以两行都按 AA 正文要求锁。
- * 五套主题逐一实算，见 HomePresentationTest。
+ * 承托是二级页的纸色 `paper`，底色 `error@8%` 叠在其上；标题向 dark 调深 35% 保持红调对比度，
+ * 正文采用 [HomeSpec.stateText] 保证 11sp 小字在五套主题下清晰可读。
  */
 internal data class StorageDegradedColours(val background: Color, val title: Color, val body: Color, val border: Color)
 
@@ -543,64 +526,6 @@ fun HomeIcon(imageVector: ImageVector, tint: Color, modifier: Modifier = Modifie
     Icon(imageVector = imageVector, contentDescription = null, tint = tint, modifier = modifier)
 }
 
-/** 自绘紧凑开关：视觉保持 37×22dp 胶囊轨道，外层承接 48dp 触控热区与 `toggleable` 语义；切换触发阈值档轻震。 */
-@Composable
-fun HomeSwitch(
-    checked: Boolean,
-    onCheckedChange: () -> Unit,
-    modifier: Modifier = Modifier,
-    enabled: Boolean = true
-) {
-    val palette = LoveBrainTheme.colors
-    val haptics = LocalHapticFeedback.current
-    val track by animateColorAsState(
-        targetValue = if (checked) palette.action else palette.line,
-        animationSpec = tween(LoveBrainMotion.SELECTION_MS, easing = LoveBrainMotion.StandardEasing),
-        label = "switchTrack"
-    )
-    val travel by animateDpAsState(
-        targetValue = if (checked) Spec.SWITCH_TRAVEL else 0.dp,
-        animationSpec = tween(LoveBrainMotion.SELECTION_MS, easing = LoveBrainMotion.StandardEasing),
-        label = "switchTravel"
-    )
-    Box(
-        modifier = modifier
-            .sizeIn(
-                minWidth = AppDimens.TOUCH_TARGET_MIN_DP.dp,
-                minHeight = AppDimens.TOUCH_TARGET_MIN_DP.dp
-            )
-            .loveBrainPress(enabled)
-            .toggleable(
-                value = checked,
-                enabled = enabled,
-                role = Role.Switch,
-                onValueChange = {
-                    LoveBrainHaptics.threshold(haptics)
-                    onCheckedChange()
-                }
-            ),
-        contentAlignment = Alignment.Center
-    ) {
-        Box(
-            modifier = Modifier
-                .size(Spec.SWITCH_WIDTH, Spec.SWITCH_HEIGHT)
-                .clip(CircleShape)
-                .background(track)
-                .border(1.dp, LoveBrainGlass.BorderGlass, CircleShape),
-            contentAlignment = Alignment.CenterStart
-        ) {
-            Box(
-                modifier = Modifier
-                    .padding(start = Spec.SWITCH_THUMB_INSET)
-                    .offset(x = travel)
-                    .size(Spec.SWITCH_THUMB)
-                    .clip(CircleShape)
-                    .background(Spec.ON_ACTION)
-            )
-        }
-    }
-}
-
 /** 自绘单选圈：选中为主题色描边 + 实心内点；独立可点时带统一弹簧按压与切换轻震。 */
 @Composable
 fun HomeRadio(selected: Boolean, modifier: Modifier = Modifier, onClick: (() -> Unit)? = null) {
@@ -631,38 +556,5 @@ fun HomeRadio(selected: Boolean, modifier: Modifier = Modifier, onClick: (() -> 
         contentAlignment = Alignment.Center
     ) {
         if (selected) Box(Modifier.size(7.dp).clip(CircleShape).background(tint))
-    }
-}
-
-/** 自绘复选框：选中为主题色底 + 白勾；独立可点时带统一弹簧按压与切换轻震。 */
-@Composable
-fun HomeCheckBox(checked: Boolean, modifier: Modifier = Modifier, onClick: (() -> Unit)? = null) {
-    val palette = LoveBrainTheme.colors
-    val haptics = LocalHapticFeedback.current
-    Box(
-        modifier = modifier
-            .size(Spec.CHECK_SIZE)
-            .then(
-                if (onClick != null) {
-                    Modifier
-                        .loveBrainPress(true)
-                        .toggleable(
-                            value = checked,
-                            role = Role.Checkbox,
-                            onValueChange = {
-                                LoveBrainHaptics.threshold(haptics)
-                                onClick?.invoke()
-                            }
-                        )
-                } else {
-                    Modifier
-                }
-            )
-            .clip(RoundedCornerShape(5.dp))
-            .background(if (checked) palette.action else palette.card)
-            .border(1.dp, if (checked) palette.action else palette.line, RoundedCornerShape(5.dp)),
-        contentAlignment = Alignment.Center
-    ) {
-        if (checked) HomeIcon(LbIcons.Check, tint = Spec.ON_ACTION, modifier = Modifier.size(11.dp))
     }
 }

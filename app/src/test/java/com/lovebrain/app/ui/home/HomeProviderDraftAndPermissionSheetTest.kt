@@ -66,7 +66,7 @@ import org.junit.Test
 import java.io.File
 
 /**
- * 供应商表单测连（审计问题 1）与悬浮窗权限引导抽屉（审计问题 4）经真实 `HomeViewModel` 验证（纯 JVM）。
+ * 供应商表单测连与悬浮窗权限引导抽屉经真实 `HomeViewModel` 验证（纯 JVM）。
  */
 @OptIn(ExperimentalCoroutinesApi::class)
 class HomeProviderDraftAndPermissionSheetTest {
@@ -166,7 +166,7 @@ class HomeProviderDraftAndPermissionSheetTest {
         viewModel.dispatch(HomeIntent.EditProvider(providerId))
     }
 
-    // ═══════════ 问题 1：表单草稿测连 ═══════════
+    // ═══════════ 表单草稿测连 ═══════════
 
     @Test
     fun `a new provider starts with a complete chat completions endpoint as the default`() {
@@ -559,7 +559,7 @@ class HomeProviderDraftAndPermissionSheetTest {
         assertEquals(ProviderEditorState.Closed, viewModel.uiState.value.providerEditor)
     }
 
-    // ═══════════ 问题 4：权限引导抽屉自消 ═══════════
+    // ═══════════ 权限引导抽屉自消 ═══════════
 
     private fun blockOnOverlayPermission() {
         drain()
@@ -937,6 +937,76 @@ class HomeProviderDraftAndPermissionSheetTest {
             val text = File(root, rel).readText(Charsets.UTF_8)
             assertFalse("$rel 不应再引用 HomePage.CAPTURE", "HomePage.CAPTURE" in text)
             assertFalse("$rel 不应再引用 HomeCapturePage", "HomeCapturePage" in text)
+        }
+    }
+
+    @Test
+    fun `openCaptureConfirm reads live permissions synchronously without waiting for async combine`() {
+        captureSettings.value = CaptureSettings(
+            consentVersion = AppConfig.CAPTURE_DISCLOSURE_VERSION,
+            requestedEnabled = true
+        )
+        permissions.value = PermissionSnapshot(overlayGranted = true, accessibilityGranted = false)
+        drain()
+        assertFalse(viewModel.uiState.value.capture.effectiveEnabled)
+
+        every { assistantService.refreshPermissions() } answers {
+            permissions.value = PermissionSnapshot(overlayGranted = true, accessibilityGranted = true)
+        }
+
+        // 不调用 drain()：验证 openCaptureConfirm 直接读 assistantService.permissions.value 并同步刷新 uiState
+        viewModel.dispatch(HomeIntent.OpenCaptureConfirm)
+
+        assertTrue(viewModel.uiState.value.capture.permissions.accessibilityGranted)
+        assertTrue(viewModel.uiState.value.capture.effectiveEnabled)
+        assertEquals(
+            HomeSheetMode.CaptureConfirm(CaptureConfirmSheetMode.DISABLE),
+            viewModel.uiState.value.activeSheet
+        )
+    }
+
+    @Test
+    fun `openCaptureConfirm observes revoked accessibility synchronously before combine emits`() {
+        captureSettings.value = CaptureSettings(
+            consentVersion = AppConfig.CAPTURE_DISCLOSURE_VERSION,
+            requestedEnabled = true
+        )
+        permissions.value = PermissionSnapshot(overlayGranted = true, accessibilityGranted = true)
+        drain()
+        assertTrue(viewModel.uiState.value.capture.effectiveEnabled)
+
+        every { assistantService.refreshPermissions() } answers {
+            permissions.value = PermissionSnapshot(overlayGranted = true, accessibilityGranted = false)
+        }
+
+        viewModel.dispatch(HomeIntent.OpenCaptureConfirm)
+
+        assertFalse(viewModel.uiState.value.capture.permissions.accessibilityGranted)
+        assertFalse(viewModel.uiState.value.capture.effectiveEnabled)
+        assertEquals(
+            HomeSheetMode.CaptureConfirm(CaptureConfirmSheetMode.ENABLE),
+            viewModel.uiState.value.activeSheet
+        )
+    }
+
+    @Test
+    fun `stale onResume refresh before confirm coroutine runs does not wipe newly confirmed capture request`() {
+        val (effects, stopCollecting) = collectEffects()
+        try {
+            drain()
+            viewModel.dispatch(HomeIntent.OpenCaptureConfirm)
+            drain()
+
+            // 确认开启后不等协程落盘，紧接着触发一次权限仍旧未授权的 onResume 刷新
+            viewModel.dispatch(HomeIntent.ConfirmCaptureAction)
+            viewModel.dispatch(HomeIntent.RefreshPermissions)
+            drain()
+
+            assertEquals(AppConfig.CAPTURE_DISCLOSURE_VERSION, captureSettings.value.consentVersion)
+            assertTrue("已确认的开启请求不得被旧快照覆盖回 false", captureSettings.value.requestedEnabled)
+            assertEquals(1, effects.count { it is HomeEffect.RequestAccessibilityPermission })
+        } finally {
+            stopCollecting()
         }
     }
 }

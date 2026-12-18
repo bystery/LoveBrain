@@ -3,7 +3,6 @@ package com.lovebrain.app.ui.floating
 import androidx.compose.animation.AnimatedContent
 import androidx.compose.animation.AnimatedVisibility
 import androidx.compose.animation.SizeTransform
-import androidx.compose.animation.animateContentSize
 import androidx.compose.animation.core.Animatable
 import androidx.compose.animation.core.animateFloatAsState
 import androidx.compose.animation.core.tween
@@ -34,6 +33,7 @@ import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.offset
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
+import androidx.compose.foundation.layout.sizeIn
 import androidx.compose.foundation.layout.widthIn
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.items
@@ -64,7 +64,6 @@ import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.input.pointer.pointerInput
 import androidx.compose.ui.layout.ContentScale
-import androidx.compose.ui.layout.onSizeChanged
 import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.platform.LocalHapticFeedback
 import androidx.compose.ui.platform.LocalView
@@ -117,6 +116,7 @@ internal const val MESSAGE_UPLOAD_TAG = "floating_upload_image"
 internal const val MESSAGE_TOP_UPLOAD_TAG = "floating_top_upload_image"
 internal const val MESSAGE_CLEAR_NOTE_TAG = "floating_clear_note"
 internal const val MESSAGE_MEDIA_RETRY_TAG_PREFIX = "floating_message_media_retry_"
+internal const val MESSAGE_MEDIA_CANCEL_TAG_PREFIX = "floating_message_media_cancel_"
 internal const val MESSAGE_MEDIA_SUPPLEMENT_TAG_PREFIX = "floating_message_media_supplement_"
 internal const val MESSAGE_MEDIA_DELETE_TAG_PREFIX = "floating_message_media_delete_"
 internal const val MESSAGE_MEDIA_SUMMARY_INPUT_TAG_PREFIX = "floating_message_summary_input_"
@@ -506,9 +506,9 @@ internal fun FloatingMessagesScreen(
     // 严格三段式，每层 Column 只含「非 weight 固定段 + weight 可让位段」：
     // Column 先按序测非 weight 子项（max = 剩余全高），再把剩余分给 weight 子项（可缩到 0）。
     //   头部（输入行 / 补充编辑器 + 撤销条）  非 weight → 第一遍先测，恒完整；
-    //   消息列表                            weight(1f, fill = false) → 拿剩余，内部滚动，可缩到 0；
+    //   消息列表                            weight(1f) → 拿剩余，内部滚动，可缩到 0；
     //   底段（补充小字 + 供应商提示 + 三键）   非 weight → 第一遍先测，恒完整；内部再做一次同样分层：
-    //       可让位块（补充小字 / 供应商提示）让路，三键操作行永远完整贴底。
+    //       可让位块（补充小字 / 供应商提示，heightIn 封顶 + 内部滚动）让路，三键操作行永远完整贴底。
     // 无界高度下 weight 退化为贴合内容，所有区块按固有高度排列，不炸单测。
     BoxWithConstraints(
         Modifier
@@ -659,7 +659,7 @@ internal fun FloatingMessagesScreen(
             }
 
             // ── 底段：固定段（非 weight，第一遍先测，恒完整） ──
-            // 补充小字 / 供应商提示都是动态高度块，收进底段的可让位块里让路，
+            // 补充小字 / 供应商提示都是动态高度块，收进底段里封顶可滚的可让位块让路，
             // 三键操作行《补充》《生成回复》《上传/截屏》永远完整贴底、绝不被底边裁切。
             Column(
                 Modifier
@@ -670,10 +670,10 @@ internal fun FloatingMessagesScreen(
                 val showNote = note.isNotBlank() && !state.editingAdvisorNote
                 val showProviderMissing = !state.providerReady && !state.generating && !state.editingAdvisorNote
                 if (messagesFooterHasYieldingBlock(noteVisible = showNote, providerMissingVisible = showProviderMissing)) {
-                    val yieldModifier = if (boundedHeight) Modifier.weight(1f, fill = false) else Modifier
+                    // 底段整体是非 weight 固定段，这里的可让位块只是它的普通子项：
+                    // 不带 weight，靠 heightIn 封顶 + 内部滚动让路，三键操作行恒完整。
                     Column(
                         Modifier
-                            .then(yieldModifier)
                             .fillMaxWidth()
                             .then(
                                 if (yieldingMaxHeightDp > 0f) {
@@ -1018,7 +1018,6 @@ private fun MessageInputRow(
             modifier = Modifier.weight(1f),
             enabled = inputEnabled,
             actionEnabled = inputEnabled,
-            supplement = false,
             actionIcon = LbIcons.FloatingPlus,
             actionPrimary = true,
             actionEmphasized = inputEnabled && state.inputDraft.isNotBlank(),
@@ -1047,7 +1046,7 @@ private fun MessageInputRow(
 }
 
 /**
- * 军师补充输入行（复用顶部输入框位置）：铺满整行宽，回车换行、点底栏「确认补充」提交；
+ * 助手补充输入行（复用顶部输入框位置）：铺满整行宽，回车换行、点底栏「确认补充」提交；
  * 有文字时在框内右侧浅灰 `×` 平滑显隐用于清空草稿，不撑高输入框。
  */
 @Composable
@@ -1069,7 +1068,6 @@ private fun AdvisorNoteComposer(
         modifier = Modifier.fillMaxWidth(),
         enabled = noteEnabled,
         maxLines = 3,
-        supplement = false,
         onImeDone = null,
         trailingAction = {
             AnimatedVisibility(
@@ -1358,7 +1356,11 @@ private fun MessageBubbleRowContent(
                 when (parseSpec.mode) {
                     MessageMediaParseUiMode.PARSING -> {
                         MessageMediaParsingBlock(
+                            messageId = message.id,
                             ink = bubbleInk,
+                            // 取消不受气泡 enabled 约束：慢图解析期间「生成回复」被禁用，
+                            // 生成在途时同样要能随时取消这张图，否则整轮会被单张慢图锁住。
+                            onCancel = { onIntent(FloatingIntent.CancelVisionParse(message.id)) },
                             modifier = Modifier.testTag(MESSAGE_MEDIA_SUMMARY_TAG_PREFIX + message.id)
                         )
                     }
@@ -1484,10 +1486,12 @@ private fun MessageBubbleRowContent(
     }
 }
 
-/** 缩略图下方看图解析进行中的轻量 loading 提示。 */
+/** 缩略图下方看图解析进行中的轻量 loading 提示，右侧附「取消」以便随时中断慢图解析。 */
 @Composable
 private fun MessageMediaParsingBlock(
+    messageId: String,
     ink: Color,
+    onCancel: () -> Unit,
     modifier: Modifier = Modifier
 ) {
     val palette = LoveBrainTheme.colors
@@ -1505,11 +1509,28 @@ private fun MessageMediaParsingBlock(
         )
         Text(
             text = "正在看图解析…",
+            modifier = Modifier.weight(1f),
             style = PanelMicro,
             color = ink.copy(alpha = 0.78f),
             maxLines = 1,
             overflow = TextOverflow.Ellipsis
         )
+        // 触控区撑到面板统一的下限（宽 40 / 高 34），视觉仍是一行居中小字：气泡内不放大块按钮，但要点得中。
+        Box(
+            modifier = Modifier
+                .sizeIn(minWidth = PanelTouch.MIN, minHeight = 34.dp)
+                .clip(RoundedCornerShape(6.dp))
+                .clickable(role = Role.Button, onClickLabel = "取消看图解析", onClick = onCancel)
+                .testTag(MESSAGE_MEDIA_CANCEL_TAG_PREFIX + messageId),
+            contentAlignment = Alignment.Center
+        ) {
+            Text(
+                text = "取消",
+                style = PanelMicro.copy(fontWeight = FontWeight.Medium),
+                color = palette.accentDeep,
+                maxLines = 1
+            )
+        }
     }
 }
 
@@ -1627,7 +1648,6 @@ private fun MessageMediaSummaryEditor(
                 .testTag(MESSAGE_MEDIA_SUMMARY_INPUT_TAG_PREFIX + messageId),
             enabled = true,
             maxLines = 4,
-            supplement = false,
             onImeDone = null
         )
         Row(
@@ -1827,7 +1847,7 @@ private fun MessageAvatar(
     }
 }
 
-/** 军师补充的一行极紧凑小字：未填时零占位，点击重新进入补充编辑态。 */
+/** 助手补充的一行极紧凑小字：未填时零占位，点击重新进入补充编辑态。 */
 @Composable
 private fun AdvisorNote(note: String, enabled: Boolean, onIntent: (FloatingIntent) -> Unit) {
     val palette = LoveBrainTheme.colors
@@ -1838,7 +1858,6 @@ private fun AdvisorNote(note: String, enabled: Boolean, onIntent: (FloatingInten
     Row(
         Modifier
             .fillMaxWidth()
-            .animateContentSize(animationSpec = LoveBrainMotion.snappySpring())
             .graphicsLayer {
                 scaleX = pressScale
                 scaleY = pressScale

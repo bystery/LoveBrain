@@ -223,7 +223,7 @@ fun DangerLink(text: String, onClick: () -> Unit, modifier: Modifier = Modifier,
 /**
  * 圆形/圆角线框图标钮：[label] 进 contentDescription，供读屏与语义测试定位。
  * 默认是二级页顶栏的浅底样式；封面主题钮这类压在深色图上的，由调用方传入暗底 / 白边 / 白图标。
- * 层次一律靠 1dp 描边，全仓已去硬件阴影（[elevation] 仅保留兼容旧调用的空参，不再画影）。
+ * 层次一律靠 1dp 描边，不画硬件阴影。
  */
 @Composable
 fun IconButton(
@@ -238,7 +238,6 @@ fun IconButton(
     containerColor: Color = LoveBrainTheme.colors.card.copy(alpha = 0.30f),
     borderColor: Color = LoveBrainGlass.BorderGlass.copy(alpha = 0.83f),
     iconTint: Color = LoveBrainTheme.colors.action,
-    elevation: Dp = 0.dp,
     iconCrossedOut: Boolean = false
 ) {
     PressScaleBox(

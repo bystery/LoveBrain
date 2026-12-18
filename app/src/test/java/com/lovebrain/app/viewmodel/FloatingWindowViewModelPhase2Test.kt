@@ -27,13 +27,11 @@ import com.lovebrain.app.domain.usecase.GenerateShareUseCase
 import com.lovebrain.app.domain.usecase.ParseVisionUseCase
 import com.lovebrain.app.feature.floating.FloatingEffect
 import com.lovebrain.app.feature.floating.FloatingIntent
-import com.lovebrain.app.feature.floating.FloatingWindowSettings
 import com.lovebrain.app.feature.floating.PanelScreen
 import com.lovebrain.app.feature.floating.ReplyGenerationProgress
 import com.lovebrain.app.feature.floating.RoundState
 import com.lovebrain.app.feature.floating.SharePhase
 import com.lovebrain.app.feature.floating.StreamingCandidate
-import com.lovebrain.app.feature.floating.roundAdvisorNote
 import com.lovebrain.app.feature.floating.roundFingerprint
 import com.lovebrain.app.feature.floating.roundMessages
 import com.lovebrain.app.model.CandidateId
@@ -58,6 +56,9 @@ import com.lovebrain.app.model.ProviderRequestConfig
 import com.lovebrain.app.model.ProviderSnapshot
 import com.lovebrain.app.model.RawGenerationResult
 import com.lovebrain.app.model.ReplyFailureKind
+import com.lovebrain.app.model.ShareGenerationOutcome
+import com.lovebrain.app.model.ShareGenerationResult
+import com.lovebrain.app.model.ShareResult
 import com.lovebrain.app.model.StreamEvent
 import com.lovebrain.app.model.StreamUsage
 import com.lovebrain.app.model.ThemeId
@@ -73,7 +74,6 @@ import io.mockk.coVerify
 import io.mockk.every
 import io.mockk.mockk
 import io.mockk.slot
-import io.mockk.verify
 import kotlinx.coroutines.CompletableDeferred
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
@@ -108,6 +108,7 @@ import java.io.ByteArrayInputStream
 import java.io.InputStream
 import java.util.concurrent.ConcurrentHashMap
 import java.util.concurrent.CopyOnWriteArrayList
+import java.util.concurrent.atomic.AtomicInteger
 
 @OptIn(ExperimentalCoroutinesApi::class)
 class FloatingWindowViewModelPhase2Test {
@@ -171,7 +172,6 @@ class FloatingWindowViewModelPhase2Test {
             }
         override var captureEnabled: Boolean = false
         override var accessibilityDisclosureVersion: Int = 0
-        override var captureAllowedPackages: Set<String> = emptySet()
         override var inspirationCurrentId: String? = null
         override var inspirationSavedIds: Set<String> = emptySet()
         override var v15MigrationCompleted: Boolean = false
@@ -209,7 +209,8 @@ class FloatingWindowViewModelPhase2Test {
         val captureSettingsFlow: MutableStateFlow<CaptureSettings> = MutableStateFlow(CaptureSettings()),
         val permissionsFlow: MutableStateFlow<PermissionSnapshot> = MutableStateFlow(PermissionSnapshot()),
         val visionRequests: CopyOnWriteArrayList<VisionParseRequest> = CopyOnWriteArrayList(),
-        val capturedReplyUserPrompts: CopyOnWriteArrayList<String> = CopyOnWriteArrayList()
+        val capturedReplyUserPrompts: CopyOnWriteArrayList<String> = CopyOnWriteArrayList(),
+        val coordinator: ForegroundOperationCoordinator
     ) {
         fun close() {
             effectJob.cancel()
@@ -278,7 +279,8 @@ class FloatingWindowViewModelPhase2Test {
         media: RecordingMediaStore = RecordingMediaStore(),
         initialCaptureSettings: CaptureSettings = CaptureSettings(),
         initialPermissions: PermissionSnapshot = PermissionSnapshot(),
-        supportsScreenshotCapture: Boolean = true
+        supportsScreenshotCapture: Boolean = true,
+        providersFlow: Flow<ProviderSnapshot>? = null
     ): Harness {
         val selectedPersonFlow = MutableStateFlow<PersonId?>(personA)
         val profileFlow = MutableStateFlow(initialProfile)
@@ -352,8 +354,7 @@ class FloatingWindowViewModelPhase2Test {
             commitAnswer(firstArg(), secondArg(), thirdArg())
         }
 
-        val providers = mockk<ProviderRepository>()
-        every { providers.configurations } returns flowOf(
+        val defaultProvidersFlow = flowOf(
             ProviderSnapshot(
                 providers = listOf(
                     ProviderConfig(
@@ -368,6 +369,8 @@ class FloatingWindowViewModelPhase2Test {
                 activeId = providerId
             )
         )
+        val providers = mockk<ProviderRepository>()
+        every { providers.configurations } returns (providersFlow ?: defaultProvidersFlow)
 
         val profileRepo = mockk<ProfileRepository>()
         every { profileRepo.observeProfile() } returns profileFlow
@@ -404,18 +407,17 @@ class FloatingWindowViewModelPhase2Test {
         val coordinator = ForegroundOperationCoordinator(CoroutineScope(SupervisorJob() + Dispatchers.Default))
         val shareRequests = mutableListOf<Pair<String, com.lovebrain.app.model.ShareGenerationRequest>>()
         val generateShare = mockk<GenerateShareUseCase>()
-        var shareCalls = 0
         coEvery { generateShare.invoke(any()) } coAnswers {
             val req = firstArg<com.lovebrain.app.model.ShareGenerationRequest>()
             val callIdx = synchronized(shareRequests) {
                 shareRequests += (req.id.value to req)
-                ++shareCalls
+                shareRequests.size
             }
             shareOutcomeProvider?.invoke(callIdx)
-                ?: com.lovebrain.app.model.ShareGenerationOutcome.Completed(
-                    com.lovebrain.app.model.ShareGenerationResult(
+                ?: ShareGenerationOutcome.Completed(
+                    ShareGenerationResult(
                         generationId = req.id,
-                        results = listOf(com.lovebrain.app.model.ShareResult("试试聊最近的小事", emptyList())),
+                        results = listOf(ShareResult("试试聊最近的小事", emptyList())),
                         usage = usageEntry(at = System.currentTimeMillis(), micros = 1_000)
                     )
                 )
@@ -475,7 +477,8 @@ class FloatingWindowViewModelPhase2Test {
             captureSettingsFlow = captureSettingsFlow,
             permissionsFlow = permissionsFlow,
             visionRequests = visionRequests,
-            capturedReplyUserPrompts = capturedReplyUserPrompts
+            capturedReplyUserPrompts = capturedReplyUserPrompts,
+            coordinator = coordinator
         )
     }
 
@@ -485,7 +488,7 @@ class FloatingWindowViewModelPhase2Test {
         }
     }
 
-    // ═══════════ 10A: 消息编辑、撤销与草稿防泄漏 ═══════════
+    // ═══════════ 消息编辑、撤销与草稿防泄漏 ═══════════
 
     @Test
     fun `removing a message can be undone back into its original slot`() {
@@ -516,7 +519,7 @@ class FloatingWindowViewModelPhase2Test {
     }
 
     @Test
-    fun `10A advisorNoteDraft never leaks across person switch empty removal or cancel`() {
+    fun `advisorNoteDraft never leaks across person switch empty removal or cancel`() {
         val h = createHarness()
         say(h, "刚加完班")
         h.vm.dispatch(FloatingIntent.SetEditingAdvisorNote(true))
@@ -563,10 +566,10 @@ class FloatingWindowViewModelPhase2Test {
         h.close()
     }
 
-    // ═══════════ 11A/12A: 真流式 15 卡进度 / 停止 / 换一批重调 / 单选复制 / 下一轮 / 恢复 / 静默捕获 ═══════════
+    // ═══════════ 真流式 15 卡进度 / 停止 / 换一批重调 / 单选复制 / 下一轮 / 恢复 / 静默捕获 ═══════════
 
     @Test
-    fun `11A streaming updates 15-card progress incrementally and StopGeneration rolls back`() = runBlocking {
+    fun `streaming updates 15-card progress incrementally and StopGeneration rolls back`() = runBlocking {
         val gate1 = CompletableDeferred<Unit>()
         val entered = CompletableDeferred<Unit>()
         val h = createHarness(streamProvider = { call ->
@@ -613,7 +616,7 @@ class FloatingWindowViewModelPhase2Test {
     }
 
     @Test
-    fun `11A RegenerateReply invokes model and failure or stop preserves previous results`() = runBlocking {
+    fun `RegenerateReply invokes model and failure or stop preserves previous results`() = runBlocking {
         val enteredRegen = CompletableDeferred<Unit>()
         val regenGate = CompletableDeferred<Unit>()
         val h = createHarness(streamProvider = { call ->
@@ -680,7 +683,7 @@ class FloatingWindowViewModelPhase2Test {
     }
 
     @Test
-    fun `11A single-select toggles on click while CopyCandidate auto-selects without toggling off`() = runBlocking {
+    fun `single-select toggles on click while CopyCandidate auto-selects without toggling off`() = runBlocking {
         val h = createHarness()
         say(h, "晚上吃什么")
         h.vm.dispatch(FloatingIntent.GenerateReply)
@@ -712,7 +715,7 @@ class FloatingWindowViewModelPhase2Test {
     }
 
     @Test
-    fun `11A NextRound is exclusive and blocks re-entrant calls while persisting`() = runBlocking {
+    fun `NextRound is exclusive and blocks re-entrant calls while persisting`() = runBlocking {
         val commitEntered = CompletableDeferred<Unit>()
         val commitGate = CompletableDeferred<Unit>()
         val h = createHarness(commitAnswer = { _, _, _ ->
@@ -747,7 +750,7 @@ class FloatingWindowViewModelPhase2Test {
     }
 
     @Test
-    fun `12A BackToMessages keeps results with captured messages and DiscardRound clears`() = runBlocking {
+    fun `BackToMessages keeps results with captured messages and DiscardRound clears`() = runBlocking {
         val h = createHarness()
         say(h, "消息一")
         h.vm.dispatch(FloatingIntent.UpdateAdvisorNoteDraft("温柔点"))
@@ -786,7 +789,7 @@ class FloatingWindowViewModelPhase2Test {
     }
 
     @Test
-    fun `12A a new screenshot marks results stale and blocks next round until regenerated`() = runBlocking {
+    fun `a new screenshot marks results stale and blocks next round until regenerated`() = runBlocking {
         val h = createHarness()
         say(h, "消息一")
         h.vm.dispatch(FloatingIntent.GenerateReply)
@@ -812,10 +815,10 @@ class FloatingWindowViewModelPhase2Test {
         h.close()
     }
 
-    // ═══════════════════ Wave 2 · 真流式数组级逐字直出 ═══════════════════
+    // ═══════════════════ 真流式数组级逐字直出 ═══════════════════
 
     @Test
-    fun `W2 the streaming candidate tracks array partial chunks and yields to the closed candidate`() = runBlocking {
+    fun `the streaming candidate tracks array partial chunks and yields to the closed candidate`() = runBlocking {
         val firstChunk = CompletableDeferred<Unit>()
         val closedChunk = CompletableDeferred<Unit>()
         val h = createHarness(streamProvider = {
@@ -868,7 +871,7 @@ class FloatingWindowViewModelPhase2Test {
         }
     }
 
-    // ═══════════════════ 13 · 花费统计聚合 ═══════════════════
+    // ═══════════════════ 花费统计聚合 ═══════════════════
 
     private fun usageEntry(
         at: Long,
@@ -889,7 +892,7 @@ class FloatingWindowViewModelPhase2Test {
     )
 
     @Test
-    fun `13H the view model aggregates the real ledger stream into usageStat and follows updates`() = runBlocking {
+    fun `the view model aggregates the real ledger stream into usageStat and follows updates`() = runBlocking {
         val h = createHarness()
         try {
             // 账本流一发（空账本）就有读数：五格全是「—」而不是 ¥0.000
@@ -1334,10 +1337,10 @@ class FloatingWindowViewModelPhase2Test {
         }
     }
 
-    // ═══════════════════ Wave 2 · 06_vision_parse 自动看图 / 并发保序 / 边界态 / 双条件 / 10 轮历史 ═══════════════════
+    // ═══════════════════ 06_vision_parse 自动看图 / 并发保序 / 边界态 / 双条件 / 10 轮历史 ═══════════════════
 
     @Test
-    fun `W2 concurrent screenshot and uploaded image vision parse preserves user insertion order on out-of-order completion`() = runBlocking {
+    fun `concurrent screenshot and uploaded image vision parse preserves user insertion order on out-of-order completion`() = runBlocking {
         val gate1 = CompletableDeferred<Unit>()
         val gate2 = CompletableDeferred<Unit>()
         val h = createHarness(visionOutcomeProvider = { req ->
@@ -1394,7 +1397,7 @@ class FloatingWindowViewModelPhase2Test {
     }
 
     @Test
-    fun `W2 blocks GenerateReply and RegenerateReply while any image is PARSING`() = runBlocking {
+    fun `blocks GenerateReply and RegenerateReply while any image is PARSING`() = runBlocking {
         val parseGate = CompletableDeferred<Unit>()
         val h = createHarness(visionOutcomeProvider = {
             parseGate.await()
@@ -1456,7 +1459,7 @@ class FloatingWindowViewModelPhase2Test {
     }
 
     @Test
-    fun `W2 vision parse failure surfaces error blocks empty reply and supports retry manual summary or delete`() = runBlocking {
+    fun `vision parse failure surfaces error blocks empty reply and supports retry manual summary or delete`() = runBlocking {
         var attempt = 0
         val h = createHarness(visionOutcomeProvider = {
             attempt++
@@ -1499,8 +1502,6 @@ class FloatingWindowViewModelPhase2Test {
             assertEquals("重试识别出的聊天内容", retried.mediaSummary)
             assertNull(retried.mediaParseError)
             assertEquals(2, attempt)
-
-            val failedMsgId = failed.id
 
             // 2) 手动补字（mediaSummary 非空）应解除空失败图拦截，允许生成
             val hManual = createHarness(visionOutcomeProvider = {
@@ -1549,7 +1550,7 @@ class FloatingWindowViewModelPhase2Test {
     }
 
     @Test
-    fun `W2 editing mediaSummary in Results marks round stale and NextRound archives edited summary`() = runBlocking {
+    fun `editing mediaSummary in Results marks round stale and NextRound archives edited summary`() = runBlocking {
         val h = createHarness(visionOutcomeProvider = {
             VisionParseOutcome.Completed("初始识别摘要", usageEntry(at = 1L, micros = 100))
         })
@@ -1587,7 +1588,7 @@ class FloatingWindowViewModelPhase2Test {
     }
 
     @Test
-    fun `W2 removing an image mid-parse cancels its vision job and ignores late outcome`() = runBlocking {
+    fun `removing an image mid-parse cancels its vision job and ignores late outcome`() = runBlocking {
         val gate = CompletableDeferred<Unit>()
         var cancelled = false
         val h = createHarness(visionOutcomeProvider = {
@@ -1618,7 +1619,7 @@ class FloatingWindowViewModelPhase2Test {
     }
 
     @Test
-    fun `W2 screenshotCaptureEnabled requires all four conditions and stays false when accessibility is missing`() = runBlocking {
+    fun `screenshotCaptureEnabled requires all four conditions and stays false when accessibility is missing`() = runBlocking {
         val h = createHarness(
             initialCaptureSettings = CaptureSettings(consentVersion = null, requestedEnabled = false),
             initialPermissions = PermissionSnapshot(overlayGranted = true, accessibilityGranted = false),
@@ -1675,7 +1676,7 @@ class FloatingWindowViewModelPhase2Test {
     }
 
     @Test
-    fun `W2 onCandidate updates existing candidate in place when tag arrives after text and forwards partial index`() = runBlocking {
+    fun `onCandidate updates existing candidate in place when tag arrives after text and forwards partial index`() = runBlocking {
         val textClosed = CompletableDeferred<Unit>()
         val tagStreamed = CompletableDeferred<Unit>()
         val completeGate = CompletableDeferred<Unit>()
@@ -1726,7 +1727,7 @@ class FloatingWindowViewModelPhase2Test {
     }
 
     @Test
-    fun `W2 reply and share request history with AppConfig HISTORY_MAX_ROUNDS`() = runBlocking {
+    fun `reply and share request history with AppConfig HISTORY_MAX_ROUNDS`() = runBlocking {
         val h = createHarness()
         try {
             assertEquals(10, AppConfig.HISTORY_MAX_ROUNDS)
@@ -1840,7 +1841,7 @@ class FloatingWindowViewModelPhase2Test {
         h.close()
     }
 
-    // ═══════════════════ Round 2 · 竞态根治、摘要防串位与背景回收 ═══════════════════
+    // ═══════════════════ 竞态根治、摘要防串位与背景回收 ═══════════════════
 
     @Test
     fun `screenshot rejected and recycled immediately when person switches deletes or commits mid-capture`() = runBlocking {
@@ -1963,16 +1964,16 @@ class FloatingWindowViewModelPhase2Test {
         val shareDeferred = CompletableDeferred<com.lovebrain.app.model.ShareGenerationOutcome>()
         var shareCall = 0
         val h = createHarness(shareOutcomeProvider = { callIdx ->
-            shareCall = callIdx
             if (callIdx == 1 || callIdx == 3) {
+                shareCall = callIdx
                 enteredShare.complete(Unit)
                 shareGate.await()
                 shareDeferred.await()
             } else {
-                com.lovebrain.app.model.ShareGenerationOutcome.Completed(
-                    com.lovebrain.app.model.ShareGenerationResult(
+                ShareGenerationOutcome.Completed(
+                    ShareGenerationResult(
                         generationId = GenerationId("share_done_$callIdx"),
-                        results = listOf(com.lovebrain.app.model.ShareResult("分享结果", emptyList())),
+                        results = listOf(ShareResult("分享结果", emptyList())),
                         usage = usageEntry(at = System.currentTimeMillis(), micros = 1_000)
                     )
                 )
@@ -1985,6 +1986,7 @@ class FloatingWindowViewModelPhase2Test {
             h.vm.dispatch(FloatingIntent.ToggleShareType("生活趣事"))
             h.vm.dispatch(FloatingIntent.GenerateShare)
             enteredShare.await()
+            assertEquals(1, shareCall)
             assertEquals(SharePhase.RESULTS, h.vm.uiState.value.sharePhase)
             assertTrue(h.vm.uiState.value.generating)
 
@@ -2011,10 +2013,10 @@ class FloatingWindowViewModelPhase2Test {
             val hManual = createHarness(shareOutcomeProvider = {
                 enteredShare3.complete(Unit)
                 shareGate3.await()
-                com.lovebrain.app.model.ShareGenerationOutcome.Completed(
-                    com.lovebrain.app.model.ShareGenerationResult(
+                ShareGenerationOutcome.Completed(
+                    ShareGenerationResult(
                         generationId = GenerationId("share_late_manual"),
-                        results = listOf(com.lovebrain.app.model.ShareResult("迟到分享结果", emptyList())),
+                        results = listOf(ShareResult("迟到分享结果", emptyList())),
                         usage = usageEntry(at = System.currentTimeMillis(), micros = 1_000)
                     )
                 )
@@ -2044,14 +2046,309 @@ class FloatingWindowViewModelPhase2Test {
         } finally {
             shareGate.complete(Unit)
             shareDeferred.complete(
-                com.lovebrain.app.model.ShareGenerationOutcome.Completed(
-                    com.lovebrain.app.model.ShareGenerationResult(
+                ShareGenerationOutcome.Completed(
+                    ShareGenerationResult(
                         generationId = GenerationId("share_late_1"),
-                        results = listOf(com.lovebrain.app.model.ShareResult("迟到结果", emptyList())),
+                        results = listOf(ShareResult("迟到结果", emptyList())),
                         usage = usageEntry(at = System.currentTimeMillis(), micros = 1_000)
                     )
                 )
             )
+            h.close()
+        }
+    }
+
+    // ═══════════════════ 前台协调竞态 / 统一媒体归属 / 撤销重启解析 / 取消与限流 / 强类型错误 ═══════════════════
+
+    @Test
+    fun `triggering share while reply is in flight preempts reply and runs share without sticking on blank results`() = runBlocking {
+        val replyEntered = CompletableDeferred<Unit>()
+        val replyGate = CompletableDeferred<Unit>()
+        val shareEntered = CompletableDeferred<Unit>()
+        val shareGate = CompletableDeferred<Unit>()
+        val h = createHarness(
+            streamProvider = {
+                flow {
+                    emit(StreamEvent.Chunk("""{"recommended":"半截回复","ideas":[{"text":"半截点子","tag":"自然"}"""))
+                    replyEntered.complete(Unit)
+                    replyGate.await()
+                }
+            },
+            shareOutcomeProvider = {
+                shareEntered.complete(Unit)
+                shareGate.await()
+                ShareGenerationOutcome.Completed(
+                    ShareGenerationResult(
+                        generationId = GenerationId("share_after_reply"),
+                        results = listOf(ShareResult("聊聊刚看到的展", emptyList())),
+                        usage = usageEntry(at = System.currentTimeMillis(), micros = 1_000)
+                    )
+                )
+            }
+        )
+        try {
+            say(h, "刚下班")
+            h.vm.dispatch(FloatingIntent.GenerateReply)
+            replyEntered.await()
+            assertTrue(h.vm.uiState.value.generating)
+            assertTrue(h.coordinator.isBusy(ForegroundOperationCoordinator.OperationType.REPLY))
+
+            h.vm.dispatch(FloatingIntent.OpenShareTags)
+            h.vm.dispatch(FloatingIntent.UpdateShareMaterial("刚逛完美术馆"))
+            h.vm.dispatch(FloatingIntent.GenerateShare)
+            shareEntered.await()
+
+            assertTrue("REPLY 槽位必须被抢占释放", !h.coordinator.isBusy(ForegroundOperationCoordinator.OperationType.REPLY))
+            assertTrue("SHARE 必须成功拿到前台租约", h.coordinator.isBusy(ForegroundOperationCoordinator.OperationType.SHARE))
+            assertEquals(SharePhase.RESULTS, h.vm.uiState.value.sharePhase)
+
+            shareGate.complete(Unit)
+            awaitTrue { !h.vm.uiState.value.generating && h.vm.uiState.value.shareResults.isNotEmpty() }
+            assertEquals(SharePhase.RESULTS, h.vm.uiState.value.sharePhase)
+            assertEquals(listOf("聊聊刚看到的展"), h.vm.uiState.value.shareResults.map { it.text })
+        } finally {
+            replyGate.complete(Unit)
+            shareGate.complete(Unit)
+            h.close()
+        }
+    }
+
+    @Test
+    fun `share stays out of RESULTS when coordinator rejects SHARE lease`() = runBlocking {
+        val h = createHarness()
+        try {
+            h.vm.dispatch(FloatingIntent.OpenShareTags)
+            h.vm.dispatch(FloatingIntent.UpdateShareMaterial("测试空租约防线"))
+            val externalBlocker = h.coordinator.start(ForegroundOperationCoordinator.OperationType.REPLY, "ext") {
+                CompletableDeferred<Unit>().await()
+            }
+            assertNotNull(externalBlocker)
+
+            h.vm.dispatch(FloatingIntent.GenerateShare)
+            assertEquals("拿不到 SHARE 租约绝不能切到空白 RESULTS", SharePhase.TAGS, h.vm.uiState.value.sharePhase)
+            assertEquals(FloatingWindowViewModel.SHARE_BUSY_NOTICE, h.vm.uiState.value.lastError)
+            assertTrue(h.shareRequests.isEmpty())
+        } finally {
+            h.close()
+        }
+    }
+
+    @Test
+    fun `UndoRemoveMessage restarts vision parse when restoring a PARSING image message`() = runBlocking {
+        val parseGate = CompletableDeferred<Unit>()
+        val attempts = AtomicInteger(0)
+        val h = createHarness(visionOutcomeProvider = {
+            val attempt = attempts.incrementAndGet()
+            if (attempt == 1) {
+                parseGate.await()
+            }
+            VisionParseOutcome.Completed(
+                text = "第${attempt}次识别出的聊天内容",
+                usage = usageEntry(at = attempt.toLong(), micros = 100)
+            )
+        })
+        try {
+            assertTrue(screenshot(h, "lb_chat_undo_parsing.jpg"))
+            val msgId = h.vm.uiState.value.round.roundMessages.single().id
+            assertEquals(1, attempts.get())
+            assertEquals(MediaParseStatus.PARSING, h.vm.uiState.value.round.roundMessages.single().mediaParseStatus)
+
+            // 解析中途删图再立刻撤销：必须保持 PARSING 并重启解析，而非退化成 NONE 哑图
+            h.vm.dispatch(FloatingIntent.RemoveMessage(msgId))
+            assertEquals(RoundState.Empty, h.vm.uiState.value.round)
+            h.vm.dispatch(FloatingIntent.UndoRemoveMessage)
+
+            assertEquals(PanelScreen.MESSAGES, h.vm.uiState.value.screen)
+            assertEquals(MediaParseStatus.PARSING, h.vm.uiState.value.round.roundMessages.single().mediaParseStatus)
+            assertTrue(h.vm.uiState.value.hasParsingMedia)
+            awaitTrue { !h.vm.uiState.value.hasParsingMedia && attempts.get() == 2 }
+            val restored = h.vm.uiState.value.round.roundMessages.single()
+            assertEquals(MediaParseStatus.READY, restored.mediaParseStatus)
+            assertEquals("第2次识别出的聊天内容", restored.mediaSummary)
+        } finally {
+            parseGate.complete(Unit)
+            h.close()
+        }
+    }
+
+    @Test
+    fun `CancelVisionParse cancels job marks image FAILED and unlocks reply generation`() = runBlocking {
+        val gate = CompletableDeferred<Unit>()
+        var cancelled = false
+        val h = createHarness(visionOutcomeProvider = {
+            try {
+                gate.await()
+                VisionParseOutcome.Completed("迟到的结果", usageEntry(at = 1L, micros = 100))
+            } catch (e: kotlinx.coroutines.CancellationException) {
+                cancelled = true
+                throw e
+            }
+        })
+        try {
+            say(h, "在干嘛")
+            assertTrue(screenshot(h, "lb_chat_cancel_btn.jpg"))
+            val imageMsg = h.vm.uiState.value.round.roundMessages.last()
+            assertTrue(h.vm.uiState.value.hasParsingMedia)
+
+            h.vm.dispatch(FloatingIntent.CancelVisionParse(imageMsg.id))
+            assertTrue("CancelVisionParse 必须立刻取消在途解析协程", cancelled)
+            assertFalse("取消后 hasParsingMedia 必须复位", h.vm.uiState.value.hasParsingMedia)
+            val afterCancel = h.vm.uiState.value.round.roundMessages.last()
+            assertEquals(MediaParseStatus.FAILED, afterCancel.mediaParseStatus)
+            assertEquals(FloatingWindowViewModel.VISION_PARSE_CANCELLED_ERROR, afterCancel.mediaParseError)
+
+            // 未补字的空失败图仍受保护，补字或删除后立刻解锁「生成回复」
+            h.vm.dispatch(FloatingIntent.UpdateMessageMediaSummary(imageMsg.id, "对方问晚上吃什么"))
+            h.vm.dispatch(FloatingIntent.GenerateReply)
+            awaitTrue { h.vm.uiState.value.round is RoundState.Results && !h.vm.uiState.value.generating }
+            assertEquals(1, h.streamCallCount())
+        } finally {
+            gate.complete(Unit)
+            h.close()
+        }
+    }
+
+    @Test
+    fun `06_vision_parse limits concurrent requests to 2 while preserving message order`() = runBlocking {
+        val inFlight = AtomicInteger(0)
+        val maxInFlight = AtomicInteger(0)
+        val gates = List(5) { CompletableDeferred<Unit>() }
+        val h = createHarness(visionOutcomeProvider = { req ->
+            val idx = req.mediaKey.removePrefix("lb_chat_burst_").removeSuffix(".jpg").toInt()
+            val active = inFlight.incrementAndGet()
+            maxInFlight.accumulateAndGet(active, ::maxOf)
+            try {
+                gates[idx].await()
+                VisionParseOutcome.Completed("解析$idx", usageEntry(at = idx.toLong(), micros = 100))
+            } finally {
+                inFlight.decrementAndGet()
+            }
+        })
+        try {
+            repeat(5) { idx ->
+                assertTrue(screenshot(h, "lb_chat_burst_$idx.jpg"))
+            }
+            awaitTrue { inFlight.get() == 2 }
+            assertEquals("同时在途的看图请求不得超过 2", 2, maxInFlight.get())
+            assertEquals(5, h.vm.uiState.value.round.roundMessages.size)
+
+            // 先放行后两张，再放行前面的，顺序仍保持原插入顺序
+            gates[3].complete(Unit)
+            gates[4].complete(Unit)
+            gates[0].complete(Unit)
+            gates[1].complete(Unit)
+            gates[2].complete(Unit)
+
+            awaitTrue { h.vm.uiState.value.round.roundMessages.all { it.mediaParseStatus == MediaParseStatus.READY } }
+            assertEquals(2, maxInFlight.get())
+            assertEquals(
+                listOf("解析0", "解析1", "解析2", "解析3", "解析4"),
+                h.vm.uiState.value.round.roundMessages.map { it.mediaSummary }
+            )
+        } finally {
+            gates.forEach { it.complete(Unit) }
+            h.close()
+        }
+    }
+
+    @Test
+    fun `onUploadedImage enforces in-flight person ownership keeps picker flag on switch and unifies failure notice`() = runBlocking {
+        val h = createHarness()
+        try {
+            val media = h.media as RecordingMediaStore
+
+            // 1) 选图进行中切换人物：不得单边清 pickingImage，保持与 Service 一致；旧人回传拒收并回收
+            h.vm.onImagePickerStateChanged(true)
+            assertTrue(h.vm.uiState.value.pickingImage)
+            h.selectedPersonFlow.value = personB
+            awaitTrue { h.vm.uiState.value.activePerson?.id == personB }
+            assertTrue("切人不得单边清空进行中的 pickingImage 标志", h.vm.uiState.value.pickingImage)
+
+            assertFalse(uploadImage(h, "lb_chat_upload_cross_person.jpg"))
+            assertEquals(RoundState.Empty, h.vm.uiState.value.round)
+            assertFalse(h.vm.uiState.value.pickingImage)
+            assertEquals(FloatingWindowViewModel.UPLOAD_PERSON_CHANGED_NOTICE, h.vm.uiState.value.lastError)
+            assertNull(h.vm.uiState.value.lastErrorKind)
+            assertTrue(
+                h.effects.filterIsInstance<FloatingEffect.ShowMessage>()
+                    .any { it.message == FloatingWindowViewModel.UPLOAD_PERSON_CHANGED_NOTICE }
+            )
+            awaitTrue { media.discarded.isNotEmpty() }
+            assertEquals(listOf(listOf("lb_chat_upload_cross_person.jpg")), media.discarded)
+
+            // 2) pickingImage 期间拦截 AddManualMessage 与 GenerateReply
+            say(h, "已有消息")
+            h.vm.onImagePickerStateChanged(true)
+            h.vm.dispatch(FloatingIntent.UpdateInputDraft("选图中手打"))
+            h.vm.dispatch(FloatingIntent.AddManualMessage(MessageRole.SELF))
+            h.vm.dispatch(FloatingIntent.GenerateReply)
+            assertEquals(1, h.vm.uiState.value.round.roundMessages.size)
+            assertEquals(0, h.streamCallCount())
+            h.vm.onImagePickerStateChanged(false)
+
+            // 3) 同人正常回传成功导入
+            assertTrue(uploadImage(h, "lb_chat_upload_same_person.jpg"))
+            awaitTrue { !h.vm.uiState.value.hasParsingMedia }
+            assertEquals(2, h.vm.uiState.value.round.roundMessages.size)
+
+            // 4) 相册失败与截屏失败保持一致提示口径（lastError + ShowMessage）
+            h.vm.onImagePickerStateChanged(true)
+            h.vm.onImagePickerFailed("图片导入失败，请重试")
+            assertFalse(h.vm.uiState.value.pickingImage)
+            assertEquals("图片导入失败，请重试", h.vm.uiState.value.lastError)
+            assertTrue(
+                h.effects.filterIsInstance<FloatingEffect.ShowMessage>()
+                    .any { it.message == "图片导入失败，请重试" }
+            )
+        } finally {
+            h.close()
+        }
+    }
+
+    @Test
+    fun `lastErrorKind propagates typed failure kinds and clears alongside lastError`() = runBlocking {
+        val emptyProviderHarness = createHarness(providersFlow = flowOf(ProviderSnapshot()))
+        try {
+            say(emptyProviderHarness, "你好")
+            emptyProviderHarness.vm.dispatch(FloatingIntent.GenerateReply)
+            assertEquals(ReplyFailureKind.ProviderMissing, emptyProviderHarness.vm.uiState.value.lastErrorKind)
+            assertNotNull(emptyProviderHarness.vm.uiState.value.lastError)
+            emptyProviderHarness.vm.dispatch(FloatingIntent.DismissError)
+            assertNull(emptyProviderHarness.vm.uiState.value.lastError)
+            assertNull(emptyProviderHarness.vm.uiState.value.lastErrorKind)
+        } finally {
+            emptyProviderHarness.close()
+        }
+
+        val h = createHarness(
+            streamProvider = {
+                flow {
+                    emit(StreamEvent.Error(ProviderFailure(ReplyFailureKind.RateLimited), ""))
+                }
+            },
+            shareOutcomeProvider = {
+                ShareGenerationOutcome.Failure(
+                    message = ReplyFailureKind.ServerBusy.userMessage,
+                    kind = ReplyFailureKind.ServerBusy
+                )
+            }
+        )
+        try {
+            say(h, "晚上好")
+            h.vm.dispatch(FloatingIntent.GenerateReply)
+            awaitTrue { !h.vm.uiState.value.generating && h.vm.uiState.value.lastError != null }
+            assertEquals(ReplyFailureKind.RateLimited, h.vm.uiState.value.lastErrorKind)
+
+            // 切屏清除 lastError 时同步清零 lastErrorKind
+            h.vm.dispatch(FloatingIntent.OpenShareTags)
+            assertNull(h.vm.uiState.value.lastError)
+            assertNull(h.vm.uiState.value.lastErrorKind)
+
+            h.vm.dispatch(FloatingIntent.UpdateShareMaterial("分享一件小事"))
+            h.vm.dispatch(FloatingIntent.GenerateShare)
+            awaitTrue { !h.vm.uiState.value.generating && h.vm.uiState.value.lastError != null }
+            assertEquals(ReplyFailureKind.ServerBusy, h.vm.uiState.value.lastErrorKind)
+        } finally {
             h.close()
         }
     }

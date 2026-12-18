@@ -13,6 +13,7 @@ import com.lovebrain.app.model.MessageRole
 import com.lovebrain.app.model.PersonId
 import com.lovebrain.app.model.PersonSummary
 import com.lovebrain.app.model.ReplyCandidate
+import com.lovebrain.app.model.ReplyFailureKind
 import com.lovebrain.app.model.RoundContext
 import com.lovebrain.app.model.RoundId
 import com.lovebrain.app.model.ShareResult
@@ -123,11 +124,11 @@ data class PendingMessageRemoval(
 )
 
 /**
- * 悬浮窗顶部那一行花费统计（142 `UsageStatBar` 的五格），数值全部是**已经格式化好的整串**：
+ * 悬浮窗顶部那一行花费统计（[FloatingUsageStat] 的五格），数值全部是**已经格式化好的整串**：
  * 费用怎么念（「—」未知 /「不足 ¥0.01」/ 金额）在聚合那一步一次定型，界面只负责摆，不认识 Double。
  *
  * - [todayCost] 今日 · [lastCost] 本次 · [totalCost] 已统计：未知一律「—」，绝不念成 ¥0.00（未知 ≠ 免费）；
- * - [firstTokenSeconds] 首字耗时；null = 还没有可读的首字耗时，这一格**不画**（142 同口径）；
+ * - [firstTokenSeconds] 首字耗时；null = 还没有可读的首字耗时，这一格**不画**；
  * - [generateCount] 累计前台生成次数（回复 + 有事分享）。
  */
 data class FloatingUsageStat(
@@ -180,6 +181,7 @@ data class FloatingUiState(
     val archivedRoundCount: Int? = null,
     val usage: UsageSummary? = null,
     val lastError: String? = null,
+    val lastErrorKind: ReplyFailureKind? = null,
     /** 刚被横滑删掉、还能撤销的那一条；null = 没有可撤销的删除 */
     val pendingMessageRemoval: PendingMessageRemoval? = null,
     /**
@@ -229,6 +231,7 @@ sealed interface FloatingIntent {
     data class ToggleMessageRole(val messageId: String, val role: MessageRole) : FloatingIntent
     data class UpdateMessageMediaSummary(val messageId: String, val summary: String) : FloatingIntent
     data class RetryVisionParse(val messageId: String) : FloatingIntent
+    data class CancelVisionParse(val messageId: String) : FloatingIntent
     data class RemoveMessage(val messageId: String) : FloatingIntent
     data object UndoRemoveMessage : FloatingIntent
     data class MoveMessage(val messageId: String, val toIndex: Int) : FloatingIntent
