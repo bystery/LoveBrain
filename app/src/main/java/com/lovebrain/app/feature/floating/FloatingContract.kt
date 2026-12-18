@@ -8,6 +8,7 @@ import com.lovebrain.app.model.CaptureSettings
 import com.lovebrain.app.model.FloatingSettings
 import com.lovebrain.app.model.GuideAdvice
 import com.lovebrain.app.model.GuideCache
+import com.lovebrain.app.model.MediaParseStatus
 import com.lovebrain.app.model.MessageRole
 import com.lovebrain.app.model.PersonId
 import com.lovebrain.app.model.PersonSummary
@@ -47,24 +48,27 @@ data class ReplyGenerationProgress(
  * 就把它作为完整 [ReplyCandidate] 发布并进入 `candidates`，这一份随之清空——同一时刻至多一条，
  * 且**永远不进候选列表**：没有 id、不可选、不可复制，只供结果屏逐字吐字。
  *
- * @param key 01_reply 分支键（如 `tones.warm`），与闭合后候选的 `key` 同值
- * @param tone [key] 对应的语气标签，由领域词表映射（UI 不认识分支键）
+ * @param index 候选序号（0 = recommended，1..N = ideas 元素）
+ * @param key 01_reply 分支键（`recommended` / `idea_1`..`idea_N`），与闭合后候选的 `key` 同值
+ * @param tone 候选标签（由流式事件透传，UI 不认识分支键）
  * @param text 当前已解码的文本前缀
  */
 data class StreamingCandidate(
+    val index: Int = 0,
     val key: String,
     val tone: String,
     val text: String
 )
 
 /**
- * 本轮指纹：把「生成这批候选时的输入」压成一个字符串——每条消息的 `id + role + text + mediaKey`（按顺序）
- * 加上军师备注。消息增删改序、换归属、换图或改备注都会让指纹变化，与 `Results.isStale` 配对使用：
+ * 本轮指纹：把「生成这批候选时的输入」压成一个字符串——每条消息的 `id + role + text + mediaKey + mediaSummary`（按顺序）
+ * 加上军师备注。消息增删改序、换归属、换图、改看图解析文案或改备注都会让指纹变化，与 `Results.isStale` 配对使用：
  * 指纹不一致 ⇒ 候选已过期，下一轮不许拿旧候选直接入库。
  */
 fun roundFingerprint(messages: List<CapturedMessage>, advisorNote: String): String =
-    messages.joinToString(separator = "\u0000") { "${it.id}\u0001${it.role}\u0001${it.text}\u0001${it.mediaKey.orEmpty()}" } +
-        "\u0000note\u0001$advisorNote"
+    messages.joinToString(separator = "\u0000") {
+        "${it.id}\u0001${it.role}\u0001${it.text}\u0001${it.mediaKey.orEmpty()}\u0001${it.mediaSummary.orEmpty()}"
+    } + "\u0000note\u0001$advisorNote"
 
 /** 轮次当前的消息列表，三种状态各自的消息承载字段的统一出口（UI 只问这个，不摸内部字段名） */
 val RoundState.roundMessages: List<CapturedMessage>
@@ -97,9 +101,7 @@ sealed interface RoundState {
         val advisorNote: String = "",
         val generatedMessageIds: Set<String> = emptySet(),
         /** 生成这批候选时的 [roundFingerprint]；空 = 旧数据没有指纹，回退到 id 集合比对 */
-        val generatedFingerprint: String = "",
-        /** 模型对每张图的中文摘要，与 `capturedMessages` 里带图消息的出现顺序一一对应；点「下一轮」回填 `mediaSummary` */
-        val imageSummaries: List<String> = emptyList()
+        val generatedFingerprint: String = ""
     ) : RoundState {
         val isStale: Boolean
             get() = if (generatedFingerprint.isNotEmpty()) {
@@ -191,8 +193,17 @@ data class FloatingUiState(
     /** 气泡态下捕获被拒（如未选人物）时的待展示提示，打开面板后消费展示 */
     val pendingCaptureNotice: String? = null,
     /** 一键截屏进行中（面板已瞬隐、正在取屏或落盘）：为真时再次点击「截屏」必须被防重入挡住 */
-    val capturingScreenshot: Boolean = false
+    val capturingScreenshot: Boolean = false,
+    /** 一键截屏真实可用态（由 requestedEnabled && consentAgreed && accessibilityGranted && supportsScreenshotCapture 同步） */
+    val screenshotCaptureEnabled: Boolean = false,
+    /** 相册/图片选择器进行中 */
+    val pickingImage: Boolean = false
 ) {
+    val hasParsingMedia: Boolean
+        get() = round.roundMessages.any {
+            it.hasMedia && it.mediaParseStatus == MediaParseStatus.PARSING
+        }
+
     /** 当前结果屏上是否正挂着「确认放弃」条 */
     val confirmDiscardRound: Boolean
         get() = confirmDiscardRoundId != null &&
@@ -216,6 +227,8 @@ sealed interface FloatingIntent {
     data class UpdateInputDraft(val text: String) : FloatingIntent
     data class AddManualMessage(val role: MessageRole = MessageRole.OTHER) : FloatingIntent
     data class ToggleMessageRole(val messageId: String, val role: MessageRole) : FloatingIntent
+    data class UpdateMessageMediaSummary(val messageId: String, val summary: String) : FloatingIntent
+    data class RetryVisionParse(val messageId: String) : FloatingIntent
     data class RemoveMessage(val messageId: String) : FloatingIntent
     data object UndoRemoveMessage : FloatingIntent
     data class MoveMessage(val messageId: String, val toIndex: Int) : FloatingIntent

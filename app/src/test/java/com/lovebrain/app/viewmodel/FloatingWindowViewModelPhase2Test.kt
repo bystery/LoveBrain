@@ -1,5 +1,6 @@
 package com.lovebrain.app.viewmodel
 
+import com.lovebrain.app.AppConfig
 import com.lovebrain.app.BubbleSizeTier
 import com.lovebrain.app.ReplyCardLayout
 import com.lovebrain.app.domain.ForegroundOperationCoordinator
@@ -23,6 +24,7 @@ import com.lovebrain.app.domain.prompt.PromptComposer
 import com.lovebrain.app.domain.usecase.BackgroundKnowledgeCoordinator
 import com.lovebrain.app.domain.usecase.GenerateReplyUseCase
 import com.lovebrain.app.domain.usecase.GenerateShareUseCase
+import com.lovebrain.app.domain.usecase.ParseVisionUseCase
 import com.lovebrain.app.feature.floating.FloatingEffect
 import com.lovebrain.app.feature.floating.FloatingIntent
 import com.lovebrain.app.feature.floating.FloatingWindowSettings
@@ -34,15 +36,18 @@ import com.lovebrain.app.feature.floating.StreamingCandidate
 import com.lovebrain.app.feature.floating.roundAdvisorNote
 import com.lovebrain.app.feature.floating.roundFingerprint
 import com.lovebrain.app.feature.floating.roundMessages
+import com.lovebrain.app.model.CandidateId
 import com.lovebrain.app.model.CapturedMessage
 import com.lovebrain.app.model.CaptureSettings
 import com.lovebrain.app.model.CommitResult
 import com.lovebrain.app.model.CredentialRef
 import com.lovebrain.app.model.GenerationId
 import com.lovebrain.app.model.KnowledgeSnapshot
+import com.lovebrain.app.model.MediaParseStatus
 import com.lovebrain.app.model.MessageRole
 import com.lovebrain.app.model.ModelConfig
 import com.lovebrain.app.model.ModelId
+import com.lovebrain.app.model.PermissionSnapshot
 import com.lovebrain.app.model.PersistentIntention
 import com.lovebrain.app.model.PersonId
 import com.lovebrain.app.model.PersonSummary
@@ -51,14 +56,18 @@ import com.lovebrain.app.model.ProviderFailure
 import com.lovebrain.app.model.ProviderId
 import com.lovebrain.app.model.ProviderRequestConfig
 import com.lovebrain.app.model.ProviderSnapshot
+import com.lovebrain.app.model.RawGenerationResult
 import com.lovebrain.app.model.ReplyFailureKind
 import com.lovebrain.app.model.StreamEvent
+import com.lovebrain.app.model.StreamUsage
 import com.lovebrain.app.model.ThemeId
 import com.lovebrain.app.model.UsageEntry
 import com.lovebrain.app.model.UsageKind
 import com.lovebrain.app.model.UsageSource
 import com.lovebrain.app.model.UsageSummary
 import com.lovebrain.app.model.UserProfile
+import com.lovebrain.app.model.VisionParseOutcome
+import com.lovebrain.app.model.VisionParseRequest
 import io.mockk.coEvery
 import io.mockk.coVerify
 import io.mockk.every
@@ -119,33 +128,27 @@ class FloatingWindowViewModelPhase2Test {
     private val personB = PersonId("p_b")
     private val providerId = ProviderId("prov_1")
 
-    private fun buildReplyJson(prefix: String = "v1"): String = """
-        {
-          "recommended": "$prefix-终于解放了 先吃口热乎的",
-          "tones": {
-            "bad_boy": "$prefix-这么拼",
-            "playful": "$prefix-渡劫成功",
-            "warm": "$prefix-肯定饿坏了",
-            "calm": "$prefix-辛苦了"
-          },
-          "social_moves": {
-            "courtesy": "$prefix-赶紧回家歇着",
-            "share_self": "$prefix-我前两天也加到这个点"
-          },
-          "escalation": {
-            "flirt": "$prefix-周末让我请你",
-            "invite": "$prefix-周末吃寿喜烧？",
-            "boundary": "$prefix-饭得按时吃",
-            "pull_back": "$prefix-先洗个澡晚点聊"
-          },
-          "directions": {
-            "follow": "$prefix-点外卖还是自己做",
-            "expand": "$prefix-是那个上线项目吗",
-            "express": "$prefix-真佩服你能扛到现在",
-            "pivot": "$prefix-对了那部悬疑剧更新了"
-          }
+    private fun buildReplyJson(prefix: String = "v1", count: Int = 15): String {
+        val ideas = (1 until count).joinToString(",") { i ->
+            """{"text":"$prefix-候选$i","tag":"标签$i"}"""
         }
-    """.trimIndent()
+        return """
+            {
+              "recommended": "$prefix-终于解放了 先吃口热乎的",
+              "ideas": [$ideas]
+            }
+        """.trimIndent()
+    }
+
+    private fun buildCustomReplyJson(
+        recommended: String = "终于解放了 先吃口热乎的",
+        ideas: List<Pair<String, String>> = emptyList()
+    ): String {
+        val ideaJson = ideas.joinToString(",") { (text, tag) ->
+            """{"text":"$text","tag":"$tag"}"""
+        }
+        return """{"recommended":"$recommended","ideas":[$ideaJson]}"""
+    }
 
     private class FakeSettingsStore : SettingsStorePort {
         override val isEncryptedStorageReady: Boolean = true
@@ -202,7 +205,11 @@ class FloatingWindowViewModelPhase2Test {
         /** 知识库快照：清空它的人物列表才能造出「没有任何人物」 */
         val knowledgeSnapshot: MutableStateFlow<KnowledgeSnapshot>,
         /** 可选应用级协程作用域：用于测试 dispose() 异步 NonCancellable 清理 */
-        val appScope: CoroutineScope? = null
+        val appScope: CoroutineScope? = null,
+        val captureSettingsFlow: MutableStateFlow<CaptureSettings> = MutableStateFlow(CaptureSettings()),
+        val permissionsFlow: MutableStateFlow<PermissionSnapshot> = MutableStateFlow(PermissionSnapshot()),
+        val visionRequests: CopyOnWriteArrayList<VisionParseRequest> = CopyOnWriteArrayList(),
+        val capturedReplyUserPrompts: CopyOnWriteArrayList<String> = CopyOnWriteArrayList()
     ) {
         fun close() {
             effectJob.cancel()
@@ -220,6 +227,12 @@ class FloatingWindowViewModelPhase2Test {
     private fun screenshot(h: Harness, mediaKey: String): Boolean {
         (h.media as? RecordingMediaStore)?.seedChatMedia(mediaKey)
         return h.vm.onCapturedScreenshot(mediaKey)
+    }
+
+    /** 模拟一次相册上传图片回传：图已落盘，mediaKey 交到 ViewModel 手上 */
+    private fun uploadImage(h: Harness, mediaKey: String): Boolean {
+        (h.media as? RecordingMediaStore)?.seedChatMedia(mediaKey)
+        return h.vm.onUploadedImage(mediaKey)
     }
 
     /** 交给孤儿回收的 key 都记在这里（按调用顺序）；带图测试使用的聊天图同时提供真实可读字节 */
@@ -250,19 +263,35 @@ class FloatingWindowViewModelPhase2Test {
         streamProvider: (callIndex: Int) -> Flow<StreamEvent> = {
             flow { emit(StreamEvent.Complete(buildReplyJson())) }
         },
-        commitAnswer: suspend (com.lovebrain.app.model.RoundContext, List<CapturedMessage>, List<com.lovebrain.app.model.CandidateId>) -> CommitResult = { _, _, _ ->
+        streamRequestProvider: ((callIndex: Int, systemPrompt: String, userPrompt: String) -> Flow<StreamEvent>)? = null,
+        commitAnswer: suspend (com.lovebrain.app.model.RoundContext, List<CapturedMessage>, List<CandidateId>) -> CommitResult = { _, _, _ ->
             CommitResult.Success
         },
         shareOutcomeProvider: (suspend (callIndex: Int) -> com.lovebrain.app.model.ShareGenerationOutcome)? = null,
+        visionOutcomeProvider: suspend (VisionParseRequest) -> VisionParseOutcome = { req ->
+            VisionParseOutcome.Completed(
+                text = "对方：默认解析文本",
+                usage = usageEntry(at = System.currentTimeMillis(), micros = 500)
+            )
+        },
         appScope: CoroutineScope? = null,
-        media: RecordingMediaStore = RecordingMediaStore()
+        media: RecordingMediaStore = RecordingMediaStore(),
+        initialCaptureSettings: CaptureSettings = CaptureSettings(),
+        initialPermissions: PermissionSnapshot = PermissionSnapshot(),
+        supportsScreenshotCapture: Boolean = true
     ): Harness {
         val selectedPersonFlow = MutableStateFlow<PersonId?>(personA)
         val profileFlow = MutableStateFlow(initialProfile)
+        val captureSettingsFlow = MutableStateFlow(initialCaptureSettings)
+        val permissionsFlow = MutableStateFlow(initialPermissions)
+        val visionRequests = CopyOnWriteArrayList<VisionParseRequest>()
+        val capturedReplyUserPrompts = CopyOnWriteArrayList<String>()
         val settingsStore = FakeSettingsStore().apply {
             persistentIntention = initialIntention
         }
-        val assistantService = mockk<AssistantServicePort>(relaxed = true)
+        val assistantService = mockk<AssistantServicePort>(relaxed = true) {
+            every { permissions } returns permissionsFlow
+        }
         var calls = 0
         val gateway = mockk<AiGateway>()
         every { gateway.configForTicket(providerId.value) } returns ProviderRequestConfig(
@@ -273,11 +302,32 @@ class FloatingWindowViewModelPhase2Test {
         )
         every { gateway.generateStream(any(), any(), any(), any()) } answers {
             calls++
-            streamProvider(calls)
+            capturedReplyUserPrompts += secondArg()
+            streamRequestProvider?.invoke(calls, firstArg(), secondArg()) ?: streamProvider(calls)
         }
         every { gateway.generateStream(any(), any(), any(), any(), any()) } answers {
             calls++
-            streamProvider(calls)
+            capturedReplyUserPrompts += secondArg()
+            streamRequestProvider?.invoke(calls, firstArg(), secondArg()) ?: streamProvider(calls)
+        }
+        every { gateway.generateStream(any(), any(), any(), any(), any(), any()) } answers {
+            calls++
+            capturedReplyUserPrompts += secondArg()
+            streamRequestProvider?.invoke(calls, firstArg(), secondArg()) ?: streamProvider(calls)
+        }
+        coEvery { gateway.generateRawWithMetadata(any(), any(), any(), any(), any()) } coAnswers {
+            RawGenerationResult(
+                content = """{"text":"对方：默认解析文本"}""",
+                usage = StreamUsage(costYuan = 0.001),
+                isSuccess = true
+            )
+        }
+        coEvery { gateway.generateRawWithMetadata(any(), any(), any(), any(), any(), any()) } coAnswers {
+            RawGenerationResult(
+                content = """{"text":"对方：默认解析文本"}""",
+                usage = StreamUsage(costYuan = 0.001),
+                isSuccess = true
+            )
         }
 
         val promptComposer = PromptComposer(PromptSourcePort { "static" })
@@ -341,6 +391,7 @@ class FloatingWindowViewModelPhase2Test {
         }
         val usageRepo = mockk<UsageRepository> {
             every { usage } returns flowOf(UsageSummary())
+            coEvery { record(any()) } returns CommitResult.Success
         }
         // 顶部花费统计行订阅逐条账本（`entries`）：VM 的 init 一构造就收集，没桩会直接抛 MockKException。
         // 桩挂在一颗可推进的流上，聚合用例靠它喂真实账本
@@ -369,6 +420,12 @@ class FloatingWindowViewModelPhase2Test {
                     )
                 )
         }
+        val parseVision = mockk<ParseVisionUseCase>()
+        coEvery { parseVision.invoke(any()) } coAnswers {
+            val req = firstArg<VisionParseRequest>()
+            visionRequests += req
+            visionOutcomeProvider(req)
+        }
 
         val vm = FloatingWindowViewModel(
             themeRepository = themeRepo,
@@ -380,12 +437,15 @@ class FloatingWindowViewModelPhase2Test {
             candidateRepository = candidateRepo,
             usageRepository = usageRepo,
             settingsStore = settingsStore,
-            captureRepository = mockk<CaptureRepository> { every { settings } returns flowOf(CaptureSettings()) },
-            captureRuntime = mockk(relaxed = true),
+            captureRepository = mockk<CaptureRepository> { every { settings } returns captureSettingsFlow },
+            captureRuntime = mockk(relaxed = true) {
+                every { supportsScreenshotCapture() } returns supportsScreenshotCapture
+            },
             assistantService = assistantService,
             promptComposer = promptComposer,
             generateReply = GenerateReplyUseCase(gateway, promptComposer, commits, clock, usageRepo, media),
             generateShare = generateShare,
+            parseVision = parseVision,
             backgroundCoordinator = backgroundCoordinator,
             coordinator = coordinator,
             media = media,
@@ -411,7 +471,11 @@ class FloatingWindowViewModelPhase2Test {
             shareRequests = shareRequests,
             media = media,
             knowledgeSnapshot = knowledgeSnapshot,
-            appScope = appScope
+            appScope = appScope,
+            captureSettingsFlow = captureSettingsFlow,
+            permissionsFlow = permissionsFlow,
+            visionRequests = visionRequests,
+            capturedReplyUserPrompts = capturedReplyUserPrompts
         )
     }
 
@@ -508,7 +572,11 @@ class FloatingWindowViewModelPhase2Test {
         val h = createHarness(streamProvider = { call ->
             if (call == 1) {
                 flow {
-                    emit(StreamEvent.Chunk("{\"recommended\":\"第一条\",\"tones\":{\"bad_boy\":\"第二条\""))
+                    emit(
+                        StreamEvent.Chunk(
+                            """{"recommended":"第一条","ideas":[{"text":"第二条","tag":"幽默"},{"text":"第三条","tag":"暖心"}"""
+                        )
+                    )
                     entered.complete(Unit)
                     gate1.await()
                 }
@@ -522,8 +590,8 @@ class FloatingWindowViewModelPhase2Test {
         entered.await()
 
         val streamingResults = h.vm.uiState.value.round as RoundState.Results
-        assertEquals(2, streamingResults.candidates.size)
-        assertEquals(ReplyGenerationProgress(receivedCount = 2, totalCount = 15), h.vm.uiState.value.replyProgress)
+        assertEquals(3, streamingResults.candidates.size)
+        assertEquals(ReplyGenerationProgress(receivedCount = 3, totalCount = 15), h.vm.uiState.value.replyProgress)
         assertTrue(h.vm.uiState.value.generating)
 
         h.vm.dispatch(FloatingIntent.StopGeneration)
@@ -552,12 +620,12 @@ class FloatingWindowViewModelPhase2Test {
             when (call) {
                 1 -> flow { emit(StreamEvent.Complete(buildReplyJson("old"))) }
                 2 -> flow {
-                    emit(StreamEvent.Chunk("{\"recommended\":\"半截新卡\""))
+                    emit(StreamEvent.Chunk("""{"recommended":"半截新卡","ideas":[{"text":"新点子一","tag":"轻松"}"""))
                     enteredRegen.complete(Unit)
                     regenGate.await()
                 }
                 3 -> flow {
-                    emit(StreamEvent.Chunk("{\"recommended\":\"失败前新卡\""))
+                    emit(StreamEvent.Chunk("""{"recommended":"失败前新卡","ideas":[{"text":"新点子二","tag":"走心"}"""))
                     emit(StreamEvent.Error(ProviderFailure(ReplyFailureKind.Network), ""))
                 }
                 else -> flow { emit(StreamEvent.Complete(buildReplyJson("fresh"))) }
@@ -575,7 +643,7 @@ class FloatingWindowViewModelPhase2Test {
         // 换一批进行中停止：必须保留旧 15 卡和旧选中
         h.vm.dispatch(FloatingIntent.RegenerateReply)
         enteredRegen.await()
-        assertEquals("半截新卡", (h.vm.uiState.value.round as RoundState.Results).candidates.single().text)
+        assertEquals(listOf("半截新卡", "新点子一"), (h.vm.uiState.value.round as RoundState.Results).candidates.map { it.text })
         h.vm.dispatch(FloatingIntent.StopGeneration)
         regenGate.complete(Unit)
         awaitTrue { !h.vm.uiState.value.generating }
@@ -690,6 +758,7 @@ class FloatingWindowViewModelPhase2Test {
 
         // RESULTS 下截屏回传：带图消息追加进轮次（输入变了 ⇒ 过期），候选与选中原样保留
         assertTrue(screenshot(h, "lb_chat_first.jpg"))
+        awaitTrue { h.vm.uiState.value.round.roundMessages.lastOrNull()?.mediaParseStatus == MediaParseStatus.READY }
         val resultsAfterCapture = h.vm.uiState.value.round as RoundState.Results
         assertEquals(15, resultsAfterCapture.candidates.size)
         assertTrue(resultsAfterCapture.isStale)
@@ -726,6 +795,7 @@ class FloatingWindowViewModelPhase2Test {
         h.vm.dispatch(FloatingIntent.ToggleSelectCandidate(first.candidates[0].id))
 
         assertTrue(screenshot(h, "lb_chat_second.jpg"))
+        awaitTrue { h.vm.uiState.value.round.roundMessages.lastOrNull()?.mediaParseStatus == MediaParseStatus.READY }
         val stale = h.vm.uiState.value.round as RoundState.Results
         assertTrue(stale.isStale)
         assertEquals(first.candidates[0].id, stale.selectedId)
@@ -742,22 +812,20 @@ class FloatingWindowViewModelPhase2Test {
         h.close()
     }
 
-    // ═══════════════════ Wave 2 · 真流式逐字直出 ═══════════════════
+    // ═══════════════════ Wave 2 · 真流式数组级逐字直出 ═══════════════════
 
     @Test
-    fun `W2 the streaming candidate tracks each partial chunk and yields to the closed candidate with the mapped tone`() = runBlocking {
+    fun `W2 the streaming candidate tracks array partial chunks and yields to the closed candidate`() = runBlocking {
         val firstChunk = CompletableDeferred<Unit>()
         val closedChunk = CompletableDeferred<Unit>()
         val h = createHarness(streamProvider = {
             flow {
-                emit(StreamEvent.Chunk("{\"tones\":{\"warm\":\"周末"))
+                emit(StreamEvent.Chunk("""{"recommended":"周末"""))
                 firstChunk.complete(Unit)
                 closedChunk.await()
                 // 最后一个字解码出来的同一拍字符串闭合：这一条随即成为候选
-                emit(StreamEvent.Chunk("吃寿喜烧？\""))
-                // 完整输出里 warm 的值必须与流式吐出的逐字相同：use case 会硬校验两者一致。
-                // 其余分支只在完整输出里出现，流式阶段不碰
-                emit(StreamEvent.Complete(buildReplyJson("v1").replaceFirst("v1-肯定饿坏了", "周末吃寿喜烧？")))
+                emit(StreamEvent.Chunk("""吃寿喜烧？","ideas":[{"text":"顺便散步","tag":"轻松"}]}"""))
+                emit(StreamEvent.Complete(buildCustomReplyJson("周末吃寿喜烧？", listOf("顺便散步" to "轻松"))))
             }
         })
         try {
@@ -767,14 +835,14 @@ class FloatingWindowViewModelPhase2Test {
             // 第一块只解码出两个字符：屏上就该是这两个字
             firstChunk.await()
             awaitTrue { h.vm.uiState.value.streamingCandidate != null }
-            assertEquals(StreamingCandidate("tones.warm", "走心", "周末"), h.vm.uiState.value.streamingCandidate)
+            assertEquals(StreamingCandidate(0, "recommended", "推荐", "周末"), h.vm.uiState.value.streamingCandidate)
             assertEquals(ReplyGenerationProgress(0, 15), h.vm.uiState.value.replyProgress)
             // 还在吐字、没有任何候选闭合：轮次仍是原来的 Editing（流式字不进候选列表，
             // 结果轮次等第一条候选闭合才立），但屏已经在结果页上了
             assertTrue("吐字期间不提前造结果空壳", h.vm.uiState.value.round is RoundState.Editing)
             assertEquals(PanelScreen.RESULTS, h.vm.uiState.value.screen)
 
-            // 放行到字符串闭合：这一条带着词表映射出的语气标签进候选，同 key 的流式字让位
+            // 放行到字符串闭合：这一条带着标签进候选，同 key 的流式字让位
             closedChunk.complete(Unit)
             awaitTrue { !h.vm.uiState.value.generating }
             val after = h.vm.uiState.value
@@ -783,12 +851,15 @@ class FloatingWindowViewModelPhase2Test {
                 after.lastError == null && after.round is RoundState.Results
             )
             val results = after.round as RoundState.Results
-            val warm = results.candidates.first { it.key == "tones.warm" }
-            assertEquals("周末吃寿喜烧？", warm.text)
-            assertEquals("走心", warm.tone)
-            // 完整 JSON 的 15 张卡一张不少，流式先到的那张排在最前（沿用流式已显示的顺序）
-            assertEquals(15, results.candidates.size)
-            assertEquals("tones.warm", results.candidates.first().key)
+            assertEquals(2, results.candidates.size)
+            val rec = results.candidates[0]
+            assertEquals("recommended", rec.key)
+            assertEquals("周末吃寿喜烧？", rec.text)
+            assertEquals("推荐", rec.tone)
+            val idea1 = results.candidates[1]
+            assertEquals("idea_1", idea1.key)
+            assertEquals("顺便散步", idea1.text)
+            assertEquals("轻松", idea1.tone)
             assertNull("闭合后不留流式尾巴", h.vm.uiState.value.streamingCandidate)
             assertNull(h.vm.uiState.value.replyProgress)
         } finally {
@@ -1003,15 +1074,15 @@ class FloatingWindowViewModelPhase2Test {
     }
 
     @Test
-    fun `round fingerprint changes when a message gains loses or swaps its media`() {
+    fun `round fingerprint changes when a message gains loses swaps media or edits mediaSummary`() {
         val base = CapturedMessage(id = "m1", role = MessageRole.OTHER, text = "[图片]")
         val withoutImage = roundFingerprint(listOf(base), "")
         assertEquals(withoutImage, roundFingerprint(listOf(base.copy(mediaKey = null)), ""))
         val withImage = roundFingerprint(listOf(base.copy(mediaKey = "lb_chat_1.jpg")), "")
         assertNotEquals("带图与否必须改变指纹", withoutImage, withImage)
         assertNotEquals("换一张图必须改变指纹", withImage, roundFingerprint(listOf(base.copy(mediaKey = "lb_chat_2.jpg")), ""))
-        // mediaSummary 不参与指纹：摘要回填发生在归档那一刻，不该把刚生成的候选判成过期
-        assertEquals(withImage, roundFingerprint(listOf(base.copy(mediaKey = "lb_chat_1.jpg", mediaSummary = "摘要")), ""))
+        val withSummary = roundFingerprint(listOf(base.copy(mediaKey = "lb_chat_1.jpg", mediaSummary = "摘要")), "")
+        assertNotEquals("看图解析文案变化或用户编辑后必须改变指纹以标 stale", withImage, withSummary)
     }
 
     @Test
@@ -1096,80 +1167,6 @@ class FloatingWindowViewModelPhase2Test {
             assertEquals(RoundState.Empty, h.vm.uiState.value.round)
             awaitTrue { (h.media as RecordingMediaStore).discarded.isNotEmpty() }
             assertEquals(listOf(listOf("lb_chat_p1.jpg", "lb_chat_p2.jpg")), (h.media as RecordingMediaStore).discarded)
-        } finally {
-            h.close()
-        }
-    }
-
-    @Test
-    fun `next round backfills multiline image summaries onto results and archive without marking stale`() = runBlocking {
-        val summary1 = "对方：今晚加班到九点\n我：辛苦了记得先吃点热乎的\n对方：[表情：委屈撇嘴]"
-        val summary2 = "对方：刚到家啦\n我：[图片：热腾腾的拉面]\n对方：好香！"
-        val replyWithSummaries = buildReplyJson("sum").trim().trimEnd('}') +
-            ",\"image_summaries\":[\"${summary1.replace("\n", "\\n")}\",\"${summary2.replace("\n", "\\n")}\"]}"
-        val h = createHarness(streamProvider = { flow { emit(StreamEvent.Complete(replyWithSummaries)) } })
-        try {
-            say(h, "先聊一句")
-            assertTrue(screenshot(h, "lb_chat_s1.jpg"))
-            assertTrue(screenshot(h, "lb_chat_s2.jpg"))
-            val texts = (h.vm.uiState.value.round as RoundState.Editing).messages.map { it.text }
-            assertEquals(listOf("先聊一句", "", ""), texts)
-
-            h.vm.dispatch(FloatingIntent.GenerateReply)
-            awaitTrue { h.vm.uiState.value.round is RoundState.Results && !h.vm.uiState.value.generating }
-            val results = h.vm.uiState.value.round as RoundState.Results
-            assertNull("本轮必须以完成收口，lastError=${h.vm.uiState.value.lastError}", h.vm.uiState.value.lastError)
-            assertFalse("多行描述回填到 Results.capturedMessages 不得触发 isStale", results.isStale)
-            assertEquals(listOf(summary1, summary2), results.imageSummaries)
-            assertNull("非图片消息不挂摘要", results.capturedMessages[0].mediaSummary)
-            assertEquals("生成完成后立即回填第一张多行描述", summary1, results.capturedMessages[1].mediaSummary)
-            assertEquals("生成完成后立即回填第二张多行描述", summary2, results.capturedMessages[2].mediaSummary)
-
-            // 返回消息屏查看再切回结果屏，描述与结果态完整保留且仍不触发 stale
-            h.vm.dispatch(FloatingIntent.BackToMessages)
-            assertEquals(PanelScreen.MESSAGES, h.vm.uiState.value.screen)
-            val viewedInMessages = h.vm.uiState.value.round as RoundState.Results
-            assertEquals(summary1, viewedInMessages.capturedMessages[1].mediaSummary)
-            assertFalse(viewedInMessages.isStale)
-
-            h.vm.dispatch(FloatingIntent.SwitchScreen(PanelScreen.RESULTS))
-            h.vm.dispatch(FloatingIntent.NextRound)
-            awaitTrue { !h.vm.uiState.value.committingRound && h.vm.uiState.value.round == RoundState.Empty }
-
-            val archived = slot<List<CapturedMessage>>()
-            coVerify(exactly = 1) { h.knowledge.commitRoundAndArchive(any(), capture(archived), any()) }
-            assertEquals(null, archived.captured[0].mediaSummary)
-            assertEquals(summary1, archived.captured[1].mediaSummary)
-            assertEquals(summary2, archived.captured[2].mediaSummary)
-            assertEquals("lb_chat_s1.jpg", archived.captured[1].mediaKey)
-            assertEquals("lb_chat_s2.jpg", archived.captured[2].mediaKey)
-        } finally {
-            h.close()
-        }
-    }
-
-    @Test
-    fun `multiline image summary normalization preserves newlines up to 2000 chars and never marks results stale`() = runBlocking {
-        val longDialogue = "对方：" + "聊".repeat(2_200)
-        val replyWithLongSummary = buildReplyJson("long").trim().trimEnd('}') +
-            ",\"image_summaries\":[\"${longDialogue}\"]}"
-        val h = createHarness(streamProvider = { flow { emit(StreamEvent.Complete(replyWithLongSummary)) } })
-        try {
-            assertTrue(screenshot(h, "lb_chat_long.jpg"))
-            h.vm.dispatch(FloatingIntent.GenerateReply)
-            awaitTrue { h.vm.uiState.value.round is RoundState.Results && !h.vm.uiState.value.generating }
-
-            val results = h.vm.uiState.value.round as RoundState.Results
-            assertFalse("超长多行摘要截断回填不得触发 isStale", results.isStale)
-            assertEquals(FloatingWindowViewModel.IMAGE_SUMMARY_MAX_LENGTH, results.capturedMessages.single().mediaSummary?.length)
-            assertTrue(results.capturedMessages.single().mediaSummary!!.startsWith("对方："))
-
-            h.vm.dispatch(FloatingIntent.NextRound)
-            awaitTrue { !h.vm.uiState.value.committingRound && h.vm.uiState.value.round == RoundState.Empty }
-
-            val archived = slot<List<CapturedMessage>>()
-            coVerify(exactly = 1) { h.knowledge.commitRoundAndArchive(any(), capture(archived), any()) }
-            assertEquals(FloatingWindowViewModel.IMAGE_SUMMARY_MAX_LENGTH, archived.captured.single().mediaSummary?.length)
         } finally {
             h.close()
         }
@@ -1261,7 +1258,7 @@ class FloatingWindowViewModelPhase2Test {
         val h = createHarness(streamProvider = { call ->
             if (call == 1) {
                 flow {
-                    emit(StreamEvent.Chunk("{\"recommended\":\"正在吐字\""))
+                    emit(StreamEvent.Chunk("""{"recommended":"正在吐字","ideas":[{"text":"第一句","tag":"自然"}"""))
                     entered.complete(Unit)
                     gate.await()
                 }
@@ -1295,21 +1292,28 @@ class FloatingWindowViewModelPhase2Test {
     }
 
     @Test
-    fun `screenshot only round with zero typed text generates 15 replies and archives image summary`() = runBlocking {
-        val replyWithSummary = buildReplyJson("shot").trim().trimEnd('}') +
-            ",\"image_summaries\":[\"对方在微信问今晚几点下班\"]}"
-        val h = createHarness(streamProvider = { flow { emit(StreamEvent.Complete(replyWithSummary)) } })
+    fun `screenshot only round with zero typed text auto-parses vision generates replies and archives summary`() = runBlocking {
+        val h = createHarness(visionOutcomeProvider = {
+            VisionParseOutcome.Completed(
+                text = "对方在微信问今晚几点下班",
+                usage = usageEntry(at = System.currentTimeMillis(), micros = 400)
+            )
+        })
         try {
             assertTrue("仅点一次截屏即应进入可生成态", screenshot(h, "lb_chat_only.jpg"))
             assertEquals(PanelScreen.MESSAGES, h.vm.uiState.value.screen)
-            assertEquals(1, h.vm.uiState.value.round.roundMessages.size)
+            awaitTrue {
+                h.vm.uiState.value.round.roundMessages.singleOrNull()?.mediaParseStatus == MediaParseStatus.READY
+            }
+            assertFalse(h.vm.uiState.value.hasParsingMedia)
+            assertEquals("对方在微信问今晚几点下班", h.vm.uiState.value.round.roundMessages.single().mediaSummary)
 
             h.vm.dispatch(FloatingIntent.GenerateReply)
             awaitTrue { h.vm.uiState.value.round is RoundState.Results && !h.vm.uiState.value.generating }
             val results = h.vm.uiState.value.round as RoundState.Results
             assertNull("纯截屏无手打文字必须顺利生成，lastError=${h.vm.uiState.value.lastError}", h.vm.uiState.value.lastError)
             assertEquals(15, results.candidates.size)
-            assertEquals(listOf("对方在微信问今晚几点下班"), results.imageSummaries)
+            assertEquals("对方在微信问今晚几点下班", results.capturedMessages.single().mediaSummary)
 
             h.vm.dispatch(FloatingIntent.ToggleSelectCandidate(results.candidates.first().id))
             h.vm.dispatch(FloatingIntent.NextRound)
@@ -1324,22 +1328,411 @@ class FloatingWindowViewModelPhase2Test {
         }
     }
 
+    // ═══════════════════ Wave 2 · 06_vision_parse 自动看图 / 并发保序 / 边界态 / 双条件 / 10 轮历史 ═══════════════════
+
     @Test
-    fun `fewer summaries than images leaves the extra images without a summary`() = runBlocking {
-        val replyWithOneSummary = buildReplyJson("one").trim().trimEnd('}') + ",\"image_summaries\":[\"只有第一张\"]}"
-        val h = createHarness(streamProvider = { flow { emit(StreamEvent.Complete(replyWithOneSummary)) } })
+    fun `W2 concurrent screenshot and uploaded image vision parse preserves user insertion order on out-of-order completion`() = runBlocking {
+        val gate1 = CompletableDeferred<Unit>()
+        val gate2 = CompletableDeferred<Unit>()
+        val h = createHarness(visionOutcomeProvider = { req ->
+            when (req.mediaKey) {
+                "lb_chat_first.jpg" -> {
+                    gate1.await()
+                    VisionParseOutcome.Completed("第一张先发后到的截图内容", usageEntry(at = 1L, micros = 100))
+                }
+                else -> {
+                    gate2.await()
+                    VisionParseOutcome.Completed("第二张后发先到的相册内容", usageEntry(at = 2L, micros = 100))
+                }
+            }
+        })
         try {
-            assertTrue(screenshot(h, "lb_chat_x1.jpg"))
-            assertTrue(screenshot(h, "lb_chat_x2.jpg"))
+            assertTrue(screenshot(h, "lb_chat_first.jpg"))
+            assertTrue(h.vm.uiState.value.hasParsingMedia)
+
+            h.vm.onImagePickerStateChanged(true)
+            assertTrue(h.vm.uiState.value.pickingImage)
+            assertTrue(uploadImage(h, "lb_chat_second.jpg"))
+            assertFalse("上传回传后 pickingImage 必须复位", h.vm.uiState.value.pickingImage)
+
+            val whileParsing = h.vm.uiState.value.round.roundMessages
+            assertEquals(listOf("lb_chat_first.jpg", "lb_chat_second.jpg"), whileParsing.map { it.mediaKey })
+            assertTrue(whileParsing.all { it.mediaParseStatus == MediaParseStatus.PARSING && it.mediaSummary == null })
+            assertTrue(h.vm.uiState.value.hasParsingMedia)
+
+            // 第二张先返回，第一张后返回
+            gate2.complete(Unit)
+            awaitTrue {
+                h.vm.uiState.value.round.roundMessages[1].mediaParseStatus == MediaParseStatus.READY
+            }
+            assertTrue("第一张仍在解析，hasParsingMedia 必须为真", h.vm.uiState.value.hasParsingMedia)
+
+            gate1.complete(Unit)
+            awaitTrue {
+                h.vm.uiState.value.round.roundMessages.all { it.mediaParseStatus == MediaParseStatus.READY }
+            }
+            assertFalse(h.vm.uiState.value.hasParsingMedia)
+
+            val settled = h.vm.uiState.value.round.roundMessages
+            assertEquals(listOf("lb_chat_first.jpg", "lb_chat_second.jpg"), settled.map { it.mediaKey })
+            assertEquals(
+                listOf("第一张先发后到的截图内容", "第二张后发先到的相册内容"),
+                settled.map { it.mediaSummary }
+            )
+            assertTrue(settled.all { it.mediaParseError == null })
+        } finally {
+            gate1.complete(Unit)
+            gate2.complete(Unit)
+            h.close()
+        }
+    }
+
+    @Test
+    fun `W2 blocks GenerateReply and RegenerateReply while any image is PARSING`() = runBlocking {
+        val parseGate = CompletableDeferred<Unit>()
+        val h = createHarness(visionOutcomeProvider = {
+            parseGate.await()
+            VisionParseOutcome.Completed("对方：刚下班", usageEntry(at = 1L, micros = 100))
+        })
+        try {
+            assertTrue(screenshot(h, "lb_chat_parsing.jpg"))
+            assertTrue(h.vm.uiState.value.hasParsingMedia)
+
+            h.vm.dispatch(FloatingIntent.GenerateReply)
+            assertEquals(0, h.streamCallCount())
+            assertEquals(
+                FloatingWindowViewModel.MEDIA_PARSING_BLOCK_REPLY_NOTICE,
+                h.effects.filterIsInstance<FloatingEffect.ShowMessage>().lastOrNull()?.message
+            )
+
+            parseGate.complete(Unit)
+            awaitTrue { !h.vm.uiState.value.hasParsingMedia }
+
+            // 解析完成后允许生成；生成完再发一张解析中的图，RegenerateReply 同样被拦截
             h.vm.dispatch(FloatingIntent.GenerateReply)
             awaitTrue { h.vm.uiState.value.round is RoundState.Results && !h.vm.uiState.value.generating }
+            assertEquals(1, h.streamCallCount())
+
+            val gate2 = CompletableDeferred<Unit>()
+            var callCount = 0
+            val h2 = createHarness(visionOutcomeProvider = {
+                callCount++
+                if (callCount == 1) {
+                    VisionParseOutcome.Completed("第一张完成", usageEntry(at = 1L, micros = 100))
+                } else {
+                    gate2.await()
+                    VisionParseOutcome.Completed("第二张完成", usageEntry(at = 2L, micros = 100))
+                }
+            })
+            try {
+                assertTrue(screenshot(h2, "lb_chat_ok.jpg"))
+                awaitTrue { !h2.vm.uiState.value.hasParsingMedia }
+                h2.vm.dispatch(FloatingIntent.GenerateReply)
+                awaitTrue { h2.vm.uiState.value.round is RoundState.Results && !h2.vm.uiState.value.generating }
+                assertEquals(1, h2.streamCallCount())
+
+                assertTrue(screenshot(h2, "lb_chat_busy.jpg"))
+                assertTrue(h2.vm.uiState.value.hasParsingMedia)
+                h2.vm.dispatch(FloatingIntent.RegenerateReply)
+                assertEquals("存在解析中图片时禁止换一批重调", 1, h2.streamCallCount())
+                assertEquals(
+                    FloatingWindowViewModel.MEDIA_PARSING_BLOCK_REPLY_NOTICE,
+                    h2.effects.filterIsInstance<FloatingEffect.ShowMessage>().lastOrNull()?.message
+                )
+            } finally {
+                gate2.complete(Unit)
+                h2.close()
+            }
+        } finally {
+            parseGate.complete(Unit)
+            h.close()
+        }
+    }
+
+    @Test
+    fun `W2 vision parse failure surfaces error blocks empty reply and supports retry manual summary or delete`() = runBlocking {
+        var attempt = 0
+        val h = createHarness(visionOutcomeProvider = {
+            attempt++
+            if (attempt == 1) {
+                VisionParseOutcome.Failure(
+                    message = ReplyFailureKind.VisionUnsupported.userMessage,
+                    kind = ReplyFailureKind.VisionUnsupported
+                )
+            } else {
+                VisionParseOutcome.Completed("重试识别出的聊天内容", usageEntry(at = 2L, micros = 200))
+            }
+        })
+        try {
+            assertTrue(screenshot(h, "lb_chat_fail.jpg"))
+            awaitTrue {
+                h.vm.uiState.value.round.roundMessages.singleOrNull()?.mediaParseStatus == MediaParseStatus.FAILED
+            }
+            val failed = h.vm.uiState.value.round.roundMessages.single()
+            assertEquals(ReplyFailureKind.VisionUnsupported.userMessage, failed.mediaParseError)
+            assertNull(failed.mediaSummary)
+            assertTrue(
+                h.effects.filterIsInstance<FloatingEffect.ShowMessage>()
+                    .any { it.message.contains(ReplyFailureKind.VisionUnsupported.userMessage) }
+            )
+
+            // 失败且 mediaSummary 与 text 皆空：拦截生成并提示
+            h.vm.dispatch(FloatingIntent.GenerateReply)
+            assertEquals(0, h.streamCallCount())
+            assertEquals(
+                FloatingWindowViewModel.MEDIA_FAILED_EMPTY_BLOCK_REPLY_NOTICE,
+                h.effects.filterIsInstance<FloatingEffect.ShowMessage>().lastOrNull()?.message
+            )
+
+            // 1) 重试解析成功 -> READY 并清 error -> 可生成
+            h.vm.dispatch(FloatingIntent.RetryVisionParse(failed.id))
+            awaitTrue {
+                h.vm.uiState.value.round.roundMessages.single().mediaParseStatus == MediaParseStatus.READY
+            }
+            val retried = h.vm.uiState.value.round.roundMessages.single()
+            assertEquals("重试识别出的聊天内容", retried.mediaSummary)
+            assertNull(retried.mediaParseError)
+            assertEquals(2, attempt)
+
+            val failedMsgId = failed.id
+
+            // 2) 手动补字（mediaSummary 非空）应解除空失败图拦截，允许生成
+            val hManual = createHarness(visionOutcomeProvider = {
+                VisionParseOutcome.Failure("模型不支持视觉", ReplyFailureKind.VisionUnsupported)
+            })
+            try {
+                assertTrue(screenshot(hManual, "lb_chat_manual_fix.jpg"))
+                awaitTrue {
+                    hManual.vm.uiState.value.round.roundMessages.singleOrNull()?.mediaParseStatus == MediaParseStatus.FAILED
+                }
+                hManual.vm.dispatch(FloatingIntent.UpdateMessageMediaSummary(failedMsgId, "对方：我手动补写的内容"))
+                val fixed = hManual.vm.uiState.value.round.roundMessages.single()
+                assertEquals(MediaParseStatus.READY, fixed.mediaParseStatus)
+                assertEquals("对方：我手动补写的内容", fixed.mediaSummary)
+                assertNull(fixed.mediaParseError)
+                hManual.vm.dispatch(FloatingIntent.GenerateReply)
+                awaitTrue { hManual.vm.uiState.value.round is RoundState.Results && !hManual.vm.uiState.value.generating }
+                assertEquals(1, hManual.streamCallCount())
+                assertTrue(
+                    "手动补字后的内容必须透传进 01_reply userPrompt",
+                    hManual.capturedReplyUserPrompts.single().contains("对方：我手动补写的内容")
+                )
+            } finally {
+                hManual.close()
+            }
+
+            // 3) 清空手动补字（summary = ""）-> status 回 NONE、mediaSummary 置 null
+            h.vm.dispatch(FloatingIntent.UpdateMessageMediaSummary(failed.id, "临时补字"))
+            assertEquals(MediaParseStatus.READY, h.vm.uiState.value.round.roundMessages.single().mediaParseStatus)
+            h.vm.dispatch(FloatingIntent.UpdateMessageMediaSummary(failed.id, "   "))
+            val cleared = h.vm.uiState.value.round.roundMessages.single()
+            assertNull(cleared.mediaSummary)
+            assertEquals(MediaParseStatus.NONE, cleared.mediaParseStatus)
+
+            // 4) 删除该失败图后即可正常生成
+            h.vm.dispatch(FloatingIntent.RemoveMessage(failed.id))
+            assertEquals(RoundState.Empty, h.vm.uiState.value.round)
+            say(h, "改为纯文本发送")
+            h.vm.dispatch(FloatingIntent.GenerateReply)
+            awaitTrue { h.vm.uiState.value.round is RoundState.Results && !h.vm.uiState.value.generating }
+            assertEquals(1, h.streamCallCount())
+        } finally {
+            h.close()
+        }
+    }
+
+    @Test
+    fun `W2 editing mediaSummary in Results marks round stale and NextRound archives edited summary`() = runBlocking {
+        val h = createHarness(visionOutcomeProvider = {
+            VisionParseOutcome.Completed("初始识别摘要", usageEntry(at = 1L, micros = 100))
+        })
+        try {
+            assertTrue(uploadImage(h, "lb_chat_edit.jpg"))
+            awaitTrue { !h.vm.uiState.value.hasParsingMedia }
+            h.vm.dispatch(FloatingIntent.GenerateReply)
+            awaitTrue { h.vm.uiState.value.round is RoundState.Results && !h.vm.uiState.value.generating }
+            val results = h.vm.uiState.value.round as RoundState.Results
+            assertFalse(results.isStale)
+
+            // 用户在 Results 态下修改看图摘要：必须自动标 stale
+            h.vm.dispatch(FloatingIntent.UpdateMessageMediaSummary(results.capturedMessages.single().id, "用户微调后的摘要"))
+            val afterEdit = h.vm.uiState.value.round as RoundState.Results
+            assertTrue("修改 mediaSummary 后必须标记 isStale", afterEdit.isStale)
+            assertEquals("用户微调后的摘要", afterEdit.capturedMessages.single().mediaSummary)
+
+            h.vm.dispatch(FloatingIntent.NextRound)
+            coVerify(exactly = 0) { h.knowledge.commitRoundAndArchive(any(), any(), any()) }
+
+            // 重新生成后保持用户编辑后的 mediaSummary，归档落库即使用编辑后的真实文本
+            h.vm.dispatch(FloatingIntent.RegenerateReply)
+            awaitTrue { !h.vm.uiState.value.generating && (h.vm.uiState.value.round as RoundState.Results).let { !it.isStale } }
+            val fresh = h.vm.uiState.value.round as RoundState.Results
+            assertEquals("用户微调后的摘要", fresh.capturedMessages.single().mediaSummary)
+
             h.vm.dispatch(FloatingIntent.NextRound)
             awaitTrue { !h.vm.uiState.value.committingRound && h.vm.uiState.value.round == RoundState.Empty }
-
             val archived = slot<List<CapturedMessage>>()
             coVerify(exactly = 1) { h.knowledge.commitRoundAndArchive(any(), capture(archived), any()) }
-            assertEquals("只有第一张", archived.captured[0].mediaSummary)
-            assertNull("没有第二条摘要可挂", archived.captured[1].mediaSummary)
+            assertEquals("用户微调后的摘要", archived.captured.single().mediaSummary)
+        } finally {
+            h.close()
+        }
+    }
+
+    @Test
+    fun `W2 removing an image mid-parse cancels its vision job and ignores late outcome`() = runBlocking {
+        val gate = CompletableDeferred<Unit>()
+        var cancelled = false
+        val h = createHarness(visionOutcomeProvider = {
+            try {
+                gate.await()
+                VisionParseOutcome.Completed("迟到的解析结果", usageEntry(at = 1L, micros = 100))
+            } catch (e: kotlinx.coroutines.CancellationException) {
+                cancelled = true
+                throw e
+            }
+        })
+        try {
+            assertTrue(screenshot(h, "lb_chat_cancel.jpg"))
+            val msgId = h.vm.uiState.value.round.roundMessages.single().id
+            assertTrue(h.vm.uiState.value.hasParsingMedia)
+
+            h.vm.dispatch(FloatingIntent.RemoveMessage(msgId))
+            assertTrue("删除图片必须取消在途解析任务", cancelled)
+            assertEquals(RoundState.Empty, h.vm.uiState.value.round)
+
+            gate.complete(Unit)
+            delay(50)
+            assertEquals(RoundState.Empty, h.vm.uiState.value.round)
+        } finally {
+            gate.complete(Unit)
+            h.close()
+        }
+    }
+
+    @Test
+    fun `W2 screenshotCaptureEnabled requires all four conditions and stays false when accessibility is missing`() = runBlocking {
+        val h = createHarness(
+            initialCaptureSettings = CaptureSettings(consentVersion = null, requestedEnabled = false),
+            initialPermissions = PermissionSnapshot(overlayGranted = true, accessibilityGranted = false),
+            supportsScreenshotCapture = true
+        )
+        try {
+            assertFalse(h.vm.uiState.value.screenshotCaptureEnabled)
+
+            // 仅开开关、未同意披露、未授无障碍 -> false
+            h.captureSettingsFlow.value = CaptureSettings(consentVersion = null, requestedEnabled = true)
+            assertFalse(h.vm.uiState.value.screenshotCaptureEnabled)
+
+            // 开开关 + 同意最新披露，但无障碍未授 -> 恒为 false
+            h.captureSettingsFlow.value = CaptureSettings(
+                consentVersion = AppConfig.CAPTURE_DISCLOSURE_VERSION,
+                requestedEnabled = true
+            )
+            assertFalse("无障碍未授权时 screenshotCaptureEnabled 必须恒为 false", h.vm.uiState.value.screenshotCaptureEnabled)
+
+            // 授予无障碍 -> 四条件齐备，置为 true
+            h.permissionsFlow.value = PermissionSnapshot(overlayGranted = true, accessibilityGranted = true)
+            assertTrue(h.vm.uiState.value.screenshotCaptureEnabled)
+
+            // 撤回无障碍权限 -> 立刻回 false
+            h.permissionsFlow.value = PermissionSnapshot(overlayGranted = true, accessibilityGranted = false)
+            assertFalse(h.vm.uiState.value.screenshotCaptureEnabled)
+
+            // 再次授回无障碍但关闭开关 -> false
+            h.permissionsFlow.value = PermissionSnapshot(overlayGranted = true, accessibilityGranted = true)
+            assertTrue(h.vm.uiState.value.screenshotCaptureEnabled)
+            h.captureSettingsFlow.value = CaptureSettings(
+                consentVersion = AppConfig.CAPTURE_DISCLOSURE_VERSION,
+                requestedEnabled = false
+            )
+            assertFalse(h.vm.uiState.value.screenshotCaptureEnabled)
+        } finally {
+            h.close()
+        }
+
+        // 系统不支持截屏采集（< Android 11） -> 即使其他三条件全满足也恒为 false
+        val unsupported = createHarness(
+            initialCaptureSettings = CaptureSettings(
+                consentVersion = AppConfig.CAPTURE_DISCLOSURE_VERSION,
+                requestedEnabled = true
+            ),
+            initialPermissions = PermissionSnapshot(overlayGranted = true, accessibilityGranted = true),
+            supportsScreenshotCapture = false
+        )
+        try {
+            assertFalse(unsupported.vm.uiState.value.screenshotCaptureEnabled)
+        } finally {
+            unsupported.close()
+        }
+    }
+
+    @Test
+    fun `W2 onCandidate updates existing candidate in place when tag arrives after text and forwards partial index`() = runBlocking {
+        val textClosed = CompletableDeferred<Unit>()
+        val tagStreamed = CompletableDeferred<Unit>()
+        val completeGate = CompletableDeferred<Unit>()
+        val h = createHarness(streamRequestProvider = { _, _, _ ->
+            flow {
+                // 1) recommended 闭合，随后 idea_1 的 text 先闭合、tag 尚未到达
+                emit(StreamEvent.Chunk("""{"recommended":"先到文本","ideas":[{"text":"补齐标签""""))
+                textClosed.complete(Unit)
+                tagStreamed.await()
+                // 2) idea_1 的 tag 逐字到达并闭合，紧接着 idea_2 吐出半截字
+                emit(StreamEvent.Chunk(""","tag":"走"""))
+                emit(StreamEvent.Chunk("""心"},{"text":"第二条半截"""))
+                completeGate.await()
+                emit(StreamEvent.Complete(buildCustomReplyJson("先到文本", listOf("补齐标签" to "走心"))))
+            }
+        })
+        try {
+            say(h, "在吗")
+            h.vm.dispatch(FloatingIntent.GenerateReply)
+            textClosed.await()
+            awaitTrue { h.vm.uiState.value.streamingCandidate?.key == "idea_1" }
+            assertEquals(
+                StreamingCandidate(index = 1, key = "idea_1", tone = "", text = "补齐标签"),
+                h.vm.uiState.value.streamingCandidate
+            )
+
+            // 放行 tag 前缀：text 已先于 tag 到达，streamingCandidate 保留 index/key/text 并平滑补上 tag
+            tagStreamed.complete(Unit)
+            completeGate.complete(Unit)
+            awaitTrue { !h.vm.uiState.value.generating && h.vm.uiState.value.round is RoundState.Results }
+
+            val results = h.vm.uiState.value.round as RoundState.Results
+            assertEquals(2, results.candidates.size)
+            assertEquals("recommended", results.candidates[0].key)
+            assertEquals("推荐", results.candidates[0].tone)
+            assertEquals("先到文本", results.candidates[0].text)
+            // 无论解析器在 text 闭合还是 tag 闭合发射，按稳定 id 去重/原地补全后不得出现重复卡，且最终带完整 tag
+            assertEquals(1, results.candidates.count { it.key == "idea_1" })
+            assertEquals("走心", results.candidates[1].tone)
+            assertEquals("补齐标签", results.candidates[1].text)
+            assertEquals(2, results.candidates.map { it.id }.distinct().size)
+            assertNull(h.vm.uiState.value.streamingCandidate)
+        } finally {
+            tagStreamed.complete(Unit)
+            completeGate.complete(Unit)
+            h.close()
+        }
+    }
+
+    @Test
+    fun `W2 reply and share request history with AppConfig HISTORY_MAX_ROUNDS`() = runBlocking {
+        val h = createHarness()
+        try {
+            assertEquals(10, AppConfig.HISTORY_MAX_ROUNDS)
+            say(h, "晚上一起吃饭吗")
+            h.vm.dispatch(FloatingIntent.GenerateReply)
+            awaitTrue { h.vm.uiState.value.round is RoundState.Results && !h.vm.uiState.value.generating }
+            coVerify(exactly = 1) { h.knowledge.getRecentHistoryLines(personA, maxRounds = 10) }
+
+            h.vm.dispatch(FloatingIntent.OpenShareTags)
+            h.vm.dispatch(FloatingIntent.UpdateShareMaterial("周末去看了展"))
+            h.vm.dispatch(FloatingIntent.GenerateShare)
+            awaitTrue { h.vm.uiState.value.sharePhase == SharePhase.RESULTS && !h.vm.uiState.value.generating }
+            coVerify(exactly = 2) { h.knowledge.getRecentHistoryLines(personA, maxRounds = 10) }
         } finally {
             h.close()
         }
@@ -1499,101 +1892,6 @@ class FloatingWindowViewModelPhase2Test {
                 committingHarness.close()
             }
         } finally {
-            h.close()
-        }
-    }
-
-    @Test
-    fun `editing messages in results clears stale imageSummaries and mediaSummary`() = runBlocking {
-        val regenChunkClosed = CompletableDeferred<Unit>()
-        val regenGate = CompletableDeferred<Unit>()
-        val summaryA = "对方：第一张摘要\n我：收到"
-        val summaryB = "对方：第二张摘要\n我：好的"
-        val freshSummary1 = "重排后第一张新摘要"
-        val freshSummary2 = "重排后第二张新摘要"
-        val replyWithSummaries = buildReplyJson("edit").trim().trimEnd('}') +
-            ",\"image_summaries\":[\"${summaryA.replace("\n", "\\n")}\",\"${summaryB.replace("\n", "\\n")}\"]}"
-        val regenReplyWithSummaries = buildReplyJson("regen")
-            .replaceFirst("regen-肯定饿坏了", "重排后首条闭合")
-            .trim().trimEnd('}') +
-            ",\"image_summaries\":[\"$freshSummary1\",\"$freshSummary2\"]}"
-
-        val h = createHarness(streamProvider = { call ->
-            if (call == 1) {
-                flow { emit(StreamEvent.Complete(replyWithSummaries)) }
-            } else if (call == 2) {
-                flow {
-                    emit(StreamEvent.Chunk("{\"tones\":{\"warm\":\"重排后首条闭合\""))
-                    regenChunkClosed.complete(Unit)
-                    regenGate.await()
-                    emit(StreamEvent.Complete(regenReplyWithSummaries))
-                }
-            } else {
-                flow { emit(StreamEvent.Complete(replyWithSummaries)) }
-            }
-        })
-        try {
-            assertTrue(screenshot(h, "lb_chat_e1.jpg"))
-            assertTrue(screenshot(h, "lb_chat_e2.jpg"))
-            h.vm.dispatch(FloatingIntent.GenerateReply)
-            awaitTrue { h.vm.uiState.value.round is RoundState.Results && !h.vm.uiState.value.generating }
-            val initial = h.vm.uiState.value.round as RoundState.Results
-            assertEquals(listOf(summaryA, summaryB), initial.imageSummaries)
-            assertEquals(summaryA, initial.capturedMessages[0].mediaSummary)
-            assertEquals(summaryB, initial.capturedMessages[1].mediaSummary)
-
-            // 1) 调整消息顺序（MoveMessage）：立刻清空旧 imageSummaries 与消息上旧 mediaSummary
-            h.vm.dispatch(FloatingIntent.MoveMessage(initial.capturedMessages[0].id, toIndex = 1))
-            val afterMove = h.vm.uiState.value.round as RoundState.Results
-            assertTrue("重排后旧 imageSummaries 必须清空", afterMove.imageSummaries.isEmpty())
-            assertTrue("重排后消息上的旧 mediaSummary 必须清空", afterMove.capturedMessages.all { it.mediaSummary == null })
-            assertTrue(afterMove.isStale)
-
-            // 2) 重生成流式已闭合一卡但尚未 Completed 时再次调序：不得在 Completed 时复活旧摘要
-            h.vm.dispatch(FloatingIntent.RegenerateReply)
-            regenChunkClosed.await()
-            awaitTrue {
-                (h.vm.uiState.value.round as? RoundState.Results)
-                    ?.candidates?.firstOrNull()?.generationId != initial.candidates.first().generationId
-            }
-            val streamingRound = h.vm.uiState.value.round as RoundState.Results
-            h.vm.dispatch(FloatingIntent.MoveMessage(streamingRound.capturedMessages[0].id, toIndex = 1))
-            assertTrue((h.vm.uiState.value.round as RoundState.Results).imageSummaries.isEmpty())
-
-            regenGate.complete(Unit)
-            awaitTrue {
-                !h.vm.uiState.value.generating &&
-                    (h.vm.uiState.value.round as? RoundState.Results)?.isStale == false
-            }
-            val afterRegen = h.vm.uiState.value.round as RoundState.Results
-            assertEquals(listOf(freshSummary1, freshSummary2), afterRegen.imageSummaries)
-            assertEquals(freshSummary1, afterRegen.capturedMessages[0].mediaSummary)
-            assertEquals(freshSummary2, afterRegen.capturedMessages[1].mediaSummary)
-
-            // 3) 删除消息（RemoveMessage）：清空 imageSummaries 与 mediaSummary
-            h.vm.dispatch(FloatingIntent.RemoveMessage(afterRegen.capturedMessages[0].id))
-            val afterRemove = h.vm.uiState.value.round as RoundState.Results
-            assertTrue("删除消息后旧 imageSummaries 必须清空", afterRemove.imageSummaries.isEmpty())
-            assertNull(afterRemove.capturedMessages.single().mediaSummary)
-
-            // 4) 切换归属（ToggleMessageRole）：同样清空
-            h.vm.dispatch(FloatingIntent.ToggleMessageRole(afterRemove.capturedMessages.single().id, MessageRole.SELF))
-            val afterToggle = h.vm.uiState.value.round as RoundState.Results
-            assertTrue(afterToggle.imageSummaries.isEmpty())
-            assertNull(afterToggle.capturedMessages.single().mediaSummary)
-
-            // 5) 再次生成拿到新摘要后，追加手打消息（appendMessage）：同样清空旧 imageSummaries 与 mediaSummary
-            h.vm.dispatch(FloatingIntent.GenerateReply)
-            awaitTrue {
-                !h.vm.uiState.value.generating &&
-                    (h.vm.uiState.value.round as? RoundState.Results)?.imageSummaries?.isNotEmpty() == true
-            }
-            say(h, "补充一句")
-            val afterAppend = h.vm.uiState.value.round as RoundState.Results
-            assertTrue("追加消息后旧 imageSummaries 必须清空", afterAppend.imageSummaries.isEmpty())
-            assertTrue("追加消息后旧 mediaSummary 必须清空", afterAppend.capturedMessages.all { it.mediaSummary == null })
-        } finally {
-            regenGate.complete(Unit)
             h.close()
         }
     }
