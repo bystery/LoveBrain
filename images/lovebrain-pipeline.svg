@@ -92,9 +92,9 @@
     <circle cx="84" cy="146" r="15" fill="#E7F2E4"/>
     <text x="84" y="151" text-anchor="middle" font-size="13" font-weight="700" fill="#3C6141">1</text>
     <text x="110" y="152" font-size="17" font-weight="700" fill="#1F3223">聊天卡壳，或想找 TA 聊</text>
-    <text x="72" y="192" font-size="13.5" fill="#4E6152">· 收到消息随手粘贴，或长按抓进悬浮窗</text>
+    <text x="72" y="192" font-size="13.5" fill="#4E6152">· 上传任意聊天截图或图片，也可按需一键截屏</text>
     <text x="72" y="220" font-size="13.5" fill="#4E6152">· 想主动开场时，点「有事分享」写件小事</text>
-    <text x="72" y="244" font-size="12" fill="#7D8E80">不用切出聊天软件，随用随开</text>
+    <text x="72" y="244" font-size="12" fill="#7D8E80">不用开无障碍权限，也不用自己手打</text>
   </g>
 
   <!-- Card 2 -->
