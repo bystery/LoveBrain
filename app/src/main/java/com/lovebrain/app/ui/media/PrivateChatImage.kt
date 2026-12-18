@@ -71,11 +71,12 @@ import com.lovebrain.app.domain.port.PrivateMediaKey
 import com.lovebrain.app.domain.port.PrivateMediaStorePort
 import java.io.IOException
 import kotlinx.coroutines.CancellationException
+import kotlinx.coroutines.CompletableDeferred
 import kotlinx.coroutines.CoroutineDispatcher
 import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.currentCoroutineContext
+import kotlinx.coroutines.ensureActive
 import kotlinx.coroutines.flow.collect
-import kotlinx.coroutines.sync.Mutex
-import kotlinx.coroutines.sync.withLock
 import kotlinx.coroutines.withContext
 
 private const val TAG = "PrivateChatImage"
@@ -92,8 +93,6 @@ private val LightboxCloseButtonSize = 48.dp
 
 /** 缩略图在连尺寸都探不出时的方块占位边长（图片已失效 / 加载初帧）。 */
 private val THUMBNAIL_PLACEHOLDER = 96.dp
-
-internal fun lightboxCloseButtonSizeDp(): Float = LightboxCloseButtonSize.value
 
 /** 归一化灯箱底部对话描述：保留 `\n` 多行换行并按 2000 字上限截断。 */
 internal fun normalizeLightboxSummary(summary: String?): String? {
@@ -183,6 +182,18 @@ internal class ChatImageLruCache<V : Any>(
     }
 
     @Synchronized
+    fun removeMatching(predicate: (String) -> Boolean) {
+        val iterator = entries.entries.iterator()
+        while (iterator.hasNext()) {
+            val entry = iterator.next()
+            if (predicate(entry.key)) {
+                totalKib -= sizeOf(entry.value).coerceAtLeast(0)
+                iterator.remove()
+            }
+        }
+    }
+
+    @Synchronized
     fun clear() {
         entries.clear()
         totalKib = 0
@@ -202,26 +213,51 @@ internal class ChatImageLruCache<V : Any>(
     }
 }
 
-/** 聊天图片进程级轻量 LRU 内存缓存（16 MiB 上限），缩略图与大图按目标边长隔离缓存。 */
+/** 图片头探测得到的原始像素尺寸，用于缩略图提前占位并复用到像素解码，避免重复打开文件。 */
+internal data class ProbedImageSize(val width: Int, val height: Int)
+
+/** 聊天图片进程级轻量 LRU 内存缓存（16 MiB 上限），缩略图与大图按目标边长隔离并按 key 并行去重解码。 */
 internal object PrivateChatImageCache {
     const val THUMBNAIL_MAX_EDGE = 480
     const val LIGHTBOX_MAX_EDGE = 1280
     const val MAX_KIB = 16 * 1024
+    private const val PROBED_SIZE_MAX_ENTRIES = 256
 
     private val lru = ChatImageLruCache<ImageBitmap>(MAX_KIB) { it.width * it.height * 4 / 1024 }
-    private val loads = Mutex()
+    private val probedSizes = object : LinkedHashMap<String, ProbedImageSize>(32, 0.75f, true) {
+        override fun removeEldestEntry(eldest: MutableMap.MutableEntry<String, ProbedImageSize>?): Boolean =
+            size > PROBED_SIZE_MAX_ENTRIES
+    }
+    private val inFlightLock = Any()
+    private val inFlight = HashMap<String, CompletableDeferred<ImageBitmap?>>()
 
     private fun cacheKey(mediaKey: String, maxEdge: Int): String = "$maxEdge:$mediaKey"
 
     fun get(mediaKey: String, maxEdge: Int): ImageBitmap? = lru.get(cacheKey(mediaKey, maxEdge))
 
+    internal fun getProbedSize(mediaKey: String): ProbedImageSize? = synchronized(probedSizes) {
+        probedSizes[mediaKey]
+    }
+
+    internal fun putProbedSize(mediaKey: String, size: ProbedImageSize) {
+        synchronized(probedSizes) {
+            probedSizes[mediaKey] = size
+        }
+    }
+
     fun evict(mediaKey: String) {
         lru.remove(cacheKey(mediaKey, THUMBNAIL_MAX_EDGE))
         lru.remove(cacheKey(mediaKey, LIGHTBOX_MAX_EDGE))
+        synchronized(probedSizes) {
+            probedSizes.remove(mediaKey)
+        }
     }
 
     internal fun clear() {
         lru.clear()
+        synchronized(probedSizes) {
+            probedSizes.clear()
+        }
     }
 
     suspend fun loadOrDecode(
@@ -229,12 +265,40 @@ internal object PrivateChatImageCache {
         maxEdge: Int,
         decode: () -> ImageBitmap?
     ): ImageBitmap? {
+        currentCoroutineContext().ensureActive()
         get(mediaKey, maxEdge)?.let { return it }
-        return loads.withLock {
-            get(mediaKey, maxEdge)?.let { return@withLock it }
-            val decoded = decode() ?: return@withLock null
-            lru.put(cacheKey(mediaKey, maxEdge), decoded)
-            decoded
+        val key = cacheKey(mediaKey, maxEdge)
+        var ownsDecode = false
+        val deferred = synchronized(inFlightLock) {
+            get(mediaKey, maxEdge)?.let { return it }
+            inFlight[key]?.also {
+                ownsDecode = false
+            } ?: CompletableDeferred<ImageBitmap?>().also { created ->
+                inFlight[key] = created
+                ownsDecode = true
+            }
+        }
+        if (!ownsDecode) {
+            return deferred.await()
+        }
+        try {
+            currentCoroutineContext().ensureActive()
+            val decoded = decode()
+            currentCoroutineContext().ensureActive()
+            if (decoded != null) {
+                lru.put(key, decoded)
+            }
+            deferred.complete(decoded)
+            return decoded
+        } catch (t: Throwable) {
+            deferred.completeExceptionally(t)
+            throw t
+        } finally {
+            synchronized(inFlightLock) {
+                if (inFlight[key] === deferred) {
+                    inFlight.remove(key)
+                }
+            }
         }
     }
 }
@@ -250,11 +314,20 @@ private sealed interface ChatImageLoadState {
 private fun probePrivateChatImageSize(
     store: PrivateMediaStorePort,
     mediaKey: String
-): Pair<Int, Int>? {
+): ProbedImageSize? {
+    PrivateChatImageCache.getProbedSize(mediaKey)?.let { return it }
     return try {
+        currentCoroutineContext().ensureActive()
         val bounds = BitmapFactory.Options().apply { inJustDecodeBounds = true }
         store.openChatMedia(mediaKey)?.use { BitmapFactory.decodeStream(it, null, bounds) }
-        if (bounds.outWidth > 0 && bounds.outHeight > 0) bounds.outWidth to bounds.outHeight else null
+        currentCoroutineContext().ensureActive()
+        if (bounds.outWidth > 0 && bounds.outHeight > 0) {
+            ProbedImageSize(bounds.outWidth, bounds.outHeight).also {
+                PrivateChatImageCache.putProbedSize(mediaKey, it)
+            }
+        } else {
+            null
+        }
     } catch (e: CancellationException) {
         throw e
     } catch (e: IOException) {
@@ -276,9 +349,18 @@ private fun rememberPrivateChatImage(
     val cached = remember(store, mediaKey, maxEdge) {
         PrivateChatImageCache.get(mediaKey, maxEdge)
     }
+    val cachedProbed = remember(mediaKey) {
+        PrivateChatImageCache.getProbedSize(mediaKey)
+    }
     return key(store, mediaKey, maxEdge) {
         val state by produceState<ChatImageLoadState>(
-            initialValue = cached?.let(ChatImageLoadState::Ready) ?: ChatImageLoadState.Loading(aspectRatio = null),
+            initialValue = when {
+                cached != null -> ChatImageLoadState.Ready(cached)
+                cachedProbed != null -> ChatImageLoadState.Loading(
+                    aspectRatio = computeThumbnailAspectRatio(cachedProbed.width, cachedProbed.height)
+                )
+                else -> ChatImageLoadState.Loading(aspectRatio = null)
+            },
             key1 = store,
             key2 = mediaKey,
             key3 = maxEdge
@@ -286,17 +368,20 @@ private fun rememberPrivateChatImage(
             if (cached != null) return@produceState
             // 先只读图片头拿尺寸并立刻发布：缩略图在像素到位前就按真实比例占好位，
             // 气泡高度一次到位，不会在解码完成时突然撑开。
-            val probed = withContext(dispatcher) { probePrivateChatImageSize(store, mediaKey) }
-            if (probed == null) {
+            val probed = withContext(dispatcher) {
+                probePrivateChatImageSize(store, mediaKey)
+            } ?: run {
                 value = ChatImageLoadState.Unavailable
                 return@produceState
             }
-            value = ChatImageLoadState.Loading(
-                aspectRatio = computeThumbnailAspectRatio(probed.first, probed.second)
-            )
+            if (cachedProbed == null) {
+                value = ChatImageLoadState.Loading(
+                    aspectRatio = computeThumbnailAspectRatio(probed.width, probed.height)
+                )
+            }
             val loaded = withContext(dispatcher) {
                 PrivateChatImageCache.loadOrDecode(mediaKey, maxEdge) {
-                    decodePrivateChatImage(store, mediaKey, maxEdge)
+                    decodePrivateChatImage(store, mediaKey, maxEdge, probed)
                 }
             }
             value = if (loaded != null) ChatImageLoadState.Ready(loaded) else ChatImageLoadState.Unavailable
@@ -308,18 +393,31 @@ private fun rememberPrivateChatImage(
 private fun decodePrivateChatImage(
     store: PrivateMediaStorePort,
     mediaKey: String,
-    maxEdge: Int
+    maxEdge: Int,
+    knownSize: ProbedImageSize? = null
 ): ImageBitmap? {
     if (maxEdge <= 0 || !isValidPrivateMediaKey(mediaKey)) return null
     return try {
-        val bounds = BitmapFactory.Options().apply { inJustDecodeBounds = true }
-        store.openChatMedia(mediaKey)?.use { BitmapFactory.decodeStream(it, null, bounds) }
-        if (bounds.outWidth <= 0 || bounds.outHeight <= 0) return null
-        val sample = computeChatInSampleSize(bounds.outWidth, bounds.outHeight, maxEdge)
+        currentCoroutineContext().ensureActive()
+        val size = knownSize ?: run {
+            val bounds = BitmapFactory.Options().apply { inJustDecodeBounds = true }
+            store.openChatMedia(mediaKey)?.use { BitmapFactory.decodeStream(it, null, bounds) }
+            if (bounds.outWidth > 0 && bounds.outHeight > 0) {
+                ProbedImageSize(bounds.outWidth, bounds.outHeight).also {
+                    PrivateChatImageCache.putProbedSize(mediaKey, it)
+                }
+            } else {
+                null
+            }
+        } ?: return null
+        currentCoroutineContext().ensureActive()
+        val sample = computeChatInSampleSize(size.width, size.height, maxEdge)
         val options = BitmapFactory.Options().apply { inSampleSize = sample }
-        store.openChatMedia(mediaKey)?.use {
+        val decoded = store.openChatMedia(mediaKey)?.use {
             BitmapFactory.decodeStream(it, null, options)?.asImageBitmap()
         }
+        currentCoroutineContext().ensureActive()
+        decoded
     } catch (e: CancellationException) {
         throw e
     } catch (e: IOException) {
