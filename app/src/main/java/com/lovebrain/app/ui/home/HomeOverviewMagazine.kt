@@ -32,6 +32,7 @@ import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.Path
 import androidx.compose.ui.graphics.StrokeCap
 import androidx.compose.ui.graphics.compositeOver
+import androidx.compose.ui.graphics.lerp
 import androidx.compose.ui.graphics.drawscope.Stroke
 import androidx.compose.ui.graphics.vector.ImageVector
 import androidx.compose.ui.platform.testTag
@@ -47,6 +48,7 @@ import androidx.compose.ui.unit.sp
 import com.lovebrain.app.R
 import com.lovebrain.app.core.designsystem.LbIcons
 import com.lovebrain.app.core.designsystem.LoveBrainGlass
+import com.lovebrain.app.core.designsystem.LoveBrainPalette
 import com.lovebrain.app.core.designsystem.LoveBrainTheme
 import com.lovebrain.app.core.designsystem.LoveBrainType
 import com.lovebrain.app.domain.usecase.ResolveContext
@@ -299,24 +301,24 @@ internal fun recentPersonBadges(mbti: String?, zodiac: String?): List<RecentPers
     }
 }
 
-/** 胶囊实色：叠在玻璃卡面最浅端 `card` 上，72% 不透明度兼顾玻璃透感与 9sp 小字对比度。 */
+/** 胶囊实色：叠在玻璃卡面最浅端 `card` 上，86% 不透明度兼顾玻璃透感与 9sp 小字对比度。 */
 internal fun recentPersonBadgeBackground(
     kind: RecentPersonBadgeKind,
     palette: LoveBrainPalette
 ): Color {
     val tint = when (kind) {
-        RecentPersonBadgeKind.MBTI -> palette.accent.copy(alpha = 0.14f)
+        RecentPersonBadgeKind.MBTI -> palette.accent.copy(alpha = 0.10f)
         RecentPersonBadgeKind.ZODIAC -> palette.soft
     }
     return tint.compositeOver(palette.card).copy(alpha = Spec.PERSON_BADGE_BG_ALPHA)
 }
 
-/** 胶囊字色：MBTI 与本卡强调阶段标同色，星座用主字色 `dark`；五套主题下均满足 WCAG AA（≥ 4.5:1）。 */
+/** 胶囊字色：MBTI 用高对比主题深色（accent/dark 50% 混色），星座用主字色 `dark`；五套主题下均满足 WCAG AA（≥ 5.0:1）。 */
 internal fun recentPersonBadgeInk(
     kind: RecentPersonBadgeKind,
     palette: LoveBrainPalette
 ): Color = when (kind) {
-    RecentPersonBadgeKind.MBTI -> palette.accent
+    RecentPersonBadgeKind.MBTI -> lerp(palette.accent, palette.dark, 0.50f)
     RecentPersonBadgeKind.ZODIAC -> palette.dark
 }
 

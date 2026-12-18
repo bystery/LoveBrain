@@ -117,7 +117,7 @@ internal fun FloatingInitialScreen(
     resizeHandle: (@Composable () -> Unit)? = null
 ) {
     BoxWithConstraints(Modifier.fillMaxWidth().testTag(InitialShareTags.ROOT)) {
-        val boundedHeight = hasBoundedHeight
+        val boundedHeight = constraints.hasBoundedHeight
         if (state.sharePhase == SharePhase.RESULTS) {
             ShareResultsPanel(
                 state = state,
@@ -147,7 +147,6 @@ private fun InitialTopicsBody(
     val topics = state.guideCache?.topics.orEmpty().ifEmpty { LocalTopics }
     val selected = topics.firstOrNull { it.id == state.selectedTopicId }
     val sharing = state.sharePhase == SharePhase.TAGS
-    val bodyModifier = if (boundedHeight) Modifier.weight(1f, fill = false) else Modifier
 
     Column(
         Modifier
@@ -196,7 +195,7 @@ private fun InitialTopicsBody(
         // 中间建议 / 选条件区：weight 拿剩余高度，上限内可滚，短内容紧贴底部标签栏收口
         Column(
             Modifier
-                .then(bodyModifier)
+                .then(if (boundedHeight) Modifier.weight(1f) else Modifier)
                 .fillMaxWidth()
                 .verticalScroll(rememberScrollState()),
             verticalArrangement = Arrangement.spacedBy(5.dp)
@@ -306,7 +305,6 @@ private fun ShareResultsPanel(
             goals = state.selectedShareGoals
         )
     }
-    val bodyModifier = if (boundedHeight) Modifier.weight(1f, fill = false) else Modifier
 
     Column(
         Modifier
@@ -333,7 +331,7 @@ private fun ShareResultsPanel(
         // 结果滚动区：weight 拿剩余高度，超限时滚动并在顶/底加极薄渐隐遮罩消除硬截断
         Box(
             Modifier
-                .then(bodyModifier)
+                .then(if (boundedHeight) Modifier.weight(1f) else Modifier)
                 .fillMaxWidth()
         ) {
             val scrollState = rememberScrollState()

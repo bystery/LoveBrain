@@ -531,7 +531,7 @@ class OverlayPanelWindowFlagsRollbackTest {
 
     @Test
     fun `move prefers stable LayoutParams width and height over unsynchronized view dimensions`() {
-        val (host, composeView, params, window) = createPanelHarness()
+        val (_, composeView, params, window) = createPanelHarness()
         assertTrue(window.present())
 
         // 模拟刚 present 完毕、View 尚未走完 layout pass（cv.width == 0, cv.height == 0）

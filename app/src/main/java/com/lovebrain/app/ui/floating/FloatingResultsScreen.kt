@@ -303,19 +303,21 @@ internal fun FloatingResultsScreen(
     }
 
     BoxWithConstraints(Modifier.fillMaxWidth().testTag(ResultsTags.ROOT)) {
-        val boundedHeight = hasBoundedHeight
+        val boundedHeight = constraints.hasBoundedHeight
         // 可让位块的高度上限：有界时封顶在可用高度的 55%，候选视口恒保有其余空间。
         val footerMaxHeightDp = resultsFooterMaxHeight(maxHeight.value, boundedHeight)
-        // 中段：weight(1f, fill = false) 拿底段让出的剩余高度，内容少时贴合、内容多时内部滚动；
-        // 底段内容把高度吃光时中段缩到 0，绝不反过来把操作行挤出视口。
-        val bodyModifier = if (boundedHeight) Modifier.weight(1f, fill = false) else Modifier
+        // 中段：有界高度下用 weight(1f) 填满底段让出的剩余空间，使操作行恒定贴底、绝不被挤出视口。
         Column(
             Modifier
                 .fillMaxWidth()
                 .then(if (boundedHeight) Modifier.fillMaxHeight() else Modifier),
             verticalArrangement = Arrangement.spacedBy(ReplyCardDimens.SectionGap)
         ) {
-            Box(bodyModifier.fillMaxWidth()) {
+            Box(
+                Modifier
+                    .then(if (boundedHeight) Modifier.weight(1f) else Modifier)
+                    .fillMaxWidth()
+            ) {
                 // 只在版式真正切换时重建列表；候选增减（首卡闭合、换一批）不再丢弃整个视口，
                 // 避免流式期间滚动位置被重置。
                 key(layout) {

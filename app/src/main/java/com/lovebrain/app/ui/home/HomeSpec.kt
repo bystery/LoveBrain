@@ -132,8 +132,8 @@ internal object HomeSpec {
     val PERSON_BADGE_RADIUS = PERSON_TAG_RADIUS
     val PERSON_BADGE_HORIZONTAL = PERSON_TAG_HORIZONTAL
     val PERSON_BADGE_VERTICAL = PERSON_TAG_VERTICAL
-    /** 胶囊底色叠在玻璃卡面上的不透明度：72% 兼顾玻璃透感与 9sp 小字清晰度（五套主题对比度均 ≥ 4.5:1）。 */
-    const val PERSON_BADGE_BG_ALPHA = 0.72f
+    /** 胶囊底色叠在玻璃卡面上的不透明度：86% 兼顾玻璃透感与 9sp 小字清晰度（五套主题对比度均 ≥ 4.5:1）。 */
+    const val PERSON_BADGE_BG_ALPHA = 0.86f
     const val PERSON_BADGE_ACCENT_BORDER_ALPHA = 0.30f
     val PERSON_BADGE_TEXT = TextStyle(
         fontFamily = LoveBrainType.BodySans,

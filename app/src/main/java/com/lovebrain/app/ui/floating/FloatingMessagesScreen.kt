@@ -442,10 +442,9 @@ internal fun FloatingMessagesScreen(
             .fillMaxWidth()
             .testTag(MESSAGE_SCREEN_ROOT_TAG)
     ) {
-        val boundedHeight = hasBoundedHeight
+        val boundedHeight = constraints.hasBoundedHeight
         // 可让位块高度上限：有界时封顶在可用高度的 35%，消息列表恒保有主要可见高度。
         val yieldingMaxHeightDp = messagesFooterMaxHeight(maxHeight.value, boundedHeight)
-        val listModifier = if (boundedHeight) Modifier.weight(1f, fill = false) else Modifier
         val previewImageMaxWidth = MessageBubbleScreenshotMaxSize
         val previewImageMaxHeight = MessageBubbleScreenshotMaxSize
 
@@ -494,7 +493,7 @@ internal fun FloatingMessagesScreen(
             // 空态仅占一行紧凑提示。
             BoxWithConstraints(
                 Modifier
-                    .then(listModifier)
+                    .then(if (boundedHeight) Modifier.weight(1f) else Modifier)
                     .fillMaxWidth()
                     .testTag(MESSAGE_LIST_CONTAINER_TAG)
             ) {
@@ -1150,7 +1149,6 @@ private fun MessageBubbleRowContent(
     onPreviewMedia: (mediaKey: String) -> Unit,
     rowModifier: Modifier
 ) {
-    val palette = LoveBrainTheme.colors
     val hapticView = LocalView.current
     val content = resolveMessageBubbleContent(message)
     val mediaKey = content.mediaKey

@@ -157,7 +157,7 @@ internal fun FloatingSettingsScreen(
     val bottomPadding = if (resizeHandle != null) Gap.lg else Gap.xl
     val imeBottom = WindowInsets.ime.asPaddingValues().calculateBottomPadding()
     BoxWithConstraints(Modifier.fillMaxWidth().testTag(SettingsTags.ROOT)) {
-        val boundedHeight = hasBoundedHeight
+        val boundedHeight = constraints.hasBoundedHeight
         // IME 避让量封顶：保证视口始终保有最少 40% 可见高度，超出部分交给视口内部滚动。
         val imePaddingDp = settingsImeBottomPadding(imeBottom.value, if (boundedHeight) maxHeight.value else 0f)
         // 有界高度下滚动视口铺满：内容超出时内部滚动，缩放手柄作为贴底浮层恒完整可见。

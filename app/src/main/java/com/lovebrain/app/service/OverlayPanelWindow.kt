@@ -626,8 +626,6 @@ internal class OverlayPanelWindow(
                 val prevHeight = p.height
                 val prevX = p.x
                 val prevY = p.y
-                val prevAlpha = p.alpha
-                val prevAnimations = p.windowAnimations
                 val prevCap = maxHeightCapPx
                 p.windowAnimations = resolveWindowAnimations()
                 p.alpha = WINDOW_SHOWN_ALPHA
@@ -644,8 +642,6 @@ internal class OverlayPanelWindow(
                     p.height = prevHeight
                     p.x = prevX
                     p.y = prevY
-                    p.alpha = prevAlpha
-                    p.windowAnimations = prevAnimations
                     maxHeightCapPx = prevCap
                 }
                 cv.visibility = View.GONE
@@ -662,8 +658,6 @@ internal class OverlayPanelWindow(
         val previousHeight = p.height
         val previousX = p.x
         val previousY = p.y
-        val previousAlpha = p.alpha
-        val previousAnimations = p.windowAnimations
         val previousCap = maxHeightCapPx
 
         isHiddenForScreenshot = false
@@ -738,7 +732,7 @@ internal class OverlayPanelWindow(
         composeView = null
     }
 
-    /** 隐藏态收尾：复位淡出动画基准、固定窗口尺寸与安全边界，并附加 FLAG_NOT_TOUCHABLE（失败原子回滚） */
+    /** 隐藏态收尾：复位淡出动画基准、固定窗口尺寸与安全边界，并附加 FLAG_NOT_TOUCHABLE（updateLayout 失败回滚几何与 flags，绝不把 alpha/windowAnimations 回滚成截屏隐形态） */
     private fun parkHiddenWindow(cv: View) {
         cv.visibility = View.GONE
         restoreFadeBaseline(cv)
@@ -748,8 +742,6 @@ internal class OverlayPanelWindow(
         val prevHeight = p.height
         val prevX = p.x
         val prevY = p.y
-        val prevAlpha = p.alpha
-        val prevAnimations = p.windowAnimations
         val prevCap = maxHeightCapPx
         p.windowAnimations = resolveWindowAnimations()
         p.alpha = WINDOW_SHOWN_ALPHA
@@ -766,8 +758,6 @@ internal class OverlayPanelWindow(
             p.height = prevHeight
             p.x = prevX
             p.y = prevY
-            p.alpha = prevAlpha
-            p.windowAnimations = prevAnimations
             maxHeightCapPx = prevCap
         }
     }
