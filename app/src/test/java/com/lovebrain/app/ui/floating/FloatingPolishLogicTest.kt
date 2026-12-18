@@ -3,6 +3,7 @@ package com.lovebrain.app.ui.floating
 import androidx.compose.ui.graphics.Color
 import com.lovebrain.app.core.designsystem.LoveBrainDesignTokens
 import com.lovebrain.app.model.CapturedMessage
+import com.lovebrain.app.model.MediaParseStatus
 import com.lovebrain.app.model.MessageRole
 import com.lovebrain.app.model.ThemeId
 import org.junit.Assert.assertEquals
@@ -158,44 +159,91 @@ class FloatingPolishLogicTest {
         assertTrue(tracker.update(panelResizeEdge(260, 400, verticalResize = false, bounds = bounds)))
     }
 
-    // ── 消息屏底部三键 1:2:1 契约与截屏防连点 ─────────────────────────
+    // ── 消息屏底部三键 1:2:1 契约（上传态 vs 截屏态）、解析中禁用与防连点 ──
 
     @Test
-    fun `message action bar keeps strict 1 to 2 to 1 ratio and disables all actions while capturing`() {
-        val idle = resolveMessageActionBarSpec(
+    fun `message action bar defaults to 1-2-1 upload mode and disables all actions while picking or capturing`() {
+        val defaultUpload = resolveMessageActionBarSpec(
             hasMessages = true,
             hasNote = false,
             editingAdvisorNote = false,
             generating = false,
             capturingScreenshot = false,
+            pickingImage = false,
+            hasParsingMedia = false,
+            screenshotCaptureEnabled = false,
             providerReady = true
         )
-        assertEquals(1f, idle.supplementWeight, 0.0001f)
-        assertEquals(2f, idle.primaryWeight, 0.0001f)
-        assertEquals(1f, idle.screenshotWeight, 0.0001f)
-        assertEquals("补充", idle.supplementLabel)
-        assertEquals("生成回复", idle.primaryLabel)
-        assertEquals(MessageCenterActionRole.GENERATE, idle.primaryRole)
-        assertEquals("截屏", idle.screenshotLabel)
-        assertTrue(idle.primaryEmphasized)
-        assertFalse(idle.actionsLocked)
-        assertTrue(idle.supplementEnabled)
-        assertTrue(idle.primaryEnabled)
-        assertTrue(idle.screenshotEnabled)
+        assertEquals(1f, defaultUpload.supplementWeight, 0.0001f)
+        assertEquals(2f, defaultUpload.primaryWeight, 0.0001f)
+        assertEquals(1f, defaultUpload.rightWeight, 0.0001f)
+        assertEquals("补充", defaultUpload.supplementLabel)
+        assertEquals("生成回复", defaultUpload.primaryLabel)
+        assertEquals(MessageCenterActionRole.GENERATE, defaultUpload.primaryRole)
+        assertEquals("上传", defaultUpload.rightLabel)
+        assertEquals(MessageRightActionRole.UPLOAD, defaultUpload.rightRole)
+        assertFalse("默认上传态右下角直达上传，顶部不再重复显示相册小图标", defaultUpload.showTopUploadButton)
+        assertTrue(defaultUpload.primaryEmphasized)
+        assertFalse(defaultUpload.actionsLocked)
+        assertTrue(defaultUpload.supplementEnabled)
+        assertTrue(defaultUpload.primaryEnabled)
+        assertTrue(defaultUpload.rightEnabled)
+        assertTrue(defaultUpload.topUploadEnabled)
 
-        val capturing = resolveMessageActionBarSpec(
+        val screenshotMode = resolveMessageActionBarSpec(
+            hasMessages = true,
+            hasNote = false,
+            editingAdvisorNote = false,
+            generating = false,
+            capturingScreenshot = false,
+            pickingImage = false,
+            hasParsingMedia = false,
+            screenshotCaptureEnabled = true,
+            providerReady = true
+        )
+        assertEquals(1f, screenshotMode.supplementWeight, 0.0001f)
+        assertEquals(2f, screenshotMode.primaryWeight, 0.0001f)
+        assertEquals(1f, screenshotMode.rightWeight, 0.0001f)
+        assertEquals("截屏", screenshotMode.rightLabel)
+        assertEquals(MessageRightActionRole.SCREENSHOT, screenshotMode.rightRole)
+        assertTrue("截屏态需在顶部 + 旁提供轻量相册上传入口", screenshotMode.showTopUploadButton)
+        assertTrue(screenshotMode.rightEnabled)
+        assertTrue(screenshotMode.topUploadEnabled)
+
+        val picking = resolveMessageActionBarSpec(
             hasMessages = true,
             hasNote = true,
             editingAdvisorNote = false,
             generating = false,
+            capturingScreenshot = false,
+            pickingImage = true,
+            hasParsingMedia = false,
+            screenshotCaptureEnabled = false,
+            providerReady = true
+        )
+        assertTrue(picking.actionsLocked)
+        assertFalse(picking.supplementEnabled)
+        assertFalse(picking.primaryEnabled)
+        assertFalse(picking.rightEnabled)
+        assertFalse(picking.topUploadEnabled)
+        assertEquals("改补充", picking.supplementLabel)
+
+        val capturing = resolveMessageActionBarSpec(
+            hasMessages = true,
+            hasNote = false,
+            editingAdvisorNote = false,
+            generating = false,
             capturingScreenshot = true,
+            pickingImage = false,
+            hasParsingMedia = false,
+            screenshotCaptureEnabled = true,
             providerReady = true
         )
         assertTrue(capturing.actionsLocked)
         assertFalse(capturing.supplementEnabled)
         assertFalse(capturing.primaryEnabled)
-        assertFalse(capturing.screenshotEnabled)
-        assertEquals("改补充", capturing.supplementLabel)
+        assertFalse(capturing.rightEnabled)
+        assertFalse(capturing.topUploadEnabled)
 
         val emptyIdle = resolveMessageActionBarSpec(
             hasMessages = false,
@@ -206,20 +254,42 @@ class FloatingPolishLogicTest {
             providerReady = true
         )
         assertEquals("补充", emptyIdle.supplementLabel)
+        assertEquals("截屏", emptyIdle.rightLabel)
         assertTrue(emptyIdle.supplementEnabled)
         assertFalse(emptyIdle.primaryEnabled)
         assertFalse(emptyIdle.primaryEmphasized)
-        assertTrue(emptyIdle.screenshotEnabled)
+        assertTrue(emptyIdle.rightEnabled)
     }
 
     @Test
-    fun `message action bar preserves stop, confirm note, and screenshot capture when provider is missing`() {
+    fun `message action bar disables generate with parsing hint while media is parsing and preserves stop and confirm note`() {
+        val parsingMedia = resolveMessageActionBarSpec(
+            hasMessages = true,
+            hasNote = false,
+            editingAdvisorNote = false,
+            generating = false,
+            capturingScreenshot = false,
+            pickingImage = false,
+            hasParsingMedia = true,
+            screenshotCaptureEnabled = false,
+            providerReady = true
+        )
+        assertEquals("解析中…", parsingMedia.primaryLabel)
+        assertEquals(MessageCenterActionRole.GENERATE, parsingMedia.primaryRole)
+        assertFalse("图片解析中必须禁用生成回复以防发空文本", parsingMedia.primaryEnabled)
+        assertFalse("图片解析中不强调生成回复按钮", parsingMedia.primaryEmphasized)
+        assertTrue(parsingMedia.supplementEnabled)
+        assertTrue(parsingMedia.rightEnabled)
+
         val generating = resolveMessageActionBarSpec(
             hasMessages = true,
             hasNote = false,
             editingAdvisorNote = false,
             generating = true,
             capturingScreenshot = false,
+            pickingImage = false,
+            hasParsingMedia = false,
+            screenshotCaptureEnabled = false,
             providerReady = true
         )
         assertEquals("停止生成", generating.primaryLabel)
@@ -227,7 +297,8 @@ class FloatingPolishLogicTest {
         assertTrue(generating.primaryEnabled)
         assertTrue(generating.primaryEmphasized)
         assertFalse(generating.supplementEnabled)
-        assertFalse(generating.screenshotEnabled)
+        assertFalse(generating.rightEnabled)
+        assertFalse(generating.topUploadEnabled)
 
         val editingNote = resolveMessageActionBarSpec(
             hasMessages = true,
@@ -235,13 +306,16 @@ class FloatingPolishLogicTest {
             editingAdvisorNote = true,
             generating = false,
             capturingScreenshot = false,
+            pickingImage = false,
+            hasParsingMedia = false,
+            screenshotCaptureEnabled = true,
             providerReady = true
         )
         assertEquals("退出补充", editingNote.supplementLabel)
         assertEquals("确认补充", editingNote.primaryLabel)
         assertEquals(MessageCenterActionRole.CONFIRM_NOTE, editingNote.primaryRole)
         assertTrue(editingNote.primaryEnabled)
-        assertTrue(editingNote.screenshotEnabled)
+        assertTrue(editingNote.rightEnabled)
 
         val missingProvider = resolveMessageActionBarSpec(
             hasMessages = true,
@@ -249,11 +323,14 @@ class FloatingPolishLogicTest {
             editingAdvisorNote = false,
             generating = false,
             capturingScreenshot = false,
+            pickingImage = false,
+            hasParsingMedia = false,
+            screenshotCaptureEnabled = false,
             providerReady = false
         )
         assertEquals("生成回复", missingProvider.primaryLabel)
         assertFalse(missingProvider.primaryEnabled)
-        assertTrue(missingProvider.screenshotEnabled)
+        assertTrue(missingProvider.rightEnabled)
     }
 
     @Test
@@ -266,29 +343,33 @@ class FloatingPolishLogicTest {
         assertTrue(debouncer.tryAcquire(nowMs = 2_320L))
     }
 
-    // ── 带图消息气泡载荷解析（纯文本 / 纯截屏 / 图文与摘要） ──────────
+    // ── 带图消息气泡载荷解析与自动看图解析状态（PARSING / READY / FAILED） ──
 
     @Test
-    fun `resolveMessageBubbleContent handles text, screenshot media, and optional summary cleanly`() {
+    fun `resolveMessageBubbleContent handles text, media, summary, and parse metadata cleanly`() {
         val textOnly = resolveMessageBubbleContent(
             CapturedMessage(id = "m1", role = MessageRole.OTHER, text = "  晚上一起吃饭吗  ")
         )
         assertNull(textOnly.mediaKey)
         assertEquals("晚上一起吃饭吗", textOnly.text)
         assertNull(textOnly.summary)
+        assertEquals(MediaParseStatus.NONE, textOnly.parseStatus)
+        assertNull(textOnly.parseError)
 
-        val screenshotOnly = resolveMessageBubbleContent(
+        val imageOnly = resolveMessageBubbleContent(
             CapturedMessage(
                 id = "m2",
                 role = MessageRole.OTHER,
                 text = "   ",
                 mediaKey = " lb_chat_demo.jpg ",
-                mediaSummary = " 对方发来的表情包截图 "
+                mediaSummary = " 对方发来的表情包截图 ",
+                mediaParseStatus = MediaParseStatus.READY
             )
         )
-        assertEquals("lb_chat_demo.jpg", screenshotOnly.mediaKey)
-        assertEquals("", screenshotOnly.text)
-        assertEquals("对方发来的表情包截图", screenshotOnly.summary)
+        assertEquals("lb_chat_demo.jpg", imageOnly.mediaKey)
+        assertEquals("", imageOnly.text)
+        assertEquals("对方发来的表情包截图", imageOnly.summary)
+        assertEquals(MediaParseStatus.READY, imageOnly.parseStatus)
 
         val blankSummary = resolveMessageBubbleContent(
             CapturedMessage(
@@ -303,7 +384,7 @@ class FloatingPolishLogicTest {
         assertEquals("看看这张", blankSummary.text)
         assertNull(blankSummary.summary)
 
-        val screenshotPlaceholder = resolveMessageBubbleContent(
+        val placeholder = resolveMessageBubbleContent(
             CapturedMessage(
                 id = "m4",
                 role = MessageRole.OTHER,
@@ -312,21 +393,9 @@ class FloatingPolishLogicTest {
                 mediaSummary = "   "
             )
         )
-        assertEquals("lb_chat_shot.jpg", screenshotPlaceholder.mediaKey)
-        assertEquals("带图消息的 [图片] 占位文案不应冗余渲染", "", screenshotPlaceholder.text)
-        assertNull(screenshotPlaceholder.summary)
-
-        val screenshotWithSummary = resolveMessageBubbleContent(
-            CapturedMessage(
-                id = "m5",
-                role = MessageRole.OTHER,
-                text = "[图片]",
-                mediaKey = "lb_chat_shot2.jpg",
-                mediaSummary = "对方问周末要不要一起看展"
-            )
-        )
-        assertEquals("", screenshotWithSummary.text)
-        assertEquals("对方问周末要不要一起看展", screenshotWithSummary.summary)
+        assertEquals("lb_chat_shot.jpg", placeholder.mediaKey)
+        assertEquals("带图消息的 [图片] 占位文案不应冗余渲染", "", placeholder.text)
+        assertNull(placeholder.summary)
 
         val plainTextPlaceholder = resolveMessageBubbleContent(
             CapturedMessage(
@@ -354,27 +423,199 @@ class FloatingPolishLogicTest {
             "对方：今晚吃啥\n我：刚下班好饿\n对方：[表情：委屈撇嘴]",
             multilineSummary.summary
         )
+
+        val failedMedia = resolveMessageBubbleContent(
+            CapturedMessage(
+                id = "m8",
+                role = MessageRole.OTHER,
+                text = "[图片]",
+                mediaKey = "lb_chat_fail.jpg",
+                mediaParseStatus = MediaParseStatus.FAILED,
+                mediaParseError = "  模型不支持看图  "
+            )
+        )
+        assertEquals(MediaParseStatus.FAILED, failedMedia.parseStatus)
+        assertEquals("模型不支持看图", failedMedia.parseError)
     }
 
     @Test
-    fun `resolveMessageMediaSummaryPreview detects line and character overflow for lightbox hint`() {
-        val shortDialogue = "对方：在吗\n我：在呀\n对方：周末一起看展吗"
-        val shortPreview = resolveMessageMediaSummaryPreview(shortDialogue)
-        assertEquals(shortDialogue, shortPreview.text)
-        assertFalse(shortPreview.overflowed)
+    fun `resolveMessageMediaParseUi classifies parsing, ready, failed, and none states`() {
+        val parsing = resolveMessageMediaParseUi(
+            content = resolveMessageBubbleContent(
+                CapturedMessage(
+                    id = "p1",
+                    role = MessageRole.OTHER,
+                    text = "[图片]",
+                    mediaKey = "k1.jpg",
+                    mediaParseStatus = MediaParseStatus.PARSING
+                )
+            ),
+            actionsEnabled = true
+        )
+        assertEquals(MessageMediaParseUiMode.PARSING, parsing.mode)
+        assertFalse(parsing.canRetry)
+        assertFalse(parsing.canDelete)
 
-        val sixLines = (1..6).joinToString("\n") { idx -> if (idx % 2 == 1) "对方：第${idx}句" else "我：第${idx}句" }
-        assertFalse(resolveMessageMediaSummaryPreview(sixLines).overflowed)
+        val readyWithSummary = resolveMessageMediaParseUi(
+            content = resolveMessageBubbleContent(
+                CapturedMessage(
+                    id = "p2",
+                    role = MessageRole.OTHER,
+                    text = "[图片]",
+                    mediaKey = "k2.jpg",
+                    mediaSummary = "对方：刚到家",
+                    mediaParseStatus = MediaParseStatus.READY
+                )
+            ),
+            actionsEnabled = true
+        )
+        assertEquals(MessageMediaParseUiMode.READY, readyWithSummary.mode)
+        assertEquals("对方：刚到家", readyWithSummary.summary)
+        assertEquals(3, MESSAGE_MEDIA_SUMMARY_COLLAPSED_MAX_LINES)
 
-        val sevenLines = (1..7).joinToString("\n") { idx -> if (idx % 2 == 1) "对方：第${idx}句" else "我：第${idx}句" }
-        val lineOverflow = resolveMessageMediaSummaryPreview(sevenLines)
-        assertEquals(sevenLines, lineOverflow.text)
-        assertTrue("超过 6 行应标记溢出以提示点图看灯箱全文", lineOverflow.overflowed)
+        val legacySummary = resolveMessageMediaParseUi(
+            content = resolveMessageBubbleContent(
+                CapturedMessage(
+                    id = "p3",
+                    role = MessageRole.OTHER,
+                    text = "[图片]",
+                    mediaKey = "k3.jpg",
+                    mediaSummary = "旧版已解析好的截图摘要",
+                    mediaParseStatus = MediaParseStatus.NONE
+                )
+            ),
+            actionsEnabled = true
+        )
+        assertEquals("老数据已有 mediaSummary 时仍应渲染可展开编辑态", MessageMediaParseUiMode.READY, legacySummary.mode)
 
-        val longSingleLine = "对方：" + "很长的一句话".repeat(30)
-        val charOverflow = resolveMessageMediaSummaryPreview(longSingleLine)
-        assertEquals(120, charOverflow.text.length)
-        assertTrue("超过预览字数上限应标记溢出以提示点图看灯箱全文", charOverflow.overflowed)
+        val failedEnabled = resolveMessageMediaParseUi(
+            content = resolveMessageBubbleContent(
+                CapturedMessage(
+                    id = "p4",
+                    role = MessageRole.OTHER,
+                    text = "[图片]",
+                    mediaKey = "k4.jpg",
+                    mediaParseStatus = MediaParseStatus.FAILED,
+                    mediaParseError = "当前模型不支持图片输入"
+                )
+            ),
+            actionsEnabled = true
+        )
+        assertEquals(MessageMediaParseUiMode.FAILED, failedEnabled.mode)
+        assertEquals("当前模型不支持图片输入", failedEnabled.errorText)
+        assertTrue(failedEnabled.canRetry)
+        assertTrue(failedEnabled.canDelete)
+
+        val failedDisabled = resolveMessageMediaParseUi(
+            content = resolveMessageBubbleContent(
+                CapturedMessage(
+                    id = "p5",
+                    role = MessageRole.OTHER,
+                    text = "[图片]",
+                    mediaKey = "k5.jpg",
+                    mediaParseStatus = MediaParseStatus.FAILED,
+                    mediaParseError = null
+                )
+            ),
+            actionsEnabled = false
+        )
+        assertEquals(MessageMediaParseUiMode.FAILED, failedDisabled.mode)
+        assertTrue("空错误文案时应提供明确默认原因", !failedDisabled.errorText.isNullOrBlank())
+        assertFalse(failedDisabled.canRetry)
+        assertFalse(failedDisabled.canDelete)
+
+        val noneMedia = resolveMessageMediaParseUi(
+            content = resolveMessageBubbleContent(
+                CapturedMessage(
+                    id = "p6",
+                    role = MessageRole.OTHER,
+                    text = "[图片]",
+                    mediaKey = "k6.jpg",
+                    mediaParseStatus = MediaParseStatus.NONE
+                )
+            ),
+            actionsEnabled = true
+        )
+        assertEquals(MessageMediaParseUiMode.NONE, noneMedia.mode)
+    }
+
+    // ── 动态 tag 稳定分色与旧策略词表清理守卫 ────────────────────────
+
+    @Test
+    fun `replyTagColors highlights recommended and stably hashes dynamic tags into four soft slots`() {
+        val recByKey = replyTagColors(key = "recommended", tone = "任意", palette = palette)
+        val recByTone = replyTagColors(key = "idea_1", tone = "推荐", palette = palette)
+        assertEquals(palette.action, recByKey.container)
+        assertEquals(Color.White, recByKey.content)
+        assertEquals(palette.action, recByTone.container)
+        assertEquals(Color.White, recByTone.content)
+
+        val softSlots = setOf(
+            ReplyTagColors(Color(0xFFF8E7EA), Color(0xFF9C4658)),
+            ReplyTagColors(Color(0xFFF7EFE1), Color(0xFF8C5D23)),
+            ReplyTagColors(Color(0xFFE8F1E7), Color(0xFF3F6D45)),
+            ReplyTagColors(Color(0xFFE9EFF5), Color(0xFF425C73))
+        )
+        val dynamicTags = listOf("反问", "顺毛", "幽默", "直球", "共情", "撒娇", "降温", "推拉", "约周末", "接梗")
+        val firstPass = dynamicTags.associateWith { tag -> replyTagColors(key = "idea_1", tone = tag, palette = palette) }
+        val secondPass = dynamicTags.associateWith { tag -> replyTagColors(key = "idea_9", tone = tag, palette = palette) }
+        assertEquals("动态 tag 分色必须稳定可复现且不受分支键序号影响", firstPass, secondPass)
+        assertTrue("所有动态 tag 配色必须落在 4 组柔和低饱和色板内", softSlots.containsAll(firstPass.values))
+        assertEquals("动态 tag 样本应稳定覆盖全部 4 组柔和色板槽位", 4, firstPass.values.toSet().size)
+
+        val blankFallback = replyTagColors(key = null, tone = "   ", palette = palette)
+        assertEquals(palette.soft, blankFallback.container)
+        assertEquals(palette.accentDeep, blankFallback.content)
+    }
+
+    @Test
+    fun `results screen drops hardcoded legacy strategy keys and streaming placeholder keeps fixed min width`() {
+        val sourceFile = listOf(
+            java.io.File("src/main/java/com/lovebrain/app/ui/floating/FloatingResultsScreen.kt"),
+            java.io.File("app/src/main/java/com/lovebrain/app/ui/floating/FloatingResultsScreen.kt")
+        ).firstOrNull { it.isFile }
+        assertTrue("未找到 FloatingResultsScreen.kt 源码文件", sourceFile != null)
+        val source = sourceFile!!.readText()
+        val forbiddenLegacySymbols = listOf(
+            "WarmRoseKeys",
+            "WarmAmberKeys",
+            "SoftGreenKeys",
+            "CoolSlateKeys",
+            "WarmRoseTones",
+            "WarmAmberTones",
+            "SoftGreenTones",
+            "CoolSlateTones",
+            "tones.bad_boy",
+            "tones.playful",
+            "tones.warm",
+            "tones.calm",
+            "social_moves.courtesy",
+            "social_moves.share_self",
+            "escalation.flirt",
+            "escalation.invite",
+            "escalation.boundary",
+            "escalation.pull_back",
+            "directions.follow",
+            "directions.expand",
+            "directions.express",
+            "directions.pivot"
+        )
+        forbiddenLegacySymbols.forEach { symbol ->
+            assertFalse("严禁残留旧 15 策略硬编码词表：$symbol", source.contains(symbol))
+        }
+        assertTrue("流式占位胶囊应保持固定最小宽 42.dp", ReplyCardDimens.StreamingPlaceholderTagMinWidth.value >= 42f)
+    }
+
+    @Test
+    fun `sanitizeParallelOptions strips sequential numbering and flow arrows into parallel choices`() {
+        assertEquals(
+            listOf("问晚饭吃啥", "分享刚看到的晚霞", "吐槽今天加班"),
+            sanitizeParallelOptions(listOf("第一步破冰：问晚饭吃啥", "② 分享刚看到的晚霞", "3. 吐槽今天加班"))
+        )
+        assertEquals(
+            listOf("聊周末露营", "顺势约喝咖啡", "聊最近的电影"),
+            sanitizeParallelOptions(listOf("聊周末露营 → 顺势约喝咖啡 -> 聊最近的电影", "   "))
+        )
     }
 
     // ── 三段式布局决策：底栏恒完整、内容区让位（纯函数锁定「哪一档画哪块」） ───────

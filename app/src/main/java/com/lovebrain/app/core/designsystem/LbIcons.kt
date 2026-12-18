@@ -366,6 +366,42 @@ object LbIcons {
         }.build()
     }
 
+    /** 相册图片（圆角相框 + 山峰折线 + 太阳圆点，24 网格统一笔触）。 */
+    val Image: ImageVector by lazy {
+        ImageVector.Builder(
+            name = "LbIcons.Image",
+            defaultWidth = 24.dp,
+            defaultHeight = 24.dp,
+            viewportWidth = 24f,
+            viewportHeight = 24f,
+        ).apply {
+            addPath(
+                pathData = addPathNodes("M6 4H18C19.6569 4 21 5.3431 21 7V17C21 18.6569 19.6569 20 18 20H6C4.3431 20 3 18.6569 3 17V7C3 5.3431 4.3431 4 6 4Z"),
+                fill = null,
+                stroke = SolidColor(Color.Black),
+                strokeLineWidth = LB_ICON_STROKE_F,
+                strokeLineCap = StrokeCap.Round,
+                strokeLineJoin = StrokeJoin.Round
+            )
+            addPath(
+                pathData = addPathNodes("m4 16 4.5-4.5 3.5 3.5 2.5-2.5L20 17"),
+                fill = null,
+                stroke = SolidColor(Color.Black),
+                strokeLineWidth = LB_ICON_STROKE_F,
+                strokeLineCap = StrokeCap.Round,
+                strokeLineJoin = StrokeJoin.Round
+            )
+            addPath(
+                pathData = addPathNodes("M16.5 9C16.5 9.8284 15.8284 10.5 15 10.5C14.1716 10.5 13.5 9.8284 13.5 9C13.5 8.1716 14.1716 7.5 15 7.5C15.8284 7.5 16.5 8.1716 16.5 9Z"),
+                fill = null,
+                stroke = SolidColor(Color.Black),
+                strokeLineWidth = LB_ICON_STROKE_F,
+                strokeLineCap = StrokeCap.Round,
+                strokeLineJoin = StrokeJoin.Round
+            )
+        }.build()
+    }
+
     val Stop: ImageVector by lazy {
         ImageVector.Builder(
             name = "LbIcons.Stop",
