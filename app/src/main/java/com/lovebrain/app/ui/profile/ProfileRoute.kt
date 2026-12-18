@@ -1,5 +1,7 @@
 package com.lovebrain.app.ui.profile
 
+import android.os.Build
+import android.os.SystemClock
 import androidx.compose.animation.AnimatedContent
 import androidx.compose.animation.AnimatedVisibilityScope
 import androidx.compose.animation.EnterTransition
@@ -65,10 +67,15 @@ import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.dp
+import androidx.lifecycle.Lifecycle
+import androidx.lifecycle.LifecycleEventObserver
+import androidx.lifecycle.compose.LocalLifecycleOwner
 import com.lovebrain.app.core.designsystem.LoveBrainMotion
 import com.lovebrain.app.core.designsystem.LoveBrainTheme
 import com.lovebrain.app.core.designsystem.LoveBrainType
 import com.lovebrain.app.core.designsystem.Spacing
+import com.lovebrain.app.domain.port.AssistantServicePort
+import com.lovebrain.app.domain.port.CaptureRuntimePort
 import com.lovebrain.app.feature.profile.ProfileEffect
 import com.lovebrain.app.feature.profile.ProfileIntent
 import com.lovebrain.app.feature.profile.ProfileSheetMode
@@ -116,6 +123,17 @@ fun ProfileRoute(
                 is ProfileEffect.ShowMessage -> messages.showSnackbar(effect.message)
             }
         }
+    }
+
+    val lifecycleOwner = LocalLifecycleOwner.current
+    DisposableEffect(lifecycleOwner, viewModel) {
+        val observer = LifecycleEventObserver { _, event ->
+            if (event == Lifecycle.Event.ON_RESUME) {
+                viewModel.dispatch(ProfileIntent.RefreshDiagnostics)
+            }
+        }
+        lifecycleOwner.lifecycle.addObserver(observer)
+        onDispose { lifecycleOwner.lifecycle.removeObserver(observer) }
     }
 
     Box(Modifier.fillMaxSize().testTag("profile_route")) {
@@ -243,8 +261,18 @@ internal fun ProfileViewModel.updateDraft(transform: (ProfileDraft) -> ProfileDr
 internal fun ProfileScreen(
     state: ProfileUiState,
     onIntent: (ProfileIntent) -> Unit,
-    onStatusBarDarkIconsChange: (Boolean) -> Unit
+    onStatusBarDarkIconsChange: (Boolean) -> Unit,
+    captureRuntime: CaptureRuntimePort? = null,
+    assistantService: AssistantServicePort? = null,
+    sdkInt: Int = Build.VERSION.SDK_INT,
+    currentUptimeMs: () -> Long = { SystemClock.uptimeMillis() }
 ) {
+    val resolvedDiagnostics = resolveProfileDiagnosticsSnapshot(
+        state = state.diagnostics,
+        captureRuntime = captureRuntime,
+        assistantService = assistantService,
+        sdkInt = sdkInt
+    )
     val palette = LoveBrainTheme.colors
     val topInset = profileTopInset()
     val portrait = rememberProfilePortrait(state.profile.avatarIndex, state.profile.photoPath)
@@ -304,7 +332,12 @@ internal fun ProfileScreen(
                 Box(Modifier.fillMaxWidth().onSizeChanged { identityHeight = it.height }) {
                     ProfileIdentity(state.profile, onIntent)
                 }
-                ProfilePanelsSection(state.profile) { onIntent(ProfileIntent.OpenCategoryEditor(it)) }
+                ProfilePanelsSection(
+                    profile = state.profile,
+                    diagnostics = resolvedDiagnostics,
+                    sdkInt = sdkInt,
+                    currentUptimeMs = currentUptimeMs
+                ) { onIntent(ProfileIntent.OpenCategoryEditor(it)) }
                 Spacer(
                     Modifier.weight(1f).fillMaxWidth().background(palette.paper)
                         .testTag("profile_paper_tail")

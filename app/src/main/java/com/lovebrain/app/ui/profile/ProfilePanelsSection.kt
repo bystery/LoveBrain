@@ -1,5 +1,11 @@
 package com.lovebrain.app.ui.profile
 
+import androidx.compose.animation.AnimatedVisibility
+import androidx.compose.animation.core.tween
+import androidx.compose.animation.expandVertically
+import androidx.compose.animation.fadeIn
+import androidx.compose.animation.fadeOut
+import androidx.compose.animation.shrinkVertically
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
@@ -10,6 +16,7 @@ import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.ExperimentalLayoutApi
 import androidx.compose.foundation.layout.FlowRow
 import androidx.compose.foundation.layout.Row
+import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.heightIn
@@ -21,7 +28,11 @@ import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material3.Icon
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
+import androidx.compose.runtime.saveable.rememberSaveable
+import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
@@ -29,21 +40,29 @@ import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.platform.testTag
+import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
+import com.lovebrain.app.BuildConfig
+import com.lovebrain.app.R
 import com.lovebrain.app.core.designsystem.LbIcons
+import com.lovebrain.app.core.designsystem.LoveBrainMotion
 import com.lovebrain.app.core.designsystem.LoveBrainShadows
 import com.lovebrain.app.core.designsystem.LoveBrainTheme
 import com.lovebrain.app.core.designsystem.LoveBrainType
+import com.lovebrain.app.domain.port.AssistantServicePort
+import com.lovebrain.app.domain.port.CaptureRuntimePort
 import com.lovebrain.app.feature.profile.ProfileCatalog
+import com.lovebrain.app.feature.profile.ProfileDiagnosticsSnapshot
 import com.lovebrain.app.feature.profile.ProfileIntent
 import com.lovebrain.app.model.ProfileCategory
 import com.lovebrain.app.model.UserProfile
 import com.lovebrain.app.ui.knowledge.CatalogSymbol
 import com.lovebrain.app.ui.knowledge.CatalogSymbolSkin
+import org.koin.compose.koinInject
 
 @OptIn(ExperimentalLayoutApi::class)
 @Composable
@@ -124,7 +143,17 @@ internal val ProfileSymbolSkin = CatalogSymbolSkin(
 internal val ProfilePanelFadeDepth = 158.dp
 
 @Composable
-internal fun ProfilePanelsSection(profile: UserProfile, onEdit: (ProfileCategory) -> Unit) {
+internal fun ProfilePanelsSection(
+    profile: UserProfile,
+    diagnostics: ProfileDiagnosticsSnapshot = resolveProfileDiagnosticsSnapshot(
+        state = ProfileDiagnosticsSnapshot(),
+        captureRuntime = koinInject(),
+        assistantService = koinInject()
+    ),
+    sdkInt: Int = android.os.Build.VERSION.SDK_INT,
+    currentUptimeMs: () -> Long = { android.os.SystemClock.uptimeMillis() },
+    onEdit: (ProfileCategory) -> Unit
+) {
     val palette = LoveBrainTheme.colors
     val fadeDepth = with(LocalDensity.current) { ProfilePanelFadeDepth.toPx() }
     val shape = RoundedCornerShape(22.dp)
@@ -146,6 +175,12 @@ internal fun ProfilePanelsSection(profile: UserProfile, onEdit: (ProfileCategory
                 }
             }
         }
+        Spacer(Modifier.height(4.dp))
+        ProfileDeveloperDiagnosticsDrawer(
+            snapshot = diagnostics,
+            sdkInt = sdkInt,
+            currentUptimeMs = currentUptimeMs
+        )
     }
 }
 
@@ -218,4 +253,228 @@ private fun ProfilePanelRow(category: ProfileCategory, choices: List<String>, on
 internal fun UserProfile.selectedChoices(category: ProfileCategory): List<String> {
     val selected = choices[category.wireKey].orEmpty()
     return ProfileCatalog.groups(category).flatMap { selected[it.id].orEmpty() }.distinct()
+}
+
+internal data class ProfileDiagnosticRow(
+    val label: String,
+    val value: String,
+    val singleLineValue: Boolean = true
+)
+
+internal data class ProfileDiagnosticsLabels(
+    val serviceLabel: String,
+    val a11yPermLabel: String,
+    val compatLabel: String,
+    val rejectReasonLabel: String,
+    val rejectTimeLabel: String,
+    val droppedLabel: String,
+    val unknownText: String,
+    val yesText: String,
+    val noText: String,
+    val compatSupportedText: String,
+    val compatUnsupportedText: String
+)
+
+internal fun resolveProfileDiagnosticsSnapshot(
+    state: ProfileDiagnosticsSnapshot,
+    captureRuntime: CaptureRuntimePort?,
+    assistantService: AssistantServicePort?,
+    sdkInt: Int = Build.VERSION.SDK_INT
+): ProfileDiagnosticsSnapshot {
+    val runtimeDiag = captureRuntime?.diagnostics()
+    val runtimePerms = assistantService?.permissions?.value
+    val runtimeSupports = captureRuntime?.supportsScreenshotCapture()
+    val runtimeSdk = captureRuntime?.sdkInt()?.takeIf { it > 0 }
+    val hasRuntime = captureRuntime != null || assistantService != null
+    return ProfileDiagnosticsSnapshot(
+        diagnostics = runtimeDiag ?: state.diagnostics,
+        permissions = runtimePerms ?: state.permissions,
+        supportsScreenshotCapture = when {
+            runtimeSupports != null -> runtimeSupports
+            hasRuntime || sdkInt <= 0 -> state.supportsScreenshotCapture
+            else -> sdkInt >= 30
+        },
+        sdkInt = runtimeSdk ?: sdkInt.takeIf { it > 0 } ?: state.sdkInt
+    )
+}
+
+internal fun formatRejectUptime(
+    lastRejectUptimeMs: Long,
+    currentUptimeMs: Long,
+    unknownText: String
+): String {
+    if (lastRejectUptimeMs <= 0L) return unknownText
+    if (currentUptimeMs <= 0L || currentUptimeMs < lastRejectUptimeMs) return unknownText
+    val elapsedSec = (currentUptimeMs - lastRejectUptimeMs) / 1_000L
+    return formatElapsedSeconds(elapsedSec)
+}
+
+internal fun formatElapsedSeconds(elapsedSec: Long): String {
+    val safeSec = elapsedSec.coerceAtLeast(0L)
+    return when {
+        safeSec < 60L -> "${safeSec} 秒前"
+        safeSec < 3_600L -> "${safeSec / 60L} 分钟前"
+        else -> "${safeSec / 3_600L} 小时 ${(safeSec % 3_600L) / 60L} 分钟前"
+    }
+}
+
+internal fun buildProfileDiagnosticsRows(
+    snapshot: ProfileDiagnosticsSnapshot,
+    labels: ProfileDiagnosticsLabels,
+    currentUptimeMs: Long
+): List<ProfileDiagnosticRow> = listOf(
+    ProfileDiagnosticRow(
+        label = labels.serviceLabel,
+        value = if (snapshot.diagnostics.isServiceRunning) labels.yesText else labels.noText
+    ),
+    ProfileDiagnosticRow(
+        label = labels.a11yPermLabel,
+        value = if (snapshot.permissions.accessibilityGranted) labels.yesText else labels.noText
+    ),
+    ProfileDiagnosticRow(
+        label = labels.compatLabel,
+        value = if (snapshot.supportsScreenshotCapture) labels.compatSupportedText else labels.compatUnsupportedText,
+        singleLineValue = false
+    ),
+    ProfileDiagnosticRow(
+        label = labels.rejectReasonLabel,
+        value = snapshot.diagnostics.lastRejectReason ?: labels.unknownText
+    ),
+    ProfileDiagnosticRow(
+        label = labels.rejectTimeLabel,
+        value = formatRejectUptime(snapshot.diagnostics.lastRejectUptimeMs, currentUptimeMs, labels.unknownText)
+    ),
+    ProfileDiagnosticRow(
+        label = labels.droppedLabel,
+        value = snapshot.diagnostics.serviceDownDropCount.toString()
+    )
+)
+
+/**
+ * 「我的」页底部深层「开发者诊断」折叠抽屉：默认低调收起，展开后展示无障碍服务存活、
+ * 系统授权、系统兼容检测、最近拒截原因/时间与丢弃计数等只读信息，绝不落盘或展示正文。
+ */
+@Composable
+internal fun ProfileDeveloperDiagnosticsDrawer(
+    snapshot: ProfileDiagnosticsSnapshot,
+    sdkInt: Int = Build.VERSION.SDK_INT,
+    currentUptimeMs: () -> Long = { android.os.SystemClock.uptimeMillis() }
+) {
+    val palette = LoveBrainTheme.colors
+    var expanded by rememberSaveable { mutableStateOf(false) }
+    val shape = RoundedCornerShape(16.dp)
+    val effectiveSdk = snapshot.sdkInt.takeIf { it > 0 } ?: sdkInt
+    val labels = ProfileDiagnosticsLabels(
+        serviceLabel = stringResource(R.string.home7_capture_diag_service),
+        a11yPermLabel = stringResource(R.string.home7_capture_diag_a11y_perm),
+        compatLabel = stringResource(R.string.home7_capture_diag_compat),
+        rejectReasonLabel = stringResource(R.string.home7_capture_diag_reject),
+        rejectTimeLabel = stringResource(R.string.home7_capture_diag_reject_time),
+        droppedLabel = stringResource(R.string.home7_capture_diag_dropped),
+        unknownText = stringResource(R.string.cost_unknown),
+        yesText = stringResource(R.string.home7_capture_diag_yes),
+        noText = stringResource(R.string.home7_capture_diag_no),
+        compatSupportedText = stringResource(R.string.home7_capture_diag_compat_supported, effectiveSdk),
+        compatUnsupportedText = stringResource(R.string.home7_capture_diag_compat_unsupported, effectiveSdk)
+    )
+    val rows = buildProfileDiagnosticsRows(
+        snapshot = snapshot,
+        labels = labels,
+        currentUptimeMs = currentUptimeMs()
+    )
+
+    Column(
+        modifier = Modifier
+            .fillMaxWidth()
+            .clip(shape)
+            .background(palette.card.copy(alpha = 0.72f))
+            .border(1.dp, palette.line.copy(alpha = 0.78f), shape)
+            .testTag("profile_diagnostics_drawer")
+    ) {
+        Row(
+            modifier = Modifier
+                .fillMaxWidth()
+                .profileClickable(enabled = true, role = Role.Button) { expanded = !expanded }
+                .testTag("profile_diagnostics_toggle")
+                .heightIn(min = 50.dp)
+                .padding(horizontal = 12.dp, vertical = 10.dp),
+            horizontalArrangement = Arrangement.spacedBy(10.dp),
+            verticalAlignment = Alignment.CenterVertically
+        ) {
+            Box(
+                modifier = Modifier
+                    .size(30.dp)
+                    .background(palette.soft, RoundedCornerShape(9.dp)),
+                contentAlignment = Alignment.Center
+            ) {
+                Icon(LbIcons.Info, contentDescription = null, Modifier.size(17.dp), tint = palette.action)
+            }
+            Column(Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(2.dp)) {
+                Text(
+                    text = stringResource(R.string.home7_capture_diagnostics),
+                    color = palette.dark,
+                    style = LoveBrainType.Body13.copy(fontSize = 13.sp, fontWeight = FontWeight(600)),
+                    maxLines = 1,
+                    overflow = TextOverflow.Ellipsis
+                )
+                Text(
+                    text = stringResource(R.string.home7_capture_diagnostics_hint),
+                    color = palette.textSecondary,
+                    style = LoveBrainType.Body13.copy(fontSize = 11.sp, lineHeight = 14.sp),
+                    maxLines = 1,
+                    overflow = TextOverflow.Ellipsis
+                )
+            }
+            Text(
+                text = if (expanded) "−" else "+",
+                color = palette.accent,
+                style = LoveBrainType.Body13.copy(fontSize = 16.sp, fontWeight = FontWeight.Medium)
+            )
+        }
+        AnimatedVisibility(
+            visible = expanded,
+            enter = fadeIn(tween(LoveBrainMotion.SELECTION_MS, easing = LoveBrainMotion.StandardEasing)) + expandVertically(),
+            exit = fadeOut(tween(LoveBrainMotion.EXIT_MS, easing = LoveBrainMotion.StandardEasing)) + shrinkVertically()
+        ) {
+            Column(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .testTag("profile_diagnostics_content")
+                    .padding(start = 12.dp, end = 12.dp, bottom = 12.dp)
+            ) {
+                Box(Modifier.fillMaxWidth().height(1.dp).background(palette.line))
+                Spacer(Modifier.height(8.dp))
+                rows.forEach { row ->
+                    Row(
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .padding(vertical = 4.dp),
+                        verticalAlignment = Alignment.Top
+                    ) {
+                        Text(
+                            text = row.label,
+                            style = LoveBrainType.Body13.copy(fontSize = 12.sp),
+                            color = palette.dark,
+                            modifier = Modifier.weight(1f)
+                        )
+                        Spacer(Modifier.width(12.dp))
+                        Text(
+                            text = row.value,
+                            style = LoveBrainType.Body13.copy(fontSize = 12.sp),
+                            color = palette.textSecondary,
+                            maxLines = if (row.singleLineValue) 1 else 2,
+                            softWrap = !row.singleLineValue,
+                            overflow = TextOverflow.Ellipsis
+                        )
+                    }
+                }
+                Spacer(Modifier.height(6.dp))
+                Text(
+                    text = "v${BuildConfig.VERSION_NAME} (${BuildConfig.GIT_SHA})",
+                    style = LoveBrainType.Body13.copy(fontSize = 10.sp),
+                    color = palette.textHint
+                )
+            }
+        }
+    }
 }

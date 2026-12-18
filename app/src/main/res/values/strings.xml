@@ -22,7 +22,7 @@
     <string name="capture_disclosure_writes_kb">截屏图片与 AI 生成的图片摘要可在你点击「下一轮」归档时写入 LoveBrain 本地知识库，用于后续聊天回看与画像记忆更新。</string>
     <string name="capture_disclosure_no_autoclick">LoveBrain 不会通过无障碍服务自动点击或自动发送消息。你可以随时关闭「截屏采集」，或在系统设置中撤销无障碍权限。</string>
 
-    <!-- home7_: home page and the seven secondary pages of the v1.5 shell -->
+    <!-- home7_: home page and the six secondary pages of the v1.5 shell -->
     <string name="home7_brand_head" translatable="false">Love</string>
     <string name="home7_brand_tail" translatable="false">Brain.</string>
     <string name="home7_brand_caption">PRIVATE JOURNAL</string>
@@ -66,8 +66,6 @@
     <string name="home7_page_close">关闭</string>
     <string name="home7_page_providers">模型供应商</string>
     <string name="home7_page_providers_en">MODEL STUDIO</string>
-    <string name="home7_page_capture">截屏采集</string>
-    <string name="home7_page_capture_en">SCREENSHOT CAPTURE</string>
     <string name="home7_page_inspiration">今日灵感</string>
     <string name="home7_page_inspiration_en">DAILY EDITION</string>
     <string name="home7_page_week">本周回顾</string>
@@ -137,31 +135,24 @@
     <string name="home7_form_back">返回供应商</string>
     <string name="home7_form_add_model">添加模型</string>
 
-    <string name="home7_capture_hero_title">主动截屏，一键发给 AI</string>
-    <string name="home7_capture_hero_body">平时完全不监控屏幕（零事件监听），仅在你主动点击「截屏」的那一刻截取一帧。</string>
-    <string name="home7_capture_hero_eyebrow">YOUR PRIVACY\n/ CONTROL</string>
-    <string name="home7_capture_allow">截屏采集</string>
-    <string name="home7_capture_state_on">已开启 · 平时零监控</string>
-    <string name="home7_capture_state_consent">待确认隐私披露</string>
-    <string name="home7_capture_state_a11y">待无障碍授权</string>
-    <string name="home7_capture_state_unsupported">需 Android 11 及以上</string>
-    <string name="home7_capture_state_off">已关闭</string>
-    <string name="home7_capture_compat_title">系统版本检测</string>
+    <string name="home7_capture_sheet_enable_title">开启截屏采集</string>
+    <string name="home7_capture_sheet_enable_body">平时零监控，不读屏也不在后台扫描窗口，仅在你主动点击悬浮窗「截屏」时截取当前一帧。系统界面与密码/验证码等敏感页面会自动拒绝，不会自动点击或发送消息。</string>
+    <string name="home7_capture_sheet_enable_cancel">暂不开启</string>
+    <string name="home7_capture_sheet_enable_confirm">同意并开启</string>
+    <string name="home7_capture_sheet_disable_title">关闭截屏采集？</string>
+    <string name="home7_capture_sheet_disable_body">关闭后将停用无障碍截屏服务，悬浮窗切回图片上传模式，可随时再重新开启。</string>
+    <string name="home7_capture_sheet_disable_cancel">保持开启</string>
+    <string name="home7_capture_sheet_disable_confirm">确认关闭</string>
     <string name="home7_capture_compat_desc">截屏采集需要 Android 11 及以上系统</string>
-    <string name="home7_capture_compat_badge">不支持</string>
-    <string name="home7_perm_consent">隐私披露与授权说明</string>
-    <string name="home7_perm_consent_agreed">已阅读并同意 v2 说明</string>
-    <string name="home7_perm_consent_pending">了解一键截屏范围与隐私保护</string>
-    <string name="home7_perm_consent_badge_agreed">已同意</string>
-    <string name="home7_perm_consent_badge_pending">待确认</string>
-    <string name="home7_perm_a11y">无障碍权限</string>
-    <string name="home7_perm_a11y_granted">已授权 · 平时零监控，仅点「截屏」时截取一帧</string>
-    <string name="home7_perm_a11y_pending">需在系统中开启以支持一键截屏</string>
-    <string name="home7_perm_a11y_badge_granted">已授权</string>
-    <string name="home7_perm_a11y_badge_go">去授权</string>
     <string name="home7_capture_diagnostics">开发者诊断</string>
-    <string name="home7_capture_diag_service">服务存活</string>
-    <string name="home7_capture_diag_reject">最近拒因</string>
+    <string name="home7_capture_diagnostics_hint">无障碍服务与截屏状态只读排查</string>
+    <string name="home7_capture_diag_service">无障碍服务存活</string>
+    <string name="home7_capture_diag_a11y_perm">无障碍系统授权</string>
+    <string name="home7_capture_diag_compat">系统兼容检测</string>
+    <string name="home7_capture_diag_compat_supported">支持（Android %1$d）</string>
+    <string name="home7_capture_diag_compat_unsupported">不支持（Android %1$d，需 Android 11+）</string>
+    <string name="home7_capture_diag_reject">最近拒截原因</string>
+    <string name="home7_capture_diag_reject_time">最近拒截时间</string>
     <string name="home7_capture_diag_dropped">悬浮窗未启动丢弃</string>
     <string name="home7_capture_diag_yes">是</string>
     <string name="home7_capture_diag_no">否</string>

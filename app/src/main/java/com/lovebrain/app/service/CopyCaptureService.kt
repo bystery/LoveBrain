@@ -114,6 +114,17 @@ class CopyCaptureService : AccessibilityService() {
         }
 
         /**
+         * 若按需截屏无障碍服务仍在运行，调用 [disableSelf] 真正停用服务；未存活时返回 false。
+         */
+        fun disableServiceIfRunning(): Boolean {
+            val svc = instance ?: return false
+            isRunning = false
+            instance = null
+            svc.disableSelf()
+            return true
+        }
+
+        /**
          * 有界 BFS 检查活动窗口子树中是否存在密码或验证码输入节点。
          * 仅读取 `isPassword`、`className`、`hintText` 与 `inputType`，绝不读取节点正文；
          * 仅回收自身通过 `getChild(i)` 获取的子节点，不触碰系统持有的 [root]。

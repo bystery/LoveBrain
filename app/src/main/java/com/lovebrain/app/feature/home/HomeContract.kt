@@ -43,6 +43,19 @@ data class CaptureUiState(
             supportsScreenshotCapture
 }
 
+/** 首页截屏采集原地轻量确认弹层模式。 */
+enum class CaptureConfirmSheetMode {
+    ENABLE,
+    DISABLE
+}
+
+/** 首页原地底部轻量弹层（悬浮窗权限引导 / 截屏采集启停确认）。 */
+sealed interface HomeSheetMode {
+    data object None : HomeSheetMode
+    data object OverlayPermission : HomeSheetMode
+    data class CaptureConfirm(val mode: CaptureConfirmSheetMode) : HomeSheetMode
+}
+
 sealed interface ProviderEditorState {
     data object Closed : ProviderEditorState
     data class Editing(
@@ -55,7 +68,7 @@ sealed interface ProviderEditorState {
     ) : ProviderEditorState
 }
 
-/** 首页及 7 个二级详情页状态（修正 themeId 为强类型 ThemeId，默认 GREEN） */
+/** 首页及 6 个二级详情页状态（修正 themeId 为强类型 ThemeId，默认 GREEN） */
 data class HomeUiState(
     val page: HomePage = HomePage.OVERVIEW,
     val assistant: AssistantState = AssistantState.Idle,
@@ -77,10 +90,10 @@ data class HomeUiState(
     val usage: UsageSummary = UsageSummary(),
     val usageEntries: List<UsageEntry> = emptyList(),
     val themeId: ThemeId = ThemeId.DEFAULT,
-    val showOverlayPermissionSheet: Boolean = false
+    val activeSheet: HomeSheetMode = HomeSheetMode.None
 ) {
-    /** 与知识库、我的页同一口径的模态锁：首页的模态只有悬浮窗权限引导抽屉这一个。 */
-    val hasOpenModal: Boolean get() = showOverlayPermissionSheet
+    /** 与知识库、我的页同一口径的模态锁：首页的模态只包含原地底部轻量弹层。 */
+    val hasOpenModal: Boolean get() = activeSheet != HomeSheetMode.None
 }
 
 sealed interface HomeIntent {
@@ -88,7 +101,7 @@ sealed interface HomeIntent {
     data object Back : HomeIntent
     data object ToggleAssistant : HomeIntent
     data object RefreshPermissions : HomeIntent
-    data object DismissPermissionSheet : HomeIntent
+    data object DismissSheet : HomeIntent
     data object OpenOverlaySettings : HomeIntent
     data object RequestAccessibilityPermission : HomeIntent
     data class EditProvider(val id: ProviderId?) : HomeIntent
@@ -101,7 +114,10 @@ sealed interface HomeIntent {
     data class VerifyDraftModel(val modelId: ModelId) : HomeIntent
     /** 供应商列表卡上的「测试连接」：测已落盘的那份配置，不碰任何草稿。 */
     data class VerifyProviderModel(val providerId: ProviderId, val modelId: ModelId) : HomeIntent
-    data object ToggleCapture : HomeIntent
+    /** 点击首页右侧「截屏采集」卡片：弹出原地轻量确认弹层（未开启→开启确认；已开启→关闭确认）。 */
+    data object OpenCaptureConfirm : HomeIntent
+    /** 确认截屏采集弹层主动作（开启态下同步落盘同意与开启并按需跳无障碍设置；关闭态下落盘并停用服务）。 */
+    data object ConfirmCaptureAction : HomeIntent
     data class AcceptCaptureConsent(val version: Int) : HomeIntent
     data class SelectPerson(val id: PersonId) : HomeIntent
     /** 切换人物页空态里的「去知识库添加」：没有可选人物，直接把用户送到知识库列表。 */

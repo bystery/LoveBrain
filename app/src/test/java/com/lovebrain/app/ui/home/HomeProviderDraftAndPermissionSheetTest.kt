@@ -11,9 +11,11 @@ import com.lovebrain.app.domain.port.ProviderRepository
 import com.lovebrain.app.domain.port.ThemeRepository
 import com.lovebrain.app.domain.port.UsageRepository
 import com.lovebrain.app.domain.usecase.SelectThemeUseCase
+import com.lovebrain.app.feature.home.CaptureConfirmSheetMode
 import com.lovebrain.app.feature.home.CaptureUiState
 import com.lovebrain.app.feature.home.HomeEffect
 import com.lovebrain.app.feature.home.HomeIntent
+import com.lovebrain.app.feature.home.HomeSheetMode
 import com.lovebrain.app.feature.home.ProviderEditorState
 import com.lovebrain.app.model.AssistantBlocker
 import com.lovebrain.app.model.AssistantState
@@ -24,6 +26,7 @@ import com.lovebrain.app.model.CommitResult
 import com.lovebrain.app.model.ConnectionTestResult
 import com.lovebrain.app.model.ConnectionVerification
 import com.lovebrain.app.model.CredentialRef
+import com.lovebrain.app.model.HomePage
 import com.lovebrain.app.model.InspirationState
 import com.lovebrain.app.model.KnowledgeSnapshot
 import com.lovebrain.app.model.ModelConfig
@@ -60,6 +63,7 @@ import org.junit.Assert.assertNull
 import org.junit.Assert.assertTrue
 import org.junit.Before
 import org.junit.Test
+import java.io.File
 
 /**
  * 供应商表单测连（审计问题 1）与悬浮窗权限引导抽屉（审计问题 4）经真实 `HomeViewModel` 验证（纯 JVM）。
@@ -76,6 +80,7 @@ class HomeProviderDraftAndPermissionSheetTest {
     private val permissions: MutableStateFlow<PermissionSnapshot> = MutableStateFlow(PermissionSnapshot())
     private val windowState: MutableStateFlow<AssistantWindowState> = MutableStateFlow(AssistantWindowState.STOPPED)
     private var starts = 0
+    private var disableCaptureCalls = 0
     private var supportsScreenshotCapture = true
     private var captureDiagnostics = CaptureRuntimeDiagnostics()
     private val captureRepo: CaptureRepository = mockk()
@@ -114,6 +119,7 @@ class HomeProviderDraftAndPermissionSheetTest {
         every { assistantService.refreshPermissions() } returns Unit
         every { assistantService.start() } answers { starts++; true }
         every { assistantService.stop() } returns Unit
+        every { assistantService.disableCaptureServiceIfRunning() } answers { disableCaptureCalls++; true }
         viewModel = HomeViewModel(
             knowledge = mockk<KnowledgeRepository> { every { observeSnapshot() } returns flowOf(KnowledgeSnapshot()) },
             personContext = mockk<PersonContextRepository> { every { selectedPerson } returns MutableStateFlow(null) },
@@ -561,7 +567,7 @@ class HomeProviderDraftAndPermissionSheetTest {
         drain()
         val state = viewModel.uiState.value
         assertEquals(AssistantState.Blocked(AssistantBlocker.OVERLAY_PERMISSION), state.assistant)
-        assertTrue(state.showOverlayPermissionSheet)
+        assertEquals(HomeSheetMode.OverlayPermission, state.activeSheet)
     }
 
     @Test
@@ -574,7 +580,7 @@ class HomeProviderDraftAndPermissionSheetTest {
         drain()
 
         val state = viewModel.uiState.value
-        assertFalse("授权后引导抽屉必须自己收起", state.showOverlayPermissionSheet)
+        assertEquals("授权后引导抽屉必须自己收起", HomeSheetMode.None, state.activeSheet)
         assertFalse(state.hasOpenModal)
         assertEquals("等待授权的临时态复位", AssistantState.Idle, state.assistant)
     }
@@ -626,139 +632,235 @@ class HomeProviderDraftAndPermissionSheetTest {
         }
     }
 
-    // ═══════════ 截屏采集 v2 隐私披露、权限联动与 Android 11+ 检测 ═══════════
+    // ═══════════ 悬浮窗与无障碍彻底解耦 + 首页截屏采集原地确认与双条件真状态 ═══════════
 
     @Test
-    fun `effectiveEnabled does not require app allowlist when v2 consent accessibility and api 30 are met`() {
-        captureSettings.value = CaptureSettings(
-            consentVersion = AppConfig.CAPTURE_DISCLOSURE_VERSION,
-            requestedEnabled = true
-        )
-        permissions.value = PermissionSnapshot(overlayGranted = true, accessibilityGranted = true)
-        drain()
-
-        val capture = viewModel.uiState.value.capture
-        assertTrue("v2 披露已同意", capture.consentAgreed)
-        assertTrue("不再依赖白名单，满足披露+无障碍+系统版本即生效", capture.effectiveEnabled)
-    }
-
-    @Test
-    fun `legacy v1 consent is treated as not agreed until v2 disclosure is accepted`() {
-        captureSettings.value = CaptureSettings(
-            consentVersion = 1,
-            requestedEnabled = true
-        )
-        permissions.value = PermissionSnapshot(overlayGranted = true, accessibilityGranted = true)
-        drain()
-
-        val capture = viewModel.uiState.value.capture
-        assertFalse("v1 老披露不得继续视为有效同意", capture.consentAgreed)
-        assertFalse("缺 v2 同意时有效开关必须为关", capture.effectiveEnabled)
-
-        viewModel.dispatch(HomeIntent.AcceptCaptureConsent(AppConfig.CAPTURE_DISCLOSURE_VERSION))
-        drain()
-
-        assertEquals(AppConfig.CAPTURE_DISCLOSURE_VERSION, captureSettings.value.consentVersion)
-        assertTrue(viewModel.uiState.value.capture.consentAgreed)
-        assertTrue(viewModel.uiState.value.capture.effectiveEnabled)
-    }
-
-    @Test
-    fun `toggling capture on without v2 consent never auto-writes consentVersion and prompts disclosure`() {
+    fun `starting assistant only checks overlay permission and never blocks on accessibility or capture`() {
+        permissions.value = PermissionSnapshot(overlayGranted = true, accessibilityGranted = false)
+        captureSettings.value = CaptureSettings(consentVersion = null, requestedEnabled = false)
         val (effects, stopCollecting) = collectEffects()
         try {
             drain()
-            viewModel.dispatch(HomeIntent.ToggleCapture)
+            viewModel.dispatch(HomeIntent.ToggleAssistant)
             drain()
 
-            assertTrue("点击开启时记录开启意愿", captureSettings.value.requestedEnabled)
-            assertNull("未同意披露时禁止自动写入 consentVersion", captureSettings.value.consentVersion)
-            assertFalse("未同意披露时 consentAgreed 必须保持 false", viewModel.uiState.value.capture.consentAgreed)
-            assertEquals(0, effects.count { it is HomeEffect.RequestAccessibilityPermission })
-            assertEquals(
-                1,
-                effects.count { it is HomeEffect.ShowMessage && it.message.contains("隐私披露") }
-            )
-            assertFalse("未同意披露前有效态仍为关", viewModel.uiState.value.capture.effectiveEnabled)
+            assertEquals(AssistantState.Checking, viewModel.uiState.value.assistant)
+            assertEquals(HomeSheetMode.None, viewModel.uiState.value.activeSheet)
+            assertEquals(1, starts)
+            assertTrue("启动悬浮窗不得请求无障碍权限", effects.none { it is HomeEffect.RequestAccessibilityPermission })
+            assertFalse("启动悬浮窗不得隐式开启截屏采集", viewModel.uiState.value.capture.effectiveEnabled)
         } finally {
             stopCollecting()
         }
     }
 
     @Test
-    fun `toggling capture on with accessibility granted still stays blocked until AcceptCaptureConsent`() {
+    fun `effectiveEnabled requires all four conditions and drives utility card green vs gray state`() {
+        val consent = AppConfig.CAPTURE_DISCLOSURE_VERSION
+        val granted = PermissionSnapshot(overlayGranted = true, accessibilityGranted = true)
+        val noA11y = PermissionSnapshot(overlayGranted = true, accessibilityGranted = false)
+
+        assertTrue(
+            CaptureUiState(
+                settings = CaptureSettings(consentVersion = consent, requestedEnabled = true),
+                permissions = granted,
+                supportsScreenshotCapture = true
+            ).effectiveEnabled
+        )
+        val missingConsent = CaptureUiState(
+            settings = CaptureSettings(consentVersion = 1, requestedEnabled = true),
+            permissions = granted,
+            supportsScreenshotCapture = true
+        )
+        val missingA11y = CaptureUiState(
+            settings = CaptureSettings(consentVersion = consent, requestedEnabled = true),
+            permissions = noA11y,
+            supportsScreenshotCapture = true
+        )
+        val unsupportedOs = CaptureUiState(
+            settings = CaptureSettings(consentVersion = consent, requestedEnabled = true),
+            permissions = granted,
+            supportsScreenshotCapture = false
+        )
+        val notRequested = CaptureUiState(
+            settings = CaptureSettings(consentVersion = consent, requestedEnabled = false),
+            permissions = granted,
+            supportsScreenshotCapture = true
+        )
+
+        listOf(missingConsent, missingA11y, unsupportedOs, notRequested).forEach { state ->
+            assertFalse("任一条件不满足时 effectiveEnabled 必须为 false: $state", state.effectiveEnabled)
+        }
+
+        val enabledFace = captureUtilityFace(enabled = true)
+        assertEquals("截屏采集", enabledFace.title)
+        assertEquals("已开启", enabledFace.status)
+        assertEquals(HomeLampTone.GREEN, enabledFace.lamp)
+
+        val disabledFace = captureUtilityFace(enabled = false)
+        assertEquals("截屏采集", disabledFace.title)
+        assertEquals("未开启", disabledFace.status)
+        assertEquals(HomeLampTone.GRAY, disabledFace.lamp)
+    }
+
+    @Test
+    fun `opening capture confirm stays on overview without navigating to secondary page`() {
+        val (effects, stopCollecting) = collectEffects()
+        try {
+            drain()
+            viewModel.dispatch(HomeIntent.OpenCaptureConfirm)
+            drain()
+
+            assertEquals(HomePage.OVERVIEW, viewModel.uiState.value.page)
+            assertEquals(HomeSheetMode.CaptureConfirm(CaptureConfirmSheetMode.ENABLE), viewModel.uiState.value.activeSheet)
+            assertTrue(viewModel.uiState.value.hasOpenModal)
+            assertTrue("点开确认弹层前不得提前写盘或跳系统设置", effects.isEmpty())
+            assertNull(captureSettings.value.consentVersion)
+            assertFalse(captureSettings.value.requestedEnabled)
+        } finally {
+            stopCollecting()
+        }
+    }
+
+    @Test
+    fun `confirming enable persists v2 consent and requestedEnabled then opens accessibility settings`() {
+        val (effects, stopCollecting) = collectEffects()
+        try {
+            drain()
+            viewModel.dispatch(HomeIntent.OpenCaptureConfirm)
+            drain()
+            // 模拟连点确认：只应落盘一次、只发射一次跳无障碍设置
+            viewModel.dispatch(HomeIntent.ConfirmCaptureAction)
+            viewModel.dispatch(HomeIntent.ConfirmCaptureAction)
+            drain()
+
+            coVerify(exactly = 1) {
+                captureRepo.save(
+                    CaptureSettings(
+                        consentVersion = AppConfig.CAPTURE_DISCLOSURE_VERSION,
+                        requestedEnabled = true
+                    )
+                )
+            }
+            assertEquals(HomeSheetMode.None, viewModel.uiState.value.activeSheet)
+            assertEquals(1, effects.count { it is HomeEffect.RequestAccessibilityPermission })
+            assertFalse("系统尚未授权无障碍前 effectiveEnabled 必须保持 false", viewModel.uiState.value.capture.effectiveEnabled)
+
+            // 用户从系统设置授权后返回 onResume（RefreshPermissions）
+            permissions.value = PermissionSnapshot(overlayGranted = true, accessibilityGranted = true)
+            viewModel.dispatch(HomeIntent.RefreshPermissions)
+            drain()
+
+            assertTrue("授权返回后自动刷新为已开启", viewModel.uiState.value.capture.effectiveEnabled)
+            assertEquals(HomePage.OVERVIEW, viewModel.uiState.value.page)
+        } finally {
+            stopCollecting()
+        }
+    }
+
+    @Test
+    fun `returning from accessibility settings without granting never shows fake enabled and cleans pending request`() {
+        val (effects, stopCollecting) = collectEffects()
+        try {
+            drain()
+            viewModel.dispatch(HomeIntent.OpenCaptureConfirm)
+            drain()
+            viewModel.dispatch(HomeIntent.ConfirmCaptureAction)
+            drain()
+
+            assertTrue(captureSettings.value.requestedEnabled)
+            assertEquals(AppConfig.CAPTURE_DISCLOSURE_VERSION, captureSettings.value.consentVersion)
+            assertFalse(viewModel.uiState.value.capture.effectiveEnabled)
+
+            // 用户在系统设置未开启无障碍直接返回：onResume 触发 RefreshPermissions
+            viewModel.dispatch(HomeIntent.RefreshPermissions)
+            drain()
+
+            assertFalse("未授权返回绝不假开启", viewModel.uiState.value.capture.effectiveEnabled)
+            assertFalse("未完成的 requestedEnabled 应被安全清理", captureSettings.value.requestedEnabled)
+            assertFalse(viewModel.uiState.value.capture.settings.requestedEnabled)
+            assertEquals("已同意的披露版本保留，避免重复要求同意", AppConfig.CAPTURE_DISCLOSURE_VERSION, captureSettings.value.consentVersion)
+
+            // 再次点击卡片并确认：直接重新跳系统设置，无需重复写盘
+            val savesBeforeRetry = effects.size
+            viewModel.dispatch(HomeIntent.OpenCaptureConfirm)
+            drain()
+            assertEquals(HomeSheetMode.CaptureConfirm(CaptureConfirmSheetMode.ENABLE), viewModel.uiState.value.activeSheet)
+            viewModel.dispatch(HomeIntent.ConfirmCaptureAction)
+            drain()
+            assertEquals(2, effects.count { it is HomeEffect.RequestAccessibilityPermission })
+            assertEquals(savesBeforeRetry, effects.size)
+        } finally {
+            stopCollecting()
+        }
+    }
+
+    @Test
+    fun `confirming enable when accessibility already granted enables immediately without opening settings`() {
         permissions.value = PermissionSnapshot(overlayGranted = true, accessibilityGranted = true)
         val (effects, stopCollecting) = collectEffects()
         try {
             drain()
-            viewModel.dispatch(HomeIntent.ToggleCapture)
+            viewModel.dispatch(HomeIntent.OpenCaptureConfirm)
             drain()
-
-            assertTrue(captureSettings.value.requestedEnabled)
-            assertNull("仅拨动开关不得绕过 v2 披露写入 consentVersion", captureSettings.value.consentVersion)
-            assertFalse(viewModel.uiState.value.capture.consentAgreed)
-            assertFalse(viewModel.uiState.value.capture.effectiveEnabled)
-            assertTrue(effects.none { it is HomeEffect.RequestAccessibilityPermission })
-            assertEquals(1, effects.count { it is HomeEffect.ShowMessage })
-
-            viewModel.dispatch(HomeIntent.AcceptCaptureConsent(AppConfig.CAPTURE_DISCLOSURE_VERSION))
+            viewModel.dispatch(HomeIntent.ConfirmCaptureAction)
             drain()
 
             assertEquals(AppConfig.CAPTURE_DISCLOSURE_VERSION, captureSettings.value.consentVersion)
-            assertTrue(viewModel.uiState.value.capture.consentAgreed)
-            assertTrue("经 AcceptCaptureConsent 同意后且已有无障碍权限即生效", viewModel.uiState.value.capture.effectiveEnabled)
+            assertTrue(captureSettings.value.requestedEnabled)
+            assertTrue(viewModel.uiState.value.capture.effectiveEnabled)
+            assertEquals(HomeSheetMode.None, viewModel.uiState.value.activeSheet)
+            assertTrue("已有无障碍权限时不再重复跳转系统设置", effects.none { it is HomeEffect.RequestAccessibilityPermission })
         } finally {
             stopCollecting()
         }
     }
 
     @Test
-    fun `toggling capture on with legacy v1 consent does not silently upgrade to v2`() {
+    fun `disabling capture persists requestedEnabled false and calls disableCaptureServiceIfRunning`() {
         captureSettings.value = CaptureSettings(
-            consentVersion = 1,
+            consentVersion = AppConfig.CAPTURE_DISCLOSURE_VERSION,
             requestedEnabled = true
         )
         permissions.value = PermissionSnapshot(overlayGranted = true, accessibilityGranted = true)
-        val (effects, stopCollecting) = collectEffects()
-        try {
-            drain()
-            viewModel.dispatch(HomeIntent.ToggleCapture)
-            drain()
+        captureDiagnostics = CaptureRuntimeDiagnostics(isServiceRunning = true)
+        drain()
+        assertTrue(viewModel.uiState.value.capture.effectiveEnabled)
 
-            assertEquals("旧版 v1 同意记录不得被开关自动升级为 v2", 1, captureSettings.value.consentVersion)
-            assertFalse(viewModel.uiState.value.capture.consentAgreed)
-            assertFalse(viewModel.uiState.value.capture.effectiveEnabled)
-            assertEquals(1, effects.count { it is HomeEffect.ShowMessage })
-        } finally {
-            stopCollecting()
-        }
+        viewModel.dispatch(HomeIntent.OpenCaptureConfirm)
+        drain()
+        assertEquals(HomeSheetMode.CaptureConfirm(CaptureConfirmSheetMode.DISABLE), viewModel.uiState.value.activeSheet)
+        assertEquals(HomePage.OVERVIEW, viewModel.uiState.value.page)
+
+        viewModel.dispatch(HomeIntent.ConfirmCaptureAction)
+        drain()
+
+        assertFalse("关闭后必须落盘 requestedEnabled = false", captureSettings.value.requestedEnabled)
+        assertEquals("保留已同意的披露版本", AppConfig.CAPTURE_DISCLOSURE_VERSION, captureSettings.value.consentVersion)
+        assertFalse(viewModel.uiState.value.capture.effectiveEnabled)
+        assertEquals(HomeSheetMode.None, viewModel.uiState.value.activeSheet)
+        assertEquals("关闭确认必须调用 disableCaptureServiceIfRunning()", 1, disableCaptureCalls)
     }
 
     @Test
-    fun `toggling capture on when fully authorized enables without re-requesting accessibility`() {
+    fun `disabling capture when service is not running still switches cleanly to off state`() {
         captureSettings.value = CaptureSettings(
             consentVersion = AppConfig.CAPTURE_DISCLOSURE_VERSION,
-            requestedEnabled = false
+            requestedEnabled = true
         )
-        permissions.value = PermissionSnapshot(overlayGranted = true, accessibilityGranted = true)
-        val (effects, stopCollecting) = collectEffects()
-        try {
-            drain()
-            assertFalse(CaptureUiState(captureSettings.value, permissions.value).effectiveEnabled)
+        permissions.value = PermissionSnapshot(overlayGranted = false, accessibilityGranted = false)
+        captureDiagnostics = CaptureRuntimeDiagnostics(isServiceRunning = false)
+        disableCaptureCalls = 0
+        every { assistantService.disableCaptureServiceIfRunning() } answers { disableCaptureCalls++; false }
+        drain()
 
-            viewModel.dispatch(HomeIntent.ToggleCapture)
-            drain()
+        viewModel.dispatch(HomeIntent.OpenCaptureConfirm)
+        drain()
+        assertEquals(HomeSheetMode.CaptureConfirm(CaptureConfirmSheetMode.ENABLE), viewModel.uiState.value.activeSheet)
+        viewModel.dispatch(HomeIntent.DismissSheet)
+        drain()
 
-            assertTrue(captureSettings.value.requestedEnabled)
-            assertTrue(viewModel.uiState.value.capture.effectiveEnabled)
-            assertTrue(effects.none { it is HomeEffect.RequestAccessibilityPermission })
-        } finally {
-            stopCollecting()
-        }
-    }
-
-    @Test
-    fun `toggling capture off turns off requestedEnabled while preserving v2 consent`() {
+        // 模拟开启态下服务已死场景直接关闭
         captureSettings.value = CaptureSettings(
             consentVersion = AppConfig.CAPTURE_DISCLOSURE_VERSION,
             requestedEnabled = true
@@ -767,25 +869,51 @@ class HomeProviderDraftAndPermissionSheetTest {
         drain()
         assertTrue(viewModel.uiState.value.capture.effectiveEnabled)
 
-        viewModel.dispatch(HomeIntent.ToggleCapture)
+        viewModel.dispatch(HomeIntent.OpenCaptureConfirm)
+        drain()
+        assertEquals(HomeSheetMode.CaptureConfirm(CaptureConfirmSheetMode.DISABLE), viewModel.uiState.value.activeSheet)
+        viewModel.dispatch(HomeIntent.ConfirmCaptureAction)
         drain()
 
         assertFalse(captureSettings.value.requestedEnabled)
-        assertEquals(AppConfig.CAPTURE_DISCLOSURE_VERSION, captureSettings.value.consentVersion)
         assertFalse(viewModel.uiState.value.capture.effectiveEnabled)
+        assertEquals(HomeSheetMode.None, viewModel.uiState.value.activeSheet)
+        assertEquals(1, disableCaptureCalls)
     }
 
     @Test
-    fun `toggling capture below Android 11 surfaces explicit error message without enabling or saving`() {
+    fun `revoking accessibility externally cleans requestedEnabled and stops running capture service on refresh`() {
+        captureSettings.value = CaptureSettings(
+            consentVersion = AppConfig.CAPTURE_DISCLOSURE_VERSION,
+            requestedEnabled = true
+        )
+        permissions.value = PermissionSnapshot(overlayGranted = true, accessibilityGranted = true)
+        captureDiagnostics = CaptureRuntimeDiagnostics(isServiceRunning = true)
+        drain()
+        assertTrue(viewModel.uiState.value.capture.effectiveEnabled)
+
+        // 用户在系统设置里手动关闭无障碍后回到 App
+        permissions.value = PermissionSnapshot(overlayGranted = true, accessibilityGranted = false)
+        viewModel.dispatch(HomeIntent.RefreshPermissions)
+        drain()
+
+        assertFalse(viewModel.uiState.value.capture.effectiveEnabled)
+        assertFalse("系统撤销授权后清理 requestedEnabled", captureSettings.value.requestedEnabled)
+        assertEquals("服务若仍存活则调用 disableSelf()", 1, disableCaptureCalls)
+    }
+
+    @Test
+    fun `opening capture confirm below Android 11 surfaces explicit error message without opening sheet or saving`() {
         supportsScreenshotCapture = false
         val (effects, stopCollecting) = collectEffects()
         try {
             drain()
             assertFalse(viewModel.uiState.value.capture.supportsScreenshotCapture)
 
-            viewModel.dispatch(HomeIntent.ToggleCapture)
+            viewModel.dispatch(HomeIntent.OpenCaptureConfirm)
             drain()
 
+            assertEquals(HomeSheetMode.None, viewModel.uiState.value.activeSheet)
             assertFalse(captureSettings.value.requestedEnabled)
             assertFalse(viewModel.uiState.value.capture.effectiveEnabled)
             coVerify(exactly = 0) { captureRepo.save(any()) }
@@ -795,6 +923,20 @@ class HomeProviderDraftAndPermissionSheetTest {
             )
         } finally {
             stopCollecting()
+        }
+    }
+
+    @Test
+    fun `HomeCapturePage is removed and home UI has no HomePage_CAPTURE references`() {
+        val root = File("src/main/java/com/lovebrain/app")
+            .takeIf { it.isDirectory }
+            ?: File("app/src/main/java/com/lovebrain/app")
+        assertTrue("找不到主源码目录：$root", root.isDirectory)
+        assertFalse("HomeCapturePage.kt 必须已被删除", File(root, "ui/home/HomeCapturePage.kt").exists())
+        listOf("ui/home/HomeRoute.kt", "ui/home/HomeOverviewControls.kt").forEach { rel ->
+            val text = File(root, rel).readText(Charsets.UTF_8)
+            assertFalse("$rel 不应再引用 HomePage.CAPTURE", "HomePage.CAPTURE" in text)
+            assertFalse("$rel 不应再引用 HomeCapturePage", "HomeCapturePage" in text)
         }
     }
 }
