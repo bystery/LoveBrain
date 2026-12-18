@@ -122,17 +122,26 @@ internal object HomeSpec {
     val PERSON_NAME_SIZE = 14.sp
     val PERSON_NAME_LINE_HEIGHT = 17.5.sp
     val PERSON_BIO_MARGIN_VERTICAL = 3.dp
-    val PERSON_MINI_ART = 32.dp
-    val PERSON_MINI_ART_RADIUS = 7.dp
-    /** 图鉴小图的固定细金边（不随主题变化）。 */
-    val PERSON_MINI_ART_BORDER = Color(0xFFD8B98B).copy(alpha = 0.90f)
-    val PERSON_MINI_GAP = 3.dp
-    val PERSON_MINI_TOP = 2.dp
     val PERSON_TAG_GAP = 3.dp
     val PERSON_TAG_TOP = 7.dp
     val PERSON_TAG_HORIZONTAL = 5.dp
     val PERSON_TAG_VERTICAL = 3.dp
     val PERSON_TAG_RADIUS = 7.dp
+    val PERSON_BADGE_TOP = 2.dp
+    val PERSON_BADGE_GAP = PERSON_TAG_GAP
+    val PERSON_BADGE_RADIUS = PERSON_TAG_RADIUS
+    val PERSON_BADGE_HORIZONTAL = PERSON_TAG_HORIZONTAL
+    val PERSON_BADGE_VERTICAL = PERSON_TAG_VERTICAL
+    /** 胶囊底色叠在玻璃卡面上的不透明度：72% 兼顾玻璃透感与 9sp 小字清晰度（五套主题对比度均 ≥ 4.5:1）。 */
+    const val PERSON_BADGE_BG_ALPHA = 0.72f
+    const val PERSON_BADGE_ACCENT_BORDER_ALPHA = 0.30f
+    val PERSON_BADGE_TEXT = TextStyle(
+        fontFamily = LoveBrainType.BodySans,
+        fontSize = 9.sp,
+        lineHeight = 12.sp,
+        fontWeight = FontWeight.Medium,
+        letterSpacing = 0.2.sp
+    )
 
     // ───────────── 本周回顾卡 ─────────────
     val WEEK_MOTTO_SIZE = 10.sp

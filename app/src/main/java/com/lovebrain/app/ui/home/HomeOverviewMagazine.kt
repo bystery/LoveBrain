@@ -31,9 +31,9 @@ import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.Path
 import androidx.compose.ui.graphics.StrokeCap
+import androidx.compose.ui.graphics.compositeOver
 import androidx.compose.ui.graphics.drawscope.Stroke
 import androidx.compose.ui.graphics.vector.ImageVector
-import androidx.compose.ui.layout.ContentScale
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.semantics.Role
@@ -52,10 +52,13 @@ import com.lovebrain.app.core.designsystem.LoveBrainType
 import com.lovebrain.app.domain.usecase.ResolveContext
 import com.lovebrain.app.feature.home.HomeIntent
 import com.lovebrain.app.feature.home.HomeUiState
+import com.lovebrain.app.feature.knowledge.CatalogKind
 import com.lovebrain.app.model.HomePage
 import com.lovebrain.app.model.PersonSummary
 import com.lovebrain.app.ui.home.HomeSpec as Spec
+import com.lovebrain.app.ui.knowledge.KnowledgeCatalog
 import com.lovebrain.app.util.UsagePricer
+import java.util.Locale
 /** 2×2 杂志宫格：灵感 / 最近人物 / 本周回顾 / 累计使用。 */
 @Composable
 internal fun MagazineGrid(state: HomeUiState, onIntent: (HomeIntent) -> Unit) {
@@ -243,7 +246,23 @@ private fun RecentPersonCardContent(person: PersonSummary?) {
                         modifier = Modifier.padding(vertical = Spec.PERSON_BIO_MARGIN_VERTICAL)
                     )
                 }
-                MiniArts(person)
+                val badges = recentPersonBadges(person.mbti, person.zodiac)
+                if (badges.isNotEmpty()) {
+                    // Why weight(1f, fill = false)：窄卡宽下优先完整展示 MBTI，空间紧张时仅压缩省略后者，绝不溢出裁切
+                    Row(
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .padding(top = Spec.PERSON_BADGE_TOP),
+                        horizontalArrangement = Arrangement.spacedBy(Spec.PERSON_BADGE_GAP)
+                    ) {
+                        badges.forEach { badge ->
+                            PersonBadge(
+                                badge = badge,
+                                modifier = Modifier.weight(1f, fill = false)
+                            )
+                        }
+                    }
+                }
             }
         }
         Spacer(Modifier.height(Spec.PERSON_TAG_TOP))
@@ -254,23 +273,80 @@ private fun RecentPersonCardContent(person: PersonSummary?) {
     }
 }
 
-/** MBTI 与星座两枚原画图鉴：32dp、22% 圆角、细金边；库内无对应图则不画。 */
-@Composable
-private fun MiniArts(person: PersonSummary) {
-    val arts = listOfNotNull(mbtiArtPath(person.mbti), zodiacArtPath(person.zodiac))
-    if (arts.isEmpty()) return
-    Row(modifier = Modifier.padding(top = Spec.PERSON_MINI_TOP), horizontalArrangement = Arrangement.spacedBy(Spec.PERSON_MINI_GAP)) {
-        arts.forEach { path ->
-            AssetImage(
-                assetPath = path,
-                modifier = Modifier
-                    .size(Spec.PERSON_MINI_ART)
-                    .clip(RoundedCornerShape(Spec.PERSON_MINI_ART_RADIUS))
-                    .border(1.dp, Spec.PERSON_MINI_ART_BORDER, RoundedCornerShape(Spec.PERSON_MINI_ART_RADIUS)),
-                contentScale = ContentScale.Fit
-            )
-        }
+/** 最近人物卡里的 MBTI / 星座展示项。 */
+internal enum class RecentPersonBadgeKind { MBTI, ZODIAC }
+
+internal data class RecentPersonBadge(
+    val kind: RecentPersonBadgeKind,
+    val label: String
+)
+
+/**
+ * 提取最近人物卡的 MBTI / 星座胶囊文案（按 MBTI → 星座顺序）。
+ *
+ * Why 走 [KnowledgeCatalog] 校验：首页卡片空间紧，不渲染空白或「未填写」占位，也不把未命中 schema 枚举的
+ * 脏串硬塞进胶囊；MBTI 先按 `Locale.ROOT` 归一大写再对目录核验，星座按中文枚举精确匹配。
+ * 两者皆无时返回空列表，调用方直接省略整行、不占垂直高度。
+ */
+internal fun recentPersonBadges(mbti: String?, zodiac: String?): List<RecentPersonBadge> = buildList {
+    val normalizedMbti = mbti?.trim()?.uppercase(Locale.ROOT)
+    if (normalizedMbti != null && KnowledgeCatalog.find(CatalogKind.MBTI, normalizedMbti) != null) {
+        add(RecentPersonBadge(RecentPersonBadgeKind.MBTI, normalizedMbti))
     }
+    val trimmedZodiac = zodiac?.trim()
+    if (trimmedZodiac != null && KnowledgeCatalog.find(CatalogKind.ZODIAC, trimmedZodiac) != null) {
+        add(RecentPersonBadge(RecentPersonBadgeKind.ZODIAC, trimmedZodiac))
+    }
+}
+
+/** 胶囊实色：叠在玻璃卡面最浅端 `card` 上，72% 不透明度兼顾玻璃透感与 9sp 小字对比度。 */
+internal fun recentPersonBadgeBackground(
+    kind: RecentPersonBadgeKind,
+    palette: LoveBrainPalette
+): Color {
+    val tint = when (kind) {
+        RecentPersonBadgeKind.MBTI -> palette.accent.copy(alpha = 0.14f)
+        RecentPersonBadgeKind.ZODIAC -> palette.soft
+    }
+    return tint.compositeOver(palette.card).copy(alpha = Spec.PERSON_BADGE_BG_ALPHA)
+}
+
+/** 胶囊字色：MBTI 与本卡强调阶段标同色，星座用主字色 `dark`；五套主题下均满足 WCAG AA（≥ 4.5:1）。 */
+internal fun recentPersonBadgeInk(
+    kind: RecentPersonBadgeKind,
+    palette: LoveBrainPalette
+): Color = when (kind) {
+    RecentPersonBadgeKind.MBTI -> palette.accent
+    RecentPersonBadgeKind.ZODIAC -> palette.dark
+}
+
+/** 胶囊细描边：MBTI 带淡主题边，星座带浅灰线边，在浅玻璃面上轮廓清晰。 */
+internal fun recentPersonBadgeBorder(
+    kind: RecentPersonBadgeKind,
+    palette: LoveBrainPalette
+): Color = when (kind) {
+    RecentPersonBadgeKind.MBTI -> palette.accent.copy(alpha = Spec.PERSON_BADGE_ACCENT_BORDER_ALPHA)
+    RecentPersonBadgeKind.ZODIAC -> palette.line
+}
+
+/** 最近人物卡 MBTI / 星座纯文字小胶囊：圆角、字阶、内边距与 [PersonTag] 统一。 */
+@Composable
+private fun PersonBadge(badge: RecentPersonBadge, modifier: Modifier = Modifier) {
+    val palette = LoveBrainTheme.colors
+    val shape = RoundedCornerShape(Spec.PERSON_BADGE_RADIUS)
+    Text(
+        text = badge.label,
+        style = Spec.PERSON_BADGE_TEXT,
+        color = recentPersonBadgeInk(badge.kind, palette),
+        maxLines = 1,
+        softWrap = false,
+        overflow = TextOverflow.Ellipsis,
+        modifier = modifier
+            .clip(shape)
+            .background(recentPersonBadgeBackground(badge.kind, palette))
+            .border(1.dp, recentPersonBadgeBorder(badge.kind, palette), shape)
+            .padding(horizontal = Spec.PERSON_BADGE_HORIZONTAL, vertical = Spec.PERSON_BADGE_VERTICAL)
+    )
 }
 
 /** 关系阶段与特质标签共用的小胶囊；阶段用 accent 淡底 + 加粗，与普通标签区分。 */
