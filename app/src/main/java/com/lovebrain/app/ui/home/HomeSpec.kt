@@ -171,7 +171,7 @@ internal object HomeSpec {
     val SUBPAGE_TOP = 14.dp
     val SUBPAGE_RADIUS = 25.dp
     const val VEIL_ALPHA = 0.19f
-    /** [HomeRouteOverlayGestureTest] 以此值定位标题栏留白，改动须同步测试。 */
+    /** 二级页标题栏高度；[HomeComponents] 的返回键层与标题留白共用此值定位。 */
     val SUBPAGE_HEADER_HEIGHT = 57.dp
     val SUBPAGE_GRIP_WIDTH = 34.dp
     val SUBPAGE_GRIP_HEIGHT = 3.dp

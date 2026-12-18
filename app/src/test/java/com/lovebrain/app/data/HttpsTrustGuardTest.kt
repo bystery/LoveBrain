@@ -5,12 +5,12 @@ import org.junit.Assert.fail
 import org.junit.Test
 
 /**
- * （ 清偿）回归：网络信任闸门——http:// 仅放行 loopback 主机，对外强制 https。
- * 直接测 [HttpsTrustGuard.enforce] 纯判定，不依赖 Android 运行时（PART13 ~T4，恰 4 条）。
+ * 网络信任闸门回归：http:// 仅放行 loopback 主机，对外强制 https。
+ * 直接测 [HttpsTrustGuard.enforce] 纯判定，不依赖 Android 运行时。
  */
 class HttpsTrustGuardTest {
 
-    /** ：https 对外地址放行 */
+    /** https 对外地址放行 */
     @Test
     fun t1_https_external_passes() {
         HttpsTrustGuard.enforce("https://api.example.com/v1")

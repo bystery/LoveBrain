@@ -69,7 +69,7 @@ import org.junit.Before
 import org.junit.Test
 
 /**
- * 悬浮窗在途任务的生命周期契约（审计问题 3）与顶栏用量真源（审计问题 5）。
+ * 悬浮窗在途任务的生命周期契约与顶栏用量真源。
  *
  * 经真实 `FloatingWindowViewModel` + 真实 `GenerateReplyUseCase` + 真实 `ForegroundOperationCoordinator`，
  * 只有 AI 网关与各仓库是桩——要验的正是「换人 / 放弃 / 退出」之后在途回包还能不能落到界面上。
@@ -237,7 +237,7 @@ class FloatingInFlightLeaseTest {
         withTimeout(timeoutMs) { while (!predicate()) delay(10) }
     }
 
-    // ═══════════ 问题 3：切换人物取消在途租约 ═══════════
+    // ═══════════ 切换人物取消在途租约 ═══════════
 
     @Test
     fun `switching person while a reply is in flight cancels it and the late packet never lands`() = runBlocking {
@@ -326,7 +326,7 @@ class FloatingInFlightLeaseTest {
         h.vm.dispose()
     }
 
-    // ═══════════ 问题 5：顶栏用量来自同进程真源 ═══════════
+    // ═══════════ 顶栏用量来自同进程真源 ═══════════
 
     @Test
     fun `the usage shown in the panel comes from the usage repository and follows it live`() = runBlocking {

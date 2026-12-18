@@ -38,7 +38,7 @@ import java.time.ZoneId
 
 /**
  * 知识库 UI 层里不依赖 Android 的纯逻辑：导入边界、音频命名、文件台账、聊天过滤、内容解析、图鉴对照。
- * 这些规则是任务 B 数据正确性的核心，逐条钉住。
+ * 这些规则是数据正确性的核心，逐条钉住。
  */
 class KnowledgePureLogicTest {
 

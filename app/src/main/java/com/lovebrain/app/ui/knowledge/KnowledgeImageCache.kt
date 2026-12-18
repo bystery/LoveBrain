@@ -71,9 +71,3 @@ fun KnowledgeAssetImage(
 fun RoleAvatar(avatarIndex: Int, modifier: Modifier = Modifier, contentScale: ContentScale = ContentScale.Crop, alignment: Alignment = Alignment.Center) {
     KnowledgeAssetImage(AssetRegistry.roleAvatarPath(avatarIndex), modifier, contentScale, alignment)
 }
-
-/** MBTI（[type] 如 "INTJ"）或星座（[key] 如 "leo"）展牌图；[path] 由调用方从注册表取，未选时不画。 */
-@Composable
-fun CatalogImage(path: String?, modifier: Modifier = Modifier) {
-    if (path != null) KnowledgeAssetImage(path, modifier)
-}

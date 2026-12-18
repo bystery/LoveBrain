@@ -8,7 +8,7 @@ import org.junit.Test
 import java.time.Instant
 
 /**
- *  计价器契约测试：峰谷×档位×命中态×双条件×边界时刻（演进表计划 14 条）。
+ * 计价器契约测试：峰谷×档位×命中态×双条件×边界时刻。
  * 时间锚点：2026-08-31 = 周一（北京时间）；2026-09-05 = 周六；2026-09-06 = 周日。
  * 北京时间 = UTC+8。
  */
@@ -24,7 +24,7 @@ class UsagePricerTest {
 
     @Test
     fun tier_flash_wins_over_pro_when_both_present() {
-        // ：flash 判定优先
+        // flash 判定优先
         assertEquals(PriceTier.FLASH, UsagePricer.priceTier("some-flash-pro-hybrid"))
     }
 
