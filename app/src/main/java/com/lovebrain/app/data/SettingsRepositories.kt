@@ -71,59 +71,86 @@ class SettingsProviderRepository(
     private val aiGateway: AiGateway
 ) : ProviderRepository {
 
+    private val lock = Any()
     private val _configurations = MutableStateFlow(readSnapshot())
     override val configurations: Flow<ProviderSnapshot> = _configurations.asStateFlow()
 
     override suspend fun save(config: ProviderConfig, apiKeyUpdate: String?): CommitResult {
         if (config.name.isBlank()) return CommitResult.Failure("供应商名称不能为空")
         if (config.endpoint.isBlank()) return CommitResult.Failure("接口地址不能为空")
+        val cleanedApiKey = apiKeyUpdate?.trim()
+        if (!cleanedApiKey.isNullOrEmpty()) {
+            validateApiKey(cleanedApiKey)?.let { return it }
+        }
         val modelNames = config.models.map { it.name.trim() }.filter { it.isNotEmpty() }.distinct()
         if (modelNames.isEmpty()) return CommitResult.Failure("请至少配置一个模型名称")
         val activeModel = config.models.firstOrNull { it.id == config.activeModelId }?.name?.trim()
             ?.takeIf { it in modelNames } ?: modelNames.first()
         val timeout = GenerationTimeoutTier.fromSecondsOrDefault(config.timeoutSeconds).seconds
 
+        // Why 落盘前先收敛再走与生成同一口径的地址准入（含 HttpsTrustGuard）：绝不把畸形或明文外联地址写进存储
+        val resolvedEndpoint = OpenAiChatEndpointResolver.resolve(config.endpoint)
+        val validatedEndpoint = try {
+            ProviderConfigResolver.normalizeBaseUrlForStorage(resolvedEndpoint)
+        } catch (e: IllegalArgumentException) {
+            return CommitResult.Failure(e.message?.takeIf { it.isNotBlank() } ?: "接口地址格式不正确，请检查后重试")
+        }
+
         val updatedTicket = ProviderTicket(
             id = config.id.value,
             name = config.name.trim(),
-            // Why 落盘前收敛成完整端点：正式生成只做准入校验、不补路径，`/v1` 原样存下去整条生成链路都会 404
-            baseUrl = OpenAiChatEndpointResolver.resolve(config.endpoint),
+            baseUrl = validatedEndpoint,
             model = activeModel,
             models = modelNames,
             generateTimeoutSec = timeout
         )
-        val current = settings.getWorkerTickets().toMutableList()
-        val idx = current.indexOfFirst { it.id == updatedTicket.id }
-        if (idx >= 0) current[idx] = updatedTicket else current.add(updatedTicket)
-        settings.setWorkerTickets(current)
+        return synchronized(lock) {
+            val current = readTicketsForMutation().getOrElse { err ->
+                return@synchronized CommitResult.Failure(
+                    err.message?.takeIf { it.isNotBlank() } ?: "本地供应商配置已损坏，已阻止覆盖保存"
+                )
+            }.toMutableList()
+            val idx = current.indexOfFirst { it.id == updatedTicket.id }
+            if (idx >= 0) current[idx] = updatedTicket else current.add(updatedTicket)
+            settings.setWorkerTickets(current)
 
-        if (!apiKeyUpdate.isNullOrBlank()) {
-            settings.saveWorkerApiKey(updatedTicket.id, apiKeyUpdate.trim())
+            if (!cleanedApiKey.isNullOrEmpty()) {
+                settings.saveWorkerApiKey(updatedTicket.id, cleanedApiKey)
+            }
+            if (settings.activeTicketId.isNullOrBlank()) {
+                settings.activeTicketId = updatedTicket.id
+            }
+            _configurations.value = readSnapshot()
+            CommitResult.Success
         }
-        if (settings.activeTicketId.isNullOrBlank()) {
-            settings.activeTicketId = updatedTicket.id
-        }
-        _configurations.value = readSnapshot()
-        return CommitResult.Success
     }
 
-    override suspend fun activate(id: ProviderId): CommitResult {
-        val tickets = settings.getWorkerTickets()
-        if (tickets.none { it.id == id.value }) return CommitResult.Failure("供应商不存在")
+    override suspend fun activate(id: ProviderId): CommitResult = synchronized(lock) {
+        val tickets = readTicketsForMutation().getOrElse { err ->
+            return@synchronized CommitResult.Failure(
+                err.message?.takeIf { it.isNotBlank() } ?: "本地供应商配置已损坏，无法切换供应商"
+            )
+        }
+        if (tickets.none { it.id == id.value }) return@synchronized CommitResult.Failure("供应商不存在")
         settings.activeTicketId = id.value
         _configurations.value = readSnapshot()
-        return CommitResult.Success
+        CommitResult.Success
     }
 
-    override suspend fun remove(id: ProviderId): CommitResult {
-        val next = settings.getWorkerTickets().filterNot { it.id == id.value }
+    override suspend fun remove(id: ProviderId): CommitResult = synchronized(lock) {
+        val current = readTicketsForMutation().getOrElse { err ->
+            return@synchronized CommitResult.Failure(
+                err.message?.takeIf { it.isNotBlank() } ?: "本地供应商配置已损坏，已阻止覆盖保存"
+            )
+        }
+        val next = current.filterNot { it.id == id.value }
         settings.setWorkerTickets(next)
         settings.deleteWorkerApiKey(id.value)
         if (settings.activeTicketId == id.value) {
             settings.activeTicketId = next.firstOrNull()?.id
         }
         _configurations.value = readSnapshot()
-        return CommitResult.Success
+        CommitResult.Success
     }
 
     /**
@@ -139,8 +166,26 @@ class SettingsProviderRepository(
         return aiGateway.testConnection(effectiveKey, modelName.trim(), resolvedEndpoint)
     }
 
+    private fun validateApiKey(trimmedKey: String): CommitResult.Failure? {
+        if (trimmedKey.any { ch -> ch.code !in 0x21..0x7E }) {
+            return CommitResult.Failure("API Key 仅支持可见 ASCII 字符，不能包含空格、换行或非 ASCII 字符")
+        }
+        return null
+    }
+
+    private fun readTicketsOrNull(): List<ProviderTicket>? = try {
+        settings.getWorkerTicketsOrNull()
+    } catch (_: Exception) {
+        null
+    }
+
+    private fun readTicketsForMutation(): Result<List<ProviderTicket>> {
+        readTicketsOrNull()?.let { return Result.success(it) }
+        return Result.failure(CorruptedListException("本地供应商配置数据损坏，已阻止覆盖保存"))
+    }
+
     private fun readSnapshot(): ProviderSnapshot {
-        val tickets = settings.getWorkerTickets()
+        val tickets = readTicketsOrNull() ?: emptyList()
         val configs = tickets.map { t ->
             val hasKey = !settings.getWorkerApiKey(t.id).isNullOrBlank()
             val modelList = (if (t.models.isNotEmpty()) t.models else listOfNotNull(t.model.takeIf { it.isNotBlank() }))
@@ -170,14 +215,15 @@ class SettingsProviderRepository(
 class SettingsCaptureRepository(
     private val store: SettingsStorePort
 ) : CaptureRepository {
+    private val lock = Any()
     private val _settings = MutableStateFlow(read())
     override val settings: Flow<CaptureSettings> = _settings.asStateFlow()
 
-    override suspend fun save(settings: CaptureSettings): CommitResult {
+    override suspend fun save(settings: CaptureSettings): CommitResult = synchronized(lock) {
         store.captureEnabled = settings.requestedEnabled
         store.accessibilityDisclosureVersion = settings.consentVersion ?: 0
         _settings.value = read()
-        return CommitResult.Success
+        CommitResult.Success
     }
 
     private fun read(): CaptureSettings = CaptureSettings(

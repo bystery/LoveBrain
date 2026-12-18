@@ -17,6 +17,7 @@ import com.lovebrain.app.util.L
 import kotlinx.serialization.encodeToString
 import kotlinx.serialization.json.Json
 import kotlinx.serialization.serializer
+import java.io.IOException
 import java.util.concurrent.ConcurrentHashMap
 
 /**
@@ -133,11 +134,6 @@ class SecurePrefs(context: Context) : SettingsStorePort {
         get() = prefs.getInt(KEY_ACCESSIBILITY_DISCLOSURE_VERSION, 0)
         set(value) = prefs.edit().putInt(KEY_ACCESSIBILITY_DISCLOSURE_VERSION, value).apply()
 
-    /** 仅兼容尚未移除该字段的旧版 SettingsStorePort；按需截屏不再使用 App 白名单。 */
-    override var captureAllowedPackages: Set<String>
-        get() = emptySet()
-        set(_) = Unit
-
     override var inspirationCurrentId: String?
         get() = prefs.getString(KEY_INSPIRATION_CURRENT_ID, null)
         set(value) = prefs.edit().putString(KEY_INSPIRATION_CURRENT_ID, value).apply()
@@ -160,12 +156,6 @@ class SecurePrefs(context: Context) : SettingsStorePort {
 
     override fun loadApiStats(): String? = prefs.getString(KEY_API_STATS, null)
 
-    override fun onAnyPreferenceChanged(listener: () -> Unit): () -> Unit {
-        val prefListener = SharedPreferences.OnSharedPreferenceChangeListener { _, _ -> listener() }
-        prefs.registerOnSharedPreferenceChangeListener(prefListener)
-        return { runCatching { prefs.unregisterOnSharedPreferenceChangeListener(prefListener) } }
-    }
-
     // ═══════════ 供应商工单与加密分条 API Key ═══════════
 
     fun getWorkerTicketsJson(): String? = prefs.getString(KEY_TICKER_LIST_JSON, null)
@@ -173,24 +163,20 @@ class SecurePrefs(context: Context) : SettingsStorePort {
         prefs.edit().putString(KEY_TICKER_LIST_JSON, json).apply()
     }
 
-    override fun getWorkerTickets(): List<ProviderTicket> {
-        val raw = getWorkerTicketsJson() ?: return emptyList()
-        return runCatching {
-            json.decodeFromString<List<ProviderTicket>>(raw).map { t ->
-                when {
-                    t.models.isEmpty() && t.model.isNotBlank() -> t.copy(models = listOf(t.model))
-                    t.model.isBlank() && t.models.isEmpty() -> {
-                        val legacy = prefs.getString("selected_model_${t.id}", null).orEmpty()
-                        if (legacy.isNotBlank()) t.copy(model = legacy, models = listOf(legacy)) else t
-                    }
-                    t.model !in t.models && t.models.isNotEmpty() -> t.copy(model = t.models.first())
-                    else -> t
-                }
-            }
-        }.getOrElse { e ->
-            L.w("解析工单列表失败：${e.javaClass.simpleName}")
-            emptyList()
+    override fun getWorkerTickets(): List<ProviderTicket> = getWorkerTicketsOrNull() ?: emptyList()
+
+    override fun getWorkerTicketsOrNull(): List<ProviderTicket>? {
+        val raw = try {
+            getWorkerTicketsJson()
+        } catch (e: ClassCastException) {
+            runCatching { L.e("读取工单列表类型异常，已拒绝按空列表覆盖", e) }
+            return null
         }
+        return WorkerTicketsCodec.decodeTicketsOrNull(
+            raw = raw,
+            legacyModelLookup = { legacyId -> prefs.getString("selected_model_$legacyId", null) },
+            onCorrupted = { e -> runCatching { L.e("解析工单列表失败，已拒绝按空列表覆盖", e) } }
+        )
     }
 
     override fun setWorkerTickets(tickets: List<ProviderTicket>) {
@@ -241,19 +227,26 @@ class SecurePrefs(context: Context) : SettingsStorePort {
 
     private fun migrateAndDeleteOldPlaintextKeys(context: Context) {
         val fallbackPrefs = context.getSharedPreferences("lovebrain_prefs_fallback", Context.MODE_PRIVATE)
-        val keysToDelete = mutableListOf<String>()
-        for ((key, value) in fallbackPrefs.all) {
-            if (key.startsWith("provider_key_") && value is String && value.isNotEmpty()) {
-                prefs.edit().putString(key, value).apply()
-                keysToDelete.add(key)
+        migrateFallbackToEncrypted(
+            fallbackEntries = fallbackPrefs.all,
+            mainHasTickets = !getWorkerTicketsJson().isNullOrBlank(),
+            mainHasActiveTicket = !activeTicketId.isNullOrBlank(),
+            copyToEncrypted = { key, value ->
+                when (value) {
+                    is String -> prefs.edit().putString(key, value).apply()
+                    is Boolean -> prefs.edit().putBoolean(key, value).apply()
+                    is Int -> prefs.edit().putInt(key, value).apply()
+                    is Long -> prefs.edit().putLong(key, value).apply()
+                    is Float -> prefs.edit().putFloat(key, value).apply()
+                }
+            },
+            removeFromFallback = { keys ->
+                val editor = fallbackPrefs.edit()
+                keys.forEach { editor.remove(it) }
+                editor.apply()
+                L.w("migrated and deleted ${keys.size} fallback preference entries")
             }
-        }
-        if (keysToDelete.isNotEmpty()) {
-            val editor = fallbackPrefs.edit()
-            keysToDelete.forEach { editor.remove(it) }
-            editor.apply()
-            L.w("migrated and deleted ${keysToDelete.size} old plaintext keys")
-        }
+        )
     }
 
     companion object {
@@ -275,5 +268,84 @@ class SecurePrefs(context: Context) : SettingsStorePort {
         private const val KEY_V15_MIGRATION_V2_COMPLETED = "v15_legacy_migration_v2_done"
         private const val KEY_TICKER_LIST_JSON = "worker_tickets_json"
         private const val KEY_ACTIVE_TICKET_ID = "active_ticket_id"
+    }
+}
+
+/** 工单列表持久化 JSON 损坏异常：区分「未配置（空）」与「存储损坏」，阻止写路径覆盖清空。 */
+internal class CorruptedListException(
+    message: String,
+    cause: Throwable? = null
+) : IOException(message, cause)
+
+/** 工单列表 JSON 解码与旧模型字段迁移（纯 JVM 可测）。 */
+internal object WorkerTicketsCodec {
+    private val json = Json { ignoreUnknownKeys = true }
+
+    fun decodeTicketsOrThrow(
+        raw: String?,
+        legacyModelLookup: (String) -> String? = { null }
+    ): List<ProviderTicket> {
+        if (raw.isNullOrBlank()) return emptyList()
+        val decoded = try {
+            json.decodeFromString<List<ProviderTicket>>(raw)
+        } catch (e: Exception) {
+            throw CorruptedListException("本地供应商配置数据损坏，无法解析", e)
+        }
+        return decoded.map { t ->
+            when {
+                t.models.isEmpty() && t.model.isNotBlank() -> t.copy(models = listOf(t.model))
+                t.model.isBlank() && t.models.isEmpty() -> {
+                    val legacy = legacyModelLookup(t.id).orEmpty()
+                    if (legacy.isNotBlank()) t.copy(model = legacy, models = listOf(legacy)) else t
+                }
+                t.model !in t.models && t.models.isNotEmpty() -> t.copy(model = t.models.first())
+                else -> t
+            }
+        }
+    }
+
+    fun decodeTicketsOrNull(
+        raw: String?,
+        legacyModelLookup: (String) -> String? = { null },
+        onCorrupted: (CorruptedListException) -> Unit = {}
+    ): List<ProviderTicket>? = try {
+        decodeTicketsOrThrow(raw, legacyModelLookup)
+    } catch (e: CorruptedListException) {
+        onCorrupted(e)
+        null
+    }
+}
+
+/**
+ * 从 `lovebrain_prefs_fallback` 恢复 Keystore 临时降级期间写入的密钥与供应商工单，
+ * 防止重启回到加密存储后丢失新建供应商（纯 JVM 可测）。
+ */
+internal fun migrateFallbackToEncrypted(
+    fallbackEntries: Map<String, *>,
+    mainHasTickets: Boolean,
+    mainHasActiveTicket: Boolean,
+    copyToEncrypted: (String, Any) -> Unit,
+    removeFromFallback: (Collection<String>) -> Unit
+) {
+    val keysToDelete = mutableListOf<String>()
+    for ((key, value) in fallbackEntries) {
+        if (value == null) continue
+        when {
+            key.startsWith("provider_key_") && value is String && value.isNotEmpty() -> {
+                copyToEncrypted(key, value)
+                keysToDelete.add(key)
+            }
+            key == "worker_tickets_json" && value is String && !mainHasTickets -> {
+                copyToEncrypted(key, value)
+                keysToDelete.add(key)
+            }
+            key == "active_ticket_id" && value is String && !mainHasActiveTicket -> {
+                copyToEncrypted(key, value)
+                keysToDelete.add(key)
+            }
+        }
+    }
+    if (keysToDelete.isNotEmpty()) {
+        removeFromFallback(keysToDelete)
     }
 }

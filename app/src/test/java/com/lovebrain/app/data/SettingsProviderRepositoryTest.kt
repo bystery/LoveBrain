@@ -1,33 +1,40 @@
 package com.lovebrain.app.data
 
+import com.lovebrain.app.AppConfig
 import com.lovebrain.app.domain.port.AiGateway
+import com.lovebrain.app.domain.port.SettingsStorePort
+import com.lovebrain.app.model.CaptureSettings
 import com.lovebrain.app.model.CommitResult
 import com.lovebrain.app.model.ConnectionTestResult
-import com.lovebrain.app.model.CredentialRef
 import com.lovebrain.app.model.ModelConfig
 import com.lovebrain.app.model.ModelId
 import com.lovebrain.app.model.ProviderConfig
 import com.lovebrain.app.model.ProviderId
 import com.lovebrain.app.model.ProviderTicket
-import com.lovebrain.app.domain.port.SettingsStorePort
 import io.mockk.coEvery
 import io.mockk.coVerify
 import io.mockk.every
 import io.mockk.mockk
 import io.mockk.slot
 import io.mockk.verify
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.async
+import kotlinx.coroutines.awaitAll
 import kotlinx.coroutines.flow.first
+import kotlinx.coroutines.runBlocking
 import kotlinx.coroutines.test.runTest
 import org.junit.Assert.assertEquals
+import org.junit.Assert.assertFalse
+import org.junit.Assert.assertNull
+import org.junit.Assert.assertThrows
 import org.junit.Assert.assertTrue
 import org.junit.Test
+import java.util.concurrent.CountDownLatch
+import java.util.concurrent.TimeUnit
+import java.util.concurrent.atomic.AtomicBoolean
 
 /**
- * 供应商仓库的「保存 = 测连 = 生成」三处同一口径契约。
- *
- * 审计问题 1 的两个断链现场：
- * 1. 直接保存的 `/v1` 短地址原样落盘，生成 POST 到 `/v1` 直接 404；
- * 2. 表单内「检测连接」读库不读草稿——新建未保存 100%「供应商不存在」，且把内部 model id 当模型名发出去。
+ * 供应商仓库的「保存 = 测连 = 生成」三处同一口径、入口校验、损坏防清空与并发串行化契约。
  */
 class SettingsProviderRepositoryTest {
 
@@ -244,5 +251,215 @@ class SettingsProviderRepositoryTest {
         repo.save(config(), apiKeyUpdate = "sk-x")
 
         assertEquals(true, repo.configurations.first().storageDegraded)
+    }
+
+    // ═══════════ 入口校验：非法 URL 与非法 API Key 拦截 ═══════════
+
+    @Test
+    fun `saving rejects invalid endpoints before touching storage`() = runTest {
+        listOf(
+            "sk-1234567890abcdef",
+            "https://api.example.com/v1 sk-123456",
+            "http://api.example.com/v1",
+            "http://192.168.1.10:11434/v1",
+            "https:///v1"
+        ).forEach { badEndpoint ->
+            val res = repo.save(config(endpoint = badEndpoint), apiKeyUpdate = "sk-valid-key")
+            assertTrue("非法地址必须拦截：$badEndpoint", res is CommitResult.Failure)
+        }
+        verify(exactly = 0) { settings.setWorkerTickets(any()) }
+        verify(exactly = 0) { settings.saveWorkerApiKey(any(), any()) }
+    }
+
+    @Test
+    fun `saving accepts loopback http and legal https containing sk substring`() = runTest {
+        every { settings.getWorkerTickets() } returns emptyList()
+        every { settings.activeTicketId } returns null
+
+        val loopback = repo.save(config(endpoint = "http://127.0.0.1:11434/v1"), apiKeyUpdate = "sk-local")
+        assertEquals(CommitResult.Success, loopback)
+
+        val skDomain = repo.save(
+            config(endpoint = "https://ask-ai.example.com/v1", providerId = "prov_2"),
+            apiKeyUpdate = "sk-valid-key_2.0"
+        )
+        assertEquals(CommitResult.Success, skDomain)
+    }
+
+    @Test
+    fun `saving rejects api keys containing whitespace, control characters or non-ascii`() = runTest {
+        listOf(
+            "sk-line1\nsk-line2",
+            "sk-line1\rsk-line2",
+            "sk-with space",
+            "sk-tab\tchar",
+            "sk-null\u0000char",
+            "sk-中文密钥"
+        ).forEach { badKey ->
+            val res = repo.save(config(), apiKeyUpdate = badKey)
+            assertTrue("畸形 API Key 必须拦截", res is CommitResult.Failure)
+        }
+        verify(exactly = 0) { settings.setWorkerTickets(any()) }
+        verify(exactly = 0) { settings.saveWorkerApiKey(any(), any()) }
+    }
+
+    @Test
+    fun `saving trims surrounding whitespace on a valid api key`() = runTest {
+        every { settings.getWorkerTickets() } returns emptyList()
+        every { settings.activeTicketId } returns null
+
+        val res = repo.save(config(), apiKeyUpdate = "  sk-valid_123.abc-def  ")
+
+        assertEquals(CommitResult.Success, res)
+        verify { settings.saveWorkerApiKey("prov_new", "sk-valid_123.abc-def") }
+    }
+
+    // ═══════════ 损坏工单 JSON：可读不崩溃、写路径拒绝覆盖清空 ═══════════
+
+    @Test
+    fun `worker tickets codec distinguishes missing storage from corrupted json`() {
+        assertEquals(emptyList<ProviderTicket>(), WorkerTicketsCodec.decodeTicketsOrThrow(null))
+        assertEquals(emptyList<ProviderTicket>(), WorkerTicketsCodec.decodeTicketsOrThrow("   "))
+
+        val err = assertThrows(CorruptedListException::class.java) {
+            WorkerTicketsCodec.decodeTicketsOrThrow("{corrupted_json")
+        }
+        assertTrue(err.message!!.contains("损坏"))
+    }
+
+    @Test
+    fun `corrupted worker_tickets_json never crashes cold start and refuses save overwrite`() = runTest {
+        var corruptionNotified = false
+        assertNull(
+            WorkerTicketsCodec.decodeTicketsOrNull("{corrupted_json") { corruptionNotified = true }
+        )
+        assertTrue("损坏 JSON 必须触发错误回调而非静默吞掉", corruptionNotified)
+
+        val corruptedPrefs = mockk<SecurePrefs>(relaxed = true)
+        every { corruptedPrefs.isEncryptedStorageReady } returns true
+        every { corruptedPrefs.activeTicketId } returns "prov_existing"
+        every { corruptedPrefs.getWorkerTicketsJson() } returns "{corrupted_json"
+        every { corruptedPrefs.getWorkerTicketsOrNull() } answers {
+            WorkerTicketsCodec.decodeTicketsOrNull(corruptedPrefs.getWorkerTicketsJson())
+        }
+        every { corruptedPrefs.getWorkerTickets() } answers {
+            corruptedPrefs.getWorkerTicketsOrNull() ?: emptyList()
+        }
+
+        // 冷启动读列表不崩溃，降级为安全空视图
+        assertNull(corruptedPrefs.getWorkerTicketsOrNull())
+        assertEquals(emptyList<ProviderTicket>(), corruptedPrefs.getWorkerTickets())
+
+        val repo = SettingsProviderRepository(corruptedPrefs, gateway)
+        assertEquals(emptyList<ProviderConfig>(), repo.configurations.first().providers)
+
+        // 写路径拒绝覆盖清空已有损坏数据
+        val saveRes = repo.save(config(), apiKeyUpdate = "sk-valid-key")
+        assertTrue("损坏 JSON 存在时 save 必须显式失败", saveRes is CommitResult.Failure)
+        verify(exactly = 0) { corruptedPrefs.setWorkerTickets(any()) }
+        verify(exactly = 0) { corruptedPrefs.saveWorkerApiKey(any(), any()) }
+
+        val removeRes = repo.remove(ProviderId("prov_existing"))
+        assertTrue("损坏 JSON 存在时 remove 必须显式失败", removeRes is CommitResult.Failure)
+        verify(exactly = 0) { corruptedPrefs.setWorkerTickets(any()) }
+    }
+
+    // ═══════════ Keystore 降级恢复后 fallback 工单与 activeTicketId 迁移 ═══════════
+
+    @Test
+    fun `migrateFallbackToEncrypted restores tickets, activeTicketId and keys when main prefs are empty`() {
+        val copied = mutableMapOf<String, Any>()
+        val removed = mutableListOf<String>()
+        val fallback = mapOf<String, Any>(
+            "provider_key_t1" to "sk-fallback-1",
+            "worker_tickets_json" to """[{"id":"t1","name":"Recovered","baseUrl":"https://a.example.com/v1/chat/completions","model":"m1"}]""",
+            "active_ticket_id" to "t1",
+            "unrelated_key" to "keep_me"
+        )
+
+        migrateFallbackToEncrypted(
+            fallbackEntries = fallback,
+            mainHasTickets = false,
+            mainHasActiveTicket = false,
+            copyToEncrypted = { k, v -> copied[k] = v },
+            removeFromFallback = { removed.addAll(it) }
+        )
+
+        assertEquals("sk-fallback-1", copied["provider_key_t1"])
+        assertEquals(fallback["worker_tickets_json"], copied["worker_tickets_json"])
+        assertEquals("t1", copied["active_ticket_id"])
+        assertEquals(setOf("provider_key_t1", "worker_tickets_json", "active_ticket_id"), removed.toSet())
+    }
+
+    @Test
+    fun `migrateFallbackToEncrypted does not overwrite existing main tickets or activeTicketId`() {
+        val copied = mutableMapOf<String, Any>()
+        val removed = mutableListOf<String>()
+        val fallback = mapOf<String, Any>(
+            "provider_key_t1" to "sk-fallback-1",
+            "worker_tickets_json" to """[{"id":"t1"}]""",
+            "active_ticket_id" to "t1"
+        )
+
+        migrateFallbackToEncrypted(
+            fallbackEntries = fallback,
+            mainHasTickets = true,
+            mainHasActiveTicket = true,
+            copyToEncrypted = { k, v -> copied[k] = v },
+            removeFromFallback = { removed.addAll(it) }
+        )
+
+        assertEquals(mapOf<String, Any>("provider_key_t1" to "sk-fallback-1"), copied)
+        assertEquals(listOf("provider_key_t1"), removed)
+    }
+
+    // ═══════════ SettingsCaptureRepository 并发写串行化 ═══════════
+
+    @Test
+    fun `SettingsCaptureRepository serializes concurrent saves without interleaving state publication`() = runBlocking {
+        var enabled = false
+        var disclosure = 0
+        val firstEntered = CountDownLatch(1)
+        val releaseFirst = CountDownLatch(1)
+        val secondEnteredWrite = AtomicBoolean(false)
+        val writeCall = java.util.concurrent.atomic.AtomicInteger(0)
+
+        val store = mockk<SettingsStorePort>(relaxed = true)
+        every { store.captureEnabled } answers { enabled }
+        every { store.captureEnabled = any() } answers {
+            if (writeCall.incrementAndGet() == 1) {
+                firstEntered.countDown()
+                assertTrue(releaseFirst.await(5, TimeUnit.SECONDS))
+            } else {
+                secondEnteredWrite.set(true)
+            }
+            enabled = firstArg()
+        }
+        every { store.accessibilityDisclosureVersion } answers { disclosure }
+        every { store.accessibilityDisclosureVersion = any() } answers {
+            disclosure = firstArg()
+        }
+
+        val captureRepo = SettingsCaptureRepository(store)
+        val t1 = async(Dispatchers.IO) {
+            captureRepo.save(CaptureSettings(consentVersion = AppConfig.CAPTURE_DISCLOSURE_VERSION, requestedEnabled = true))
+        }
+        assertTrue(firstEntered.await(5, TimeUnit.SECONDS))
+
+        val t2 = async(Dispatchers.IO) {
+            captureRepo.save(CaptureSettings(consentVersion = AppConfig.CAPTURE_DISCLOSURE_VERSION, requestedEnabled = false))
+        }
+        // 第一笔写入持锁期间，第二笔不得穿插进入写临界区
+        Thread.sleep(60)
+        assertFalse("并发 save 必须由同一把锁串行化", secondEnteredWrite.get())
+
+        releaseFirst.countDown()
+        val results = listOf(t1, t2).awaitAll()
+        assertEquals(listOf(CommitResult.Success, CommitResult.Success), results)
+        assertTrue(secondEnteredWrite.get())
+        assertEquals(
+            CaptureSettings(consentVersion = AppConfig.CAPTURE_DISCLOSURE_VERSION, requestedEnabled = false),
+            captureRepo.settings.first()
+        )
     }
 }
