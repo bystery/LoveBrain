@@ -820,7 +820,7 @@ class BackgroundKnowledgeCoordinator(
                 ReplyFailureKind.ProviderMissing
             )
         val detail = knowledge.getDetail(personId)
-            ?: return BgStepOutcome(CommitResult.Failure("人物不存在"), ReplyFailureKind.Parse)
+            ?: return BgStepOutcome(CommitResult.Failure("人物不存在"))
         val payload = try {
             promptComposer.buildBgFactsPayload(
                 newEvents = input.events,
@@ -870,9 +870,9 @@ class BackgroundKnowledgeCoordinator(
                 ReplyFailureKind.ProviderMissing
             )
         val detail = knowledge.getDetail(personId)
-            ?: return BgStepOutcome(CommitResult.Failure("人物不存在"), ReplyFailureKind.Parse)
+            ?: return BgStepOutcome(CommitResult.Failure("人物不存在"))
         val latestRoundId = input.latestRoundId
-            ?: return BgStepOutcome(CommitResult.Failure("有待处理的画像轮次，但没有归档游标"), ReplyFailureKind.Parse)
+            ?: return BgStepOutcome(CommitResult.Failure("有待处理的画像轮次，但没有归档游标"))
 
         // 与前台 <profile> 同源：过滤已取消、取最新 N 条并带状态词，否则已取消的约定会被当成既成事实去评估信任维
         val memories = PromptComposer.activeMemories(detail.memories, PromptComposer.BG_PROFILE_MEMORY_LIMIT)

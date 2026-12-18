@@ -5,6 +5,7 @@ import android.content.Context
 import android.graphics.Bitmap
 import android.graphics.BitmapFactory
 import android.util.Log
+import androidx.compose.ui.graphics.ImageBitmap
 import androidx.room.withTransaction
 import com.lovebrain.app.data.db.ChatDao
 import com.lovebrain.app.data.db.LoveBrainDatabase
@@ -18,6 +19,7 @@ import com.lovebrain.app.domain.port.PrivateMediaFormat.AVATAR_LIMIT
 import com.lovebrain.app.domain.port.PrivateMediaFormat.CHAT_IMAGE_LIMIT
 import com.lovebrain.app.domain.port.PrivateMediaKey
 import com.lovebrain.app.ui.media.ChatImageLruCache
+import com.lovebrain.app.ui.media.PrivateAvatarCache
 import com.lovebrain.app.ui.media.PrivateChatImageCache
 import com.lovebrain.app.ui.media.computeChatInSampleSize
 import com.lovebrain.app.ui.media.computeThumbnailAspectRatio
@@ -33,8 +35,10 @@ import java.io.IOException
 import java.io.OutputStream
 import java.util.concurrent.atomic.AtomicInteger
 import kotlinx.coroutines.CancellationException
+import kotlinx.coroutines.CompletableDeferred
 import kotlinx.coroutines.CoroutineStart
 import kotlinx.coroutines.ExperimentalCoroutinesApi
+import kotlinx.coroutines.async
 import kotlinx.coroutines.cancel
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.test.runTest
@@ -706,5 +710,61 @@ class PrivateChatMediaStoreTest {
         assertFalse(isValidPrivateMediaKey("media/chat/lb_chat_1.jpg"))
         assertFalse(isValidPrivateMediaKey("lb_chat_1.jpg\\..\\x"))
         assertFalse(isValidPrivateMediaKey("lb_audio_1.m4a"))
+    }
+
+    @Test
+    fun `PrivateChatImageCache and PrivateAvatarCache recover when owner decode coroutine is cancelled`() = runTest {
+        PrivateChatImageCache.clear()
+        PrivateAvatarCache.clear()
+        val fakeBitmap = mockk<ImageBitmap> {
+            every { width } returns 64
+            every { height } returns 64
+        }
+
+        val chatKey = PrivateMediaKey.chatMedia("jpg")
+        val chatOwnerStarted = CompletableDeferred<Unit>()
+        val chatOwnerGate = CompletableDeferred<Unit>()
+        val chatCalls = AtomicInteger(0)
+        val chatOwner = async(start = CoroutineStart.UNDISPATCHED) {
+            PrivateChatImageCache.loadOrDecode(chatKey, PrivateChatImageCache.THUMBNAIL_MAX_EDGE) {
+                chatCalls.incrementAndGet()
+                chatOwnerStarted.complete(Unit)
+                chatOwnerGate.await()
+                fakeBitmap
+            }
+        }
+        chatOwnerStarted.await()
+        val chatWaiter = async(start = CoroutineStart.UNDISPATCHED) {
+            PrivateChatImageCache.loadOrDecode(chatKey, PrivateChatImageCache.THUMBNAIL_MAX_EDGE) {
+                chatCalls.incrementAndGet()
+                fakeBitmap
+            }
+        }
+        chatOwner.cancel()
+        assertSame("首调取消后活跃等待者必须自动接力完成聊天图解码", fakeBitmap, chatWaiter.await())
+        assertEquals(2, chatCalls.get())
+
+        val avatarKey = PrivateMediaKey.avatar("jpg")
+        val avatarOwnerStarted = CompletableDeferred<Unit>()
+        val avatarOwnerGate = CompletableDeferred<Unit>()
+        val avatarCalls = AtomicInteger(0)
+        val avatarOwner = async(start = CoroutineStart.UNDISPATCHED) {
+            PrivateAvatarCache.loadOrDecode(avatarKey, 720) {
+                avatarCalls.incrementAndGet()
+                avatarOwnerStarted.complete(Unit)
+                avatarOwnerGate.await()
+                fakeBitmap
+            }
+        }
+        avatarOwnerStarted.await()
+        val avatarWaiter = async(start = CoroutineStart.UNDISPATCHED) {
+            PrivateAvatarCache.loadOrDecode(avatarKey, 720) {
+                avatarCalls.incrementAndGet()
+                fakeBitmap
+            }
+        }
+        avatarOwner.cancel()
+        assertSame("首调取消后活跃等待者必须自动接力完成头像解码", fakeBitmap, avatarWaiter.await())
+        assertEquals(2, avatarCalls.get())
     }
 }

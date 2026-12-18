@@ -126,7 +126,7 @@ internal class ApiUsageTracker(private val securePrefs: SecurePrefs) {
     ): StreamUsage? {
         val rawUsage = root["usage"] ?: return null
         if (rawUsage == JsonNull) return null
-        val usage = rawUsage.jsonObject
+        val usage = rawUsage as? JsonObject ?: return null
         val hit = usage.intOrZero("prompt_cache_hit_tokens")
         val miss = usage.intOrZero("prompt_cache_miss_tokens")
         val prompt = usage.intOrZero("prompt_tokens")

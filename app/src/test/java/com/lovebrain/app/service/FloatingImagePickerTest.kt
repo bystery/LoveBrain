@@ -637,4 +637,26 @@ class FloatingImagePickerTest {
         assertEquals(listOf<ImagePickerResult>(ImagePickerResult.Selected(liveTemp.absolutePath)), liveResults)
         assertTrue("成功交付给存活 Service 时不得在跳板侧提前删除临时文件", liveTemp.isFile)
     }
+
+    @Test
+    fun `markLaunched fires onLaunched once without consuming pending picker token`() {
+        val registry = PickerCallbackRegistry(clockMs = { 100_000L })
+        var launchedCount = 0
+        val results = mutableListOf<ImagePickerResult>()
+
+        registry.register(
+            requestToken = "launch-guard-token",
+            onLaunched = { launchedCount++ }
+        ) { results.add(it) }
+
+        assertTrue(registry.markLaunched("launch-guard-token"))
+        assertFalse("重复 markLaunched 必须幂等忽略", registry.markLaunched("launch-guard-token"))
+        assertEquals(1, launchedCount)
+        assertTrue("markLaunched 后 token 必须保持 pending 等待用户完成选图", registry.hasPending("launch-guard-token"))
+        assertTrue(results.isEmpty())
+
+        assertTrue(registry.deliver("launch-guard-token", ImagePickerResult.Selected("/tmp/late.jpg")))
+        assertEquals(listOf<ImagePickerResult>(ImagePickerResult.Selected("/tmp/late.jpg")), results)
+        assertFalse(registry.markLaunched("launch-guard-token"))
+    }
 }

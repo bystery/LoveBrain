@@ -498,46 +498,55 @@ class FloatingService : Service(), LifecycleOwner, ViewModelStoreOwner, SavedSta
                 val token = UUID.randomUUID().toString()
                 requestToken = token
                 val coroutineJob = currentCoroutineContext()
-                pickerResult = withTimeoutOrNull(IMAGE_PICKER_LAUNCH_GUARD_MS) {
-                    suspendCancellableCoroutine { cont ->
-                        val deliver = FloatingImagePickerActivity.callbackRegistry.register(token) { result ->
-                            if (cont.isActive) {
-                                try {
-                                    cont.resume(result)
-                                } catch (_: IllegalStateException) {
-                                    if (result is ImagePickerResult.Selected) {
-                                        runCatching { File(result.tempFilePath).delete() }
-                                    }
+                var launchGuardJob: Job? = null
+                pickerResult = suspendCancellableCoroutine { cont ->
+                    val deliver = FloatingImagePickerActivity.callbackRegistry.register(
+                        requestToken = token,
+                        onLaunched = { launchGuardJob?.cancel() }
+                    ) { result ->
+                        launchGuardJob?.cancel()
+                        if (cont.isActive) {
+                            try {
+                                cont.resume(result)
+                            } catch (_: IllegalStateException) {
+                                if (result is ImagePickerResult.Selected) {
+                                    runCatching { File(result.tempFilePath).delete() }
                                 }
-                            } else if (result is ImagePickerResult.Selected) {
-                                runCatching { File(result.tempFilePath).delete() }
                             }
-                        }
-                        cont.invokeOnCancellation {
-                            FloatingImagePickerActivity.callbackRegistry.cancel(token)
-                        }
-                        try {
-                            val launchIntent = FloatingImagePickerActivity.buildLaunchIntent(this@FloatingService, token)
-                            startActivity(launchIntent)
-                            trampolineLaunched = true
-                        } catch (e: Exception) {
-                            L.e("image picker activity start failed: ${e.javaClass.simpleName}")
-                            deliver(
-                                ImagePickerResult.Failed(
-                                    message = "无法打开系统相册，请重试。",
-                                    reason = "activity_start_failed"
-                                )
-                            )
+                        } else if (result is ImagePickerResult.Selected) {
+                            runCatching { File(result.tempFilePath).delete() }
                         }
                     }
-                } ?: run {
-                    trampolineLaunched = false
-                    FloatingImagePickerActivity.callbackRegistry.cancel(token)
-                    L.w("image picker trampoline launch timed out")
-                    ImagePickerResult.Failed(
-                        message = "无法打开系统相册，请重试。",
-                        reason = "trampoline_launch_timeout"
-                    )
+                    cont.invokeOnCancellation {
+                        launchGuardJob?.cancel()
+                        FloatingImagePickerActivity.callbackRegistry.cancel(token)
+                    }
+                    // 仅守护跳板 Activity 拉起阶段（防国产 ROM 静默丢弃 startActivity）；跳板 onCreate 后即取消，不限制用户选图耗时
+                    launchGuardJob = scope.launch {
+                        delay(IMAGE_PICKER_LAUNCH_GUARD_MS)
+                        trampolineLaunched = false
+                        L.w("image picker trampoline launch timed out")
+                        deliver(
+                            ImagePickerResult.Failed(
+                                message = "无法打开系统相册，请重试。",
+                                reason = "trampoline_launch_timeout"
+                            )
+                        )
+                    }
+                    try {
+                        val launchIntent = FloatingImagePickerActivity.buildLaunchIntent(this@FloatingService, token)
+                        startActivity(launchIntent)
+                        trampolineLaunched = true
+                    } catch (e: Exception) {
+                        launchGuardJob?.cancel()
+                        L.e("image picker activity start failed: ${e.javaClass.simpleName}")
+                        deliver(
+                            ImagePickerResult.Failed(
+                                message = "无法打开系统相册，请重试。",
+                                reason = "activity_start_failed"
+                            )
+                        )
+                    }
                 }
 
                 when (val result = pickerResult) {

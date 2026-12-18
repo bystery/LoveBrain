@@ -265,39 +265,51 @@ internal object PrivateChatImageCache {
         maxEdge: Int,
         decode: suspend () -> ImageBitmap?
     ): ImageBitmap? {
-        currentCoroutineContext().ensureActive()
-        get(mediaKey, maxEdge)?.let { return it }
-        val key = cacheKey(mediaKey, maxEdge)
-        var ownsDecode = false
-        val deferred = synchronized(inFlightLock) {
+        while (true) {
+            currentCoroutineContext().ensureActive()
             get(mediaKey, maxEdge)?.let { return it }
-            inFlight[key]?.also {
-                ownsDecode = false
-            } ?: CompletableDeferred<ImageBitmap?>().also { created ->
-                inFlight[key] = created
-                ownsDecode = true
-            }
-        }
-        if (!ownsDecode) {
-            return deferred.await()
-        }
-        try {
-            currentCoroutineContext().ensureActive()
-            val decoded = decode()
-            currentCoroutineContext().ensureActive()
-            if (decoded != null) {
-                lru.put(key, decoded)
-            }
-            deferred.complete(decoded)
-            return decoded
-        } catch (t: Throwable) {
-            deferred.completeExceptionally(t)
-            throw t
-        } finally {
-            synchronized(inFlightLock) {
-                if (inFlight[key] === deferred) {
-                    inFlight.remove(key)
+            val key = cacheKey(mediaKey, maxEdge)
+            var ownsDecode = false
+            val deferred = synchronized(inFlightLock) {
+                get(mediaKey, maxEdge)?.let { return it }
+                inFlight[key]?.also {
+                    ownsDecode = false
+                } ?: CompletableDeferred<ImageBitmap?>().also { created ->
+                    inFlight[key] = created
+                    ownsDecode = true
                 }
+            }
+            if (!ownsDecode) {
+                try {
+                    return deferred.await()
+                } catch (_: CancellationException) {
+                    // 首调协程被取消时会传导给共享 deferred；若当前等待者仍活跃则重新接力解码，避免被连带毒化
+                    currentCoroutineContext().ensureActive()
+                    continue
+                }
+            }
+            try {
+                currentCoroutineContext().ensureActive()
+                val decoded = decode()
+                currentCoroutineContext().ensureActive()
+                if (decoded != null) {
+                    lru.put(key, decoded)
+                }
+                synchronized(inFlightLock) {
+                    if (inFlight[key] === deferred) {
+                        inFlight.remove(key)
+                    }
+                }
+                deferred.complete(decoded)
+                return decoded
+            } catch (t: Throwable) {
+                synchronized(inFlightLock) {
+                    if (inFlight[key] === deferred) {
+                        inFlight.remove(key)
+                    }
+                }
+                deferred.completeExceptionally(t)
+                throw t
             }
         }
     }

@@ -503,7 +503,7 @@ class PromptComposer(
 
     /** 清洗多行块输入：标准化换行、逐行幂等转义闭合 XML 围栏标签 */
     private fun sanitizeBlock(raw: String): String =
-        escapeClosingTag(raw).trim()
+        escapeClosingTag(raw.replace("\r\n", "\n").replace("\r", "\n")).trim()
 
     companion object {
         /** 01_reply 目标候选条数（recommended + 14 条 ideas = 15 条，仅供流式进度展示，非硬性崩盘下限）。 */

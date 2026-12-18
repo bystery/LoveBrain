@@ -177,6 +177,7 @@ fun FloatingPanelRoot(
     val releaseInput by rememberUpdatedState(onReleaseInput)
     val captureScreenshot by rememberUpdatedState(onCaptureScreenshot)
     val uploadImage by rememberUpdatedState(onUploadImage)
+    val latestOnPreviewMediaChange by rememberUpdatedState(onPreviewMediaChange)
     val debouncer = remember { FloatingPanelDebouncer() }
     var notice by remember { mutableStateOf<String?>(null) }
     var noticeVersion by remember { mutableIntStateOf(0) }
@@ -189,6 +190,12 @@ fun FloatingPanelRoot(
         if (previewMediaKey != null && activePreview == null) {
             previewMediaKey = null
         }
+    }
+    LaunchedEffect(activePreview?.mediaKey) {
+        latestOnPreviewMediaChange?.invoke(activePreview?.mediaKey)
+    }
+    DisposableEffect(Unit) {
+        onDispose { latestOnPreviewMediaChange?.invoke(null) }
     }
 
     LaunchedEffect(focusManager) {
@@ -277,19 +284,21 @@ fun FloatingPanelRoot(
         maxHeightCapPx = maxHeightCapPx,
         onCaptureScreenshot = {
             if (debouncer.tryAcquire(SystemClock.uptimeMillis())) {
+                previewMediaKey = null
                 releaseInput()
                 captureScreenshot()
             }
         },
         onUploadImage = {
             if (debouncer.tryAcquire(SystemClock.uptimeMillis())) {
+                previewMediaKey = null
                 releaseInput()
                 uploadImage()
             }
         },
         previewMediaKey = activePreview?.mediaKey,
         onPreviewMediaDismiss = { previewMediaKey = null },
-        onPreviewMediaChange = onPreviewMediaChange,
+        onPreviewMediaChange = { key -> previewMediaKey = key },
         onReleaseInput = releaseInput
     )
 }

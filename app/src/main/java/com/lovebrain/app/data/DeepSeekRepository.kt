@@ -306,6 +306,7 @@ class DeepSeekRepository(securePrefs: SecurePrefs) : AiGateway {
                             var accumulatedNullByte = false
                             var sawNonSseContent = false
                             val nonSseBuffer = StringBuilder()
+                            var streamUsage: StreamUsage? = null
                             while (!call.isCanceled()) {
                                 val line = source.readUtf8Line() ?: break
 
@@ -350,7 +351,7 @@ class DeepSeekRepository(securePrefs: SecurePrefs) : AiGateway {
                                     try {
                                         usageTracker.logUsage(
                                             usageRoot, config, CostScope.FOREGROUND
-                                        )
+                                        )?.let { streamUsage = it }
                                     } catch (e: Exception) {
                                         L.w("[$reqTag] API stream usage log failed: ${e.javaClass.simpleName}")
                                     }
@@ -428,8 +429,8 @@ class DeepSeekRepository(securePrefs: SecurePrefs) : AiGateway {
                                             L.w("[$reqTag] PERF t4 stream complete (+${System.currentTimeMillis() - t2}ms, ${accumulated.length} chars)")
                                             L.w("API stats: ${usageTracker.stats}")
                                             logStatsSummary()
-                                            // 流结束发射完整文本，同样用 trySendBlocking 防背压丢字
-                                            trySendBlocking(StreamEvent.Complete(accumulated.toString()))
+                                            // 流结束发射完整文本与用量，同样用 trySendBlocking 防背压丢字
+                                            trySendBlocking(StreamEvent.Complete(accumulated.toString(), streamUsage))
                                         }
                                     }
                                 }

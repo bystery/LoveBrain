@@ -85,6 +85,8 @@ internal class PickerCallbackRegistry(
 ) {
     private data class Entry(
         val createdAtMs: Long,
+        val onLaunched: (() -> Unit)? = null,
+        var launched: Boolean = false,
         val callback: (ImagePickerResult) -> Unit
     )
 
@@ -93,10 +95,12 @@ internal class PickerCallbackRegistry(
 
     /**
      * 注册一次性选图回调。
+     * @param onLaunched 跳板 Activity 成功进入 `onCreate` 时触发一次，用于解除拉起看门狗而不干扰用户正常选图耗时。
      * @return 返回基于 `AtomicBoolean` 的单次触发句柄；首次调用返回 `true`，后续调用与 [cancel] 均返回 `false`。
      */
     fun register(
         requestToken: String,
+        onLaunched: (() -> Unit)? = null,
         callback: (ImagePickerResult) -> Unit
     ): (ImagePickerResult) -> Boolean {
         val token = requestToken.trim()
@@ -105,7 +109,7 @@ internal class PickerCallbackRegistry(
         val now = clockMs()
         synchronized(lock) {
             pruneExpiredLocked(now)
-            pending[token] = Entry(createdAtMs = now, callback = callback)
+            pending[token] = Entry(createdAtMs = now, onLaunched = onLaunched, callback = callback)
         }
         return deliver@{ result: ImagePickerResult ->
             if (!delivered.compareAndSet(false, true)) {
@@ -123,6 +127,19 @@ internal class PickerCallbackRegistry(
                 false
             }
         }
+    }
+
+    /** 标记指定 token 的跳板 Activity 已成功拉起，至多触发一次 `onLaunched` 回调以取消拉起守护超时。 */
+    fun markLaunched(requestToken: String?): Boolean {
+        val token = requestToken?.trim()?.takeIf { it.isNotEmpty() } ?: return false
+        val onLaunched = synchronized(lock) {
+            val entry = pending[token] ?: return false
+            if (entry.launched) return false
+            entry.launched = true
+            entry.onLaunched
+        }
+        onLaunched?.invoke()
+        return true
     }
 
     /** 主动撤销指定 token（如启动 Activity 失败或按返回键尚未进入选图即取消）。 */
@@ -225,6 +242,7 @@ class FloatingImagePickerActivity : ComponentActivity() {
             finishSilently()
             return
         }
+        callbackRegistry.markLaunched(token)
     }
 
     public override fun onResume() {
@@ -241,7 +259,7 @@ class FloatingImagePickerActivity : ComponentActivity() {
     }
 
     override fun onDestroy() {
-        if (!delivered.get()) {
+        if (!isChangingConfigurations && !delivered.get()) {
             deliverOnce(ImagePickerResult.Cancelled)
         }
         activityScope.cancel()

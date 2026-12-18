@@ -105,6 +105,20 @@ class ApiUsageTrackerAndCaptureNoticeTest {
     }
 
     @Test
+    fun `logUsage returns null without throwing when usage field is non-object`() {
+        val prefs = mockk<SecurePrefs>(relaxed = true)
+        every { prefs.loadApiStats() } returns null
+        val tracker = ApiUsageTracker(prefs)
+        val config = ProviderRequestConfig("t1", "sk-x", "https://api.example.com/v1/chat/completions", "m1")
+
+        val stringUsage = Json.parseToJsonElement("""{"usage": "invalid"}""").jsonObject
+        val arrayUsage = Json.parseToJsonElement("""{"usage": [1, 2, 3]}""").jsonObject
+
+        assertNull(tracker.logUsage(stringUsage, config, CostScope.FOREGROUND))
+        assertNull(tracker.logUsage(arrayUsage, config, CostScope.FOREGROUND))
+    }
+
+    @Test
     fun `capturing without active person surfaces pendingCaptureNotice and clears on consume or selection`() {
         val personId = PersonId("p1")
         val selectedPerson = MutableStateFlow<PersonId?>(null)

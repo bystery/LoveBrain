@@ -63,7 +63,7 @@ data class StreamingCandidate(
 
 /**
  * 本轮指纹：把「生成这批候选时的输入」压成一个字符串——每条消息的 `id + role + text + mediaKey + mediaSummary`（按顺序）
- * 加上军师备注。消息增删改序、换归属、换图、改看图解析文案或改备注都会让指纹变化，与 `Results.isStale` 配对使用：
+ * 加上助手备注。消息增删改序、换归属、换图、改看图解析文案或改备注都会让指纹变化，与 `Results.isStale` 配对使用：
  * 指纹不一致 ⇒ 候选已过期，下一轮不许拿旧候选直接入库。
  */
 fun roundFingerprint(messages: List<CapturedMessage>, advisorNote: String): String =
@@ -79,7 +79,7 @@ val RoundState.roundMessages: List<CapturedMessage>
         is RoundState.Results -> capturedMessages
     }
 
-/** 轮次当前的军师备注，与 [roundMessages] 同一套统一出口 */
+/** 轮次当前的助手备注，与 [roundMessages] 同一套统一出口 */
 val RoundState.roundAdvisorNote: String
     get() = when (this) {
         RoundState.Empty -> ""
