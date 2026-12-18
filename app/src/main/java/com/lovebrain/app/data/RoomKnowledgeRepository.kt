@@ -95,18 +95,18 @@ class RoomKnowledgeRepository(
         private val PARTNER_PREFIXES = listOf("对方：", "对方:")
         private val USER_PREFIXES = listOf("我：", "我:")
         private val RESTORATION_HEADER_LINE_REGEX = Regex(
-            """^(?:[【\[]\s*画面还原\s*[】\]]|[【\[]\s*画面解读\s*[】\]]|#+\s*画面(?:还原|解读)|(?:画面还原|画面解读|\*\*画面(?:还原|解读)\*\*)\s*[:：]?)$"""
+            """^(?:[【\[]\s*画面还原\s*[】\]]|#+\s*画面还原|(?:画面还原|\*\*画面还原\*\*)\s*[:：]?)$"""
         )
         private val RESTORATION_INLINE_HEADER_REGEX = Regex(
             """^(?:[【\[]\s*画面还原\s*[】\]]\s*(?:[:：]\s*)?(.+)|(?:\*\*)?画面还原(?:\*\*)?\s*[:：]\s*(.*))$"""
         )
         private val INTERPRETATION_INLINE_HEADER_REGEX = Regex(
-            """^(?:[【\[]\s*画面解读\s*[】\]]|(?:\*\*)?画面解读(?:\*\*)?)\s*[:：]\s*(.*)$"""
+            """^(?:[【\[]\s*(?:意思解读|画面解读)\s*[】\]]|(?:\*\*)?(?:意思解读|画面解读)(?:\*\*)?)\s*[:：]?\s*(.*)$"""
         )
         private val NEXT_SECTION_HEADER_REGEX = Regex(
-            """^(?:[【\[]\s*.+?\s*[】\]]|#+\s+.+|(?:\*\*)?(?:画面解读|关键信息|情绪与关系|回复建议|解读|总结|分析)(?:\*\*)?\s*[:：]?)$"""
+            """^(?:[【\[]\s*.+?\s*[】\]]|#+\s+.+|(?:\*\*)?(?:意思解读|画面解读|关键信息|情绪与关系|回复建议|解读|总结|分析)(?:\*\*)?\s*[:：]?)$"""
         )
-        private val INLINE_SECTION_SPLIT_REGEX = Regex("""\s*(?:[【\[]\s*画面解读\s*[】\]]|(?:\*\*)?画面解读(?:\*\*)?\s*[:：])\s*""")
+        private val INLINE_SECTION_SPLIT_REGEX = Regex("""\s*(?:[【\[]\s*(?:意思解读|画面解读)\s*[】\]]|(?:\*\*)?(?:意思解读|画面解读)(?:\*\*)?\s*[:：])\s*""")
 
         /**
          * 单图归档摘要精简纯函数：优先提取「【画面还原】」正文并按 [maxChars] 安全截断，
@@ -155,12 +155,7 @@ class RoomKnowledgeRepository(
                     continue
                 }
                 if (NEXT_SECTION_HEADER_REGEX.matches(trimmed)) break
-                val inlineInterpret = INTERPRETATION_INLINE_HEADER_REGEX.matchEntire(trimmed)
-                if (inlineInterpret != null) {
-                    val tail = inlineInterpret.groupValues[1].trim()
-                    if (tail.isNotEmpty()) collected.add(tail)
-                    break
-                }
+                if (INTERPRETATION_INLINE_HEADER_REGEX.matches(trimmed)) break
                 val splitMatch = INLINE_SECTION_SPLIT_REGEX.find(trimmed)
                 if (splitMatch != null) {
                     val head = trimmed.substring(0, splitMatch.range.first).trim()
@@ -174,10 +169,10 @@ class RoomKnowledgeRepository(
 
         private fun truncateSummarySafely(text: String, maxChars: Int): String {
             if (text.length <= maxChars) return text
-            val cutLength = if (text[maxChars - 1] == '\\' && text.getOrNull(maxChars) == '/') {
-                maxChars - 1
-            } else {
-                maxChars
+            val cutLength = when {
+                text[maxChars - 1] == '\\' && text.getOrNull(maxChars) == '/' -> maxChars - 1
+                maxChars >= 2 && text[maxChars - 2] == '<' && text[maxChars - 1] == '/' -> maxChars - 1
+                else -> maxChars
             }
             return text.substring(0, cutLength).trimEnd()
         }
@@ -805,13 +800,18 @@ class RoomKnowledgeRepository(
                 val bodyBudget = remaining - 1
                 if (bodyBudget > 0) {
                     val colonIdx = line.indexOf(':')
-                    val speakerPrefix = if (colonIdx in 1..bodyBudget) line.substring(0, colonIdx + 1) else ""
+                    val speakerPrefix = if (colonIdx in 1 until bodyBudget - 1) line.substring(0, colonIdx + 1) else ""
                     val rawBody = if (speakerPrefix.isNotEmpty()) line.substring(colonIdx + 1) else line
-                    val bodyTrimmed = rawBody.trimStart().take(bodyBudget - speakerPrefix.length).trimEnd()
-                    val clipped = if (bodyTrimmed.isNotEmpty()) "$speakerPrefix $bodyTrimmed" else line.take(remaining)
+                    val maxContentLen = (bodyBudget - if (speakerPrefix.isNotEmpty()) speakerPrefix.length + 1 else 0).coerceAtLeast(0)
+                    val bodyTrimmed = rawBody.trimStart().take(maxContentLen).trimEnd()
+                    val clipped = if (speakerPrefix.isNotEmpty() && bodyTrimmed.isNotEmpty()) {
+                        "$speakerPrefix $bodyTrimmed"
+                    } else {
+                        line.take(bodyBudget)
+                    }
                     if (clipped.isNotEmpty()) result.add(clipped)
                 } else if (result.isEmpty()) {
-                    result.add(line.take(remaining))
+                    result.add(line.take((remaining - 1).coerceAtLeast(0)))
                 }
                 break
             }

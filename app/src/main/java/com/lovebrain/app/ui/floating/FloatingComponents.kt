@@ -346,6 +346,7 @@ internal fun PanelComposer(
     onChange: (String) -> Unit,
     actionLabel: String,
     onAction: () -> Unit,
+    modifier: Modifier = Modifier,
     enabled: Boolean = true,
     actionEnabled: Boolean = enabled,
     supplement: Boolean = false,
@@ -355,7 +356,7 @@ internal fun PanelComposer(
     onImeDone: (() -> Unit)? = null,
     maxLines: Int = 3
 ) {
-    Row(horizontalArrangement = Arrangement.spacedBy(7.dp), verticalAlignment = Alignment.Bottom) {
+    Row(modifier = modifier, horizontalArrangement = Arrangement.spacedBy(7.dp), verticalAlignment = Alignment.Bottom) {
         PanelField(
             inputId, value, placeholder, inputEvents, onChange,
             modifier = Modifier.weight(1f),

@@ -62,8 +62,8 @@ class PromptComposerTest {
 
     @Test
     fun `all registered prompt, schema, and image assets exist on disk`() {
-        assertEquals(66, AssetRegistry.IMAGE_PATHS.size)
-        assertEquals(AssetRegistry.PROMPT_PATHS.size + AssetRegistry.SCHEMA_PATHS.size + 66, AssetRegistry.ALL_REQUIRED.size)
+        assertEquals(65, AssetRegistry.IMAGE_PATHS.size)
+        assertEquals(AssetRegistry.PROMPT_PATHS.size + AssetRegistry.SCHEMA_PATHS.size + 65, AssetRegistry.ALL_REQUIRED.size)
 
         val assetsDir = File("src/main/assets")
             .takeIf { it.isDirectory }

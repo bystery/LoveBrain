@@ -570,7 +570,10 @@ class RoomMultilineSummaryTest {
             recentJson = """{"title":"近况","description":"准备考试","highlights":["周三模拟"],"validUntil":"2099-12-31","removedLegacyField":123}"""
         )
         coEvery { personDao.getById(personId.value) } returns legacyPerson
+        coEvery { personDao.getAll() } returns listOf(legacyPerson)
         every { personDao.observeById(personId.value) } returns kotlinx.coroutines.flow.flowOf(legacyPerson)
+        every { chatDao.observeForPerson(personId.value) } returns kotlinx.coroutines.flow.flowOf(emptyList())
+        every { supplementDao.observeForPerson(personId.value) } returns kotlinx.coroutines.flow.flowOf(emptyList())
 
         val detail = repo.observeDetail(personId).first()
         assertEquals("近况", detail?.recent?.title)

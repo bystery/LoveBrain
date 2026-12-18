@@ -302,31 +302,31 @@ class FloatingWindowViewModelPhase2Test {
         )
         every { gateway.generateStream(any(), any(), any(), any()) } answers {
             calls++
-            capturedReplyUserPrompts += secondArg()
+            capturedReplyUserPrompts += secondArg<String>()
             streamRequestProvider?.invoke(calls, firstArg(), secondArg()) ?: streamProvider(calls)
         }
         every { gateway.generateStream(any(), any(), any(), any(), any()) } answers {
             calls++
-            capturedReplyUserPrompts += secondArg()
+            capturedReplyUserPrompts += secondArg<String>()
             streamRequestProvider?.invoke(calls, firstArg(), secondArg()) ?: streamProvider(calls)
         }
         every { gateway.generateStream(any(), any(), any(), any(), any(), any()) } answers {
             calls++
-            capturedReplyUserPrompts += secondArg()
+            capturedReplyUserPrompts += secondArg<String>()
             streamRequestProvider?.invoke(calls, firstArg(), secondArg()) ?: streamProvider(calls)
         }
         coEvery { gateway.generateRawWithMetadata(any(), any(), any(), any(), any()) } coAnswers {
             RawGenerationResult(
                 content = """{"text":"对方：默认解析文本"}""",
                 usage = StreamUsage(costYuan = 0.001),
-                isSuccess = true
+                finishReason = "stop"
             )
         }
         coEvery { gateway.generateRawWithMetadata(any(), any(), any(), any(), any(), any()) } coAnswers {
             RawGenerationResult(
                 content = """{"text":"对方：默认解析文本"}""",
                 usage = StreamUsage(costYuan = 0.001),
-                isSuccess = true
+                finishReason = "stop"
             )
         }
 
@@ -443,7 +443,7 @@ class FloatingWindowViewModelPhase2Test {
             },
             assistantService = assistantService,
             promptComposer = promptComposer,
-            generateReply = GenerateReplyUseCase(gateway, promptComposer, commits, clock, usageRepo, media),
+            generateReply = GenerateReplyUseCase(gateway, promptComposer, commits, clock, usageRepo),
             generateShare = generateShare,
             parseVision = parseVision,
             backgroundCoordinator = backgroundCoordinator,
@@ -1016,7 +1016,11 @@ class FloatingWindowViewModelPhase2Test {
 
     @Test
     fun `screenshot appends an image message and toggles capturingScreenshot while in flight`() {
-        val h = createHarness()
+        val parseGate = CompletableDeferred<Unit>()
+        val h = createHarness(visionOutcomeProvider = {
+            parseGate.await()
+            VisionParseOutcome.Completed("对方：解析结果", usageEntry(at = 1L, micros = 100))
+        })
         try {
             assertFalse("空闲时不在截屏中", h.vm.uiState.value.capturingScreenshot)
 
@@ -1027,7 +1031,8 @@ class FloatingWindowViewModelPhase2Test {
             val round = h.vm.uiState.value.round as RoundState.Editing
             assertEquals("", round.messages.single().text)
             assertEquals("lb_chat_a.jpg", round.messages.single().mediaKey)
-            assertNull("摘要要等模型生成后才有", round.messages.single().mediaSummary)
+            assertNull("看图解析完成前摘要为空", round.messages.single().mediaSummary)
+            assertEquals(MediaParseStatus.PARSING, round.messages.single().mediaParseStatus)
             assertEquals(MessageRole.OTHER, round.messages.single().role)
             assertEquals(PanelScreen.MESSAGES, h.vm.uiState.value.screen)
             assertFalse("截屏落盘后应同步解除 capturingScreenshot", h.vm.uiState.value.capturingScreenshot)
@@ -1035,6 +1040,7 @@ class FloatingWindowViewModelPhase2Test {
             h.vm.onScreenshotCaptureStateChanged(false)
             assertFalse(h.vm.uiState.value.capturingScreenshot)
         } finally {
+            parseGate.complete(Unit)
             h.close()
         }
     }
@@ -1505,7 +1511,8 @@ class FloatingWindowViewModelPhase2Test {
                 awaitTrue {
                     hManual.vm.uiState.value.round.roundMessages.singleOrNull()?.mediaParseStatus == MediaParseStatus.FAILED
                 }
-                hManual.vm.dispatch(FloatingIntent.UpdateMessageMediaSummary(failedMsgId, "对方：我手动补写的内容"))
+                val manualMsgId = hManual.vm.uiState.value.round.roundMessages.single().id
+                hManual.vm.dispatch(FloatingIntent.UpdateMessageMediaSummary(manualMsgId, "对方：我手动补写的内容"))
                 val fixed = hManual.vm.uiState.value.round.roundMessages.single()
                 assertEquals(MediaParseStatus.READY, fixed.mediaParseStatus)
                 assertEquals("对方：我手动补写的内容", fixed.mediaSummary)

@@ -460,17 +460,20 @@ class HomeViewModel(
      * 2. 用户在系统设置中手动关闭无障碍服务：若服务仍存活则停用，并将 requestedEnabled 同步落盘为 false。
      */
     private fun reconcileCaptureAfterPermissionRefresh() {
-        val cur = _uiState.value.capture
-        if (!cur.permissions.accessibilityGranted) {
-            if (cur.diagnostics.isServiceRunning) {
+        val latestPermissions = assistantService.permissions.value
+        val latestDiagnostics = captureRuntime.diagnostics()
+        val curSettings = _uiState.value.capture.settings
+        if (!latestPermissions.accessibilityGranted) {
+            if (latestDiagnostics.isServiceRunning) {
                 assistantService.disableCaptureServiceIfRunning()
             }
-            if (cur.settings.requestedEnabled) {
-                val cleaned = cur.settings.copy(requestedEnabled = false)
+            if (curSettings.requestedEnabled) {
+                val cleaned = curSettings.copy(requestedEnabled = false)
                 _uiState.update { state ->
                     state.copy(
                         capture = state.capture.copy(
                             settings = cleaned,
+                            permissions = latestPermissions,
                             diagnostics = captureRuntime.diagnostics()
                         )
                     )
@@ -485,7 +488,12 @@ class HomeViewModel(
             }
         }
         _uiState.update { state ->
-            state.copy(capture = state.capture.copy(diagnostics = captureRuntime.diagnostics()))
+            state.copy(
+                capture = state.capture.copy(
+                    permissions = latestPermissions,
+                    diagnostics = latestDiagnostics
+                )
+            )
         }
     }
 

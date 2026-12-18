@@ -103,6 +103,7 @@ interface CaptureRuntimePort {
     fun diagnostics(): CaptureRuntimeDiagnostics
     fun discardPendingCapture()
     fun supportsScreenshotCapture(): Boolean = true
+    fun sdkInt(): Int = 34
 }
 
 /** 按需截屏采集结果（纯 Kotlin，零 Android 依赖） */

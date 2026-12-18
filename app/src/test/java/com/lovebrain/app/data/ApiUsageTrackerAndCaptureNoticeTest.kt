@@ -20,6 +20,7 @@ import com.lovebrain.app.domain.prompt.PromptComposer
 import com.lovebrain.app.domain.usecase.BackgroundKnowledgeCoordinator
 import com.lovebrain.app.domain.usecase.GenerateReplyUseCase
 import com.lovebrain.app.domain.usecase.GenerateShareUseCase
+import com.lovebrain.app.domain.usecase.ParseVisionUseCase
 import com.lovebrain.app.feature.floating.FloatingIntent
 import com.lovebrain.app.model.CaptureSettings
 import com.lovebrain.app.model.CostScope
@@ -136,6 +137,7 @@ class ApiUsageTrackerAndCaptureNoticeTest {
             promptComposer = PromptComposer(PromptSourcePort { "static" }),
             generateReply = mockk<GenerateReplyUseCase>(relaxed = true),
             generateShare = mockk<GenerateShareUseCase>(relaxed = true),
+            parseVision = mockk<ParseVisionUseCase>(relaxed = true),
             backgroundCoordinator = mockk<BackgroundKnowledgeCoordinator>(relaxed = true),
             coordinator = ForegroundOperationCoordinator(CoroutineScope(SupervisorJob() + Dispatchers.Default)),
             media = mockk<PrivateMediaStorePort>(relaxed = true)

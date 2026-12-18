@@ -209,7 +209,7 @@ class FloatingImagePickerActivity : ComponentActivity() {
         overridePendingTransition(0, 0)
 
         val token = intent?.getStringExtra(EXTRA_REQUEST_TOKEN)?.trim()?.takeIf { it.isNotEmpty() }
-        if (token == null || !PickerCallbackRegistry.hasPending(token)) {
+        if (token == null || !callbackRegistry.hasPending(token)) {
             L.w("image picker trampoline launched without pending token, finishing")
             delivered.set(true)
             finishSilently()
@@ -229,7 +229,7 @@ class FloatingImagePickerActivity : ComponentActivity() {
     override fun onResume() {
         super.onResume()
         val token = requestToken
-        if (token == null || !PickerCallbackRegistry.hasPending(token)) {
+        if (token == null || !callbackRegistry.hasPending(token)) {
             finishSilently()
             return
         }
@@ -320,7 +320,7 @@ class FloatingImagePickerActivity : ComponentActivity() {
                 )
             }
             if (delivered.compareAndSet(false, true)) {
-                PickerCallbackRegistry.deliver(requestToken, result)
+                callbackRegistry.deliver(requestToken, result)
             } else {
                 // 竞态下若已被提前取消或销毁，立刻清理刚写出的临时文件避免缓存残留
                 if (result is ImagePickerResult.Selected) {
@@ -333,7 +333,7 @@ class FloatingImagePickerActivity : ComponentActivity() {
 
     private fun deliverOnce(result: ImagePickerResult) {
         if (delivered.compareAndSet(false, true)) {
-            PickerCallbackRegistry.deliver(requestToken, result)
+            callbackRegistry.deliver(requestToken, result)
         }
     }
 
@@ -368,7 +368,7 @@ class FloatingImagePickerActivity : ComponentActivity() {
         private val HEIF_STILL_BRANDS = setOf("heic", "heix", "hevc", "hevx", "heim", "heis")
 
         /** 进程内唯一单次回调注册表 */
-        val callbackRegistry: PickerCallbackRegistry = PickerCallbackRegistry()
+        internal val callbackRegistry: PickerCallbackRegistry = PickerCallbackRegistry()
 
         internal data class LaunchIntentSpec(
             val action: String,
@@ -584,6 +584,7 @@ class FloatingImagePickerActivity : ComponentActivity() {
             }
             val headerSize = minOf(sourceBytes.size, EXIF_HEADER_BYTES)
             val bounds = codec.probeBounds(sourceBytes)
+                ?: throw MediaImportException("无法解析图片数据，请重新选择。")
             if (bounds.width <= 0 || bounds.height <= 0) {
                 throw MediaImportException("无法解析图片数据，请重新选择。")
             }

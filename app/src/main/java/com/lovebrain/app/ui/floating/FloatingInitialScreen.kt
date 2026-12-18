@@ -486,7 +486,7 @@ internal fun formatShareConditionSummary(
     return if (selected.isEmpty()) "" else "已选：${selected.joinToString(" · ")}"
 }
 
-private val LeadingParallelStepPrefix = Regex("^(?:第[一二三四五六七八九十\\d]+[步条个项]?|[①②③④⑤⑥⑦⑧⑨⑩]|\\d+[.、)）])\\s*")
+private val LeadingParallelStepPrefix = Regex("^(?:(?:第[一二三四五六七八九十\\d]+[步条个项]?|[①②③④⑤⑥⑦⑧⑨⑩]|\\d+[.、)）]|(?:破冰|承接|展开|收尾|转场)\\s*[:：])\\s*)+")
 
 /**
  * 清洗并列可选项文案：去掉递增编号前缀，拆分旧数据中用 `→` / `->` 连接的串，
@@ -721,6 +721,7 @@ private fun ShareTags(state: FloatingUiState, onIntent: (FloatingIntent) -> Unit
  * 单容器浅底 + `0.5dp` 极细分割线结果列表。
  * 无右侧复制方块，100% 宽度留给开场白文案；点击整条直接复制并给 1.2s 浅高亮 + 行尾 [LoveBrainCopyMark]。
  */
+@OptIn(androidx.compose.foundation.layout.ExperimentalLayoutApi::class)
 @Composable
 private fun ShareResultsList(results: List<ShareResult>, onCopy: (String) -> Unit) {
     val palette = LoveBrainTheme.colors

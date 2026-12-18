@@ -48,10 +48,10 @@ class ProfileViewModel(
             viewModelScope.launch {
                 if (assistantService != null) {
                     assistantService.permissions.collect {
-                        refreshDiagnosticsNow()
+                        syncDiagnosticsSnapshot()
                     }
                 } else {
-                    refreshDiagnosticsNow()
+                    syncDiagnosticsSnapshot()
                 }
             }
         }
@@ -92,6 +92,11 @@ class ProfileViewModel(
     private fun refreshDiagnosticsNow() {
         if (captureRuntime == null) return
         assistantService?.refreshPermissions()
+        syncDiagnosticsSnapshot()
+    }
+
+    private fun syncDiagnosticsSnapshot() {
+        if (captureRuntime == null) return
         val snapshot = ProfileDiagnosticsSnapshot(
             diagnostics = captureRuntime.diagnostics(),
             permissions = assistantService?.permissions?.value ?: _uiState.value.diagnostics.permissions,

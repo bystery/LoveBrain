@@ -326,7 +326,6 @@ internal fun resolveMessageMediaParseUi(
     )
 }
 
-internal const val MESSAGE_MEDIA_SUMMARY_COLLAPSED_MAX_LINES = 3
 private val MediaDialogueSpeakerPrefix = Regex("^(对方|我)([：:])")
 
 /** 顶部输入与底部动作区按内容测量，消息列表按内容撑开，超出窗口上限才内部滚动。 */

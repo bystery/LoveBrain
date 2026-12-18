@@ -63,7 +63,7 @@ class AssetPromptSourceTest {
         assertTrue(replyPrompt.contains("\"ideas\""))
         assertTrue(replyPrompt.contains("\"text\""))
         assertTrue(replyPrompt.contains("\"tag\""))
-        assertTrue(replyPrompt.trimEnd().endsWith("}"))
+        assertTrue(replyPrompt.contains("14 条"))
         legacyTokens.forEach { token ->
             assertFalse("01_reply.md should not contain $token", replyPrompt.contains(token))
         }

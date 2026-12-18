@@ -8,7 +8,7 @@ package com.lovebrain.app.util
  * - 顶层 `ideas` 数组元素：按原始 0-based 下标 + 1 分配 `index = rawArrayIndex + 1`，`key = "idea_$index"`；
  *   空白项或非对象项跳过不发卡，不改变后续元素的原始下标。
  */
-internal data class StreamedReplyPartial(
+data class StreamedReplyPartial(
     val index: Int,
     val key: String,
     val tag: String,
@@ -21,7 +21,7 @@ internal data class StreamedReplyPartial(
  * 稳定索引与 [key] 规则同 [StreamedReplyPartial]：`recommended` 固定为 `0`/`"recommended"`，
  * `ideas` 元素固定为 `rawArrayIndex + 1`/`"idea_$index"`；[tag] 与 [text] 均已 `trim()`。
  */
-internal data class StreamedReplyCard(
+data class StreamedReplyCard(
     val index: Int,
     val key: String,
     val tag: String,

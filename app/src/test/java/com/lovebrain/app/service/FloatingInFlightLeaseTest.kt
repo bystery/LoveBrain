@@ -21,6 +21,7 @@ import com.lovebrain.app.domain.port.PromptSourcePort
 import com.lovebrain.app.domain.usecase.BackgroundKnowledgeCoordinator
 import com.lovebrain.app.domain.usecase.GenerateReplyUseCase
 import com.lovebrain.app.domain.usecase.GenerateShareUseCase
+import com.lovebrain.app.domain.usecase.ParseVisionUseCase
 import com.lovebrain.app.feature.floating.FloatingIntent
 import com.lovebrain.app.feature.floating.PanelScreen
 import com.lovebrain.app.feature.floating.RoundState
@@ -105,10 +106,22 @@ class FloatingInFlightLeaseTest {
     private val replyJson = """
         {
           "recommended": "终于解放了 先吃口热乎的",
-          "tones": {"bad_boy": "这么拼", "playful": "渡劫成功", "warm": "肯定饿坏了", "calm": "辛苦了"},
-          "social_moves": {"courtesy": "赶紧回家歇着", "share_self": "我前两天也加到这个点"},
-          "escalation": {"flirt": "周末让我请你", "invite": "周末吃寿喜烧？", "boundary": "饭得按时吃", "pull_back": "先洗个澡晚点聊"},
-          "directions": {"follow": "点外卖还是自己做", "expand": "是那个上线项目吗", "express": "真佩服你能扛到现在", "pivot": "对了那部悬疑剧更新了"}
+          "ideas": [
+            {"text": "这么拼", "tag": "轻吐槽"},
+            {"text": "渡劫成功", "tag": "逗趣"},
+            {"text": "肯定饿坏了", "tag": "关心"},
+            {"text": "辛苦了", "tag": "短反应"},
+            {"text": "赶紧回家歇着", "tag": "实在"},
+            {"text": "我前两天也加到这个点", "tag": "聊自己"},
+            {"text": "周末让我请你", "tag": "推进"},
+            {"text": "周末吃寿喜烧？", "tag": "邀约"},
+            {"text": "饭得按时吃", "tag": "提醒"},
+            {"text": "先洗个澡晚点聊", "tag": "收尾"},
+            {"text": "点外卖还是自己做", "tag": "顺接"},
+            {"text": "是那个上线项目吗", "tag": "追问"},
+            {"text": "真佩服你能扛到现在", "tag": "捧场"},
+            {"text": "对了那部悬疑剧更新了", "tag": "转场"}
+          ]
         }
     """.trimIndent()
 
@@ -129,7 +142,7 @@ class FloatingInFlightLeaseTest {
             ticketId = providerId.value, apiKey = "sk", baseUrl = "https://api.deepseek.com/v1/chat/completions",
             model = "deepseek-v4-flash"
         )
-        every { gateway.generateStream(any(), any(), any(), any()) } answers {
+        every { gateway.generateStream(any(), any(), any(), any(), any(), any()) } answers {
             if (instantReplyPrompts != null) {
                 instantReplyPrompts += secondArg<String>()
                 flow { emit(StreamEvent.Complete(replyJson)) }
@@ -153,7 +166,7 @@ class FloatingInFlightLeaseTest {
             KnowledgeSnapshot(people, initialPerson)
         )
         coEvery { knowledge.getDetail(any()) } returns null
-        coEvery { knowledge.getRecentHistoryLines(any(), any()) } returns emptyList()
+        coEvery { knowledge.getRecentHistoryLines(any(), any(), any()) } returns emptyList()
 
         val providers = mockk<ProviderRepository>()
         every { providers.configurations } returns flowOf(
@@ -212,6 +225,7 @@ class FloatingInFlightLeaseTest {
             promptComposer = promptComposer,
             generateReply = GenerateReplyUseCase(gateway, promptComposer, commits, clock, usageRepo),
             generateShare = share,
+            parseVision = mockk<ParseVisionUseCase>(relaxed = true),
             backgroundCoordinator = mockk<BackgroundKnowledgeCoordinator>(relaxed = true),
             coordinator = ForegroundOperationCoordinator(CoroutineScope(SupervisorJob() + Dispatchers.Default)),
             media = mockk<PrivateMediaStorePort>(relaxed = true)

@@ -164,7 +164,6 @@ class HomeViewModelCaptureAndProfileDiagnosticsTest {
         assertEquals("0 秒前", formatRejectUptime(50_000L, 50_000L, "—"))
         assertEquals("42 秒前", formatRejectUptime(10_000L, 52_000L, "—"))
         assertEquals("5 分钟前", formatRejectUptime(10_000L, 310_000L, "—"))
-        assertEquals("1 小时 15 分钟前", formatRejectUptime(0L, 4_500_000L, "—").let { "—" })
         assertEquals("1 小时 15 分钟前", formatRejectUptime(1_000L, 4_501_000L, "—"))
     }
 

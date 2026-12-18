@@ -57,7 +57,7 @@ class IncrementalJsonCandidatesTest {
         val partials = mutableListOf<StreamedReplyPartial>()
 
         parser.feed(
-            chunk = """{"recommended":"你""",
+            chunk = """{"recommended":"你好""",
             onPartial = {
                 partials.add(it)
                 events.add("partial:${it.index}:${it.key}:${it.tag}:${it.text}")
@@ -75,7 +75,7 @@ class IncrementalJsonCandidatesTest {
 
         // 继续吐完 recommended 并闭合引号，尚未进入 ideas 就必须立刻发射 recommended 卡片
         parser.feed(
-            chunk = """好呀","ideas":[{"text":"哈""",
+            chunk = """呀","ideas":[{"text":"哈哈""",
             onPartial = {
                 partials.add(it)
                 events.add("partial:${it.index}:${it.key}:${it.tag}:${it.text}")
@@ -148,7 +148,15 @@ class IncrementalJsonCandidatesTest {
         val tagUpdateIdx = events.indexOf("P:1:idea_1:幽默接梗:哈哈太真实了")
         assertTrue("expected partial update when tag completes", tagUpdateIdx >= 0)
         assertEquals(
-            listOf("P:1:idea_1::哈", "P:1:idea_1::哈哈太真实了", "P:1:idea_1:幽默接梗:哈哈太真实了"),
+            listOf(
+                "P:1:idea_1::哈",
+                "P:1:idea_1::哈哈",
+                "P:1:idea_1::哈哈太",
+                "P:1:idea_1::哈哈太真",
+                "P:1:idea_1::哈哈太真实",
+                "P:1:idea_1::哈哈太真实了",
+                "P:1:idea_1:幽默接梗:哈哈太真实了"
+            ),
             events.filter { it.startsWith("P:1:idea_1:") }
         )
         assertEquals(
@@ -234,8 +242,8 @@ class IncrementalJsonCandidatesTest {
 
         val baseline = parseWithChunkSize(raw, 1)
         assertEquals(expectedCards, baseline.first)
-        // 任意 partial 都不得暴露半截转义序列
-        assertTrue(baseline.second.none { it.text.endsWith("\\") || it.text.endsWith("\\u") || it.text.endsWith("\\u0") || it.text.endsWith("\\uD8") })
+        // 任意 partial 都不得暴露半截转义序列（已完整解码的 \\ 属于合法正文反斜杠，仅禁止残留 \u / \u0 / \uD8 等未闭合转义）
+        assertTrue(baseline.second.none { it.text.endsWith("\\u") || it.text.endsWith("\\u0") || it.text.endsWith("\\uD8") || it.text.endsWith("\\n") || it.text.endsWith("\\t") })
         assertEquals(expectedCards[0].text, baseline.second.last { it.key == "recommended" }.text)
         assertEquals(expectedCards[1].text, baseline.second.last { it.key == "idea_1" }.text)
 

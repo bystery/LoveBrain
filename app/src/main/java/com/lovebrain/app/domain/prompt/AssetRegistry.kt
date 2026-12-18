@@ -4,12 +4,12 @@ import com.lovebrain.app.model.PromptTask
 import com.lovebrain.app.model.ThemeId
 
 /**
- * 全仓 assets 资产唯一注册表：5 套 Prompt + 5 份 JSON Schema + 65 张图片（共 75 份）。
+ * 全仓 assets 资产唯一注册表：6 套 Prompt + 5 份 JSON Schema + 65 张图片（共 76 份）。
  */
 object AssetRegistry {
 
     val PROMPT_PATHS: List<String> = PromptTask.entries.map { it.promptPath }
-    val SCHEMA_PATHS: List<String> = PromptTask.entries.map { it.schemaPath }
+    val SCHEMA_PATHS: List<String> = PromptTask.entries.filter { it.hasSchema }.map { it.schemaPath }
 
     val MBTI_TYPES: List<String> = listOf(
         "ENFJ", "ENFP", "ENTJ", "ENTP",

@@ -692,12 +692,12 @@ class HomeProviderDraftAndPermissionSheetTest {
             assertFalse("任一条件不满足时 effectiveEnabled 必须为 false: $state", state.effectiveEnabled)
         }
 
-        val enabledFace = captureUtilityFace(enabled = true)
+        val enabledFace = captureUtilityFace(captureEnabled = true)
         assertEquals("截屏采集", enabledFace.title)
         assertEquals("已开启", enabledFace.status)
         assertEquals(HomeLampTone.GREEN, enabledFace.lamp)
 
-        val disabledFace = captureUtilityFace(enabled = false)
+        val disabledFace = captureUtilityFace(captureEnabled = false)
         assertEquals("截屏采集", disabledFace.title)
         assertEquals("未开启", disabledFace.status)
         assertEquals(HomeLampTone.GRAY, disabledFace.lamp)
@@ -781,15 +781,15 @@ class HomeProviderDraftAndPermissionSheetTest {
             assertFalse(viewModel.uiState.value.capture.settings.requestedEnabled)
             assertEquals("已同意的披露版本保留，避免重复要求同意", AppConfig.CAPTURE_DISCLOSURE_VERSION, captureSettings.value.consentVersion)
 
-            // 再次点击卡片并确认：直接重新跳系统设置，无需重复写盘
-            val savesBeforeRetry = effects.size
+            // 再次点击卡片并确认：直接重新跳系统设置
+            val effectsBeforeRetry = effects.size
             viewModel.dispatch(HomeIntent.OpenCaptureConfirm)
             drain()
             assertEquals(HomeSheetMode.CaptureConfirm(CaptureConfirmSheetMode.ENABLE), viewModel.uiState.value.activeSheet)
             viewModel.dispatch(HomeIntent.ConfirmCaptureAction)
             drain()
             assertEquals(2, effects.count { it is HomeEffect.RequestAccessibilityPermission })
-            assertEquals(savesBeforeRetry, effects.size)
+            assertEquals(effectsBeforeRetry + 1, effects.size)
         } finally {
             stopCollecting()
         }

@@ -520,6 +520,8 @@ class PromptComposer(
         escapeClosingTag(raw).trim()
 
     companion object {
+        /** 01_reply 目标候选条数（recommended + 14 条 ideas = 15 条，仅供流式进度展示，非硬性崩盘下限）。 */
+        const val REPLY_CANDIDATE_COUNT = 15
         const val BG_FACTS_INTERVAL_ROUNDS = 10
         const val BG_PROFILE_INTERVAL_ROUNDS = 20
         const val MIN_SHARE_RESULTS = 8

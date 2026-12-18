@@ -86,7 +86,7 @@ class FloatingPanelLayoutTest {
             sharePhase = SharePhase.RESULTS,
             round = resultsRound,
             generating = false,
-            streamingCandidate = StreamingCandidate("tones.warm", "温柔", "先吃点热乎的"),
+            streamingCandidate = StreamingCandidate(index = 1, key = "idea_1", tone = "顺接", text = "先吃点热乎的"),
             providerReady = true
         )
         assertEquals(FloatingIntent.RegenerateReply, resolveErrorRetryIntent(streamingResults))
