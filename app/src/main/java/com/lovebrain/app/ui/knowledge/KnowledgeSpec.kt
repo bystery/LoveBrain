@@ -7,7 +7,6 @@ import androidx.compose.ui.graphics.Shadow
 import androidx.compose.ui.graphics.lerp
 import androidx.compose.ui.text.TextStyle
 import androidx.compose.ui.text.font.FontWeight
-import androidx.compose.ui.unit.Density
 import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
@@ -18,7 +17,7 @@ import com.lovebrain.app.core.designsystem.PersonPalette
 /**
  * 知识库视觉规格单一事实源（尺寸与色槽集中管理）。
  *
- * 详情页采用纸色顶栏 + 177dp 圆角封面 + 无底板双图鉴 + 能量环并入名字块 + 4×2 头像轨道。
+ * 详情页采用纸色顶栏 + 最矮 177dp、随左栏内容长高的圆角封面 + 无底板双图鉴 + 能量环并入名字块 + 4×2 头像轨道。
  * 颜色只取 [LoveBrainPalette] 八色槽、[PersonPalette] 与 [KnowledgeInk] 的弱化墨色。压在照片与立绘上的遮罩墨色是
  * 中性深色、五主题恒定，按字面值保留。
  */
@@ -331,8 +330,6 @@ internal object KnowledgeSpec {
     val COVER_TOP: Dp = 10.dp
     /** `.coverblock{padding:10px 12px 0}`：封面卡左右内嵌 12px。 */
     val COVER_HORIZONTAL: Dp = 12.dp
-    /** `.cover-art{height:177px!important}`。 */
-    val COVER_HEIGHT: Dp = 177.dp
     /** `.cover-art{border-radius:14px!important;overflow:hidden}`。 */
     val COVER_RADIUS: Dp = 14.dp
     /** `.cover-art .artimg{inset:0 0 0 42%}`：立绘铺右侧区域，左缘羽化。 */
@@ -380,10 +377,13 @@ internal object KnowledgeSpec {
         dotGap = COVER_PHASE_DOT_GAP,
         dotAlpha = 1f
     )
-    /** `.cover-art .nameblock{left:16px;top:17px}`（最后一条 `05` 规则）。 */
+    /** `.cover-art .nameblock{left:16px}`：封面左栏的起边内边距，昵称左缘与首枚展牌图的左缘共用这条基准线。 */
     val NAMEBLOCK_START: Dp = 16.dp
     /** `.cover-art .nameblock{top:17px}`。 */
     val NAMEBLOCK_TOP: Dp = 17.dp
+    /** 封面左栏上下内边距（工程既有值：上 14 / 下 6）。 */
+    val NAMEBLOCK_VERTICAL_TOP: Dp = 14.dp
+    val NAMEBLOCK_VERTICAL_BOTTOM: Dp = 6.dp
     /**
      * `07` 终态 `.kb-name-with-ring{max-width:calc(100% - 100px)!important}`：名字块最宽到「封面宽 − 100dp」，
      * 给右上角阶段标让位。同文件里更早的 `min(65%,calc(100% - 112px))` 与 `05` 的 `65%` 都被它覆写了。
@@ -399,37 +399,26 @@ internal object KnowledgeSpec {
     val NAMEBLOCK_TRAIT_TOP: Dp = 5.dp
     /** `.nameblock{color:#fffaf6}`：封面白字固定暖白。 */
     val COVER_INK: Color = Color(0xFFFFFAF6)
-    /** 封面态展牌图高：`.cover-art .kb-in-cover .symbol svg{height:27px}`；图 + 两行字要钉进 177px 封面的左栏底部。 */
-    val COVER_SYMBOL_ART: Dp = 27.dp
-    /** 封面展牌与《我的》页同宽：两枚固定宽并排，不按剩余宽度拉伸。 */
-    val COVER_SYMBOL_WIDTH: Dp = 72.dp
-    /** 封面两枚展牌之间的间距，与《我的》页展牌行同款。 */
-    val COVER_SYMBOL_GAP: Dp = 8.dp
-    /** 封面展牌行距上方标签块（无标签时距元信息行），同《我的》页姓名块到展牌行的 7dp。 */
+    /**
+     * 封面态展牌图高：对齐《我的》页的 56dp 质感。原稿 `.cover-art .kb-in-cover .symbol svg{height:27px}` 把图钉在 27dp，
+     * 放进 72dp 槽里既发糊、左右又各空出约 22dp（首枚图的起边被推离昵称、两枚图之间被拉到约 53dp），已废。
+     */
+    val COVER_SYMBOL_ART: Dp = 56.dp
+    /**
+     * 封面展牌槽宽：贴起边时「槽宽 − 止边内边距」就是图的最大宽度。56dp × MBTI 最大宽高比（303/262 ≈ 1.157）≈ 64.8dp，
+     * 取 68 让横图 MBTI 顶满高度、竖图星座（约 0.85）按高度收窄，两枚图高度一致、起边对齐。
+     */
+    val COVER_SYMBOL_WIDTH: Dp = 68.dp
+    /** 封面两枚展牌之间的间距。贴起边后槽的止边只剩 3dp 内边距，图到图的净距 ≈ 13dp。 */
+    val COVER_SYMBOL_GAP: Dp = 10.dp
+    /** 封面展牌行距上方标签块（无标签时距元信息行）。 */
     val COVER_SYMBOLS_TOP: Dp = 7.dp
-    /** 封面 AI 标签最多折成两行（3 枚长标签在窄屏左栏内的上限）。 */
-    private const val COVER_TAG_ROWS: Float = 2f
 
     /**
-     * 封面的精确高度。封面躺在 `verticalScroll` 列里（高度上限无穷），必须用 `.height(本值)` 钉死；
-     * 只给下限的话，右侧立绘一解码完成就会按位图固有高度把封面撑到 500dp 上下。
-     *
-     * 基准是设计稿的 [COVER_HEIGHT]（177dp），1 倍字号下装得下左栏最坏情况（姓名 / 元信息 / 两行标签 / 满图展牌 / 内边距）。
-     * 系统大字号下左栏文字按 [Density.fontScale] 变高，封面增高同样的量——内边距、间距、展牌图不随字号变，
-     * 所以任何字号下封面都装得下内容。字号不超过 1 时恒为 [COVER_HEIGHT]，视觉密度不变。
-     *
-     * 文字按 1 倍字号量高再乘增量：`TextUnit.toDp()` 自身已经乘过 [Density.fontScale]，拿当前 density 量再乘就缩了两遍。
+     * 封面的高度下限：设计稿 `.cover-art{height:177px!important}`。实际高度由左栏内容决定（[KnowledgeDetailCover]），
+     * 内容不足 177dp 时补到 177dp 维持原视觉密度，内容多时按需长高——不裁切、不缩图、不留大块空白。
      */
-    fun coverHeight(density: Density): Dp {
-        val grown = (density.fontScale - 1f).coerceAtLeast(0f)
-        // sp 先换成 dp 再相加（与 [catalogArtHeight] 的用法一致）
-        val textHeight = with(Density(1f, 1f)) {
-            COVER_NAME.lineHeight.toDp() + COVER_TRAIT.lineHeight.toDp() +
-                TAG.lineHeight.toDp() * COVER_TAG_ROWS +
-                CatalogSymbolSpec.VALUE_STYLE.lineHeight.toDp() + CatalogSymbolSpec.SUBTITLE_STYLE.lineHeight.toDp()
-        }
-        return COVER_HEIGHT + textHeight * grown
-    }
+    val COVER_HEIGHT: Dp = 177.dp
     /** `07`：`.kb-name-with-ring{--kb-ring-size:60px}`。 */
     val RING_SIZE: Dp = 60.dp
     /** `07`：`--kb-ring-gap:16px`（名字块与能量环的间距）。 */
