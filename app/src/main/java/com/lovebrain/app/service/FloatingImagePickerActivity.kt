@@ -6,6 +6,7 @@ import android.graphics.Bitmap
 import android.graphics.BitmapFactory
 import android.graphics.Matrix
 import android.net.Uri
+import android.os.Build
 import android.os.Bundle
 import android.os.SystemClock
 import androidx.activity.ComponentActivity
@@ -20,6 +21,7 @@ import com.lovebrain.app.domain.port.PrivateMediaStorePort
 import com.lovebrain.app.util.L
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.CoroutineScope
+import kotlinx.coroutines.CoroutineStart
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.SupervisorJob
 import kotlinx.coroutines.cancel
@@ -36,7 +38,6 @@ import java.io.InputStream
 import java.nio.ByteBuffer
 import java.nio.ByteOrder
 import java.util.UUID
-import java.util.concurrent.ConcurrentHashMap
 import java.util.concurrent.atomic.AtomicBoolean
 
 /** 悬浮窗相册选图回传给 [FloatingService] 的单次结果。 */
@@ -206,7 +207,7 @@ class FloatingImagePickerActivity : ComponentActivity() {
 
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
-        overridePendingTransition(0, 0)
+        applyNoTransitionOverride(overrideType = Activity.OVERRIDE_TRANSITION_OPEN)
 
         val token = intent?.getStringExtra(EXTRA_REQUEST_TOKEN)?.trim()?.takeIf { it.isNotEmpty() }
         if (token == null || !callbackRegistry.hasPending(token)) {
@@ -226,7 +227,7 @@ class FloatingImagePickerActivity : ComponentActivity() {
         }
     }
 
-    override fun onResume() {
+    public override fun onResume() {
         super.onResume()
         val token = requestToken
         if (token == null || !callbackRegistry.hasPending(token)) {
@@ -236,16 +237,6 @@ class FloatingImagePickerActivity : ComponentActivity() {
         if (!pickerLaunched) {
             pickerLaunched = true
             launchSystemPhotoPicker()
-        }
-    }
-
-    override fun onStop() {
-        super.onStop()
-        // 接住所有系统版本与厂商 ROM 的返回键 / 取消手势（含 Android 13+ OnBackInvokedCallback）：
-        // 只有尚未拉起过相册（或相册从未回调）且不在后台拷贝中时，视为用户取消并立刻结束透明壳
-        if (pickerLaunched && !delivered.get()) {
-            deliverOnce(ImagePickerResult.Cancelled)
-            finishSilently()
         }
     }
 
@@ -274,7 +265,7 @@ class FloatingImagePickerActivity : ComponentActivity() {
         }
     }
 
-    private fun handlePickedUri(uri: Uri?) {
+    internal fun handlePickedUri(uri: Uri?) {
         if (uri == null) {
             L.w("image picker cancelled by user")
             deliverOnce(ImagePickerResult.Cancelled)
@@ -284,26 +275,7 @@ class FloatingImagePickerActivity : ComponentActivity() {
         val cacheDir = applicationContext.cacheDir
         activityScope.launch {
             val result = try {
-                val staged = withContext(Dispatchers.IO) {
-                    copyUriToCompressedCacheJpeg(
-                        context = applicationContext,
-                        uri = uri,
-                        cacheDir = cacheDir
-                    )
-                }
-                when (staged) {
-                    is PickerStagingResult.Success -> {
-                        L.w("image picker staged ok bytes=${staged.byteCount} size=${staged.width}x${staged.height}")
-                        ImagePickerResult.Selected(staged.file.absolutePath)
-                    }
-                    is PickerStagingResult.Failure -> {
-                        L.w("image picker stage failed: reason=${staged.reason}")
-                        ImagePickerResult.Failed(
-                            message = staged.userMessage,
-                            reason = staged.reason
-                        )
-                    }
-                }
+                stagePickedUri(applicationContext, uri, cacheDir)
             } catch (e: CancellationException) {
                 throw e
             } catch (e: SecurityException) {
@@ -319,14 +291,19 @@ class FloatingImagePickerActivity : ComponentActivity() {
                     reason = "copy_exception"
                 )
             }
-            if (delivered.compareAndSet(false, true)) {
-                callbackRegistry.deliver(requestToken, result)
-            } else {
-                // 竞态下若已被提前取消或销毁，立刻清理刚写出的临时文件避免缓存残留
-                if (result is ImagePickerResult.Selected) {
-                    runCatching { File(result.tempFilePath).delete() }
+            deliverStagedResult(
+                result = result,
+                tryDeliver = { pending ->
+                    if (delivered.compareAndSet(false, true)) {
+                        callbackRegistry.deliver(requestToken, pending)
+                    } else {
+                        false
+                    }
+                },
+                deleteTempFile = { path ->
+                    runCatching { File(path).delete() }
                 }
-            }
+            )
             finishSilently()
         }
     }
@@ -339,7 +316,16 @@ class FloatingImagePickerActivity : ComponentActivity() {
 
     private fun finishSilently() {
         finish()
-        overridePendingTransition(0, 0)
+        applyNoTransitionOverride(overrideType = Activity.OVERRIDE_TRANSITION_CLOSE)
+    }
+
+    @Suppress("DEPRECATION")
+    private fun applyNoTransitionOverride(overrideType: Int) {
+        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.UPSIDE_DOWN_CAKE) {
+            overrideActivityTransition(overrideType, 0, 0)
+        } else {
+            overridePendingTransition(0, 0)
+        }
     }
 
     companion object {
@@ -378,6 +364,57 @@ class FloatingImagePickerActivity : ComponentActivity() {
         )
 
         internal const val ACTION_PICK_IMAGE = "com.lovebrain.app.action.FLOATING_IMAGE_PICKER"
+
+        /**
+         * 压缩选图并生成单次结果；切至 [Dispatchers.IO] 前采用惰性启动，
+         * 便于纯 JVM 单测在不替换 [Dispatchers.IO] 的前提下精确同步 `onStop()` 等生命周期竞态。
+         */
+        internal suspend fun stagePickedUri(
+            context: Context,
+            uri: Uri,
+            cacheDir: File,
+            codec: PickerImageCodec = AndroidPickerImageCodec
+        ): ImagePickerResult {
+            val job = withContext(Dispatchers.IO, start = CoroutineStart.LAZY) {
+                copyUriToCompressedCacheJpeg(
+                    context = context,
+                    uri = uri,
+                    cacheDir = cacheDir,
+                    codec = codec
+                )
+            }
+            val staged = job.await()
+            return when (staged) {
+                is PickerStagingResult.Success -> {
+                    L.w("image picker staged ok bytes=${staged.byteCount} size=${staged.width}x${staged.height}")
+                    ImagePickerResult.Selected(staged.file.absolutePath)
+                }
+                is PickerStagingResult.Failure -> {
+                    L.w("image picker stage failed: reason=${staged.reason}")
+                    ImagePickerResult.Failed(
+                        message = staged.userMessage,
+                        reason = staged.reason
+                    )
+                }
+            }
+        }
+
+        /**
+         * 交付选图结果并在未成功交付时立即清理临时文件：
+         * - 只要 `tryDeliver` 返回 `false`（例如 Service 已销毁、token 已撤销，或竞态下已被销毁回收），
+         *   且结果为 [ImagePickerResult.Selected]，必须立即删除 `tempFilePath` 杜绝缓存残留。
+         */
+        internal fun deliverStagedResult(
+            result: ImagePickerResult,
+            tryDeliver: (ImagePickerResult) -> Boolean,
+            deleteTempFile: (String) -> Unit = { path -> runCatching { File(path).delete() } }
+        ): Boolean {
+            val deliveredToService = tryDeliver(result)
+            if (!deliveredToService && result is ImagePickerResult.Selected) {
+                deleteTempFile(result.tempFilePath)
+            }
+            return deliveredToService
+        }
 
         internal fun createLaunchIntentSpec(requestToken: String): LaunchIntentSpec {
             require(requestToken.isNotBlank()) { "requestToken must not be blank" }
@@ -682,7 +719,7 @@ class FloatingImagePickerActivity : ComponentActivity() {
                     ExifInterface.ORIENTATION_NORMAL -> 0
                     else -> fallback
                 }
-            } catch (_: Throwable) {
+            } catch (_: IOException) {
                 fallback
             }
         }

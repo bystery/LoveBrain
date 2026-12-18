@@ -124,13 +124,38 @@ class CopyCaptureService : AccessibilityService() {
             return true
         }
 
+        private fun isEditableInputNode(className: String?): Boolean {
+            val cn = className?.lowercase().orEmpty()
+            return cn.contains("edittext") || cn.contains("textfield")
+        }
+
+        /**
+         * 仅将明确的密码类 `inputType` 变体识别为密码输入，严禁把普通 `TYPE_CLASS_NUMBER` 当作密码框
+         * （否则微信发红包、转账、搜索等普通数字输入框会被 100% 误杀）。
+         */
+        private fun isPasswordInputType(inputType: Int): Boolean {
+            if (inputType == InputType.TYPE_NULL) return false
+            val inputClass = inputType and InputType.TYPE_MASK_CLASS
+            val variation = inputType and InputType.TYPE_MASK_VARIATION
+            return when (inputClass) {
+                InputType.TYPE_CLASS_NUMBER ->
+                    variation == InputType.TYPE_NUMBER_VARIATION_PASSWORD
+                InputType.TYPE_CLASS_TEXT ->
+                    variation == InputType.TYPE_TEXT_VARIATION_PASSWORD ||
+                        variation == InputType.TYPE_TEXT_VARIATION_WEB_PASSWORD ||
+                        variation == InputType.TYPE_TEXT_VARIATION_VISIBLE_PASSWORD
+                else -> false
+            }
+        }
+
         /**
          * 有界 BFS 检查活动窗口子树中是否存在密码或验证码输入节点。
-         * 仅读取 `isPassword`、`className`、`hintText` 与 `inputType`，绝不读取节点正文；
-         * 仅回收自身通过 `getChild(i)` 获取的子节点，不触碰系统持有的 [root]。
+         * 仅读取 `isPassword`、`className`、`hintText`、`contentDescription` 与 `inputType`，绝不读取节点正文；
+         * 仅在 API < 33 上回收自身通过 `getChild(i)` 获取的子节点，不触碰系统持有的 [root]。
          */
         internal fun credentialNodeFlagsIn(root: AccessibilityNodeInfo?): CredentialNodeFlags {
             if (root == null) return CredentialNodeFlags(hasPassword = false, hasVerificationCode = false)
+            val shouldRecycleChildren = Build.VERSION.SDK_INT < Build.VERSION_CODES.TIRAMISU
             val queue = ArrayDeque<AccessibilityNodeInfo>()
             queue.add(root)
             var visited = 0
@@ -141,11 +166,7 @@ class CopyCaptureService : AccessibilityService() {
                     try {
                         val inputType = node.inputType
                         val className = node.className?.toString()
-                        val isNumberInput = (inputType and InputType.TYPE_MASK_CLASS) == InputType.TYPE_CLASS_NUMBER
-                        val isPasswordInput = isNumberInput ||
-                            (inputType and InputType.TYPE_MASK_VARIATION) == InputType.TYPE_TEXT_VARIATION_PASSWORD ||
-                            (inputType and InputType.TYPE_MASK_VARIATION) == InputType.TYPE_TEXT_VARIATION_WEB_PASSWORD ||
-                            (inputType and InputType.TYPE_MASK_VARIATION) == InputType.TYPE_TEXT_VARIATION_VISIBLE_PASSWORD
+                        val isPasswordInput = isPasswordInputType(inputType)
                         if (CapturePolicy.looksLikeCredentialNode(
                                 className = className,
                                 isPassword = node.isPassword,
@@ -154,11 +175,21 @@ class CopyCaptureService : AccessibilityService() {
                         ) {
                             return CredentialNodeFlags(hasPassword = true, hasVerificationCode = false)
                         }
-                        if (CapturePolicy.looksLikeVerificationCodeHint(
-                                className = className,
-                                hintText = node.hintText?.toString(),
-                                isNumberInput = isNumberInput
-                            )
+                        val rawHint = if (isEditableInputNode(className)) {
+                            node.hintText?.toString()
+                        } else {
+                            null
+                        }
+                        val hintCandidates = listOfNotNull(
+                            rawHint,
+                            node.contentDescription?.toString()
+                        )
+                        if (hintCandidates.any { hint ->
+                                CapturePolicy.looksLikeVerificationCodeHint(
+                                    className = className,
+                                    hintText = hint
+                                )
+                            }
                         ) {
                             return CredentialNodeFlags(hasPassword = false, hasVerificationCode = true)
                         }
@@ -166,14 +197,14 @@ class CopyCaptureService : AccessibilityService() {
                             node.getChild(i)?.let { queue.add(it) }
                         }
                     } finally {
-                        if (node !== root) node.recycle()
+                        if (shouldRecycleChildren && node !== root) node.recycle()
                     }
                 }
                 return CredentialNodeFlags(hasPassword = false, hasVerificationCode = false)
             } finally {
                 while (queue.isNotEmpty()) {
                     val node = queue.removeFirst()
-                    if (node !== root) node.recycle()
+                    if (shouldRecycleChildren && node !== root) node.recycle()
                 }
             }
         }
@@ -425,7 +456,9 @@ class CopyCaptureService : AccessibilityService() {
             )
             (finalDecision as? CapturePolicy.Decision.Deny)?.reason
         } finally {
-            root.recycle()
+            if (Build.VERSION.SDK_INT < Build.VERSION_CODES.TIRAMISU) {
+                root.recycle()
+            }
         }
     }
 
@@ -496,22 +529,6 @@ class CopyCaptureService : AccessibilityService() {
         windowType == AccessibilityWindowInfo.TYPE_INPUT_METHOD ||
             windowType == AccessibilityWindowInfo.TYPE_ACCESSIBILITY_OVERLAY
 
-    internal fun findActiveWindowPackage(): String? {
-        val window = findActiveApplicationWindow() ?: return null
-        return try {
-            val root = window.root ?: return null
-            try {
-                root.packageName?.toString()?.trim()?.takeIf { it.isNotEmpty() }
-            } finally {
-                root.recycle()
-            }
-        } catch (_: Exception) {
-            null
-        } finally {
-            window.recycle()
-        }
-    }
-
     private suspend fun takeScreenshotViaOsApi(startMs: Long): RawScreenshotOutcome {
         if (Build.VERSION.SDK_INT < CapturePolicy.MIN_SCREENSHOT_API) {
             return RawScreenshotOutcome.Error(
@@ -523,9 +540,9 @@ class CopyCaptureService : AccessibilityService() {
         val callbackResult: OsScreenshotCallbackResult = withTimeoutOrNull(remainingBudgetMs) {
             suspendCancellableCoroutine<OsScreenshotCallbackResult> { cont ->
                 val callback = object : TakeScreenshotCallback {
-                    override fun onSuccess(screenshot: ScreenshotResult) {
-                        val buffer = screenshot.hardwareBuffer
-                        val colorSpace = screenshot.colorSpace
+                    override fun onSuccess(result: ScreenshotResult) {
+                        val buffer = result.hardwareBuffer
+                        val colorSpace = result.colorSpace
                         // 超时或外部取消竞态下若 onSuccess 仍送达，交由同一次恢复的 onCancellation 统一关闭避免双关
                         cont.resume(
                             OsScreenshotCallbackResult.Captured(buffer, colorSpace)
@@ -534,11 +551,11 @@ class CopyCaptureService : AccessibilityService() {
                         }
                     }
 
-                    override fun onFailure(errorCode: Int) {
-                        val reason = mapScreenshotErrorCodeToReason(errorCode)
+                    override fun onFailure(error: Int) {
+                        val reason = mapScreenshotErrorCodeToReason(error)
                         val result = OsScreenshotCallbackResult.Error(
                             reason = reason,
-                            userMessage = mapScreenshotErrorCodeToMessage(errorCode, reason)
+                            userMessage = mapScreenshotErrorCodeToMessage(error, reason)
                         )
                         if (cont.isActive) {
                             cont.resume(result) { _ -> }
@@ -719,7 +736,7 @@ class CopyCaptureService : AccessibilityService() {
         else -> CapturePolicy.REASON_CAPTURE_FAILED
     }
 
-    private fun mapScreenshotErrorCodeToMessage(errorCode: Int, reason: String): String = when (errorCode) {
+    private fun mapScreenshotErrorCodeToMessage(error: Int, reason: String): String = when (error) {
         ERROR_TAKE_SCREENSHOT_SECURE_WINDOW ->
             CapturePolicy.denyReasonToUserMessage(CapturePolicy.REASON_SECURE_WINDOW)
         ERROR_TAKE_SCREENSHOT_INTERVAL_TIME_SHORT ->

@@ -123,16 +123,23 @@ class CapturePolicyTest {
     }
 
     @Test
-    fun `credential and verification-code detection keys off flags and hints not body text`() {
+    fun `credential and verification-code detection keys off password variants and explicit hints without blocking normal number inputs`() {
         assertFalse(CapturePolicy.looksLikeCredentialNode("android.widget.TextView", false, false))
         assertTrue(CapturePolicy.looksLikeCredentialNode("android.widget.EditText", false, true))
         assertTrue(CapturePolicy.looksLikeCredentialNode("android.widget.EditText", true, false))
 
+        // 普通数字输入框（如微信发红包/转账/搜索数字 EditText）即使无 hint 或为普通提示，也必须放行
+        assertFalse(CapturePolicy.looksLikeVerificationCodeHint("android.widget.EditText", null, isNumberInput = true))
+        assertFalse(CapturePolicy.looksLikeVerificationCodeHint("android.widget.EditText", "", isNumberInput = true))
+        assertFalse(CapturePolicy.looksLikeVerificationCodeHint("android.widget.EditText", "输入金额", isNumberInput = true))
         assertFalse(CapturePolicy.looksLikeVerificationCodeHint("android.widget.EditText", "输入消息", false))
+        // 独立词 otp 边界匹配：避免误伤 photo / proto 等普通词
+        assertFalse(CapturePolicy.looksLikeVerificationCodeHint("android.widget.EditText", "photo caption", false))
+        // 明确命中验证码 hint 或独立词 otp 时准确拦截
         assertTrue(CapturePolicy.looksLikeVerificationCodeHint("android.widget.EditText", "请输入验证码", false))
+        assertTrue(CapturePolicy.looksLikeVerificationCodeHint("android.widget.EditText", "请输入6位验证码", isNumberInput = true))
         assertTrue(CapturePolicy.looksLikeVerificationCodeHint("android.widget.EditText", "Enter OTP", false))
         assertTrue(CapturePolicy.looksLikeVerificationCodeHint("android.widget.EditText", "Verification code", false))
-        assertTrue(CapturePolicy.looksLikeVerificationCodeHint("android.widget.EditText", null, isNumberInput = true))
         assertFalse(CapturePolicy.looksLikeVerificationCodeHint("android.widget.TextView", null, isNumberInput = true))
     }
 
@@ -302,5 +309,99 @@ class CapturePolicyTest {
         assertFalse(serviceSrc.contains("onAnyPreferenceChanged"))
         assertFalse(serviceSrc.contains("registerReceiver"))
         assertFalse(serviceSrc.contains("captureAllowedPackages"))
+    }
+
+    @Test
+    fun `copy capture credential scan allows normal numeric EditText and blocks numeric password and verification code hints`() {
+        val mainDir = File("src/main")
+            .takeIf { it.isDirectory }
+            ?: File("app/src/main")
+        val serviceFile = File(mainDir, "java/com/lovebrain/app/service/CopyCaptureService.kt")
+        assertTrue("找不到 CopyCaptureService.kt：$serviceFile", serviceFile.isFile)
+        val serviceSrc = serviceFile.readText(Charsets.UTF_8)
+        assertFalse("已删除的零调用死函数 findActiveWindowPackage 不得残留", serviceSrc.contains("findActiveWindowPackage"))
+        assertTrue(
+            "密码判定必须识别 TYPE_NUMBER_VARIATION_PASSWORD",
+            serviceSrc.contains("InputType.TYPE_NUMBER_VARIATION_PASSWORD")
+        )
+        assertFalse(
+            "严禁将普通 TYPE_CLASS_NUMBER 无条件当作密码或验证码拦截",
+            Regex("""isPasswordInput\s*=\s*isNumberInput""").containsMatchIn(serviceSrc)
+        )
+
+        // 通过反射直接验证 CopyCaptureService.isPasswordInputType(int) 的真实字节码裁决逻辑
+        val companionClass = Class.forName("com.lovebrain.app.service.CopyCaptureService\$Companion")
+        val companionInstance = companionClass.getField("INSTANCE").get(null)
+        val isPasswordInputType = companionClass.getDeclaredMethod("isPasswordInputType", Int::class.javaPrimitiveType)
+        isPasswordInputType.isAccessible = true
+        fun checkPwd(inputType: Int): Boolean = isPasswordInputType.invoke(companionInstance, inputType) as Boolean
+
+        // Android InputType 位常量
+        val typeNull = 0
+        val typeClassNumber = 0x00000002
+        val typeClassText = 0x00000001
+        val typeClassPhone = 0x00000003
+        val numberVariationPassword = 0x00000010
+        val textVariationPassword = 0x00000080
+        val textVariationVisiblePassword = 0x00000090
+        val textVariationWebPassword = 0x000000e0
+
+        // 普通 EditText 文本/聊天框与普通数字输入框（发红包/转账/搜索/电话）必须放行
+        assertFalse(checkPwd(typeNull))
+        assertFalse(checkPwd(typeClassText))
+        assertFalse(checkPwd(typeClassNumber))
+        assertFalse(checkPwd(typeClassPhone))
+
+        // 四类密码 inputType 变体必须准确拦截
+        assertTrue(checkPwd(typeClassNumber or numberVariationPassword))
+        assertTrue(checkPwd(typeClassText or textVariationPassword))
+        assertTrue(checkPwd(typeClassText or textVariationVisiblePassword))
+        assertTrue(checkPwd(typeClassText or textVariationWebPassword))
+
+        // 结合 CapturePolicy.looksLikeCredentialNode 验证完整节点判定
+        assertFalse(
+            CapturePolicy.looksLikeCredentialNode(
+                className = "android.widget.EditText",
+                isPassword = false,
+                textHintsPasswordInputType = checkPwd(typeClassNumber)
+            )
+        )
+        assertTrue(
+            CapturePolicy.looksLikeCredentialNode(
+                className = "android.widget.EditText",
+                isPassword = false,
+                textHintsPasswordInputType = checkPwd(typeClassNumber or numberVariationPassword)
+            )
+        )
+        assertTrue(
+            CapturePolicy.looksLikeCredentialNode(
+                className = "android.widget.EditText",
+                isPassword = false,
+                textHintsPasswordInputType = checkPwd(typeClassText or textVariationPassword)
+            )
+        )
+
+        // 验证码输入框仅在 hint 明确命中时拦截
+        assertFalse(
+            CapturePolicy.looksLikeVerificationCodeHint(
+                className = "android.widget.EditText",
+                hintText = "输入金额",
+                isNumberInput = true
+            )
+        )
+        assertTrue(
+            CapturePolicy.looksLikeVerificationCodeHint(
+                className = "android.widget.EditText",
+                hintText = "请输入短信验证码",
+                isNumberInput = true
+            )
+        )
+        assertTrue(
+            CapturePolicy.looksLikeVerificationCodeHint(
+                className = "android.widget.EditText",
+                hintText = "Enter OTP",
+                isNumberInput = true
+            )
+        )
     }
 }

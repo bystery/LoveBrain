@@ -140,7 +140,7 @@ object CapturePolicy {
 
     /**
      * 判定节点是否为疑似密码输入节点。
-     * 仅依赖 `isPassword`、`className` 与输入类型标志，绝不读取节点正文。
+     * 仅依赖 `isPassword`、`className` 与密码类 `inputType` 变体标志，绝不读取节点正文。
      */
     fun looksLikeCredentialNode(
         className: String?,
@@ -155,22 +155,18 @@ object CapturePolicy {
 
     /**
      * 判定节点是否为疑似验证码输入节点。
-     * 仅检查 `hintText` 与数字输入类型，绝不读取用户已输入的正文。
+     * 仅当 `hintText` 明确命中验证码关键词或独立词 `otp` 时返回 true，绝不读取用户已输入正文，
+     * 也不凭普通数字输入类型（如发红包、转账、搜索数字框）误杀。
      */
     fun looksLikeVerificationCodeHint(
         className: String?,
         hintText: String?,
-        isNumberInput: Boolean
+        isNumberInput: Boolean = false
     ): Boolean {
         val hint = hintText?.trim()?.lowercase().orEmpty()
-        if (hint.isNotEmpty() &&
-            (VERIFICATION_CODE_HINTS.any { hint.contains(it) } || ENGLISH_OTP_HINT.containsMatchIn(hint))
-        ) {
-            return true
-        }
-        if (!isNumberInput) return false
-        val cn = className?.lowercase().orEmpty()
-        return cn.contains("edittext") || cn.contains("textfield")
+        if (hint.isEmpty()) return false
+        return VERIFICATION_CODE_HINTS.any { hint.contains(it) } ||
+            ENGLISH_OTP_HINT.containsMatchIn(hint)
     }
 
     /**
