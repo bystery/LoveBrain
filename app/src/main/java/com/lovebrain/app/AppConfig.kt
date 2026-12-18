@@ -6,7 +6,6 @@ package com.lovebrain.app
 object AppConfig {
 
     // ═══ 网络 ═══
-    const val API_BASE_URL = "https://api.deepseek.com/v1"
     const val CONNECT_TIMEOUT_SEC = 15L
     const val READ_TIMEOUT_SEC = 60L
     const val STREAM_READ_TIMEOUT_SEC = 120L

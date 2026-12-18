@@ -16,14 +16,9 @@ import com.lovebrain.app.model.PersonSummary
 import com.lovebrain.app.model.PromptTask
 import com.lovebrain.app.model.RecentStatus
 import com.lovebrain.app.model.RelationshipInsight
-import com.lovebrain.app.model.ReplyCandidate
 import com.lovebrain.app.model.SupplementItem
 import com.lovebrain.app.model.SupplementKind
-import kotlinx.serialization.json.Json
 import kotlinx.serialization.json.buildJsonObject
-import kotlinx.serialization.json.jsonArray
-import kotlinx.serialization.json.jsonObject
-import kotlinx.serialization.json.jsonPrimitive
 import kotlinx.serialization.json.put
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
@@ -183,7 +178,7 @@ class PromptComposerTest {
         assertEquals("灵感回复第13句", parsed13.last().text)
 
         val ideas15 = (1..15).map { i -> "方向$i" to "十五条灵感第${i}句" }
-        val parsed15 = composer.parseAndFlattenReplyCandidates(
+        val parsed15 = composer.parseAndFlattenReply(
             rawJson = replyJsonOf(recommended = "十五条推荐", ideas = ideas15),
             generationId = GenerationId("gen_15"),
             personId = PersonId("p_1"),

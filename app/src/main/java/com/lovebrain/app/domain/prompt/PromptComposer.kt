@@ -337,20 +337,6 @@ class PromptComposer(
         return result
     }
 
-    fun parseAndFlattenReplyCandidates(
-        rawJson: String,
-        generationId: GenerationId,
-        personId: PersonId,
-        createdAtMillis: Long,
-        streamed: List<ReplyCandidate> = emptyList()
-    ): List<ReplyCandidate> = parseAndFlattenReply(
-        rawJson = rawJson,
-        generationId = generationId,
-        personId = personId,
-        createdAtMillis = createdAtMillis,
-        streamed = streamed
-    )
-
     fun replyCandidate(
         index: Int,
         key: String,

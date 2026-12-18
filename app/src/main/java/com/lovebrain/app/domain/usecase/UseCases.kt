@@ -69,6 +69,18 @@ private fun logParseFailure(task: String, raw: String, e: Exception) {
     L.w("parse failed task=$task cause=${e.javaClass.simpleName} rawLen=${raw.length}")
 }
 
+private fun ReplyFailureKind.logTag(): String = when (this) {
+    is ReplyFailureKind.Unknown -> "Unknown"
+    else -> javaClass.simpleName
+}
+
+/** 后台/非流式 AI 任务失败的脱敏元日志：只记任务名、失败分类与异常类名，正文、错误文案与用户输入一律不落日志 */
+private fun logTaskFailure(task: String, kind: ReplyFailureKind? = null, cause: Throwable? = null) {
+    val kindTag = kind?.logTag() ?: cause?.javaClass?.simpleName ?: "none"
+    val causeTag = cause?.javaClass?.simpleName ?: "none"
+    L.w("task failed task=$task kind=$kindTag cause=$causeTag")
+}
+
 /**
  * 一轮流式收集的完整结果。Why 非空哨兵：[withTimeoutOrNull] 用 null 表示超时，
  * 块内必须交出一个永不为 null 的值，"超时"与"流正常结束"才分得开。
@@ -132,9 +144,11 @@ private suspend fun <T> executeRawAiTask(
         throw e
     } catch (e: Exception) {
         val failure = ProviderFailure.fromThrowable(e)
+        logTaskFailure(task, failure.kind, e)
         return RawAiTaskOutcome.Failure(failure.message, failure.kind)
     }
     if (raw == null) {
+        logTaskFailure(task, ReplyFailureKind.Timeout)
         return RawAiTaskOutcome.Failure(ReplyFailureKind.Timeout.userMessage, ReplyFailureKind.Timeout)
     }
     val now = clock.epochMs()
@@ -152,12 +166,15 @@ private suspend fun <T> executeRawAiTask(
         currency = raw.usage.currency,
         firstTokenMillis = if (trackElapsedAsFirstToken) (now - startedMs).coerceAtLeast(0L) else null
     )
-    suspend fun fail(failure: ProviderFailure): RawAiTaskOutcome.Failure {
+    suspend fun fail(failure: ProviderFailure, cause: Throwable? = null): RawAiTaskOutcome.Failure {
         if (raw.usage != null) {
             val recorded = usageRepository.record(usage)
             if (recorded is CommitResult.Failure) {
                 return RawAiTaskOutcome.Failure(recorded.message, ReplyFailureKind.Storage)
             }
+        }
+        if (task != "04_bg_facts" && task != "05_bg_profile") {
+            logTaskFailure(task, failure.kind, cause)
         }
         return RawAiTaskOutcome.Failure(failure.message, failure.kind)
     }
@@ -169,7 +186,7 @@ private suspend fun <T> executeRawAiTask(
         !raw.isSuccess || raw.isTruncatedByTokenLimit -> ProviderFailure(ReplyFailureKind.Parse)
         else -> null
     }
-    if (failure != null) return fail(failure)
+    if (failure != null) return fail(failure, raw.error)
     val parsed = try {
         parse(raw.content, now)
     } catch (e: CancellationException) {
@@ -330,7 +347,6 @@ class GenerateReplyUseCase(
                         is StreamEvent.Chunk -> {
                             if (firstTokenMs == null) firstTokenMs = (clock.epochMs() - startedMs).coerceAtLeast(0L)
                             if (invalidChunk == null) {
-                                val firstNewCard = streamed.size
                                 val closedInChunk = mutableListOf<ReplyCandidate>()
                                 try {
                                     parser.feed(
@@ -517,7 +533,6 @@ class ParseVisionUseCase(
             )
         }
 
-        val startedMs = clock.epochMs()
         val raw = try {
             withTimeoutOrNull(config.generateTimeoutMs) {
                 gateway.generateRawWithMetadata(
@@ -743,6 +758,11 @@ class BackgroundKnowledgeCoordinator(
     private val clock: Clock,
     private val usageRepository: UsageRepository
 ) {
+    private data class BgStepOutcome(
+        val result: CommitResult,
+        val failureKind: ReplyFailureKind? = null
+    )
+
     private val personLocks = ConcurrentHashMap<String, Mutex>()
 
     private fun lockFor(personId: PersonId): Mutex =
@@ -757,21 +777,25 @@ class BackgroundKnowledgeCoordinator(
                 val shouldRunProfile = profile.pendingRoundCount >= PromptComposer.BG_PROFILE_INTERVAL_ROUNDS
                 val profileUpdated = shouldRunProfile && runBgProfileLocked(personId, profile).isSuccessLogged("05_bg_profile")
                 if (factsUpdated || profileUpdated) {
-                    refreshGuide(personId).isSuccessLogged("03_guide")
+                    if (refreshGuide(personId) is CommitResult.Failure) {
+                        L.w("bg task failed task=03_guide kind=CommitFailure")
+                    }
                 }
             }
         } catch (e: CancellationException) {
             throw e
         } catch (e: Exception) {
-            L.w("bg task failed task=coordinator cause=${e.javaClass.simpleName}")
+            logTaskFailure("coordinator", cause = e)
         }
     }
 
-    private fun CommitResult.isSuccessLogged(task: String): Boolean {
-        if (this is CommitResult.Failure) {
-            L.w("bg task failed task=$task")
+    private fun BgStepOutcome.isSuccessLogged(task: String): Boolean {
+        if (result is CommitResult.Failure) {
+            val kindTag = failureKind?.logTag() ?: "CommitFailure"
+            L.w("bg task failed task=$task kind=$kindTag")
+            return false
         }
-        return this is CommitResult.Success
+        return true
     }
 
     private suspend fun runPendingFacts(personId: PersonId, forceFacts: Boolean): Boolean {
@@ -789,10 +813,14 @@ class BackgroundKnowledgeCoordinator(
         return updated
     }
 
-    private suspend fun runBgFactsLocked(personId: PersonId, input: FactsInput): CommitResult {
+    private suspend fun runBgFactsLocked(personId: PersonId, input: FactsInput): BgStepOutcome {
         val config = gateway.snapshotProviderConfig()
-            ?: return CommitResult.Failure(ReplyFailureKind.ProviderMissing.userMessage)
-        val detail = knowledge.getDetail(personId) ?: return CommitResult.Failure("人物不存在")
+            ?: return BgStepOutcome(
+                CommitResult.Failure(ReplyFailureKind.ProviderMissing.userMessage),
+                ReplyFailureKind.ProviderMissing
+            )
+        val detail = knowledge.getDetail(personId)
+            ?: return BgStepOutcome(CommitResult.Failure("人物不存在"), ReplyFailureKind.Parse)
         val payload = try {
             promptComposer.buildBgFactsPayload(
                 newEvents = input.events,
@@ -804,7 +832,10 @@ class BackgroundKnowledgeCoordinator(
                 existingRecent = detail.recent?.let { "${it.title}：${it.description.take(500)}" }.orEmpty()
             )
         } catch (e: PromptAssetMissingException) {
-            return CommitResult.Failure(ReplyFailureKind.PromptRead.userMessage)
+            return BgStepOutcome(
+                CommitResult.Failure(ReplyFailureKind.PromptRead.userMessage),
+                ReplyFailureKind.PromptRead
+            )
         }
 
         return when (
@@ -825,17 +856,23 @@ class BackgroundKnowledgeCoordinator(
                 promptComposer.parseBgFacts(content)
             }
         ) {
-            is RawAiTaskOutcome.Failure -> CommitResult.Failure(outcome.message)
-            is RawAiTaskOutcome.Success -> knowledge.applyBgFactsResult(personId, outcome.value, input, outcome.usage)
+            is RawAiTaskOutcome.Failure -> BgStepOutcome(CommitResult.Failure(outcome.message), outcome.kind)
+            is RawAiTaskOutcome.Success -> BgStepOutcome(
+                knowledge.applyBgFactsResult(personId, outcome.value, input, outcome.usage)
+            )
         }
     }
 
-    private suspend fun runBgProfileLocked(personId: PersonId, input: ProfileInput): CommitResult {
+    private suspend fun runBgProfileLocked(personId: PersonId, input: ProfileInput): BgStepOutcome {
         val config = gateway.snapshotProviderConfig()
-            ?: return CommitResult.Failure(ReplyFailureKind.ProviderMissing.userMessage)
-        val detail = knowledge.getDetail(personId) ?: return CommitResult.Failure("人物不存在")
+            ?: return BgStepOutcome(
+                CommitResult.Failure(ReplyFailureKind.ProviderMissing.userMessage),
+                ReplyFailureKind.ProviderMissing
+            )
+        val detail = knowledge.getDetail(personId)
+            ?: return BgStepOutcome(CommitResult.Failure("人物不存在"), ReplyFailureKind.Parse)
         val latestRoundId = input.latestRoundId
-            ?: return CommitResult.Failure("有待处理的画像轮次，但没有归档游标")
+            ?: return BgStepOutcome(CommitResult.Failure("有待处理的画像轮次，但没有归档游标"), ReplyFailureKind.Parse)
 
         // 与前台 <profile> 同源：过滤已取消、取最新 N 条并带状态词，否则已取消的约定会被当成既成事实去评估信任维
         val memories = PromptComposer.activeMemories(detail.memories, PromptComposer.BG_PROFILE_MEMORY_LIMIT)
@@ -869,7 +906,10 @@ class BackgroundKnowledgeCoordinator(
                 oldRelation = oldRelation
             )
         } catch (e: PromptAssetMissingException) {
-            return CommitResult.Failure(ReplyFailureKind.PromptRead.userMessage)
+            return BgStepOutcome(
+                CommitResult.Failure(ReplyFailureKind.PromptRead.userMessage),
+                ReplyFailureKind.PromptRead
+            )
         }
 
         return when (
@@ -890,9 +930,10 @@ class BackgroundKnowledgeCoordinator(
                 promptComposer.parseBgProfile(content)
             }
         ) {
-            is RawAiTaskOutcome.Failure -> CommitResult.Failure(outcome.message)
-            is RawAiTaskOutcome.Success ->
+            is RawAiTaskOutcome.Failure -> BgStepOutcome(CommitResult.Failure(outcome.message), outcome.kind)
+            is RawAiTaskOutcome.Success -> BgStepOutcome(
                 knowledge.applyBgProfileResult(personId, outcome.value, latestRoundId, outcome.usage, input.cursorAtRead)
+            )
         }
     }
 }

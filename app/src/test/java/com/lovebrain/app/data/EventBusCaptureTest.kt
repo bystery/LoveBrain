@@ -43,7 +43,6 @@ class EventBusCaptureTest {
         override var accessibilityDisclosureVersion: Int
             get() = disclosureVersion
             set(value) { disclosureVersion = value }
-        override var captureAllowedPackages: Set<String> = emptySet()
         override var inspirationCurrentId: String? = null
         override var inspirationSavedIds: Set<String> = emptySet()
         override var v15MigrationCompleted: Boolean = false
@@ -55,7 +54,6 @@ class EventBusCaptureTest {
         override fun getWorkerApiKey(ticketId: String): String? = null
         override fun saveWorkerApiKey(ticketId: String, apiKey: String) = Unit
         override fun deleteWorkerApiKey(ticketId: String) = Unit
-        override fun onAnyPreferenceChanged(listener: () -> Unit): () -> Unit = {}
     }
 
     @Test

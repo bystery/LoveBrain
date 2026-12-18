@@ -28,7 +28,7 @@ const val PORTABLE_VERSION: Int = 1
 const val LEGACY_ARCHIVE_VERSION: Int = 2
 const val ARCHIVE_VERSION: Int = 3
 
-/** 聊天图片摘要的存储与备份校验上限（字符数），与 Room 层及 PromptComposer.IMAGE_SUMMARY_LIMIT 同口径。 */
+/** 聊天图片摘要的存储与备份校验上限（字符数），与 Room 层 `RoomKnowledgeRepository.CHAT_MEDIA_SUMMARY_LIMIT` 同口径。 */
 const val CHAT_MEDIA_SUMMARY_LIMIT: Int = 2000
 
 /**

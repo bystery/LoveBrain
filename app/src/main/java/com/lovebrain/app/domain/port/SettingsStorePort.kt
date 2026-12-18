@@ -31,10 +31,9 @@ interface SettingsStorePort {
     // 悬浮窗设置页独立持续意图
     var persistentIntention: PersistentIntention
 
-    // 无障碍消息捕获设置（默认 fail-closed）
+    // 按需截屏捕获授权状态（默认 fail-closed）
     var captureEnabled: Boolean
     var accessibilityDisclosureVersion: Int
-    var captureAllowedPackages: Set<String>
 
     // 引导/灵感状态
     var inspirationCurrentId: String?
@@ -54,7 +53,4 @@ interface SettingsStorePort {
     fun getWorkerApiKey(ticketId: String): String?
     fun saveWorkerApiKey(ticketId: String, apiKey: String)
     fun deleteWorkerApiKey(ticketId: String)
-
-    /** 监听底层偏好变更（返回取消订阅句柄，供 CopyCaptureService 同步 packageNames） */
-    fun onAnyPreferenceChanged(listener: () -> Unit): () -> Unit
 }

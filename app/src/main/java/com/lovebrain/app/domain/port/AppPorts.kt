@@ -101,7 +101,6 @@ interface AssistantServicePort {
 /** 无障碍捕获运行时诊断与控制端口 */
 interface CaptureRuntimePort {
     fun diagnostics(): CaptureRuntimeDiagnostics
-    fun discardPendingCapture()
     fun supportsScreenshotCapture(): Boolean = true
     fun sdkInt(): Int = 34
 }

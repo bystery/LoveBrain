@@ -49,7 +49,7 @@ object AssetRegistry {
             ROLE_AVATAR_PATHS +
             THEME_IMAGE_PATHS
 
-    /** 全仓必需资产（10 份 Prompt/Schema + 65 张图片 = 75 份） */
+    /** 全仓必需资产（6 套 Prompt + 5 份 Schema + 65 张图片 = 76 份） */
     val ALL_REQUIRED: List<String> = PROMPT_PATHS + SCHEMA_PATHS + IMAGE_PATHS
 
     fun roleAvatarPath(index: Int): String =
