@@ -35,7 +35,9 @@ class ForegroundOperationCoordinator(
         val requestId: String
     )
 
-    private inner class Record(val lease: Lease, val job: Job)
+    private inner class Record(val lease: Lease, val job: Job) {
+        var stopped: Boolean = false
+    }
 
     private val lock = ReentrantLock()
     private val records = LinkedHashMap<String, Record>()
@@ -51,12 +53,22 @@ class ForegroundOperationCoordinator(
 
     private fun canAcceptLocked(type: OperationType): Boolean {
         val blocked = mutuallyExclusiveWith.getValue(type)
-        return records.values.none { it.lease.type in blocked }
+        return records.values.none { !it.stopped && it.lease.type in blocked }
     }
 
     private fun publishLocked() {
         _activeOperations.value = records.values.map {
             ActiveOperation(it.lease.type, it.lease.operationId, it.lease.requestId)
+        }
+    }
+
+    private fun detachRecordLocked(record: Record) {
+        if (records[record.lease.operationId] === record) {
+            records.remove(record.lease.operationId)
+            if (record.lease.requestId.isNotBlank() && leaseByRequestId[record.lease.requestId] === record.lease) {
+                leaseByRequestId.remove(record.lease.requestId)
+            }
+            publishLocked()
         }
     }
 
@@ -67,12 +79,13 @@ class ForegroundOperationCoordinator(
     ): Lease? {
         val lease = Lease(UUID.randomUUID().toString(), type, requestId)
         val job = scope.launch(start = CoroutineStart.LAZY) { body(lease) }
+        val record = Record(lease, job)
 
         val accepted = lock.withLock {
             if (!canAcceptLocked(type)) {
                 null
             } else {
-                records[lease.operationId] = Record(lease, job)
+                records[lease.operationId] = record
                 if (requestId.isNotBlank()) leaseByRequestId.putIfAbsent(requestId, lease)
                 publishLocked()
                 lease
@@ -86,12 +99,7 @@ class ForegroundOperationCoordinator(
 
         job.invokeOnCompletion {
             lock.withLock {
-                if (records.remove(lease.operationId) != null) {
-                    if (lease.requestId.isNotBlank() && leaseByRequestId[lease.requestId] == lease) {
-                        leaseByRequestId.remove(lease.requestId)
-                    }
-                    publishLocked()
-                }
+                detachRecordLocked(record)
             }
         }
         job.start()
@@ -100,13 +108,9 @@ class ForegroundOperationCoordinator(
 
     fun stop(lease: Lease): Boolean {
         val record = lock.withLock {
-            val found = records.remove(lease.operationId)
-            if (found != null) {
-                if (found.lease.requestId.isNotBlank() && leaseByRequestId[found.lease.requestId] == found.lease) {
-                    leaseByRequestId.remove(found.lease.requestId)
-                }
-                publishLocked()
-            }
+            val found = records[lease.operationId]?.takeIf { it.lease == lease } ?: return@withLock null
+            detachRecordLocked(found)
+            found.stopped = true
             found
         } ?: return false
         record.job.cancel()
@@ -115,14 +119,9 @@ class ForegroundOperationCoordinator(
 
     fun stopCurrent(type: OperationType): Boolean {
         val record = lock.withLock {
-            val found = records.values.lastOrNull { it.lease.type == type }
-            if (found != null) {
-                records.remove(found.lease.operationId)
-                if (found.lease.requestId.isNotBlank() && leaseByRequestId[found.lease.requestId] == found.lease) {
-                    leaseByRequestId.remove(found.lease.requestId)
-                }
-                publishLocked()
-            }
+            val found = records.values.lastOrNull { it.lease.type == type } ?: return@withLock null
+            detachRecordLocked(found)
+            found.stopped = true
             found
         } ?: return false
         record.job.cancel()
@@ -130,7 +129,7 @@ class ForegroundOperationCoordinator(
     }
 
     fun isCurrent(lease: Lease): Boolean = lock.withLock {
-        records[lease.operationId]?.let { it.lease.requestId == lease.requestId } == true
+        records[lease.operationId]?.let { it.lease == lease } == true
     }
 
     fun current(type: OperationType): ActiveOperation? = lock.withLock {

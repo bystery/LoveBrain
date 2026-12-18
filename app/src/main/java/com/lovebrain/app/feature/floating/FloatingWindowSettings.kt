@@ -4,7 +4,6 @@ import com.lovebrain.app.BubbleSizeTier
 import com.lovebrain.app.PanelBackdropOpacity
 import com.lovebrain.app.domain.port.AssistantServicePort
 import com.lovebrain.app.domain.port.CaptureRepository
-import com.lovebrain.app.domain.port.CaptureRuntimePort
 import com.lovebrain.app.domain.port.PersonContextRepository
 import com.lovebrain.app.domain.port.SettingsStorePort
 import com.lovebrain.app.model.CommitResult
@@ -25,8 +24,7 @@ internal class FloatingWindowSettings(
     private val settingsStore: SettingsStorePort,
     private val personContext: PersonContextRepository,
     private val assistantService: AssistantServicePort,
-    private val captureRepository: CaptureRepository,
-    private val captureRuntime: CaptureRuntimePort
+    private val captureRepository: CaptureRepository
 ) {
     init {
         scope.launch {

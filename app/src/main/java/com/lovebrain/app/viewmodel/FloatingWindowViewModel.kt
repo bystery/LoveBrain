@@ -4,7 +4,6 @@ import com.lovebrain.app.AppConfig
 import com.lovebrain.app.domain.ForegroundOperationCoordinator
 import com.lovebrain.app.domain.port.AssistantServicePort
 import com.lovebrain.app.domain.port.CaptureRepository
-import com.lovebrain.app.domain.port.CaptureRuntimePort
 import com.lovebrain.app.domain.port.GuideCacheRepository
 import com.lovebrain.app.domain.port.KnowledgeRepository
 import com.lovebrain.app.domain.port.PersonContextRepository
@@ -29,7 +28,6 @@ import com.lovebrain.app.feature.floating.FloatingWindowSettings
 import com.lovebrain.app.feature.floating.PendingMessageRemoval
 import com.lovebrain.app.feature.floating.readFloatingWindowSettings
 import com.lovebrain.app.feature.floating.roundFingerprint
-import com.lovebrain.app.feature.floating.roundMessages
 import com.lovebrain.app.feature.floating.PanelScreen
 import com.lovebrain.app.feature.floating.ReplyGenerationProgress
 import com.lovebrain.app.feature.floating.RoundState
@@ -43,11 +41,12 @@ import com.lovebrain.app.model.GenerationRequest
 import com.lovebrain.app.model.MediaParseStatus
 import com.lovebrain.app.model.MessageRole
 import com.lovebrain.app.model.PersonId
+import com.lovebrain.app.model.ProviderFailure
 import com.lovebrain.app.model.ProviderSnapshot
 import com.lovebrain.app.model.ReplyCandidate
+import com.lovebrain.app.model.ReplyFailureKind
 import com.lovebrain.app.model.RoundContext
 import com.lovebrain.app.model.RoundId
-import com.lovebrain.app.model.SelectedModel
 import com.lovebrain.app.model.ShareGenerationOutcome
 import com.lovebrain.app.model.ShareGenerationRequest
 import com.lovebrain.app.model.UsageEntry
@@ -56,7 +55,6 @@ import com.lovebrain.app.model.UsageKind
 import com.lovebrain.app.model.VisionParseOutcome
 import com.lovebrain.app.model.VisionParseRequest
 import com.lovebrain.app.util.L
-import com.lovebrain.app.util.StreamedReplyPartial
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.CoroutineStart
@@ -75,6 +73,8 @@ import kotlinx.coroutines.flow.asStateFlow
 import kotlinx.coroutines.flow.combine
 import kotlinx.coroutines.flow.update
 import kotlinx.coroutines.launch
+import kotlinx.coroutines.sync.Semaphore
+import kotlinx.coroutines.sync.withPermit
 import kotlinx.coroutines.withContext
 import java.time.Instant
 import java.time.ZoneId
@@ -102,7 +102,7 @@ class FloatingWindowViewModel(
     private val candidateRepository: ReplyCandidateRepository,
     private val usageRepository: UsageRepository,
     settingsStore: SettingsStorePort,
-    captureRepository: CaptureRepository,
+    private val captureRepository: CaptureRepository,
     captureRuntime: CaptureRuntimePort,
     private val assistantService: AssistantServicePort,
     private val promptComposer: PromptComposer,
@@ -128,7 +128,7 @@ class FloatingWindowViewModel(
     private val _effects = MutableSharedFlow<FloatingEffect>(extraBufferCapacity = 16)
     val effects: SharedFlow<FloatingEffect> = _effects.asSharedFlow()
     private val settings = FloatingWindowSettings(
-        scope, _uiState, _effects, settingsStore, personContext, assistantService, captureRepository, captureRuntime
+        scope, _uiState, _effects, settingsStore, personContext, assistantService, captureRepository
     )
 
     private var latestProviderSnapshot: ProviderSnapshot = ProviderSnapshot()
@@ -136,15 +136,16 @@ class FloatingWindowViewModel(
     private var screenBeforeSettings = PanelScreen.INITIAL
     private var replyPreview: ReplyPreview? = null
     private var activeReplyRequestId: GenerationId? = null
+    private var activeShareRequestId: GenerationId? = null
     /** 撤销条的超时任务：换一条待撤销记录时取消旧的，人物/轮次作废时也取消 */
     private var removalExpiryJob: Job? = null
-    /** 本次进行中截屏发起时的人物 ID：用于回传时防跨人污染，截屏结束/失败/放弃/销毁时清空 */
-    private var captureInitiatedForPersonId: PersonId? = null
-    /** 本次进行中截屏对应的已落盘媒体键：仅用于 dispose 时回收未入轮次的孤儿截图，截屏结束/失败/放弃/销毁时清空 */
-    private var inFlightCaptureMediaKey: String? = null
+    /** 本次进行中媒体采集（截屏或相册选图）发起时的人物 ID：回传时统一校验防跨人污染，结束/失败/销毁时清空 */
+    private var inFlightMediaPersonId: PersonId? = null
     /** 按 messageId 管理的在途 06_vision_parse 任务（token 用于防旧任务乱序回写）：换人/删图/下一轮/放弃/销毁时取消对应任务 */
     private var visionParseSeq = 0L
     private val visionParseJobs = mutableMapOf<String, Pair<Long, Job>>()
+    /** 06_vision_parse 并发限流：最多同时 2 路请求，防止多图连传触发 429 */
+    private val visionParseSemaphore = Semaphore(2)
 
     private data class ReplyPreview(
         val id: GenerationId,
@@ -209,8 +210,7 @@ class FloatingWindowViewModel(
                         selectedTopicId = if (personChanged) null else state.selectedTopicId,
                         // 同理：旧人物的「放弃本轮」确认态不带到新人物身上
                         confirmDiscardRoundId = if (roundValid && !personChanged) state.confirmDiscardRoundId else null,
-                        pendingCaptureNotice = if (resolved != null) null else state.pendingCaptureNotice,
-                        capturingScreenshot = if (personChanged) false else state.capturingScreenshot
+                        pendingCaptureNotice = if (resolved != null) null else state.pendingCaptureNotice
                     )
                 }
                 if (resolved?.id != prevId) {
@@ -274,6 +274,7 @@ class FloatingWindowViewModel(
 
     /** 取消在途 SHARE 并复位分享状态：换人、退出分享、或有新消息/新截屏到达时复用。 */
     private fun resetShareState() {
+        activeShareRequestId = null
         coordinator.stopCurrent(ForegroundOperationCoordinator.OperationType.SHARE)
         _uiState.update {
             it.copy(
@@ -321,69 +322,73 @@ class FloatingWindowViewModel(
      * 被拒绝时返回 false 并**立刻回收这张图**：图在取屏那一刻就已落盘，而它拍的很可能是
      * 别人的聊天画面——没人认领就不许在私密目录里多留一秒，不等周期清理。
      */
-    fun onCapturedScreenshot(mediaKey: String): Boolean {
-        val state = _uiState.value
-        val person = state.activePerson
-        val capturedForPersonId = captureInitiatedForPersonId
-        val pendingMediaKey = inFlightCaptureMediaKey
-        if (person == null) {
-            L.w("screenshot dropped: no active person")
-            recycleImages(emptyList(), listOf(capturedImage(mediaKey)))
-            clearInFlightScreenshotCapture(personId = null, mediaKey = pendingMediaKey, clearCapturingFlag = true)
-            _uiState.update { it.copy(pendingCaptureNotice = NO_ACTIVE_PERSON_NOTICE) }
-            _effects.tryEmit(FloatingEffect.ShowMessage(NO_ACTIVE_PERSON_NOTICE))
-            return false
-        }
-        if (capturedForPersonId != null && person.id != capturedForPersonId) {
-            L.w("screenshot dropped: active person changed since capture started")
-            recycleImages(emptyList(), listOf(capturedImage(mediaKey)))
-            clearInFlightScreenshotCapture(personId = null, mediaKey = pendingMediaKey, clearCapturingFlag = true)
-            _effects.tryEmit(FloatingEffect.ShowMessage(CAPTURE_PERSON_CHANGED_NOTICE))
-            return false
-        }
-        if (state.committingRound) {
-            L.w("screenshot dropped: round is committing")
-            recycleImages(emptyList(), listOf(capturedImage(mediaKey)))
-            clearInFlightScreenshotCapture(personId = capturedForPersonId, mediaKey = pendingMediaKey, clearCapturingFlag = true)
-            _effects.tryEmit(FloatingEffect.ShowMessage(CAPTURE_BLOCKED_NOTICE))
-            return false
-        }
-        if (state.capturingScreenshot && capturedForPersonId == null) {
-            L.w("screenshot dropped: capture already in flight")
-            recycleImages(emptyList(), listOf(capturedImage(mediaKey)))
-            return false
-        }
-        clearInFlightScreenshotCapture(personId = capturedForPersonId, mediaKey = pendingMediaKey, clearCapturingFlag = true)
-        return appendMediaMessage(mediaKey)
-    }
+    fun onCapturedScreenshot(mediaKey: String): Boolean =
+        handleIncomingMedia(
+            mediaKey = mediaKey,
+            sourceLabel = "screenshot",
+            personChangedNotice = CAPTURE_PERSON_CHANGED_NOTICE
+        )
 
     /**
-     * 相册上传图片成功回传：与 [onCapturedScreenshot] 共用追加与自动 06_vision_parse 入口。
+     * 相册上传图片成功回传：与 [onCapturedScreenshot] 共用发起人物归属校验、孤儿回收、追加与自动 06_vision_parse 入口。
      * 被拒绝时返回 false 并立刻回收孤儿图片。
      */
-    fun onUploadedImage(mediaKey: String): Boolean {
+    fun onUploadedImage(mediaKey: String): Boolean =
+        handleIncomingMedia(
+            mediaKey = mediaKey,
+            sourceLabel = "uploaded image",
+            personChangedNotice = UPLOAD_PERSON_CHANGED_NOTICE
+        )
+
+    private fun handleIncomingMedia(
+        mediaKey: String,
+        sourceLabel: String,
+        personChangedNotice: String
+    ): Boolean {
         val state = _uiState.value
         val person = state.activePerson
+        val initiatedForPersonId = inFlightMediaPersonId
         if (person == null) {
-            L.w("uploaded image dropped: no active person")
+            L.w("$sourceLabel dropped: no active person")
             recycleImages(emptyList(), listOf(capturedImage(mediaKey)))
+            clearInFlightMediaOwner(personId = null)
             _uiState.update {
                 it.copy(
-                    pickingImage = false,
-                    pendingCaptureNotice = NO_ACTIVE_PERSON_NOTICE
+                    pendingCaptureNotice = NO_ACTIVE_PERSON_NOTICE,
+                    lastError = NO_ACTIVE_PERSON_NOTICE,
+                    lastErrorKind = null
                 )
             }
             _effects.tryEmit(FloatingEffect.ShowMessage(NO_ACTIVE_PERSON_NOTICE))
             return false
         }
-        if (state.committingRound) {
-            L.w("uploaded image dropped: round is committing")
+        if (initiatedForPersonId != null && person.id != initiatedForPersonId) {
+            L.w("$sourceLabel dropped: active person changed since capture started")
             recycleImages(emptyList(), listOf(capturedImage(mediaKey)))
-            _uiState.update { it.copy(pickingImage = false) }
+            clearInFlightMediaOwner(personId = initiatedForPersonId)
+            _uiState.update {
+                it.copy(
+                    lastError = personChangedNotice,
+                    lastErrorKind = null
+                )
+            }
+            _effects.tryEmit(FloatingEffect.ShowMessage(personChangedNotice))
+            return false
+        }
+        if (state.committingRound) {
+            L.w("$sourceLabel dropped: round is committing")
+            recycleImages(emptyList(), listOf(capturedImage(mediaKey)))
+            clearInFlightMediaOwner(personId = initiatedForPersonId)
+            _uiState.update {
+                it.copy(
+                    lastError = CAPTURE_BLOCKED_NOTICE,
+                    lastErrorKind = null
+                )
+            }
             _effects.tryEmit(FloatingEffect.ShowMessage(CAPTURE_BLOCKED_NOTICE))
             return false
         }
-        _uiState.update { it.copy(pickingImage = false) }
+        clearInFlightMediaOwner(personId = initiatedForPersonId)
         return appendMediaMessage(mediaKey)
     }
 
@@ -407,46 +412,44 @@ class FloatingWindowViewModel(
     private fun capturedImage(mediaKey: String): CapturedMessage =
         CapturedMessage(id = "", role = MessageRole.OTHER, text = "", mediaKey = mediaKey)
 
-    private fun clearInFlightScreenshotCapture(
-        personId: PersonId?,
-        mediaKey: String? = null,
-        clearCapturingFlag: Boolean
-    ) {
-        if (captureInitiatedForPersonId == personId) {
-            captureInitiatedForPersonId = null
-        }
-        if (mediaKey == null || inFlightCaptureMediaKey == mediaKey) {
-            inFlightCaptureMediaKey = null
-        }
-        if (clearCapturingFlag) {
-            _uiState.update { it.copy(capturingScreenshot = false) }
+    private fun clearInFlightMediaOwner(personId: PersonId?) {
+        if (inFlightMediaPersonId == personId) {
+            inFlightMediaPersonId = null
         }
     }
 
     fun onScreenshotCaptureStateChanged(capturing: Boolean) {
-        captureInitiatedForPersonId = if (capturing) _uiState.value.activePerson?.id else null
-        if (!capturing) {
-            inFlightCaptureMediaKey = null
-        }
+        inFlightMediaPersonId = if (capturing) _uiState.value.activePerson?.id else null
         _uiState.update { it.copy(capturingScreenshot = capturing) }
     }
 
-    fun onInFlightScreenshotMediaKeyChanged(mediaKey: String?) {
-        inFlightCaptureMediaKey = mediaKey?.trim()?.takeIf { it.isNotEmpty() }
-    }
-
     fun onScreenshotCaptureFailed(message: String) {
-        captureInitiatedForPersonId = null
-        inFlightCaptureMediaKey = null
-        _uiState.update { it.copy(capturingScreenshot = false, lastError = message) }
+        inFlightMediaPersonId = null
+        _uiState.update {
+            it.copy(
+                capturingScreenshot = false,
+                lastError = message,
+                lastErrorKind = ReplyFailureKind.Unknown(message)
+            )
+        }
+        _effects.tryEmit(FloatingEffect.ShowMessage(message))
     }
 
     fun onImagePickerStateChanged(picking: Boolean) {
+        inFlightMediaPersonId = if (picking) _uiState.value.activePerson?.id else null
         _uiState.update { it.copy(pickingImage = picking) }
     }
 
     fun onImagePickerFailed(message: String) {
-        _uiState.update { it.copy(pickingImage = false, lastError = message) }
+        inFlightMediaPersonId = null
+        _uiState.update {
+            it.copy(
+                pickingImage = false,
+                lastError = message,
+                lastErrorKind = ReplyFailureKind.Unknown(message)
+            )
+        }
+        _effects.tryEmit(FloatingEffect.ShowMessage(message))
     }
 
     fun dispose() {
@@ -470,16 +473,13 @@ class FloatingWindowViewModel(
         cancelVisionParseJobs(clearPendingParse = true)
         coordinator.shutdownAll()
         scope.cancel()
-        val inFlightMediaKey = inFlightCaptureMediaKey
-        captureInitiatedForPersonId = null
-        inFlightCaptureMediaKey = null
+        inFlightMediaPersonId = null
         _uiState.update { it.copy(capturingScreenshot = false, pickingImage = false) }
         val state = _uiState.value
         if (wasCommitting || state.committingRound) return null
         val candidates = buildList {
             addAll(state.round.roundMessages)
             state.pendingMessageRemoval?.message?.let(::add)
-            inFlightMediaKey?.let { add(capturedImage(it)) }
         }
         return collectUnreferencedMediaKeys(emptyList(), candidates).takeIf { it.isNotEmpty() }
     }
@@ -514,20 +514,20 @@ class FloatingWindowViewModel(
                         if (current != PanelScreen.SETTINGS) {
                             screenBeforeSettings = current
                         }
-                        _uiState.update { it.copy(screen = PanelScreen.SETTINGS, lastError = null) }
+                        _uiState.update { it.copy(screen = PanelScreen.SETTINGS, lastError = null, lastErrorKind = null) }
                     }
                     PanelScreen.MESSAGES -> returnToMessages(allowEmptyToMessages = true)
-                    else -> _uiState.update { it.copy(screen = intent.screen, lastError = null) }
+                    else -> _uiState.update { it.copy(screen = intent.screen, lastError = null, lastErrorKind = null) }
                 }
             }
             FloatingIntent.CloseSettings -> _uiState.update {
                 if (it.screen != PanelScreen.SETTINGS) return@update it
-                it.copy(screen = screenBeforeSettings, lastError = null)
+                it.copy(screen = screenBeforeSettings, lastError = null, lastErrorKind = null)
             }
             FloatingIntent.BackToMessages -> returnToMessages(allowEmptyToMessages = false)
             is FloatingIntent.UpdateInputDraft -> _uiState.update { it.copy(inputDraft = intent.text) }
             is FloatingIntent.AddManualMessage -> {
-                if (_uiState.value.committingRound || _uiState.value.capturingScreenshot) return
+                if (_uiState.value.committingRound || _uiState.value.capturingScreenshot || _uiState.value.pickingImage) return
                 val text = _uiState.value.inputDraft.trim()
                 if (text.isEmpty()) _effects.tryEmit(FloatingEffect.ShowMessage("请输入一条消息。"))
                 else appendMessage(text, intent.role, mediaKey = null)
@@ -583,6 +583,25 @@ class FloatingWindowViewModel(
                 }
                 startVisionParse(target.copy(mediaParseStatus = MediaParseStatus.PARSING, mediaParseError = null), mediaKey)
             }
+            is FloatingIntent.CancelVisionParse -> {
+                if (_uiState.value.committingRound) return
+                val target = _uiState.value.round.roundMessages.firstOrNull { it.id == intent.messageId } ?: return
+                if (!target.hasMedia || target.mediaParseStatus != MediaParseStatus.PARSING) return
+                cancelVisionParse(intent.messageId)
+                updateRoundMessages { list ->
+                    list.map { msg ->
+                        if (msg.id == intent.messageId) {
+                            msg.copy(
+                                mediaParseStatus = MediaParseStatus.FAILED,
+                                mediaParseError = VISION_PARSE_CANCELLED_ERROR
+                            )
+                        } else {
+                            msg
+                        }
+                    }
+                }
+                _effects.tryEmit(FloatingEffect.ShowMessage(VISION_PARSE_CANCELLED_ERROR))
+            }
             is FloatingIntent.RemoveMessage -> {
                 if (_uiState.value.committingRound || coordinator.isBusy(ForegroundOperationCoordinator.OperationType.REPLY)) {
                     return
@@ -605,17 +624,9 @@ class FloatingWindowViewModel(
                 if (_uiState.value.committingRound) return
                 val pending = _uiState.value.pendingMessageRemoval ?: return
                 removalExpiryJob?.cancel()
-                val restoredMessage = if (pending.message.mediaParseStatus == MediaParseStatus.PARSING) {
-                    pending.message.copy(
-                        mediaParseStatus = if (pending.message.mediaSummary.isNullOrBlank()) {
-                            MediaParseStatus.NONE
-                        } else {
-                            MediaParseStatus.READY
-                        }
-                    )
-                } else {
-                    pending.message
-                }
+                val shouldRestartVisionParse = pending.message.hasMedia &&
+                    pending.message.mediaSummary.isNullOrBlank() &&
+                    pending.message.mediaParseStatus == MediaParseStatus.PARSING
                 _uiState.update { state ->
                     val restored = when (val r = state.round) {
                         // 删光了又撤销：以这一条重新立起同一个人物的轮次
@@ -623,19 +634,19 @@ class FloatingWindowViewModel(
                             val person = state.activePerson ?: return@update state
                             RoundState.Editing(
                                 context = RoundContext(RoundId("rnd_${UUID.randomUUID().toString().take(8)}"), person.id),
-                                messages = listOf(restoredMessage),
+                                messages = listOf(pending.message),
                                 advisorNote = ""
                             )
                         }
                         is RoundState.Editing -> r.copy(
                             messages = r.messages.toMutableList().apply {
-                                add(pending.originalIndex.coerceIn(0, r.messages.size), restoredMessage)
+                                add(pending.originalIndex.coerceIn(0, r.messages.size), pending.message)
                             }
                         )
                         // 结果轮次里的删除同样可撤销：候选与选中原样保留，只把消息放回原位
                         is RoundState.Results -> r.copy(
                             capturedMessages = r.capturedMessages.toMutableList().apply {
-                                add(pending.originalIndex.coerceIn(0, r.capturedMessages.size), restoredMessage)
+                                add(pending.originalIndex.coerceIn(0, r.capturedMessages.size), pending.message)
                             }
                         )
                     }
@@ -644,6 +655,9 @@ class FloatingWindowViewModel(
                         pendingMessageRemoval = null,
                         screen = if (state.round is RoundState.Empty) PanelScreen.MESSAGES else state.screen
                     )
+                }
+                if (shouldRestartVisionParse) {
+                    startVisionParse(pending.message)
                 }
             }
             is FloatingIntent.MoveMessage -> {
@@ -766,7 +780,7 @@ class FloatingWindowViewModel(
                 if (it.confirmDiscardRound) it.copy(confirmDiscardRoundId = null) else it
             }
             FloatingIntent.OpenShareTags -> _uiState.update {
-                it.copy(screen = PanelScreen.INITIAL, sharePhase = SharePhase.TAGS, lastError = null)
+                it.copy(screen = PanelScreen.INITIAL, sharePhase = SharePhase.TAGS, lastError = null, lastErrorKind = null)
             }
             FloatingIntent.ExitShare -> {
                 // 退出分享：在途的分享生成一并作废，否则回包会把界面强切回分享结果页
@@ -785,6 +799,7 @@ class FloatingWindowViewModel(
             FloatingIntent.GenerateShare -> launchShareGeneration()
             FloatingIntent.BackToShareTags -> {
                 // 从分享生成中退回标签页：在途生成一并中断，素材与已选标签全保留，回来接着改接着发
+                activeShareRequestId = null
                 coordinator.stopCurrent(ForegroundOperationCoordinator.OperationType.SHARE)
                 _uiState.update { it.copy(sharePhase = SharePhase.TAGS) }
             }
@@ -792,7 +807,7 @@ class FloatingWindowViewModel(
                 it.copy(selectedTopicId = if (it.selectedTopicId == intent.topicId) null else intent.topicId)
             }
             is FloatingIntent.Settings -> settings.dispatch(intent)
-            FloatingIntent.DismissError -> _uiState.update { it.copy(lastError = null) }
+            FloatingIntent.DismissError -> _uiState.update { it.copy(lastError = null, lastErrorKind = null) }
             FloatingIntent.ConsumeCaptureNotice -> _uiState.update { it.copy(pendingCaptureNotice = null) }
         }
     }
@@ -803,7 +818,6 @@ class FloatingWindowViewModel(
         cancelVisionParseJobs(clearPendingParse = true)
         recycleImages(emptyList(), _uiState.value.round.roundMessages)
         clearPendingRemoval()
-        clearInFlightScreenshotCapture(personId = null, clearCapturingFlag = true)
         if (_uiState.value.screen == PanelScreen.SETTINGS) {
             screenBeforeSettings = PanelScreen.INITIAL
         }
@@ -814,7 +828,8 @@ class FloatingWindowViewModel(
                 screen = if (it.screen == PanelScreen.SETTINGS) PanelScreen.SETTINGS else PanelScreen.INITIAL,
                 advisorNoteDraft = "",
                 editingAdvisorNote = false,
-                lastError = null
+                lastError = null,
+                lastErrorKind = null
             )
         }
     }
@@ -833,17 +848,29 @@ class FloatingWindowViewModel(
                     confirmDiscardRoundId = null,
                     advisorNoteDraft = "",
                     editingAdvisorNote = false,
-                    lastError = null
+                    lastError = null,
+                    lastErrorKind = null
                 )
                 is RoundState.Editing -> state.copy(
                     screen = PanelScreen.MESSAGES,
                     confirmDiscardRoundId = null,
-                    lastError = null
+                    lastError = null,
+                    lastErrorKind = null
                 )
                 RoundState.Empty -> if (allowEmptyToMessages) {
-                    state.copy(screen = PanelScreen.MESSAGES, confirmDiscardRoundId = null, lastError = null)
+                    state.copy(
+                        screen = PanelScreen.MESSAGES,
+                        confirmDiscardRoundId = null,
+                        lastError = null,
+                        lastErrorKind = null
+                    )
                 } else {
-                    state.copy(screen = PanelScreen.INITIAL, confirmDiscardRoundId = null, lastError = null)
+                    state.copy(
+                        screen = PanelScreen.INITIAL,
+                        confirmDiscardRoundId = null,
+                        lastError = null,
+                        lastErrorKind = null
+                    )
                 }
             }
         }
@@ -890,7 +917,8 @@ class FloatingWindowViewModel(
                 inputDraft = "",
                 advisorNoteDraft = "",
                 editingAdvisorNote = false,
-                lastError = null
+                lastError = null,
+                lastErrorKind = null
             )
         }
         return msg
@@ -979,15 +1007,17 @@ class FloatingWindowViewModel(
             try {
                 val selectedModel = ResolveContext.model(latestProviderSnapshot)
                 val outcome = if (selectedModel == null) {
-                    VisionParseOutcome.Failure(NO_PROVIDER_VISION_ERROR)
+                    VisionParseOutcome.Failure(NO_PROVIDER_VISION_ERROR, ReplyFailureKind.ProviderMissing)
                 } else {
-                    parseVision(
-                        VisionParseRequest(
-                            mediaKey = key,
-                            selectedModel = selectedModel,
-                            personId = expectedPersonId
+                    visionParseSemaphore.withPermit {
+                        parseVision(
+                            VisionParseRequest(
+                                mediaKey = key,
+                                selectedModel = selectedModel,
+                                personId = expectedPersonId
+                            )
                         )
-                    )
+                    }
                 }
                 if (visionParseJobs[messageId]?.first != token) {
                     return@launch
@@ -1164,26 +1194,31 @@ class FloatingWindowViewModel(
 
     private fun launchReplyGeneration() {
         val state = _uiState.value
-        if (state.committingRound || state.capturingScreenshot) return
+        if (state.committingRound || state.capturingScreenshot || state.pickingImage) return
         if (state.hasParsingMedia) {
             _effects.tryEmit(FloatingEffect.ShowMessage(MEDIA_PARSING_BLOCK_REPLY_NOTICE))
             return
         }
         val selectedModel = ResolveContext.model(latestProviderSnapshot)
         if (selectedModel == null) {
-            _uiState.update { it.copy(lastError = "请先在首页配置并启用模型供应商") }
+            _uiState.update {
+                it.copy(
+                    lastError = "请先在首页配置并启用模型供应商",
+                    lastErrorKind = ReplyFailureKind.ProviderMissing
+                )
+            }
             return
         }
         val (context, messages, advisorNote) = when (val r = state.round) {
             is RoundState.Editing -> Triple(r.context, r.messages, r.advisorNote)
             is RoundState.Results -> Triple(r.context, r.capturedMessages, r.advisorNote)
             RoundState.Empty -> {
-                _uiState.update { it.copy(lastError = "请先添加对话消息") }
+                _uiState.update { it.copy(lastError = "请先添加对话消息", lastErrorKind = null) }
                 return
             }
         }
         if (messages.isEmpty()) {
-            _uiState.update { it.copy(lastError = "请先添加对话消息") }
+            _uiState.update { it.copy(lastError = "请先添加对话消息", lastErrorKind = null) }
             return
         }
         val hasEmptyFailedMedia = messages.any { msg ->
@@ -1201,17 +1236,20 @@ class FloatingWindowViewModel(
 
         val requestId = "gen_${UUID.randomUUID()}"
         val generationId = GenerationId(requestId)
-        coordinator.start(
+        activeReplyRequestId = generationId
+        val lease = coordinator.start(
             type = ForegroundOperationCoordinator.OperationType.REPLY,
             requestId = requestId
         ) { lease ->
             try {
                 val shouldProceed = withContext(Dispatchers.Main.immediate) {
-                    if (!coordinator.isCurrent(lease) || _uiState.value.activePerson?.id != context.personId) {
+                    if (!coordinator.isCurrent(lease) ||
+                        activeReplyRequestId != generationId ||
+                        _uiState.value.activePerson?.id != context.personId
+                    ) {
                         L.w("reply dropped before start: leaseStale=${!coordinator.isCurrent(lease)} personChanged=${_uiState.value.activePerson?.id != context.personId}")
                         false
                     } else {
-                        activeReplyRequestId = generationId
                         val current = _uiState.value
                         // 预览轮次要在切屏**之前**立起来：它记的 originalScreen 是「停止/失败后回哪儿」，
                         // 等首字到达再记，那时屏已经是 RESULTS，停止就回不到消息页了。
@@ -1234,7 +1272,8 @@ class FloatingWindowViewModel(
                                     totalCount = PromptComposer.REPLY_CANDIDATE_COUNT
                                 ),
                                 streamingCandidate = null,
-                                lastError = null
+                                lastError = null,
+                                lastErrorKind = null
                             )
                         }
                         true
@@ -1332,7 +1371,8 @@ class FloatingWindowViewModel(
                                 it.copy(
                                     replyProgress = if (activeReplyRequestId == null) null else it.replyProgress,
                                     streamingCandidate = if (activeReplyRequestId == null) null else it.streamingCandidate,
-                                    lastError = outcome.message
+                                    lastError = outcome.message,
+                                    lastErrorKind = outcome.kind
                                 )
                             }
                         }
@@ -1347,11 +1387,13 @@ class FloatingWindowViewModel(
                         if (activeReplyRequestId == generationId) {
                             activeReplyRequestId = null
                         }
+                        val failure = ProviderFailure.fromThrowable(e)
                         _uiState.update {
                             it.copy(
                                 replyProgress = if (activeReplyRequestId == null) null else it.replyProgress,
                                 streamingCandidate = if (activeReplyRequestId == null) null else it.streamingCandidate,
-                                lastError = e.message ?: "生成回复失败"
+                                lastError = failure.message,
+                                lastErrorKind = failure.kind
                             )
                         }
                     }
@@ -1365,6 +1407,9 @@ class FloatingWindowViewModel(
                     }
                 }
             }
+        }
+        if (lease == null && activeReplyRequestId == generationId) {
+            activeReplyRequestId = null
         }
     }
 
@@ -1406,7 +1451,8 @@ class FloatingWindowViewModel(
                     generatedFingerprint = fingerprint
                 ),
                 screen = if (state.screen == PanelScreen.SETTINGS) state.screen else PanelScreen.RESULTS,
-                lastError = null
+                lastError = null,
+                lastErrorKind = null
             )
         }
     }
@@ -1447,21 +1493,49 @@ class FloatingWindowViewModel(
         val state = _uiState.value
         val selectedModel = ResolveContext.model(latestProviderSnapshot)
         if (selectedModel == null) {
-            _uiState.update { it.copy(lastError = "请先在首页配置并启用模型供应商") }
+            _uiState.update {
+                it.copy(
+                    lastError = "请先在首页配置并启用模型供应商",
+                    lastErrorKind = ReplyFailureKind.ProviderMissing
+                )
+            }
             return
         }
         val personId = state.activePerson?.id
-        // 前置校验一过就立刻切独立结果面板：用户不该停在标签页干等，生成中/结果/失败都在 RESULTS 上展示
-        _uiState.update { it.copy(sharePhase = SharePhase.RESULTS, lastError = null) }
+        if (activeReplyRequestId != null && coordinator.isBusy(ForegroundOperationCoordinator.OperationType.REPLY)) {
+            stopReplyGeneration()
+        }
         val requestId = "share_${UUID.randomUUID()}"
-        coordinator.start(
+        val generationId = GenerationId(requestId)
+        activeShareRequestId = generationId
+        val lease = coordinator.start(
             type = ForegroundOperationCoordinator.OperationType.SHARE,
             requestId = requestId
         ) { lease ->
             try {
+                val shouldProceed = withContext(Dispatchers.Main.immediate) {
+                    if (!coordinator.isCurrent(lease) ||
+                        activeShareRequestId != generationId ||
+                        _uiState.value.activePerson?.id != personId
+                    ) {
+                        false
+                    } else {
+                        // 仅在成功拿到 SHARE 租约后再切结果面板，杜绝拿到空租约却切入 RESULTS 态
+                        _uiState.update {
+                            it.copy(
+                                sharePhase = SharePhase.RESULTS,
+                                lastError = null,
+                                lastErrorKind = null
+                            )
+                        }
+                        true
+                    }
+                }
+                if (!shouldProceed) return@start
+
                 val detail = personId?.let { knowledge.getDetail(it) }
                 val request = ShareGenerationRequest(
-                    id = GenerationId(requestId),
+                    id = generationId,
                     personId = personId,
                     selectedModel = selectedModel,
                     material = state.shareMaterial,
@@ -1488,21 +1562,52 @@ class FloatingWindowViewModel(
                             cur.copy(
                                 shareResults = outcome.result.results,
                                 sharePhase = SharePhase.RESULTS,
-                                lastError = null
+                                lastError = null,
+                                lastErrorKind = null
                             )
                         }
                     }
                     is ShareGenerationOutcome.Failure -> {
                         // 结果面板上没有可改的标签：失败时送回标签页，让用户改素材重发
-                        _uiState.update { it.copy(sharePhase = SharePhase.TAGS, lastError = outcome.message) }
+                        _uiState.update {
+                            it.copy(
+                                sharePhase = SharePhase.TAGS,
+                                lastError = outcome.message,
+                                lastErrorKind = outcome.kind
+                            )
+                        }
                     }
                 }
             } catch (e: CancellationException) {
                 throw e
             } catch (e: Exception) {
                 if (coordinator.isCurrent(lease) && _uiState.value.activePerson?.id == personId) {
-                    _uiState.update { it.copy(sharePhase = SharePhase.TAGS, lastError = e.message ?: "生成分享建议失败") }
+                    val failure = ProviderFailure.fromThrowable(e)
+                    _uiState.update {
+                        it.copy(
+                            sharePhase = SharePhase.TAGS,
+                            lastError = failure.message,
+                            lastErrorKind = failure.kind
+                        )
+                    }
                 }
+            } finally {
+                withContext(NonCancellable + Dispatchers.Main.immediate) {
+                    if (activeShareRequestId == generationId) {
+                        activeShareRequestId = null
+                    }
+                }
+            }
+        }
+        if (lease == null) {
+            if (activeShareRequestId == generationId) {
+                activeShareRequestId = null
+            }
+            _uiState.update {
+                it.copy(
+                    lastError = SHARE_BUSY_NOTICE,
+                    lastErrorKind = null
+                )
             }
         }
     }
@@ -1521,7 +1626,7 @@ class FloatingWindowViewModel(
         val selected = r.effectiveSelectedId ?: return
         cancelVisionParseJobs(clearPendingParse = false)
         clearPendingRemoval()
-        _uiState.update { it.copy(committingRound = true, lastError = null) }
+        _uiState.update { it.copy(committingRound = true, lastError = null, lastErrorKind = null) }
         scope.launch {
             try {
                 when (val res = knowledge.commitRoundAndArchive(r.context, r.capturedMessages, listOf(selected))) {
@@ -1544,7 +1649,8 @@ class FloatingWindowViewModel(
                                 advisorNoteDraft = "",
                                 editingAdvisorNote = false,
                                 committingRound = false,
-                                lastError = null
+                                lastError = null,
+                                lastErrorKind = null
                             )
                         }
                         // 后台异步检测 10 轮 facts / 20 轮 profile 触发；走应用级作用域，避免悬浮窗关闭取消后台抽取
@@ -1560,7 +1666,11 @@ class FloatingWindowViewModel(
                         _uiState.update { state ->
                             val current = state.round as? RoundState.Results
                             if (current?.context == r.context) {
-                                state.copy(committingRound = false, lastError = res.message)
+                                state.copy(
+                                    committingRound = false,
+                                    lastError = res.message,
+                                    lastErrorKind = ReplyFailureKind.Storage
+                                )
                             } else {
                                 state.copy(committingRound = false)
                             }
@@ -1573,7 +1683,12 @@ class FloatingWindowViewModel(
                 _uiState.update { state ->
                     val current = state.round as? RoundState.Results
                     if (current?.context == r.context) {
-                        state.copy(committingRound = false, lastError = e.message ?: "保存本轮对话失败")
+                        val failure = ProviderFailure.fromThrowable(e)
+                        state.copy(
+                            committingRound = false,
+                            lastError = failure.message,
+                            lastErrorKind = failure.kind
+                        )
                     } else {
                         state.copy(committingRound = false)
                     }
@@ -1606,18 +1721,19 @@ class FloatingWindowViewModel(
         if (item in source) source - item else source + item
 
     companion object {
-        /** 带图消息历史占位常量；新截屏消息正文为空串，由 06_vision_parse 解析后写入 mediaSummary */
-        internal const val SCREENSHOT_MESSAGE_TEXT = "[图片]"
         internal const val IMAGE_SUMMARY_MAX_LENGTH = 2000
-        internal const val CAPTURE_BLOCKED_NOTICE = "正在保存本轮对话，请稍后再截屏"
+        internal const val CAPTURE_BLOCKED_NOTICE = "正在保存本轮对话，请稍后再试"
         internal const val CAPTURE_PERSON_CHANGED_NOTICE = "当前人物已切换，本次截屏未导入"
+        internal const val UPLOAD_PERSON_CHANGED_NOTICE = "当前人物已切换，本次选图未导入"
         internal const val NO_ACTIVE_PERSON_NOTICE = "请先在知识库中创建或选择人物"
         internal const val MEDIA_PARSING_BLOCK_REPLY_NOTICE = "图片正在解析中，请稍候完成后再生成"
         internal const val MEDIA_FAILED_EMPTY_BLOCK_REPLY_NOTICE = "有图片解析失败且未补充文字，请重试解析、删除该图或手动补字后再生成"
         internal const val NO_PROVIDER_VISION_ERROR = "请先在首页配置并启用模型供应商"
         internal const val VISION_PARSE_EMPTY_ERROR = "未识别出有效聊天文字，请重试或手动补字"
+        internal const val VISION_PARSE_CANCELLED_ERROR = "已取消图片解析，可重试、删除该图或手动补字"
         internal const val VISION_PARSE_FAILED_FALLBACK = "图片解析失败，请重试"
         internal const val VISION_PARSE_FAILED_NOTICE_PREFIX = "图片解析失败："
+        internal const val SHARE_BUSY_NOTICE = "上一轮操作仍在收尾，请稍后再试"
         /** 横滑删掉一条消息后，「撤销」条停留的时长 */
         internal const val REMOVAL_UNDO_WINDOW_MS = 4_000L
     }
@@ -1635,7 +1751,7 @@ class FloatingWindowViewModel(
  * - **累计**：前台生成（回复 + 有事分享）次数，与 `UsageFilter.REPLY` 同一把尺；
  * - **已统计**：全部可计费记录之和，与顶栏金额同源。
  *
- * 念法沿用 142 `costReadout` 三岔：未知 →「—」；有记录但不足一分 →「不足 ¥0.01」；足一分 → 三位小数。
+ * 念法分三岔：未知 →「—」；有记录但不足一分 →「不足 ¥0.01」；足一分 → 三位小数。
  * **没有「念成 0」这条路**（未知 ≠ 免费）。
  */
 internal object UsageStatAggregator {
@@ -1704,7 +1820,7 @@ internal object UsageStatAggregator {
         else -> formatYuan(micros)
     }
 
-    /** 142 面板口径：三位小数、锁 `Locale.US`（小数点恒为 `.`） */
+    /** 面板口径：三位小数、锁 `Locale.US`（小数点恒为 `.`） */
     private fun formatYuan(micros: Long): String =
         String.format(Locale.US, "¥%.3f", micros / MICROS_PER_YUAN)
 }
