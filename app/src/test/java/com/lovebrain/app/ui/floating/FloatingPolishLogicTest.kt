@@ -376,4 +376,92 @@ class FloatingPolishLogicTest {
         assertEquals(120, charOverflow.text.length)
         assertTrue("超过预览字数上限应标记溢出以提示点图看灯箱全文", charOverflow.overflowed)
     }
+
+    // ── 三段式布局决策：底栏恒完整、内容区让位（纯函数锁定「哪一档画哪块」） ───────
+
+    @Test
+    fun `results viewport prefers candidates, then generating, then empty`() {
+        // 15 条满载 / 首卡刚闭合：只要有候选就画候选视口，哪怕仍在流式
+        assertEquals(ResultsViewport.CANDIDATES, resolveResultsViewport(hasCandidates = true, generating = false))
+        assertEquals(ResultsViewport.CANDIDATES, resolveResultsViewport(hasCandidates = true, generating = true))
+        // 生成中且 0 候选（ThinkingCard 档）：中段不占位，思考卡在贴底区
+        assertEquals(ResultsViewport.GENERATING, resolveResultsViewport(hasCandidates = false, generating = true))
+        // 空态：无候选且未生成
+        assertEquals(ResultsViewport.EMPTY, resolveResultsViewport(hasCandidates = false, generating = false))
+    }
+
+    @Test
+    fun `results stage keeps stop action reachable while generating without a round`() {
+        // 尚未开始任何轮次：不展示「换一批 / 下一轮」
+        assertEquals(ResultsStage.NO_ROUND, resolveResultsStage(hasRound = false, hasCandidates = false, generating = false))
+        // 已有轮次（哪怕 0 候选，例如停止生成后）：展示操作栏
+        assertEquals(ResultsStage.ACTIVE, resolveResultsStage(hasRound = true, hasCandidates = false, generating = false))
+        // 正在生成但还没有轮次与候选：「停止生成」必须有落点，按 ACTIVE 处理
+        assertEquals(ResultsStage.ACTIVE, resolveResultsStage(hasRound = false, hasCandidates = false, generating = true))
+        // 只有候选（无轮次对象）同样算 ACTIVE
+        assertEquals(ResultsStage.ACTIVE, resolveResultsStage(hasRound = false, hasCandidates = true, generating = false))
+    }
+
+    @Test
+    fun `results footer yields for streaming, progress, stale hint and provider missing`() {
+        val base = ResultsViewport.CANDIDATES
+        // 15 条满载且无任何动态块：贴底区只有操作行，不需要可让位块
+        assertFalse(resultsFooterHasYieldingBlock(base, streaming = false, hasProgress = false, stale = false, providerMissing = false))
+
+        // 流式逐字（StreamingReplyCard + IncrementalProgress）
+        assertTrue(resultsFooterHasYieldingBlock(base, streaming = true, hasProgress = true, stale = false, providerMissing = false))
+        // ThinkingCard 档
+        assertTrue(resultsFooterHasYieldingBlock(ResultsViewport.GENERATING, streaming = false, hasProgress = true, stale = false, providerMissing = false))
+        // 严格：ThinkingCard 档即使进度尚未到达、无任何其它块，思考卡本身也必须落在可让位块里
+        assertTrue(resultsFooterHasYieldingBlock(ResultsViewport.GENERATING, streaming = false, hasProgress = false, stale = false, providerMissing = false))
+        // isStale + ProviderMissing 同时出现：两者都必须落在可让位块里，操作行仍完整
+        assertTrue(resultsFooterHasYieldingBlock(base, streaming = false, hasProgress = false, stale = true, providerMissing = true))
+        // 仅过期提示 / 仅供应商提示
+        assertTrue(resultsFooterHasYieldingBlock(base, streaming = false, hasProgress = false, stale = true, providerMissing = false))
+        assertTrue(resultsFooterHasYieldingBlock(base, streaming = false, hasProgress = false, stale = false, providerMissing = true))
+    }
+
+    @Test
+    fun `results footer cap keeps candidate viewport visible and vanishes when unbounded`() {
+        // 有界 220dp 最小高度档：可让位块最多 121dp，候选视口恒保有 99dp
+        assertEquals(121f, resultsFooterMaxHeight(availableHeightDp = 220f, boundedHeight = true), 0.001f)
+        // 有界 680dp：374dp
+        assertEquals(374f, resultsFooterMaxHeight(availableHeightDp = 680f, boundedHeight = true), 0.001f)
+        // 无界高度（独立单测）：不设上限
+        assertEquals(0f, resultsFooterMaxHeight(availableHeightDp = 0f, boundedHeight = false), 0.0001f)
+        assertEquals(0f, resultsFooterMaxHeight(availableHeightDp = 500f, boundedHeight = false), 0.0001f)
+        // 有界但可用高度非正：同样不设上限，避免 heightIn(max = 负值) 崩溃
+        assertEquals(0f, resultsFooterMaxHeight(availableHeightDp = -1f, boundedHeight = true), 0.0001f)
+    }
+
+    @Test
+    fun `messages footer yields for advisor note and provider missing`() {
+        assertFalse(messagesFooterHasYieldingBlock(noteVisible = false, providerMissingVisible = false))
+        assertTrue(messagesFooterHasYieldingBlock(noteVisible = true, providerMissingVisible = false))
+        assertTrue(messagesFooterHasYieldingBlock(noteVisible = false, providerMissingVisible = true))
+        assertTrue(messagesFooterHasYieldingBlock(noteVisible = true, providerMissingVisible = true))
+    }
+
+    @Test
+    fun `messages footer cap preserves the message list at the minimum height tier`() {
+        // 有界 220dp：可让位块最多 77dp，消息列表恒保有 143dp
+        assertEquals(77f, messagesFooterMaxHeight(availableHeightDp = 220f, boundedHeight = true), 0.001f)
+        // 无界高度：不设上限
+        assertEquals(0f, messagesFooterMaxHeight(availableHeightDp = 0f, boundedHeight = false), 0.0001f)
+        assertEquals(0f, messagesFooterMaxHeight(availableHeightDp = 500f, boundedHeight = false), 0.0001f)
+    }
+
+    @Test
+    fun `settings IME padding is capped so the viewport is never squeezed out at the minimum tier`() {
+        // 220dp 最小高度档 + 250dp 键盘：只让出 132dp（220 × 0.6），视口保有 88dp（40%）而不是被压成 0
+        assertEquals(132f, settingsImeBottomPadding(imeBottomDp = 250f, availableHeightDp = 220f), 0.001f)
+        // 键盘比上限矮：按实际键盘高度让位，与 imePadding() 一致
+        assertEquals(80f, settingsImeBottomPadding(imeBottomDp = 80f, availableHeightDp = 220f), 0.001f)
+        assertEquals(300f, settingsImeBottomPadding(imeBottomDp = 300f, availableHeightDp = 680f), 0.001f)
+        // 无界高度（独立单测）：不封顶，行为与 imePadding() 一致
+        assertEquals(250f, settingsImeBottomPadding(imeBottomDp = 250f, availableHeightDp = 0f), 0.001f)
+        // 键盘收起 / 负值：零让位
+        assertEquals(0f, settingsImeBottomPadding(imeBottomDp = 0f, availableHeightDp = 220f), 0.0001f)
+        assertEquals(0f, settingsImeBottomPadding(imeBottomDp = -20f, availableHeightDp = 220f), 0.0001f)
+    }
 }

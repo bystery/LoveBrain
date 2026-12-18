@@ -90,6 +90,9 @@ private val LightboxSummaryFallbackMaxHeight = 112.dp
 private val LightboxSummaryShape = RoundedCornerShape(14.dp)
 private val LightboxCloseButtonSize = 48.dp
 
+/** 缩略图在连尺寸都探不出时的方块占位边长（图片已失效 / 加载初帧）。 */
+private val THUMBNAIL_PLACEHOLDER = 96.dp
+
 internal fun lightboxCloseButtonSizeDp(): Float = LightboxCloseButtonSize.value
 
 /** 归一化灯箱底部对话描述：保留 `\n` 多行换行并按 2000 字上限截断。 */
@@ -237,9 +240,28 @@ internal object PrivateChatImageCache {
 }
 
 private sealed interface ChatImageLoadState {
-    data object Loading : ChatImageLoadState
+    /** [aspectRatio] 为已探得的宽高比（图片头探测先于像素解码到达）；null 表示尚未探得。 */
+    data class Loading(val aspectRatio: Float?) : ChatImageLoadState
     data class Ready(val image: ImageBitmap) : ChatImageLoadState
     data object Unavailable : ChatImageLoadState
+}
+
+/** 仅解码图片头拿原始像素尺寸，不分配位图内存；读不出或非法时返回 null。 */
+private fun probePrivateChatImageSize(
+    store: PrivateMediaStorePort,
+    mediaKey: String
+): Pair<Int, Int>? {
+    return try {
+        val bounds = BitmapFactory.Options().apply { inJustDecodeBounds = true }
+        store.openChatMedia(mediaKey)?.use { BitmapFactory.decodeStream(it, null, bounds) }
+        if (bounds.outWidth > 0 && bounds.outHeight > 0) bounds.outWidth to bounds.outHeight else null
+    } catch (e: CancellationException) {
+        throw e
+    } catch (e: IOException) {
+        // 与像素解码同一语义：单张私有图读不出属于可恢复状态，交给调用方显示「已失效」占位。
+        Log.w(TAG, "Unable to read private chat image bounds")
+        null
+    }
 }
 
 @Composable
@@ -256,12 +278,22 @@ private fun rememberPrivateChatImage(
     }
     return key(store, mediaKey, maxEdge) {
         val state by produceState<ChatImageLoadState>(
-            initialValue = cached?.let(ChatImageLoadState::Ready) ?: ChatImageLoadState.Loading,
+            initialValue = cached?.let(ChatImageLoadState::Ready) ?: ChatImageLoadState.Loading(aspectRatio = null),
             key1 = store,
             key2 = mediaKey,
             key3 = maxEdge
         ) {
             if (cached != null) return@produceState
+            // 先只读图片头拿尺寸并立刻发布：缩略图在像素到位前就按真实比例占好位，
+            // 气泡高度一次到位，不会在解码完成时突然撑开。
+            val probed = withContext(dispatcher) { probePrivateChatImageSize(store, mediaKey) }
+            if (probed == null) {
+                value = ChatImageLoadState.Unavailable
+                return@produceState
+            }
+            value = ChatImageLoadState.Loading(
+                aspectRatio = computeThumbnailAspectRatio(probed.first, probed.second)
+            )
             val loaded = withContext(dispatcher) {
                 PrivateChatImageCache.loadOrDecode(mediaKey, maxEdge) {
                     decodePrivateChatImage(store, mediaKey, maxEdge)
@@ -299,6 +331,10 @@ private fun decodePrivateChatImage(
 /**
  * 私有聊天图片缩略图：供悬浮窗消息气泡与知识库聊天气泡共用。
  * 命中 LRU 时同步渲染，未命中在 IO 线程下采样解码至 480px 内。
+ *
+ * 未命中时先只读图片头探得真实宽高比并立即按该比例占位，再解码像素：
+ * 占位与成图走同一套几何规则，缩略图高度一次到位，解码完成不会突然撑开把气泡/底栏顶跳。
+ * 尺寸也探不出（或图片已失效）才退回 [THUMBNAIL_PLACEHOLDER] 方块占位。
  */
 @Composable
 fun PrivateChatThumbnail(
@@ -323,11 +359,15 @@ fun PrivateChatThumbnail(
         modifier.clip(shape)
     }
     val imageModifier = when (loadState) {
-        is ChatImageLoadState.Ready -> {
-            val ratio = computeThumbnailAspectRatio(loadState.image.width, loadState.image.height)
+        is ChatImageLoadState.Ready -> Modifier.aspectRatio(
+            computeThumbnailAspectRatio(loadState.image.width, loadState.image.height),
+            matchHeightConstraintsFirst = false
+        )
+        // 已探得真实比例：按它占位，与成图同几何，解码完成不跳高。
+        is ChatImageLoadState.Loading -> loadState.aspectRatio?.let { ratio ->
             Modifier.aspectRatio(ratio, matchHeightConstraintsFirst = false)
-        }
-        ChatImageLoadState.Loading, ChatImageLoadState.Unavailable -> Modifier.size(96.dp)
+        } ?: Modifier.size(THUMBNAIL_PLACEHOLDER)
+        ChatImageLoadState.Unavailable -> Modifier.size(THUMBNAIL_PLACEHOLDER)
     }
 
     Box(
@@ -344,7 +384,7 @@ fun PrivateChatThumbnail(
                 contentScale = contentScale,
                 modifier = Modifier.fillMaxSize()
             )
-            ChatImageLoadState.Loading -> Icon(
+            is ChatImageLoadState.Loading -> Icon(
                 imageVector = LbIcons.Capture,
                 contentDescription = contentDescription,
                 tint = palette.textHint,
@@ -492,7 +532,7 @@ private fun PrivateChatLightboxSurface(
                     contentScale = ContentScale.Fit,
                     modifier = Modifier.fillMaxSize()
                 )
-                ChatImageLoadState.Loading -> Text(
+                is ChatImageLoadState.Loading -> Text(
                     text = "图片加载中…",
                     style = LoveBrainText.Body,
                     color = Color.White.copy(alpha = 0.78f)

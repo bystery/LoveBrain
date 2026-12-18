@@ -78,6 +78,14 @@ data class CatalogSymbolText(
     }
 }
 
+/** 展牌在自身槽内沿阅读方向的对齐：决定起边内边距，以及图与两行字在这一列里靠哪一边。 */
+enum class CatalogSymbolAlign {
+    /** 图与文字在槽内水平居中，两侧各留 [CatalogSymbolLayout.PLATE_PADDING_H]（《我的》页）。 */
+    Center,
+    /** 图与文字贴槽的起边、起边内边距为 0：槽的起边就是图的起边，调用方拿槽对齐外部基准线即可（人物详情封面）。 */
+    Leading
+}
+
 /** 展牌的结构常量：两页一致，不进皮肤。 */
 internal object CatalogSymbolLayout {
     val PLATE_RADIUS = 10.dp
@@ -89,6 +97,24 @@ internal object CatalogSymbolLayout {
     val ART_MIN = 16.dp
     /** 未选时的占位图标占格子高度的比例：原《我的》页是 56dp 格子里画 34dp。 */
     const val ART_PLACEHOLDER_FRACTION = 34f / 56f
+
+    /** [CatalogSymbolAlign] 对应的起边 / 止边内边距。 */
+    fun startPadding(align: CatalogSymbolAlign): Dp = when (align) {
+        CatalogSymbolAlign.Center -> PLATE_PADDING_H
+        CatalogSymbolAlign.Leading -> 0.dp
+    }
+
+    /** [CatalogSymbolAlign] 对应的图格与两行文字的水平对齐。 */
+    fun contentAlignment(align: CatalogSymbolAlign): Alignment = when (align) {
+        CatalogSymbolAlign.Center -> Alignment.TopCenter
+        CatalogSymbolAlign.Leading -> Alignment.TopStart
+    }
+
+    /** 同上，但只取水平分量：[androidx.compose.foundation.layout.Column] 的 `horizontalAlignment` 只收 [Alignment.Horizontal]。 */
+    fun columnHorizontalAlignment(align: CatalogSymbolAlign): Alignment.Horizontal = when (align) {
+        CatalogSymbolAlign.Center -> Alignment.CenterHorizontally
+        CatalogSymbolAlign.Leading -> Alignment.Start
+    }
 }
 
 /**
@@ -157,11 +183,14 @@ data class CatalogSymbolSkin(
 /**
  * MBTI / 星座展牌的唯一 Compose 实现：图在上，下面两行——主标题（MBTI 码 / 星座名）与副标题（中文名 / 象限；未选为「未填写」）。
  *
- * 《我的》页与人物详情封面共用。两页的差异只能通过 [skin]（颜色）、[artSize]（图的期望高度，由版位决定）
- * 与 [modifier]（宽度、testTag 与可用高度约束）表达。
+ * 《我的》页与人物详情封面共用。两页的差异只能通过 [skin]（颜色）、[artSize]（图的期望高度，由版位决定）、
+ * [align]（图与文字在槽内居中还是贴起边）与 [modifier]（宽度、testTag 与可用高度约束）表达。
  *
  * 两行文字按真实字度量高、永不缩；图吃掉剩余高度，并在 [CatalogSymbolLayout.ART_MIN] 与 [artSize] 之间收缩——
  * 系统字体放大时文字块变高，图自动让位，展牌不会被挤出调用方给的区域。
+ *
+ * @param align 图与两行文字在槽内的水平对齐，默认 [CatalogSymbolAlign.Center]；贴起边时起边内边距为 0，
+ * 槽的起边即图的起边。
  */
 @Composable
 fun CatalogSymbol(
@@ -171,7 +200,8 @@ fun CatalogSymbol(
     artSize: Dp,
     onClick: () -> Unit,
     modifier: Modifier = Modifier,
-    enabled: Boolean = true
+    enabled: Boolean = true,
+    align: CatalogSymbolAlign = CatalogSymbolAlign.Center
 ) {
     val entry = KnowledgeCatalog.find(kind, value)
     val text = CatalogSymbolText.of(kind, value)
@@ -181,12 +211,15 @@ fun CatalogSymbol(
             CatalogSymbolLayout.TEXT_GAP +
             CatalogSymbolSpec.SUBTITLE_STYLE.lineHeight.toDp()
     }
+    val startPadding = CatalogSymbolLayout.startPadding(align)
+    val contentAlignment = CatalogSymbolLayout.contentAlignment(align)
+    val horizontalAlignment = CatalogSymbolLayout.columnHorizontalAlignment(align)
     PressScaleBox(
         onClick = onClick,
         enabled = enabled,
         role = Role.Button,
         contentDescription = catalogPickLabel(kind),
-        contentAlignment = Alignment.TopCenter,
+        contentAlignment = contentAlignment,
         modifier = modifier
             // 48dp 触控热区是下限：内容不足时撑高展牌底
             .heightIn(min = AppDimens.TOUCH_TARGET_MIN_DP.dp)
@@ -196,24 +229,30 @@ fun CatalogSymbol(
     ) {
         BoxWithConstraints(
             modifier = Modifier.fillMaxWidth(),
-            contentAlignment = Alignment.TopCenter
+            contentAlignment = contentAlignment
         ) {
             // 图的格子：扣掉内边距与两行文字后的剩余高度，最多 [artSize]、最少 [ART_MIN]
             val artHeight = catalogArtHeight(artSize, maxHeight, textHeight)
             // 展牌内宽 = 可用宽 − 左右内边距；调用方给得再窄也不许出现负尺寸
-            val artWidth = (maxWidth - CatalogSymbolLayout.PLATE_PADDING_H * 2).coerceAtLeast(0.dp)
+            val artWidth = (maxWidth - startPadding - CatalogSymbolLayout.PLATE_PADDING_H).coerceAtLeast(0.dp)
             Column(
                 modifier = Modifier
                     .fillMaxWidth()
                     .padding(
-                        horizontal = CatalogSymbolLayout.PLATE_PADDING_H,
-                        vertical = CatalogSymbolLayout.PLATE_PADDING_V
+                        start = startPadding,
+                        end = CatalogSymbolLayout.PLATE_PADDING_H,
+                        top = CatalogSymbolLayout.PLATE_PADDING_V,
+                        bottom = CatalogSymbolLayout.PLATE_PADDING_V
                     ),
-                horizontalAlignment = Alignment.CenterHorizontally
+                horizontalAlignment = horizontalAlignment
             ) {
                 Box(
                     modifier = Modifier.size(artWidth, artHeight),
-                    contentAlignment = Alignment.Center
+                    // 只改水平方向：竖图（星座）贴起边时靠左，横图（MBTI）顶满宽度无差别；垂直恒居中，与改动前一致
+                    contentAlignment = when (align) {
+                        CatalogSymbolAlign.Center -> Alignment.Center
+                        CatalogSymbolAlign.Leading -> Alignment.CenterStart
+                    }
                 ) {
                     if (entry == null) {
                         Icon(
@@ -227,13 +266,17 @@ fun CatalogSymbol(
                         CatalogArt(entry.assetPath, artWidth, artHeight)
                     }
                 }
+                val textAlign = when (align) {
+                    CatalogSymbolAlign.Center -> TextAlign.Center
+                    CatalogSymbolAlign.Leading -> TextAlign.Start
+                }
                 Text(
                     text = text.title,
                     style = CatalogSymbolSpec.VALUE_STYLE,
                     color = skin.ink,
                     maxLines = 1,
                     overflow = TextOverflow.Ellipsis,
-                    textAlign = TextAlign.Center,
+                    textAlign = textAlign,
                     modifier = Modifier.padding(top = CatalogSymbolLayout.TEXT_GAP)
                 )
                 Text(
@@ -242,7 +285,7 @@ fun CatalogSymbol(
                     color = skin.subInk,
                     maxLines = 1,
                     overflow = TextOverflow.Ellipsis,
-                    textAlign = TextAlign.Center
+                    textAlign = textAlign
                 )
             }
         }

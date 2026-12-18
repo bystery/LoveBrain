@@ -23,6 +23,7 @@ import com.lovebrain.app.model.SupplementKind
 import com.lovebrain.app.model.TrendPoint
 import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.unit.Density
+import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.dp
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
@@ -659,7 +660,7 @@ class KnowledgePureLogicTest {
 
     // ———————————————— 详情封面布局防回归 ————————————————
 
-    /** 详情封面源码，去掉行注释——说明文字里的 `heightIn` / `weight` 不该触发守卫。 */
+    /** 详情封面源码，去掉行注释——说明文字里的 `heightIn` / `weight` / `matchParentSize` 不该触发守卫。 */
     private fun detailCoverSource(): String {
         val root = File("src/main/java/com/lovebrain/app")
             .takeIf { it.isDirectory }
@@ -670,22 +671,57 @@ class KnowledgePureLogicTest {
         return file.readLines(Charsets.UTF_8).joinToString("\n") { it.substringBefore("//") }
     }
 
-    /**
-     * 封面躺在 verticalScroll 列里，高度上限是无穷。只给下限的 `heightIn(min = …)` 会让右侧立绘按位图固有高度
-     * 把封面撑到 500dp 上下（v1.5.3 线上回归），所以封面容器只允许精确的 `.height(coverHeight)`。
-     */
-    @Test
-    fun `detail cover pins an exact height and never uses heightIn`() {
-        val src = detailCoverSource()
-        assertFalse(
-            "KnowledgeDetailCover.kt 不得出现 heightIn（无上限时立绘会把封面撑爆）",
-            Regex("""\.heightIn\(""").containsMatchIn(src)
-        )
-        assertTrue("封面容器必须用精确高度 .height(coverHeight)", ".height(coverHeight)" in src)
+    /** `Box(modifier = Modifier.matchParentSize()) { … }` 这一整块（含花括号内的内容）。 */
+    private fun matchParentBlock(src: String): String {
+        val open = src.indexOf("Modifier.matchParentSize()")
+        assertTrue("封面必须有一个 matchParentSize 盒来装满铺层", open >= 0)
+        assertEquals("matchParentSize 盒只能有一个", -1, src.indexOf("Modifier.matchParentSize()", open + 1))
+        val body = src.indexOf('{', open)
+        var depth = 0
+        for (i in body until src.length) {
+            when (src[i]) {
+                '{' -> depth++
+                '}' -> {
+                    depth--
+                    if (depth == 0) return src.substring(open, i + 1)
+                }
+            }
+        }
+        throw AssertionError("matchParentSize 盒的花括号没有配平")
     }
 
     /**
-     * MBTI / 星座展牌与《我的》页同款：紧跟标签下方，`Row(spacedBy(8.dp))` 里两枚 `width(72.dp)` 并排。
+     * v1.5.3 线上回归的根因：封面躺在 verticalScroll 列里（高度上限无穷），右侧立绘按位图固有高度（500dp 上下）参与定尺寸，
+     * 把封面撑爆。旧解法是 `.height(手算的精确值)` 钉死——代价是高度公式必须复刻整条左栏的测量，漏一段就裁切或缩图。
+     *
+     * 现解法直击根因：房间图 / 立绘 / 遮罩这些满铺层一律放进 `matchParentSize` 盒。按 Box 的测量顺序，
+     * `matchParentSize` 子项不参与父尺寸计算（先量其余子项定出盒子尺寸，再拿这个固定尺寸去量它们），
+     * 所以位图再高也撑不动封面；封面的高度只由左栏文字决定，`heightIn(min = 177dp)` 只是内容偏少时的视觉下限。
+     */
+    @Test
+    fun `detail cover keeps full-bleed layers out of sizing so the portrait can never stretch it`() {
+        val src = detailCoverSource()
+        val fullBleed = matchParentBlock(src)
+        listOf("CoverBackdrop()", "CoverPortrait(", "coverSideShade(palette)", "coverBottomShade()").forEach { layer ->
+            assertTrue("满铺层 $layer 必须在 matchParentSize 盒内（否则立绘会按位图高度撑爆封面）", layer in fullBleed)
+        }
+        // 参与定尺寸的只有左栏文字与阶段标：它们必须在盒外，封面高度才等于左栏实高
+        val outside = src.removeRange(src.indexOf(fullBleed), src.indexOf(fullBleed) + fullBleed.length)
+        assertTrue("左栏信息块必须在 matchParentSize 盒外（它决定封面高度）", "CoverLeftIdentity(" in outside)
+        assertFalse("左栏信息块不得进入 matchParentSize 盒", "CoverLeftIdentity(" in fullBleed)
+        assertTrue(
+            "封面容器必须给下限 .heightIn(min = KnowledgeSpec.COVER_HEIGHT)",
+            ".heightIn(min = KnowledgeSpec.COVER_HEIGHT)" in outside
+        )
+        assertFalse(
+            "KnowledgeDetailCover.kt 不得再用 .height(…) 钉死高度：手算的预测高度一漏段就裁切 / 缩图",
+            Regex("""\.height\(""").containsMatchIn(src)
+        )
+        assertEquals("内容不足时的封面下限维持 177dp 视觉密度", 177.dp, KnowledgeSpec.COVER_HEIGHT)
+    }
+
+    /**
+     * MBTI / 星座展牌：紧跟标签下方，`Row(spacedBy(COVER_SYMBOL_GAP))` 里两枚固定宽并排。
      * 展牌行 `weight(1f)` 会沉到左栏底部（封面被撑高时即白底区，白字隐身）；展牌 `weight(1f)` 平分宽度会把展牌硬拉宽。
      */
     @Test
@@ -705,49 +741,92 @@ class KnowledgePureLogicTest {
         assertEquals("展牌点击回调：星座", 1, Regex("""onClick = callbacks\.onPickZodiac""").findAll(src).count())
         assertEquals("展牌 testTag：MBTI", 1, Regex("""testTag\(KnowledgeTags\.MBTI_BADGE\)""").findAll(src).count())
         assertEquals("展牌 testTag：星座", 1, Regex("""testTag\(KnowledgeTags\.ZODIAC_BADGE\)""").findAll(src).count())
-        assertEquals("展牌与《我的》页同宽", 72.dp, KnowledgeSpec.COVER_SYMBOL_WIDTH)
-        assertEquals("展牌间距与《我的》页同款", 8.dp, KnowledgeSpec.COVER_SYMBOL_GAP)
+        assertEquals("两枚展牌都必须按 COVER_SYMBOL_ART 给图高", 2, Regex("""artSize = KnowledgeSpec\.COVER_SYMBOL_ART""").findAll(src).count())
     }
 
     /**
-     * 封面高度是精确值，内容不能把它撑开，所以高度公式必须真的装得下左栏最坏情况：
-     * 姓名 + 元信息 + 两行标签 + 满图展牌 + 内边距。各段与 [KnowledgeDetailCover] 的布局常量一一对应。
+     * 封面图对齐昵称：展牌贴起边（起边内边距为 0），展牌槽与昵称同处一个左栏、共用 [KnowledgeSpec.NAMEBLOCK_START] 起边内边距，
+     * 所以昵称左缘 = 展牌槽起边 = 首枚方图左缘。居中摆放时图两侧各空出「(槽宽 − 图宽) ÷ 2」，首枚图被推离昵称、两图之间被拉宽——
+     * 这正是旧版 27dp 图放进 72dp 槽的缺陷，这里逐条钉死。
      */
-    private fun worstCaseLeftColumn(density: Density): Float = with(density) {
-        val name = KnowledgeSpec.COVER_NAME.lineHeight.toDp()
-        val meta = 4.dp + KnowledgeSpec.COVER_TRAIT.lineHeight.toDp()
-        val tagRow = KnowledgeSpec.TAG.lineHeight.toDp() + 2.dp * 2
-        val tags = 2.dp + tagRow * 2f + 4.dp
-        val symbol = CatalogSymbolLayout.PLATE_PADDING_V * 2 + KnowledgeSpec.COVER_SYMBOL_ART +
+    @Test
+    fun `cover symbols align their leading edge with the name and pack tightly`() {
+        val src = detailCoverSource()
+        assertEquals(
+            "两枚展牌都必须贴起边",
+            2,
+            Regex("""align = CatalogSymbolAlign\.Leading""").findAll(src).count()
+        )
+        assertEquals("贴起边时起边内边距必须为 0（槽起边即图起边）", 0.dp, CatalogSymbolLayout.startPadding(CatalogSymbolAlign.Leading))
+        assertEquals(
+            "居中时保留原起边内边距（《我的》页排版不变）",
+            CatalogSymbolLayout.PLATE_PADDING_H,
+            CatalogSymbolLayout.startPadding(CatalogSymbolAlign.Center)
+        )
+        // 左栏只有一个起边内边距来源：昵称 / 元信息 / 标签块 / 展牌行都是 Column 的直接子项，展牌行自身不得再带起边或横向 padding，
+        // 否则展牌行的左缘会偏离昵称左缘。定位展牌行要从第一枚 CatalogSymbol 往回找最近的 `Row(`（不是 `FlowRow(`——标签块也是 Row 结尾）
+        val identityBody = src.substring(src.indexOf("private fun CoverLeftIdentity("))
+        val firstSymbol = identityBody.indexOf("CatalogSymbol(")
+        assertTrue("找不到 CoverLeftIdentity 里的展牌", firstSymbol >= 0)
+        val rowStartInIdentity = identityBody.lastIndexOf("Row(", firstSymbol)
+        assertFalse(
+            "展牌行不能定位到标签块的 FlowRow 上",
+            rowStartInIdentity >= "Flow".length &&
+                identityBody.substring(rowStartInIdentity - "Flow".length, rowStartInIdentity) == "Flow"
+        )
+        val rowHeader = identityBody.substring(rowStartInIdentity, firstSymbol)
+        assertTrue(
+            "展牌行只允许上间距，不得带起边 / 横向 padding",
+            "Modifier.padding(top = KnowledgeSpec.COVER_SYMBOLS_TOP)" in rowHeader &&
+                Regex("""padding\((?:start|horizontal|end)\s*=""").containsMatchIn(rowHeader).not()
+        )
+
+        // 槽宽必须装得下顶满高度的横图：图高 × MBTI 最大宽高比（303/262）≤ 槽宽 − 止边内边距，否则图被压窄、高度随之缩水发糊
+        val artWidth = KnowledgeSpec.COVER_SYMBOL_WIDTH - CatalogSymbolLayout.PLATE_PADDING_H
+        val mbtiWidestAspect = 303f / 262f
+        assertTrue(
+            "展牌槽内宽 ${artWidth}dp 必须装得下 ${KnowledgeSpec.COVER_SYMBOL_ART}dp 高的最宽 MBTI 图（宽高比 $mbtiWidestAspect）",
+            artWidth.value >= KnowledgeSpec.COVER_SYMBOL_ART.value * mbtiWidestAspect
+        )
+        // 两枚图之间的净距 = 行间距 + 止边内边距，不得再被居中留白拉宽
+        val artGap = KnowledgeSpec.COVER_SYMBOL_GAP + CatalogSymbolLayout.PLATE_PADDING_H
+        assertTrue("两枚图之间的净距 ${artGap}dp 必须紧凑（≤ 16dp）", artGap.value <= 16f)
+
+        // 图高对齐《我的》页 56dp 质感；上下内边距 + 图 + 字间距 + 两行字构成展牌实高 = 6 + 56 + 1 + 12 + 11 + 6
+        assertEquals("封面展牌图高对齐《我的》页 56dp", 56.dp, KnowledgeSpec.COVER_SYMBOL_ART)
+        val symbolHeight = CatalogSymbolLayout.PLATE_PADDING_V * 2 + KnowledgeSpec.COVER_SYMBOL_ART +
             CatalogSymbolLayout.TEXT_GAP +
-            CatalogSymbolSpec.VALUE_STYLE.lineHeight.toDp() + CatalogSymbolSpec.SUBTITLE_STYLE.lineHeight.toDp()
-        val symbolRow = KnowledgeSpec.COVER_SYMBOLS_TOP + symbol
-        (14.dp + name + meta + tags + symbolRow + 6.dp).value
+            with(Density(1f, 1f)) {
+                CatalogSymbolSpec.VALUE_STYLE.lineHeight.toDp() + CatalogSymbolSpec.SUBTITLE_STYLE.lineHeight.toDp()
+            }
+        assertEquals("单枚展牌实高", 92.dp, symbolHeight)
+        assertTrue("展牌实高必须满足 48dp 触控热区", symbolHeight >= 48.dp)
     }
 
+    /**
+     * 封面图不得被缩成糊图：封面不给展牌限高（高度由内容决定），所以 [catalogArtHeight] 必须原样返回期望图高，
+     * 既不落到 [CatalogSymbolLayout.ART_MIN] 的下限、也不被某个「剩余高度」压缩。大字号下同理——变高的只有两行字。
+     */
     @Test
-    fun `cover height holds the worst-case left column and grows with font scale`() {
-        val d1 = Density(1f, 1f)
-        val worst = worstCaseLeftColumn(d1)
-        assertTrue(
-            "1 倍字号下封面 ${KnowledgeSpec.coverHeight(d1)} 必须装得下左栏最坏情况 ${worst}dp",
-            KnowledgeSpec.coverHeight(d1).value >= worst
-        )
-        assertEquals("1 倍字号维持 177dp 视觉密度", 177f, KnowledgeSpec.coverHeight(d1).value, 0.01f)
-        assertEquals("字号不超过 1 时同样是 177dp", 177f, KnowledgeSpec.coverHeight(Density(1f, 0.85f)).value, 0.01f)
-
-        val textHeight = with(d1) {
-            KnowledgeSpec.COVER_NAME.lineHeight.toDp() + KnowledgeSpec.COVER_TRAIT.lineHeight.toDp() +
-                KnowledgeSpec.TAG.lineHeight.toDp() * 2f +
-                CatalogSymbolSpec.VALUE_STYLE.lineHeight.toDp() + CatalogSymbolSpec.SUBTITLE_STYLE.lineHeight.toDp()
+    fun `cover symbols never shrink their art below the requested size`() {
+        val textHeight = with(Density(1f, 1f)) {
+            CatalogSymbolSpec.VALUE_STYLE.lineHeight.toDp() + CatalogSymbolLayout.TEXT_GAP +
+                CatalogSymbolSpec.SUBTITLE_STYLE.lineHeight.toDp()
         }
         assertEquals(
-            "2 倍字号下封面恰好增高一份文字高（内边距、间距、展牌图不随字号变）",
-            (177.dp + textHeight).value,
-            KnowledgeSpec.coverHeight(Density(1f, 2f)).value,
-            0.01f
+            "不限高时图高就是 COVER_SYMBOL_ART",
+            KnowledgeSpec.COVER_SYMBOL_ART,
+            catalogArtHeight(KnowledgeSpec.COVER_SYMBOL_ART, Dp.Infinity, textHeight)
         )
-        val heights = listOf(1f, 1.15f, 1.3f, 1.5f, 1.8f, 2f).map { KnowledgeSpec.coverHeight(Density(1f, it)).value }
-        assertEquals("封面高度随字号单调不减", heights, heights.sorted())
+        assertTrue("封面图高必须明显大于可缩下限，才谈得上清晰", KnowledgeSpec.COVER_SYMBOL_ART >= CatalogSymbolLayout.ART_MIN * 3)
+
+        // 按真实资产宽高比走一遍适配：横图 MBTI 顶满高度、竖图星座按高度收窄，两枚图高度一致
+        val boxWidth = KnowledgeSpec.COVER_SYMBOL_WIDTH - CatalogSymbolLayout.PLATE_PADDING_H
+        val (mbtiW, mbtiH) = catalogArtFrame(boxWidth, KnowledgeSpec.COVER_SYMBOL_ART, 303f / 262f)
+        assertEquals("最宽的 MBTI 图顶满高度", KnowledgeSpec.COVER_SYMBOL_ART, mbtiH)
+        assertEquals("最宽的 MBTI 图宽度 = 高 × 宽高比", KnowledgeSpec.COVER_SYMBOL_ART * (303f / 262f), mbtiW)
+        val (zodiacW, zodiacH) = catalogArtFrame(boxWidth, KnowledgeSpec.COVER_SYMBOL_ART, 279f / 331f)
+        assertEquals("最窄的星座图同样顶满高度", KnowledgeSpec.COVER_SYMBOL_ART, zodiacH)
+        assertEquals("星座图按高度收窄", KnowledgeSpec.COVER_SYMBOL_ART * (279f / 331f), zodiacW)
     }
 }

@@ -12,6 +12,7 @@ import androidx.compose.foundation.layout.BoxWithConstraints
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.Row
+import androidx.compose.foundation.layout.fillMaxHeight
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.heightIn
@@ -24,10 +25,12 @@ import androidx.compose.foundation.lazy.rememberLazyListState
 import androidx.compose.foundation.pager.HorizontalPager
 import androidx.compose.foundation.pager.PageSize
 import androidx.compose.foundation.pager.rememberPagerState
+import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.selection.selectable
 import androidx.compose.foundation.selection.selectableGroup
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.foundation.verticalScroll
 import androidx.compose.material3.Icon
 import androidx.compose.material3.LinearProgressIndicator
 import androidx.compose.material3.Text
@@ -44,6 +47,7 @@ import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
+import androidx.compose.ui.draw.clipToBounds
 import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.graphicsLayer
@@ -95,9 +99,60 @@ internal object ResultsTags {
     const val THINKING = "floating_results_thinking"
     /** 正在逐字吐出的流式卡：后缀是分支键 */
     const val STREAMING = "floating_results_streaming_"
+    /** 结果屏根容器：有界高度下铺满，无界高度下仅铺宽 */
+    const val ROOT = "floating_results_root"
+    /** 贴底区：流式卡 / 进度 / 提示 / 操作行共用，内容过高时内部让位，操作行恒在最末 */
+    const val FOOTER = "floating_results_footer"
+    /** 贴底操作行：停止生成 / 换一批 + 下一轮 + resizeHandle */
+    const val ACTIONS = "floating_results_actions"
 }
 
 private const val EMPTY_RESULTS_HINT = "暂无候选回复，可切到顶部「消息」添加对话"
+
+/**
+ * 结果屏中段的三种形态（纯函数，供单测锁定「哪一档画哪块」）：
+ * - [CANDIDATES]：已有闭合候选，画纵向列表或横向翻页；
+ * - [EMPTY]：无候选且未生成，画空态提示卡；
+ * - [GENERATING]：生成中但还没有闭合候选，中段不占位，思考卡 / 流式卡在贴底区。
+ */
+internal enum class ResultsViewport { CANDIDATES, EMPTY, GENERATING }
+
+internal fun resolveResultsViewport(hasCandidates: Boolean, generating: Boolean): ResultsViewport = when {
+    hasCandidates -> ResultsViewport.CANDIDATES
+    generating -> ResultsViewport.GENERATING
+    else -> ResultsViewport.EMPTY
+}
+
+/**
+ * 结果屏所处轮次形态：[NO_ROUND] 为尚未开始任何轮次（无消息、无候选、未生成），不展示「换一批 / 下一轮」。
+ * 只要正在生成，即使还没有轮次与候选，也按 [ACTIVE] 处理——「停止生成」必须始终有落点。
+ */
+internal enum class ResultsStage { NO_ROUND, ACTIVE }
+
+internal fun resolveResultsStage(hasRound: Boolean, hasCandidates: Boolean, generating: Boolean): ResultsStage =
+    if (hasRound || hasCandidates || generating) ResultsStage.ACTIVE else ResultsStage.NO_ROUND
+
+/**
+ * 贴底区是否需要「可让位」的内容块：流式卡 / 思考卡 / 进度 / 过期提示 / 供应商提示任一在场。
+ * 这些块高度随状态变化，放进可让位块后操作行才能恒定完整。
+ */
+internal fun resultsFooterHasYieldingBlock(
+    viewport: ResultsViewport,
+    streaming: Boolean,
+    hasProgress: Boolean,
+    stale: Boolean,
+    providerMissing: Boolean
+): Boolean = streaming || viewport == ResultsViewport.GENERATING || hasProgress || stale || providerMissing
+
+/**
+ * 贴底区可让位块的高度上限：有界高度下它最多占可用高度的 [RESULTS_FOOTER_MAX_FRACTION]，
+ * 保证候选视口在「15 条满载 + 流式卡」时仍保有可见高度，可让位块超出后内部滚动。
+ * 无界高度返回 0（dp），表示不设上限。
+ */
+internal const val RESULTS_FOOTER_MAX_FRACTION = 0.55f
+
+internal fun resultsFooterMaxHeight(availableHeightDp: Float, boundedHeight: Boolean): Float =
+    if (boundedHeight && availableHeightDp > 0f) availableHeightDp * RESULTS_FOOTER_MAX_FRACTION else 0f
 
 /** 回复卡与单容器列表的紧凑几何标尺。 */
 internal object ReplyCardDimens {
@@ -190,6 +245,19 @@ internal fun replyTagColors(
     }
 }
 
+/**
+ * 结果屏，严格三段式纵向布局。
+ *
+ * 宿主契约：真实悬浮窗下本屏被挂载在精确固定高度的容器内（`hasBoundedHeight == true`）；
+ * 部分独立单测里处于无界高度（`hasBoundedHeight == false`）。
+ *
+ * 每一层 Column 只含「一个 weight 中段 + 非 weight 底段」。Column 先按序测非 weight 子项
+ * （每个拿 `max = 剩余全高`），再把剩余高度分给 weight 子项（可缩到 0）：
+ * 所以底段必须是非 weight 且**独占第一遍**——流式卡 / 进度 / 提示若留在底段之外，
+ * 会先于操作行吃掉高度把它挤成 0。动态内容全部收进贴底区，贴底区内部再做一次同样的分层：
+ * 可让位块（weight，内部滚动）让路，操作行（停止生成 / 换一批 + 下一轮 + resizeHandle）恒完整贴底。
+ * 无界高度下 weight 退化为贴合内容，所有区块按固有高度排列，不炸单测。
+ */
 @Composable
 internal fun FloatingResultsScreen(
     state: FloatingUiState,
@@ -197,47 +265,23 @@ internal fun FloatingResultsScreen(
     onOpenAppPage: () -> Unit,
     resizeHandle: (@Composable () -> Unit)? = null
 ) {
-    val palette = LoveBrainTheme.colors
-    val surfaceAlpha = LocalPanelSurfaceAlpha.current
     val round = state.round as? RoundState.Results
     val layout = state.settings.replyCardLayout
     val candidates = round?.candidates.orEmpty()
-
-    if (round == null && candidates.isEmpty() && !state.generating) {
-        val containerShape = RoundedCornerShape(ReplyCardDimens.ContainerRadius)
-        Column(
-            Modifier.fillMaxWidth(),
-            verticalArrangement = Arrangement.spacedBy(ReplyCardDimens.SectionGap)
-        ) {
-            Box(
-                Modifier
-                    .weight(1f, fill = false)
-                    .fillMaxWidth()
-                    .clip(containerShape)
-                    .background(palette.card.copy(alpha = surfaceAlpha))
-                    .border(1.dp, palette.line, containerShape)
-                    .padding(horizontal = ReplyCardDimens.RowHPad, vertical = 9.dp)
-            ) {
-                Text(
-                    EMPTY_RESULTS_HINT,
-                    style = LoveBrainType.Body13,
-                    color = palette.muted
-                )
-            }
-            if (!state.providerReady) ProviderMissing(onOpenAppPage)
-            if (resizeHandle != null) {
-                Box(Modifier.fillMaxWidth(), contentAlignment = Alignment.CenterEnd) {
-                    resizeHandle()
-                }
-            }
-        }
-        return
-    }
-
     val selectedId = round?.selectedId
     val streaming = state.streamingCandidate
-    val hasScrollableContent = candidates.isNotEmpty() ||
-        (layout == ReplyCardLayout.VERTICAL && streaming == null && !state.generating)
+    val generating = state.generating
+    val enabled = !generating && !state.committingRound
+
+    val viewport = resolveResultsViewport(hasCandidates = candidates.isNotEmpty(), generating = generating)
+    val stage = resolveResultsStage(
+        hasRound = round != null,
+        hasCandidates = candidates.isNotEmpty(),
+        generating = generating
+    )
+    val providerMissing = !state.providerReady && !generating
+    val stale = round?.isStale == true
+
     var copiedCandidateId by remember { mutableStateOf<CandidateId?>(null) }
     var copyPulse by remember { mutableIntStateOf(0) }
     var lastSelectedId by remember { mutableStateOf(selectedId) }
@@ -258,59 +302,197 @@ internal fun FloatingResultsScreen(
         }
     }
 
-    Column(
-        Modifier.fillMaxWidth(),
-        verticalArrangement = Arrangement.spacedBy(ReplyCardDimens.SectionGap)
-    ) {
-        val viewport = Modifier.weight(1f, fill = false).fillMaxWidth()
-        key(candidates.firstOrNull()?.id, layout) {
-            val card: @Composable (ReplyCandidate, Boolean, Modifier) -> Unit = { candidate, bounded, modifier ->
-                ReplyCard(
-                    candidate = candidate,
-                    selected = candidate.id == selectedId,
-                    copyFeedbackActive = candidate.id == copiedCandidateId,
-                    enabled = !state.generating && !state.committingRound,
-                    boundedHeight = bounded,
+    BoxWithConstraints(Modifier.fillMaxWidth().testTag(ResultsTags.ROOT)) {
+        val boundedHeight = hasBoundedHeight
+        // 可让位块的高度上限：有界时封顶在可用高度的 55%，候选视口恒保有其余空间。
+        val footerMaxHeightDp = resultsFooterMaxHeight(maxHeight.value, boundedHeight)
+        // 中段：weight(1f, fill = false) 拿底段让出的剩余高度，内容少时贴合、内容多时内部滚动；
+        // 底段内容把高度吃光时中段缩到 0，绝不反过来把操作行挤出视口。
+        val bodyModifier = if (boundedHeight) Modifier.weight(1f, fill = false) else Modifier
+        Column(
+            Modifier
+                .fillMaxWidth()
+                .then(if (boundedHeight) Modifier.fillMaxHeight() else Modifier),
+            verticalArrangement = Arrangement.spacedBy(ReplyCardDimens.SectionGap)
+        ) {
+            Box(bodyModifier.fillMaxWidth()) {
+                // 只在版式真正切换时重建列表；候选增减（首卡闭合、换一批）不再丢弃整个视口，
+                // 避免流式期间滚动位置被重置。
+                key(layout) {
+                    when (viewport) {
+                        ResultsViewport.CANDIDATES -> {
+                            val card: @Composable (ReplyCandidate, Boolean, Modifier) -> Unit =
+                                { candidate, bounded, modifier ->
+                                    ReplyCard(
+                                        candidate = candidate,
+                                        selected = candidate.id == selectedId,
+                                        copyFeedbackActive = candidate.id == copiedCandidateId,
+                                        enabled = enabled,
+                                        boundedHeight = bounded,
+                                        onIntent = onIntent,
+                                        modifier = modifier
+                                    )
+                                }
+                            if (layout == ReplyCardLayout.VERTICAL) {
+                                VerticalReplyList(
+                                    candidates = candidates,
+                                    selectedId = selectedId,
+                                    copyFeedbackId = copiedCandidateId,
+                                    enabled = enabled,
+                                    onIntent = onIntent,
+                                    modifier = Modifier.fillMaxWidth()
+                                )
+                            } else {
+                                HorizontalReplies(candidates, Modifier.fillMaxWidth(), card)
+                            }
+                        }
+                        ResultsViewport.EMPTY -> {
+                            if (stage == ResultsStage.NO_ROUND) {
+                                EmptyRoundCard(EMPTY_RESULTS_HINT)
+                            } else {
+                                EmptyResultsCard(EMPTY_RESULTS_HINT)
+                            }
+                        }
+                        ResultsViewport.GENERATING -> Unit
+                    }
+                }
+            }
+
+            val hasYieldingBlock = resultsFooterHasYieldingBlock(
+                viewport = viewport,
+                streaming = streaming != null,
+                hasProgress = state.replyProgress != null,
+                stale = stale,
+                providerMissing = providerMissing
+            )
+            // 贴底区可能完全为空（无轮次、供应商就绪、未给缩放手柄）：不组合空容器，避免多出一段尾部间距。
+            if (hasYieldingBlock || stage == ResultsStage.ACTIVE || resizeHandle != null) {
+                ResultsFooter(
+                    state = state,
+                    stage = stage,
+                    viewport = viewport,
+                    streaming = streaming,
+                    stale = stale,
+                    hasYieldingBlock = hasYieldingBlock,
+                    providerMissing = providerMissing,
+                    yieldingMaxHeightDp = footerMaxHeightDp,
+                    boundedHeight = boundedHeight,
                     onIntent = onIntent,
-                    modifier = modifier
+                    onOpenAppPage = onOpenAppPage,
+                    resizeHandle = resizeHandle
                 )
             }
-            if (layout == ReplyCardLayout.VERTICAL) {
-                if (candidates.isNotEmpty()) {
-                    VerticalReplyList(
-                        candidates = candidates,
-                        selectedId = selectedId,
-                        copyFeedbackId = copiedCandidateId,
-                        enabled = !state.generating && !state.committingRound,
-                        onIntent = onIntent,
-                        modifier = viewport
+        }
+    }
+}
+
+/**
+ * 贴底区。内部同样是「weight 可让位块 + 非 weight 操作行」：
+ * 流式卡 / 思考卡 / 进度 / 过期提示 / 供应商提示全部落在可让位块里（封顶 [yieldingMaxHeightDp]，超出后内部滚动），
+ * 操作行永远完整贴在最底。
+ */
+@Composable
+private fun ResultsFooter(
+    state: FloatingUiState,
+    stage: ResultsStage,
+    viewport: ResultsViewport,
+    streaming: StreamingCandidate?,
+    stale: Boolean,
+    hasYieldingBlock: Boolean,
+    providerMissing: Boolean,
+    yieldingMaxHeightDp: Float,
+    boundedHeight: Boolean,
+    onIntent: (FloatingIntent) -> Unit,
+    onOpenAppPage: () -> Unit,
+    resizeHandle: (@Composable () -> Unit)?
+) {
+    Column(
+        Modifier
+            .fillMaxWidth()
+            .testTag(ResultsTags.FOOTER),
+        verticalArrangement = Arrangement.spacedBy(ReplyCardDimens.SectionGap)
+    ) {
+        if (hasYieldingBlock) {
+            val yieldModifier = if (boundedHeight) Modifier.weight(1f, fill = false) else Modifier
+            Column(
+                Modifier
+                    .then(yieldModifier)
+                    .fillMaxWidth()
+                    .then(
+                        if (yieldingMaxHeightDp > 0f) Modifier.heightIn(max = yieldingMaxHeightDp.dp) else Modifier
                     )
-                } else if (!state.generating) {
-                    EmptyResultsCard(EMPTY_RESULTS_HINT)
+                    .clipToBounds()
+                    .verticalScroll(rememberScrollState()),
+                verticalArrangement = Arrangement.spacedBy(ReplyCardDimens.SectionGap)
+            ) {
+                when {
+                    streaming != null -> StreamingReplyCard(streaming)
+                    viewport == ResultsViewport.GENERATING -> ThinkingCard()
                 }
-            } else if (candidates.isNotEmpty()) {
-                HorizontalReplies(candidates, viewport, card)
-            } else if (!state.generating) {
-                EmptyResultsCard(EMPTY_RESULTS_HINT)
+                state.replyProgress?.let { IncrementalProgress(it.receivedCount, it.totalCount) }
+                if (providerMissing) ProviderMissing(onOpenAppPage)
+                if (stale) StaleHint()
             }
         }
-
-        // 流式阶段（思考中 / 逐字吐字）紧贴候选视口下方、进度条上方；去掉复制占位宽，与正式行同宽对齐
-        when {
-            streaming != null -> StreamingReplyCard(streaming)
-            state.generating && candidates.isEmpty() -> ThinkingCard()
-        }
-
-        if (state.replyProgress != null || hasScrollableContent || resizeHandle != null) {
-            state.replyProgress?.let { IncrementalProgress(it.receivedCount, it.totalCount) }
-            if (!state.providerReady && !state.generating) ProviderMissing(onOpenAppPage)
-            ResultActions(
+        when (stage) {
+            ResultsStage.ACTIVE -> ResultActions(
                 state = state,
-                hasCandidates = candidates.isNotEmpty(),
+                hasCandidates = viewport == ResultsViewport.CANDIDATES,
                 onIntent = onIntent,
                 resizeHandle = resizeHandle
             )
+            // 尚无轮次：不画「换一批 / 下一轮」，但缩放手柄仍要有贴底落点。
+            ResultsStage.NO_ROUND -> resizeHandle?.let {
+                Box(Modifier.fillMaxWidth(), contentAlignment = Alignment.CenterEnd) { it() }
+            }
         }
+    }
+}
+
+/** 「消息已更新」过期轻提示，从操作栏里提出来归入可让位块。 */
+@Composable
+private fun StaleHint() {
+    val palette = LoveBrainTheme.colors
+    val surfaceAlpha = LocalPanelSurfaceAlpha.current
+    Row(
+        Modifier
+            .fillMaxWidth()
+            .clip(RoundedCornerShape(7.dp))
+            .background(panelSurfaceColor(palette.warning.copy(alpha = 0.14f), surfaceAlpha))
+            .border(
+                1.dp,
+                panelBorderColor(palette.warning.copy(alpha = 0.36f), surfaceAlpha),
+                RoundedCornerShape(7.dp)
+            )
+            .padding(horizontal = 8.dp, vertical = 3.dp)
+            .testTag(ResultsTags.STALE_HINT),
+        verticalAlignment = Alignment.CenterVertically
+    ) {
+        Text(
+            "消息已更新，请重生成",
+            style = PanelMicro,
+            color = lerp(palette.warning, palette.dark, 0.35f),
+            maxLines = 1,
+            overflow = TextOverflow.Ellipsis
+        )
+    }
+}
+
+/** 尚无轮次时的空态卡：与正式容器同圆角同浅底。 */
+@Composable
+private fun EmptyRoundCard(text: String) {
+    val palette = LoveBrainTheme.colors
+    val surfaceAlpha = LocalPanelSurfaceAlpha.current
+    val shape = RoundedCornerShape(ReplyCardDimens.ContainerRadius)
+    Box(
+        Modifier
+            .fillMaxWidth()
+            .clip(shape)
+            .background(palette.card.copy(alpha = surfaceAlpha))
+            .border(1.dp, palette.line, shape)
+            .padding(horizontal = ReplyCardDimens.RowHPad, vertical = 9.dp)
+    ) {
+        Text(text, style = LoveBrainType.Body13, color = palette.muted)
     }
 }
 
@@ -510,8 +692,8 @@ private fun IncrementalProgress(streamed: Int, expected: Int) {
 }
 
 /**
- * 贴底紧凑单行操作栏：
- * - `isStale` 时在正上方展示极紧凑暖色轻提示，保留旧候选并禁用「下一轮」；
+ * 贴底紧凑单行操作栏（恒为贴底区最末一个非 weight 子项，绝不被裁切）：
+ * - `isStale` 的「消息已更新」轻提示已在 [ResultsFooter] 的可让位块里，这里只读它来禁用「下一轮」；
  * - 左侧次级按钮「换一批 / 停止生成」占 4 份宽，右侧主按钮「下一轮」占 6 份宽；
  * - 未手动选中条目时「下一轮」保持可用（默认记入第 1 条）；
  * - 最右侧同行收纳 [resizeHandle]。
@@ -523,65 +705,43 @@ private fun ResultActions(
     onIntent: (FloatingIntent) -> Unit,
     resizeHandle: (@Composable () -> Unit)?
 ) {
-    val palette = LoveBrainTheme.colors
-    val surfaceAlpha = LocalPanelSurfaceAlpha.current
     val stale = (state.round as? RoundState.Results)?.isStale == true
     val canCommit = hasCandidates && !stale && !state.generating && !state.committingRound
 
-    Column(Modifier.fillMaxWidth(), verticalArrangement = Arrangement.spacedBy(4.dp)) {
-        if (stale) {
-            Row(
-                Modifier
-                    .fillMaxWidth()
-                    .clip(RoundedCornerShape(7.dp))
-                    .background(panelSurfaceColor(palette.warning.copy(alpha = 0.14f), surfaceAlpha))
-                    .border(1.dp, panelBorderColor(palette.warning.copy(alpha = 0.36f), surfaceAlpha), RoundedCornerShape(7.dp))
-                    .padding(horizontal = 8.dp, vertical = 3.dp)
-                    .testTag(ResultsTags.STALE_HINT),
-                verticalAlignment = Alignment.CenterVertically
-            ) {
-                Text(
-                    "消息已更新，请重生成",
-                    style = PanelMicro,
-                    color = lerp(palette.warning, palette.dark, 0.35f),
-                    maxLines = 1,
-                    overflow = TextOverflow.Ellipsis
-                )
-            }
-        }
-        Row(
-            Modifier.fillMaxWidth(),
-            verticalAlignment = Alignment.CenterVertically,
-            horizontalArrangement = Arrangement.spacedBy(if (resizeHandle != null) 5.dp else 6.dp)
-        ) {
-            val label = if (state.generating) "停止生成" else "换一批"
-            val action = if (state.generating) FloatingIntent.StopGeneration else FloatingIntent.RegenerateReply
-            PanelAction(
-                label,
-                onClick = { onIntent(action) },
-                modifier = Modifier
-                    .weight(4f)
-                    .testTag(if (state.generating) ResultsTags.STOP else ResultsTags.REGENERATE),
-                primary = false,
-                fillWidth = true,
-                enabled = !state.committingRound && (state.generating || state.providerReady),
-                height = 34.dp,
-                horizontalPadding = 6.dp
-            )
-            PanelAction(
-                "下一轮",
-                onClick = { onIntent(FloatingIntent.NextRound) },
-                modifier = Modifier
-                    .weight(6f)
-                    .testTag(ResultsTags.NEXT_ROUND),
-                primary = true,
-                fillWidth = true,
-                enabled = canCommit,
-                height = 34.dp,
-                horizontalPadding = 6.dp
-            )
-            resizeHandle?.invoke()
-        }
+    Row(
+        Modifier
+            .fillMaxWidth()
+            .testTag(ResultsTags.ACTIONS),
+        verticalAlignment = Alignment.CenterVertically,
+        horizontalArrangement = Arrangement.spacedBy(if (resizeHandle != null) 5.dp else 6.dp)
+    ) {
+        val label = if (state.generating) "停止生成" else "换一批"
+        val action = if (state.generating) FloatingIntent.StopGeneration else FloatingIntent.RegenerateReply
+        PanelAction(
+            label,
+            onClick = { onIntent(action) },
+            modifier = Modifier
+                .weight(4f)
+                .testTag(if (state.generating) ResultsTags.STOP else ResultsTags.REGENERATE),
+            primary = false,
+            fillWidth = true,
+            enabled = !state.committingRound && (state.generating || state.providerReady),
+            height = 34.dp,
+            horizontalPadding = 6.dp
+        )
+        PanelAction(
+            "下一轮",
+            onClick = { onIntent(FloatingIntent.NextRound) },
+            modifier = Modifier
+                .weight(6f)
+                .testTag(ResultsTags.NEXT_ROUND),
+            primary = true,
+            fillWidth = true,
+            enabled = canCommit,
+            height = 34.dp,
+            horizontalPadding = 6.dp
+        )
+        resizeHandle?.invoke()
     }
 }
 

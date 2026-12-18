@@ -10,8 +10,10 @@ import androidx.compose.foundation.horizontalScroll
 import androidx.compose.foundation.interaction.MutableInteractionSource
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
+import androidx.compose.foundation.layout.BoxWithConstraints
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
+import androidx.compose.foundation.layout.fillMaxHeight
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
@@ -83,6 +85,12 @@ internal object InitialShareTags {
     const val BACK_TO_TAGS = "floating_share_back_tags"
     const val REGENERATE = "floating_share_regenerate"
     const val THINKING = "floating_share_thinking"
+    /** 初始屏根容器：有界高度下铺满，无界高度下仅铺宽 */
+    const val ROOT = "floating_initial_root"
+    /** 分享结果面板底段：供应商提示（可让位块）+ 操作行 */
+    const val FOOTER = "floating_share_footer"
+    /** 分享结果面板操作行：← 改条件 + 换一批 + resizeHandle */
+    const val ACTIONS = "floating_share_actions"
 }
 
 /** 点击整条复制后浅高亮与行尾小勾停留时长。 */
@@ -91,8 +99,13 @@ internal const val SHARE_COPY_FEEDBACK_MS = 1_200L
 /**
  * 初始屏（默认 `#话题` + `有事分享` 选条件合一）与有事分享独立结果面板（`SharePhase.RESULTS`）。
  *
- * 根容器采用 `fillMaxWidth()` + 中间区 `weight(1f, fill = false)`，短内容紧贴收口不留底部大空白，
- * 长内容在上限内自行滚动；右下角 `resizeHandle` 贴边收纳在末行，不另起空行。
+ * 严格三段式，每层 Column 只含「非 weight 固定段 + weight 可让位段」：
+ * Column 先按序测非 weight 子项（max = 剩余全高），再把剩余分给 weight 子项（可缩到 0）。
+ *   顶部输入行            非 weight → 第一遍先测，恒完整；
+ *   中间建议 / 选条件区    weight(1f, fill = false) → 拿剩余，内部滚动；
+ *   底部 #标签栏 + resizeHandle   非 weight → 第一遍先测，恒完整贴底。
+ * 有界高度（真实悬浮窗，`hasBoundedHeight == true`）下根容器铺满；无界高度（部分独立单测）下仅铺宽、
+ * weight 退化为贴合内容，所有区块按固有高度排列。
  */
 @Composable
 internal fun FloatingInitialScreen(
@@ -103,24 +116,43 @@ internal fun FloatingInitialScreen(
     onOpenAppPage: () -> Unit,
     resizeHandle: (@Composable () -> Unit)? = null
 ) {
-    if (state.sharePhase == SharePhase.RESULTS) {
-        ShareResultsPanel(
-            state = state,
-            inputEvents = inputEvents,
-            onIntent = onIntent,
-            onCopy = onCopy,
-            onOpenAppPage = onOpenAppPage,
-            resizeHandle = resizeHandle
-        )
-        return
+    BoxWithConstraints(Modifier.fillMaxWidth().testTag(InitialShareTags.ROOT)) {
+        val boundedHeight = hasBoundedHeight
+        if (state.sharePhase == SharePhase.RESULTS) {
+            ShareResultsPanel(
+                state = state,
+                inputEvents = inputEvents,
+                onIntent = onIntent,
+                onCopy = onCopy,
+                onOpenAppPage = onOpenAppPage,
+                resizeHandle = resizeHandle,
+                boundedHeight = boundedHeight
+            )
+        } else {
+            InitialTopicsBody(state, inputEvents, onIntent, onOpenAppPage, resizeHandle, boundedHeight)
+        }
     }
+}
 
+/** 初始屏主形态（`IDLE` / `TAGS`）：顶部输入行 + 中间建议 / 选条件区 + 底部 #标签栏。 */
+@Composable
+private fun InitialTopicsBody(
+    state: FloatingUiState,
+    inputEvents: PanelInputEvents,
+    onIntent: (FloatingIntent) -> Unit,
+    onOpenAppPage: () -> Unit,
+    resizeHandle: (@Composable () -> Unit)?,
+    boundedHeight: Boolean
+) {
     val topics = state.guideCache?.topics.orEmpty().ifEmpty { LocalTopics }
     val selected = topics.firstOrNull { it.id == state.selectedTopicId }
     val sharing = state.sharePhase == SharePhase.TAGS
+    val bodyModifier = if (boundedHeight) Modifier.weight(1f, fill = false) else Modifier
 
     Column(
-        Modifier.fillMaxWidth(),
+        Modifier
+            .fillMaxWidth()
+            .then(if (boundedHeight) Modifier.fillMaxHeight() else Modifier),
         verticalArrangement = Arrangement.spacedBy(5.dp)
     ) {
         // 顶部输入行钉住：#话题 用「+」录入消息，有事分享 用「发送」生成建议（生成中原地变停止）
@@ -161,11 +193,11 @@ internal fun FloatingInitialScreen(
             }
         }
 
-        // 中间建议 / 选条件区：按内容自然高度测量，上限内可滚，短内容紧贴底部标签栏收口
+        // 中间建议 / 选条件区：weight 拿剩余高度，上限内可滚，短内容紧贴底部标签栏收口
         Column(
             Modifier
+                .then(bodyModifier)
                 .fillMaxWidth()
-                .weight(1f, fill = false)
                 .verticalScroll(rememberScrollState()),
             verticalArrangement = Arrangement.spacedBy(5.dp)
         ) {
@@ -189,7 +221,9 @@ internal fun FloatingInitialScreen(
 
         // 底部横滑 #标签栏 + 同行最右侧贴角收纳 resizeHandle（不另起空行）
         Row(
-            Modifier.fillMaxWidth(),
+            Modifier
+                .fillMaxWidth()
+                .testTag(InitialShareTags.ACTIONS),
             verticalAlignment = Alignment.CenterVertically,
             horizontalArrangement = Arrangement.spacedBy(4.dp)
         ) {
@@ -246,6 +280,9 @@ internal fun FloatingInitialScreen(
  * 面板 2：有事分享独立结果面板（`SharePhase.RESULTS`）。
  * 隐藏左侧关系圆圈与底部 `#标签栏`，把 100% 宽度留给开场白文案；
  * 顶部保留可编辑输入与原地停止按钮，底部并排「← 改条件」与「换一批」形成闭环。
+ *
+ * 同样是三段式：输入行（非 weight）→ 结果滚动区（weight，拿剩余）→ 底段（非 weight，恒完整）；
+ * 底段内部把供应商提示放进可让位块，操作行永远完整贴底。
  */
 @Composable
 private fun ShareResultsPanel(
@@ -254,7 +291,8 @@ private fun ShareResultsPanel(
     onIntent: (FloatingIntent) -> Unit,
     onCopy: (String) -> Unit,
     onOpenAppPage: () -> Unit,
-    resizeHandle: (@Composable () -> Unit)?
+    resizeHandle: (@Composable () -> Unit)?,
+    boundedHeight: Boolean
 ) {
     val palette = LoveBrainTheme.colors
     val summary = remember(
@@ -268,9 +306,12 @@ private fun ShareResultsPanel(
             goals = state.selectedShareGoals
         )
     }
+    val bodyModifier = if (boundedHeight) Modifier.weight(1f, fill = false) else Modifier
 
     Column(
-        Modifier.fillMaxWidth(),
+        Modifier
+            .fillMaxWidth()
+            .then(if (boundedHeight) Modifier.fillMaxHeight() else Modifier),
         verticalArrangement = Arrangement.spacedBy(5.dp)
     ) {
         ShareComposerRow(state, inputEvents, onIntent)
@@ -289,10 +330,10 @@ private fun ShareResultsPanel(
             )
         }
 
-        // 结果滚动区：按内容自然高度收口，超限时滚动并在顶/底加极薄渐隐遮罩消除硬截断
+        // 结果滚动区：weight 拿剩余高度，超限时滚动并在顶/底加极薄渐隐遮罩消除硬截断
         Box(
             Modifier
-                .weight(1f, fill = false)
+                .then(bodyModifier)
                 .fillMaxWidth()
         ) {
             val scrollState = rememberScrollState()
@@ -348,46 +389,63 @@ private fun ShareResultsPanel(
             }
         }
 
-        if (!state.providerReady && !state.generating) {
-            ProviderMissing(onOpenAppPage)
-        }
-
-        // 底部紧凑操作栏：← 改条件(4) + 换一批(6) + 贴边 resizeHandle
-        Row(
-            Modifier.fillMaxWidth(),
-            verticalAlignment = Alignment.CenterVertically,
-            horizontalArrangement = Arrangement.spacedBy(5.dp)
+        // ── 底段（非 weight，第一遍先测，恒完整）：供应商提示进可让位块，操作行永远贴底 ──
+        Column(
+            Modifier
+                .fillMaxWidth()
+                .testTag(InitialShareTags.FOOTER),
+            verticalArrangement = Arrangement.spacedBy(5.dp)
         ) {
-            PanelAction(
-                "← 改条件",
-                onClick = { onIntent(FloatingIntent.BackToShareTags) },
-                modifier = Modifier
-                    .weight(4f)
-                    .testTag(InitialShareTags.BACK_TO_TAGS),
-                primary = false,
-                enabled = true,
-                height = 34.dp,
-                horizontalPadding = 6.dp,
-                fillWidth = true
-            )
-            PanelAction(
-                "换一批",
-                onClick = { onIntent(FloatingIntent.GenerateShare) },
-                modifier = Modifier
-                    .weight(6f)
-                    .testTag(InitialShareTags.REGENERATE),
-                primary = true,
-                enabled = state.providerReady && !state.generating,
-                height = 34.dp,
-                horizontalPadding = 6.dp,
-                fillWidth = true
-            )
-            resizeHandle?.let {
-                Box(
-                    Modifier.padding(start = 1.dp),
-                    contentAlignment = Alignment.CenterEnd
+            if (!state.providerReady && !state.generating) {
+                Column(
+                    Modifier
+                        .then(if (boundedHeight) Modifier.weight(1f, fill = false) else Modifier)
+                        .fillMaxWidth()
+                        .verticalScroll(rememberScrollState())
                 ) {
-                    it()
+                    ProviderMissing(onOpenAppPage)
+                }
+            }
+
+            // 底部紧凑操作栏：← 改条件(4) + 换一批(6) + 贴边 resizeHandle
+            Row(
+                Modifier
+                    .fillMaxWidth()
+                    .testTag(InitialShareTags.ACTIONS),
+                verticalAlignment = Alignment.CenterVertically,
+                horizontalArrangement = Arrangement.spacedBy(5.dp)
+            ) {
+                PanelAction(
+                    "← 改条件",
+                    onClick = { onIntent(FloatingIntent.BackToShareTags) },
+                    modifier = Modifier
+                        .weight(4f)
+                        .testTag(InitialShareTags.BACK_TO_TAGS),
+                    primary = false,
+                    enabled = true,
+                    height = 34.dp,
+                    horizontalPadding = 6.dp,
+                    fillWidth = true
+                )
+                PanelAction(
+                    "换一批",
+                    onClick = { onIntent(FloatingIntent.GenerateShare) },
+                    modifier = Modifier
+                        .weight(6f)
+                        .testTag(InitialShareTags.REGENERATE),
+                    primary = true,
+                    enabled = state.providerReady && !state.generating,
+                    height = 34.dp,
+                    horizontalPadding = 6.dp,
+                    fillWidth = true
+                )
+                resizeHandle?.let {
+                    Box(
+                        Modifier.padding(start = 1.dp),
+                        contentAlignment = Alignment.CenterEnd
+                    ) {
+                        it()
+                    }
                 }
             }
         }

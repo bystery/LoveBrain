@@ -20,14 +20,18 @@ import androidx.compose.foundation.horizontalScroll
 import androidx.compose.foundation.interaction.MutableInteractionSource
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
+import androidx.compose.foundation.layout.BoxWithConstraints
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.RowScope
 import androidx.compose.foundation.layout.Spacer
+import androidx.compose.foundation.layout.WindowInsets
+import androidx.compose.foundation.layout.asPaddingValues
+import androidx.compose.foundation.layout.fillMaxHeight
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.heightIn
-import androidx.compose.foundation.layout.imePadding
+import androidx.compose.foundation.layout.ime
 import androidx.compose.foundation.layout.offset
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
@@ -102,6 +106,26 @@ import kotlin.math.roundToInt
 private const val INTENTION_AUTO_SAVE_DEBOUNCE_MS = 400L
 
 /**
+ * 设置页滚动视口在 IME 弹出时最少保留的高度占可用高度的比例。
+ * 悬浮窗系统窗口高度固定（见 OverlayPanelWindow），`imePadding()` 只会把视口压矮而不会把窗口顶高：
+ * 最小高度档（220dp）遇上约 250dp 的键盘时，不封顶的 IME 内边距会把视口压成 0，整页内容不可见。
+ */
+internal const val SETTINGS_IME_KEEP_VIEWPORT_FRACTION = 0.4f
+
+/**
+ * 设置页应为 IME 让出的底部内边距（纯函数，单位与入参一致）：
+ * 取 IME 实际高度，但封顶在「可用高度 − 最少保留的视口高度」；
+ * 超出部分交给视口内部滚动——输入框仍可滚到，视口永远不会被压没。
+ * 无界高度（[availableHeightDp] 不为正）时不设上限，行为与 `imePadding()` 一致。
+ */
+internal fun settingsImeBottomPadding(imeBottomDp: Float, availableHeightDp: Float): Float {
+    val ime = imeBottomDp.coerceAtLeast(0f)
+    if (availableHeightDp <= 0f) return ime
+    val maxPadding = (availableHeightDp * (1f - SETTINGS_IME_KEEP_VIEWPORT_FRACTION)).coerceAtLeast(0f)
+    return ime.coerceAtMost(maxPadding)
+}
+
+/**
  * 悬浮窗整窗设置页：「显示 / 内容 / 费用统计」三组。
  *
  * · 「显示」：透明度滑杆（自绘、拖动实时回调预览）/ 图标大小三档 / 回复卡片两档；
@@ -112,8 +136,11 @@ private const val INTENTION_AUTO_SAVE_DEBOUNCE_MS = 400L
  * 透明底一律直接使用 [Color.Transparent]，绝不对 [Color.Transparent] 调用 `.copy(alpha = ...)`，
  * 防止 RGB=(0,0,0) 被覆写 alpha 形成纯黑实心底。
  *
- * [onOpenAppPage] / [onTemporarilyHide] / [onCloseWindow] 签名保留以维持宿主 `FloatingPanel` 接线不变；
- * 末尾 [resizeHandle] 供自适应高度模式将 `//` 缩放手柄贴在右下角。
+ * 布局为「铺满的滚动视口 + 贴底浮层 [resizeHandle]」：有界高度下视口铺满并内部滚动，
+ * 缩放手柄作为浮层恒贴右下角、不参与滚动也不被裁切；无界高度下按内容自然高度排列。
+ * IME 避让量经 [settingsImeBottomPadding] 封顶后作为滚动内容底部的留白，视口高度恒不被键盘压没。
+ *
+ * [onOpenAppPage] / [onTemporarilyHide] / [onCloseWindow] 签名保留以维持宿主 `FloatingPanel` 接线不变。
  */
 @Composable
 internal fun FloatingSettingsScreen(
@@ -128,13 +155,23 @@ internal fun FloatingSettingsScreen(
     val settings = state.settings
     val intention = settings.persistentIntention
     val bottomPadding = if (resizeHandle != null) Gap.lg else Gap.xl
-    Box(Modifier.fillMaxWidth()) {
+    val imeBottom = WindowInsets.ime.asPaddingValues().calculateBottomPadding()
+    BoxWithConstraints(Modifier.fillMaxWidth().testTag(SettingsTags.ROOT)) {
+        val boundedHeight = hasBoundedHeight
+        // IME 避让量封顶：保证视口始终保有最少 40% 可见高度，超出部分交给视口内部滚动。
+        val imePaddingDp = settingsImeBottomPadding(imeBottom.value, if (boundedHeight) maxHeight.value else 0f)
+        // 有界高度下滚动视口铺满：内容超出时内部滚动，缩放手柄作为贴底浮层恒完整可见。
+        val viewportModifier = if (boundedHeight) Modifier.fillMaxHeight() else Modifier
         Column(
             Modifier
                 .fillMaxWidth()
+                .then(viewportModifier)
                 .verticalScroll(rememberScrollState())
-                .imePadding()
+                // 避让量作为滚动内容底部的留白，而不是压缩视口：视口高度恒定，
+                // 输入框可滚到键盘上方，最小高度档下页面也不会被键盘压没。
+                .padding(bottom = imePaddingDp.dp)
                 .padding(top = Gap.sm, bottom = bottomPadding)
+                .testTag(SettingsTags.VIEWPORT)
         ) {
             SettingsGroupTitle("显示", Modifier.testTag(SettingsTags.GROUP_DISPLAY))
             SettingsGroupCard(Modifier.testTag(SettingsTags.CARD_DISPLAY)) {
@@ -298,6 +335,10 @@ private object Type {
 
 /** 本页 testTag 锚点。 */
 private object SettingsTags {
+    /** 设置页根容器：有界高度下铺满，无界高度下仅铺宽 */
+    const val ROOT = "settings_root"
+    /** 设置页滚动视口（含 IME 避让留白） */
+    const val VIEWPORT = "settings_viewport"
     const val GROUP_DISPLAY = "settings-group-display"
     const val GROUP_CONTENT = "settings-group-content"
     const val GROUP_USAGE = "settings-group-usage"
