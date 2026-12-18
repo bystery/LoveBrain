@@ -95,8 +95,17 @@ class AndroidAssistantServicePort(
                 context.contentResolver,
                 Settings.Secure.ENABLED_ACCESSIBILITY_SERVICES
             ) ?: return@runCatching false
-            val self = "${context.packageName}/${com.lovebrain.app.AppConfig.CAPTURE_SERVICE_COMPONENT}"
-            enabled.split(':').any { it.trim() == self }
+            val component = com.lovebrain.app.AppConfig.CAPTURE_SERVICE_COMPONENT
+            val fullSelf = "${context.packageName}/$component"
+            val shortSelf = if (component.startsWith("${context.packageName}.")) {
+                "${context.packageName}/${component.removePrefix(context.packageName)}"
+            } else {
+                fullSelf
+            }
+            enabled.split(':').any { entry ->
+                val trimmed = entry.trim()
+                trimmed == fullSelf || trimmed == shortSelf
+            }
         }.getOrDefault(false)
         return PermissionSnapshot(overlayGranted = overlay, accessibilityGranted = accessibility)
     }

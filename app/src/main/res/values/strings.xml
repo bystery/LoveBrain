@@ -138,8 +138,8 @@
     <string name="home7_capture_diag_service">无障碍服务存活</string>
     <string name="home7_capture_diag_a11y_perm">无障碍系统授权</string>
     <string name="home7_capture_diag_compat">系统兼容检测</string>
-    <string name="home7_capture_diag_compat_supported">支持（Android %1$d）</string>
-    <string name="home7_capture_diag_compat_unsupported">不支持（Android %1$d，需 Android 11+）</string>
+    <string name="home7_capture_diag_compat_supported">支持（API %1$d）</string>
+    <string name="home7_capture_diag_compat_unsupported">不支持（API %1$d，需 Android 11+）</string>
     <string name="home7_capture_diag_reject">最近拒截原因</string>
     <string name="home7_capture_diag_reject_time">最近拒截时间</string>
     <string name="home7_capture_diag_yes">是</string>

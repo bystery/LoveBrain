@@ -122,8 +122,8 @@ class HomeViewModelCaptureAndProfileDiagnosticsTest {
             unknownText = "—",
             yesText = "是",
             noText = "否",
-            compatSupportedText = "支持（Android 34）",
-            compatUnsupportedText = "不支持（Android 29，需 Android 11+）"
+            compatSupportedText = "支持（API 34）",
+            compatUnsupportedText = "不支持（API 29，需 Android 11+）"
         )
 
         val rows = buildProfileDiagnosticsRows(snapshot, labels, currentUptimeMs = 225_000L)
@@ -131,7 +131,7 @@ class HomeViewModelCaptureAndProfileDiagnosticsTest {
             listOf(
                 "无障碍服务存活" to "是",
                 "无障碍系统授权" to "是",
-                "系统兼容检测" to "支持（Android 34）",
+                "系统兼容检测" to "支持（API 34）",
                 "最近拒截原因" to "secure_window",
                 "最近拒截时间" to "2 分钟前"
             ),
@@ -148,7 +148,7 @@ class HomeViewModelCaptureAndProfileDiagnosticsTest {
         assertEquals(5, unsupportedRows.size)
         assertEquals("否", unsupportedRows[0].value)
         assertEquals("否", unsupportedRows[1].value)
-        assertEquals("不支持（Android 29，需 Android 11+）", unsupportedRows[2].value)
+        assertEquals("不支持（API 29，需 Android 11+）", unsupportedRows[2].value)
         assertEquals("—", unsupportedRows[3].value)
         assertEquals("—", unsupportedRows[4].value)
     }

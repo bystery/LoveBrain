@@ -221,8 +221,17 @@ class SecurePrefs(context: Context) : SettingsStorePort {
             context.contentResolver,
             Settings.Secure.ENABLED_ACCESSIBILITY_SERVICES
         ) ?: return false
-        val self = "${context.packageName}/${AppConfig.CAPTURE_SERVICE_COMPONENT}"
-        return enabled.split(':').any { it.trim() == self }
+        val component = AppConfig.CAPTURE_SERVICE_COMPONENT
+        val fullSelf = "${context.packageName}/$component"
+        val shortSelf = if (component.startsWith("${context.packageName}.")) {
+            "${context.packageName}/${component.removePrefix(context.packageName)}"
+        } else {
+            fullSelf
+        }
+        return enabled.split(':').any { entry ->
+            val trimmed = entry.trim()
+            trimmed == fullSelf || trimmed == shortSelf
+        }
     }
 
     private fun migrateAndDeleteOldPlaintextKeys(context: Context) {
