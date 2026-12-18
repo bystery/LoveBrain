@@ -3,7 +3,6 @@ package com.lovebrain.app.ui.floating
 import android.os.SystemClock
 import androidx.compose.animation.Crossfade
 import androidx.compose.animation.animateColorAsState
-import androidx.compose.animation.animateContentSize
 import androidx.compose.animation.core.tween
 import androidx.compose.foundation.Canvas
 import androidx.compose.foundation.background
@@ -15,9 +14,9 @@ import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
+import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
-import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.shape.RoundedCornerShape
@@ -330,24 +329,17 @@ internal fun FloatingPanel(
             }
         }
         val panelShape = if (lightboxOpen) RoundedCornerShape(0.dp) else shape
-        // 自适应高度外壳：严禁对根容器使用 fillMaxSize()；内容少时紧贴内容，内容多时封顶在 maxHeightCapPx 内部滚动。
+        // 固定高度外壳（真实悬浮窗系统窗口高度恒为 maxHeightCapPx）：无论普通态还是灯箱态均锁死在 capDp 内，
+        // 使可见圆角卡片与系统窗口边界 100% 重合（零底部透明死区遮挡微信）；仅在未注入高度上限（capDp == 0.dp）时按内容自适应。
         // 悬浮窗内图片灯箱以非聚焦内联模式（usePopup = false）挂载于顶层 Box，严禁使用 Popup(focusable = true) 抢焦点。
         Box(
             Modifier
                 .fillMaxWidth()
-                .then(
-                    if (lightboxOpen) {
-                        Modifier
-                    } else if (capDp > 0.dp) {
-                        Modifier.heightIn(max = capDp)
-                    } else {
-                        Modifier
-                    }
-                )
+                .then(if (capDp > 0.dp) Modifier.height(capDp) else Modifier)
                 .then(if (lightboxOpen) Modifier.clipToBounds() else Modifier)
                 .testTag(FloatingTags.PANEL_ROOT)
         ) {
-            val bodyModifier = if (lightboxOpen) Modifier.matchParentSize() else Modifier.fillMaxWidth()
+            val bodyModifier = if (capDp > 0.dp) Modifier.matchParentSize() else Modifier.fillMaxWidth()
             Box(modifier = bodyModifier) {
                 CompositionLocalProvider(LocalPanelSurfaceAlpha provides opacity) {
                     PanelBody(
@@ -415,11 +407,11 @@ private fun PanelBody(
     onPreviewMediaChange: ((String?) -> Unit)?
 ) {
     val palette = LoveBrainTheme.colors
+    val fixedHeight = effectiveCapPx > 0
     var panelSize by remember { mutableStateOf(IntSize.Zero) }
     val move by rememberUpdatedState(onMove)
     Column(
-        modifier = Modifier
-            .fillMaxWidth()
+        modifier = (if (fixedHeight) Modifier.fillMaxSize() else Modifier.fillMaxWidth())
             .onSizeChanged { panelSize = it }
             .clip(shape)
             .background(panelSurfaceColor(palette.paper, opacity))
@@ -471,12 +463,12 @@ private fun PanelBody(
             )
         }
         notice?.let { PanelNotice(it) }
-        // 自适应主内容容器：weight(1f, fill = false) 在上限内紧贴内容高度，超出封顶时由子屏内部滚动；
-        // 内层配合 clipToBounds + animateContentSize + Crossfade，切屏平滑交叉淡入淡出且高度柔和过渡。
+        // 主内容容器：固定高度模式下占满精确剩余高度并透传给 Crossfade 内的各子屏，避免 animateContentSize
+        // 在流式出字或图片解码时逐帧改高、硬裁切底栏并触发系统窗口 relayout；无高度上限单测保留紧贴内容。
         Box(
             Modifier
                 .fillMaxWidth()
-                .weight(1f, fill = false)
+                .then(if (fixedHeight) Modifier.weight(1f) else Modifier.weight(1f, fill = false))
                 .padding(top = 2.dp)
                 .clipToBounds()
         ) {
@@ -490,51 +482,41 @@ private fun PanelBody(
                     onGestureEnd = onGeometryGestureEnd
                 )
             }
-            Box(
-                Modifier
-                    .fillMaxWidth()
-                    .animateContentSize(
-                        animationSpec = tween(
-                            durationMillis = LoveBrainMotion.SELECTION_MS,
-                            easing = LoveBrainMotion.StandardEasing
+            Crossfade(
+                targetState = state.screen,
+                modifier = if (fixedHeight) Modifier.fillMaxSize() else Modifier.fillMaxWidth(),
+                animationSpec = tween(
+                    durationMillis = LoveBrainMotion.SELECTION_MS,
+                    easing = LoveBrainMotion.StandardEasing
+                ),
+                label = "floatingScreenCrossfade"
+            ) { screen ->
+                when (screen) {
+                    PanelScreen.SETTINGS ->
+                        FloatingSettingsScreen(
+                            state, inputEvents, onIntent, onOpenAppPage, onTemporarilyHide, onCloseWindow,
+                            resizeHandle = resizeHandleSlot
                         )
-                    )
-            ) {
-                Crossfade(
-                    targetState = state.screen,
-                    animationSpec = tween(
-                        durationMillis = LoveBrainMotion.SELECTION_MS,
-                        easing = LoveBrainMotion.StandardEasing
-                    ),
-                    label = "floatingScreenCrossfade"
-                ) { screen ->
-                    when (screen) {
-                        PanelScreen.SETTINGS ->
-                            FloatingSettingsScreen(
-                                state, inputEvents, onIntent, onOpenAppPage, onTemporarilyHide, onCloseWindow,
-                                resizeHandle = resizeHandleSlot
-                            )
-                        PanelScreen.INITIAL ->
-                            FloatingInitialScreen(
-                                state, inputEvents, onIntent, onCopy, onOpenAppPage,
-                                resizeHandle = resizeHandleSlot
-                            )
-                        PanelScreen.MESSAGES ->
-                            FloatingMessagesScreen(
-                                state = state,
-                                inputEvents = inputEvents,
-                                onIntent = onIntent,
-                                onOpenAppPage = onOpenAppPage,
-                                onReleaseInput = onReleaseInput,
-                                onPreviewMediaChange = onPreviewMediaChange,
-                                onCaptureScreenshot = onCaptureScreenshot
-                            )
-                        PanelScreen.RESULTS ->
-                            FloatingResultsScreen(
-                                state, onIntent, onOpenAppPage,
-                                resizeHandle = resizeHandleSlot
-                            )
-                    }
+                    PanelScreen.INITIAL ->
+                        FloatingInitialScreen(
+                            state, inputEvents, onIntent, onCopy, onOpenAppPage,
+                            resizeHandle = resizeHandleSlot
+                        )
+                    PanelScreen.MESSAGES ->
+                        FloatingMessagesScreen(
+                            state = state,
+                            inputEvents = inputEvents,
+                            onIntent = onIntent,
+                            onOpenAppPage = onOpenAppPage,
+                            onReleaseInput = onReleaseInput,
+                            onPreviewMediaChange = onPreviewMediaChange,
+                            onCaptureScreenshot = onCaptureScreenshot
+                        )
+                    PanelScreen.RESULTS ->
+                        FloatingResultsScreen(
+                            state, onIntent, onOpenAppPage,
+                            resizeHandle = resizeHandleSlot
+                        )
                 }
             }
         }
@@ -556,9 +538,18 @@ internal object PanelDragHandle {
 private val PANEL_RADIUS_XL = 24.dp
 
 /**
+ * 计算缩放手柄拖拽起点的像素高度：
+ * 固定高度模式（`effectiveCapPx > 0`）下系统窗口与面板卡片高度恒为 `effectiveCapPx`，直接以它为起点；
+ * 无高度上限模式（`effectiveCapPx <= 0`）回落到实测 `panelHeightPx`。
+ */
+internal fun resolvePanelResizeStartHeight(panelHeightPx: Int, effectiveCapPx: Int): Int {
+    val safeCap = effectiveCapPx.coerceAtLeast(0)
+    return if (safeCap > 0) safeCap else panelHeightPx.coerceAtLeast(0)
+}
+
+/**
  * 紧凑右下角 `//` 缩放手柄（22×34dp），由各子屏底栏最右侧直接收纳。
- * 拖拽高度起点取 `minOf(measuredSize.height, effectiveCap)`：即使当前内容较短，
- * 向上拉也能立刻以实际高度为基准压矮面板、触发内部滚动。
+ * 固定高度模式下拖拽高度起点稳定取 `effectiveCapPx`，避免受旧测量高度滞后影响；无上限单测回落 `panelSize.height`。
  */
 @Composable
 internal fun PanelResizeHandle(
@@ -602,10 +593,7 @@ internal fun PanelResizeHandle(
                     onDragStart = {
                         onGestureStart()
                         start = measuredSize
-                        startingLimit = when {
-                            start.height > 0 && limit > 0 -> minOf(start.height, limit)
-                            else -> maxOf(start.height, limit)
-                        }
+                        startingLimit = resolvePanelResizeStartHeight(start.height, limit)
                         displacement = Offset.Zero
                         verticalResize = false
                         boundaryTracker.reset()
@@ -657,7 +645,7 @@ internal fun PanelResizeHandle(
     }
 }
 
-private fun resolveErrorRetryIntent(state: FloatingUiState): FloatingIntent? {
+internal fun resolveErrorRetryIntent(state: FloatingUiState): FloatingIntent? {
     if (state.generating || state.committingRound || !state.providerReady) return null
     return when (state.screen) {
         PanelScreen.RESULTS -> {
