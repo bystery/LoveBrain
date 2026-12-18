@@ -83,14 +83,6 @@ internal fun panelClampedMaxHeightCap(rawHpx: Int, screenH: Int, dp: (Int) -> In
     return rawHpx.coerceIn(minCap, safeMax)
 }
 
-/** 用户拖出来的尺寸要落在允许的区间里（太小读不清、太大压死宿主 App） */
-internal fun panelClampedSize(newWpx: Int, newHpx: Int, dp: (Int) -> Int): Pair<Int, Int> {
-    val minCap = dp(AppConfig.PANEL_MIN_CAP_H)
-    val maxCap = dp(AppConfig.PANEL_MAX_H).coerceAtLeast(minCap)
-    return newWpx.coerceIn(dp(AppConfig.PANEL_MIN_W), dp(AppConfig.PANEL_MAX_W)) to
-        newHpx.coerceIn(minCap, maxCap)
-}
-
 /** 拖拽移动后的位置：整块面板不许被推出屏幕 */
 internal fun panelMovedOrigin(
     x: Int,
@@ -182,7 +174,7 @@ internal class PanelMoveBoundaryTracker {
 }
 
 /**
- * 军师面板那一扇 overlay 窗口。
+ * 助手面板那一扇 overlay 窗口。
  *
  * 变化理由只有一条：**这扇窗口本身**——什么时候建、挂什么、贴哪、多宽多高、
  * 淡出与销毁。窗口里画什么由 Service 注入的 content 决定（那是装配），
@@ -276,6 +268,12 @@ internal class OverlayPanelWindow(
     var isShowing = false
         private set
 
+    /** 面板是否正在执行淡出收起动画 */
+    internal val isHiding: Boolean get() = isPanelHiding
+
+    /** 面板是否因截屏/选图瞬隐暂时隐藏（仍保留原窗口与布局） */
+    internal val isHiddenForScreenshotState: Boolean get() = isHiddenForScreenshot
+
     /** 屏幕上是否还看得见这扇窗（淡出动画或截屏瞬隐期间 isShowing 已 false 但窗口仍在屏上） */
     val isOnScreen: Boolean get() = isShowing || isPanelHiding || isHiddenForScreenshot
 
@@ -286,43 +284,30 @@ internal class OverlayPanelWindow(
     override fun applyFlags(flags: Int): Boolean {
         val cv = composeView ?: return false
         val p = cv.layoutParams as? WindowManager.LayoutParams ?: return false
-        val previousFlags = p.flags
-        val previousWidth = p.width
-        val previousHeight = p.height
-        val previousX = p.x
         val previousY = p.y
-        val previousAlpha = p.alpha
-        val previousAnimations = p.windowAnimations
-        val previousCap = maxHeightCapPx
         val enteringEditing =
-            (previousFlags and WindowManager.LayoutParams.FLAG_NOT_FOCUSABLE != 0) &&
+            (p.flags and WindowManager.LayoutParams.FLAG_NOT_FOCUSABLE != 0) &&
                 (flags and WindowManager.LayoutParams.FLAG_NOT_FOCUSABLE == 0)
-        p.flags = if (isPanelHiding || isHiddenForScreenshot) {
-            flags or WindowManager.LayoutParams.FLAG_NOT_TOUCHABLE
-        } else {
-            flags
+        return updateLayoutParamsAtomically(
+            cv = cv,
+            p = p,
+            tag = "panel_flags",
+            restoreHiddenBaselineOnFailure = true
+        ) {
+            p.flags = if (isPanelHiding || isHiddenForScreenshot) {
+                flags or WindowManager.LayoutParams.FLAG_NOT_TOUCHABLE
+            } else {
+                flags
+            }
+            if (enteringEditing) {
+                p.y = panelEditingTopSafeY(
+                    currentY = previousY,
+                    insetTopPx = topSafeInsetPx,
+                    fallbackTopPx = host.dp(24),
+                    screenHeightPx = host.screenHeight()
+                )
+            }
         }
-        if (enteringEditing) {
-            p.y = panelEditingTopSafeY(
-                currentY = previousY,
-                insetTopPx = topSafeInsetPx,
-                fallbackTopPx = host.dp(24),
-                screenHeightPx = host.screenHeight()
-            )
-        }
-        val applied = host.updateLayout(cv, p)
-        // updateLayout 失败时必须连活着的 LayoutParams 全部回滚，防止永久抢焦点或窗口参数残留
-        if (!applied) {
-            p.flags = previousFlags
-            p.width = previousWidth
-            p.height = previousHeight
-            p.x = previousX
-            p.y = previousY
-            p.alpha = previousAlpha
-            p.windowAnimations = previousAnimations
-            maxHeightCapPx = previousCap
-        }
-        return applied
     }
 
     override fun hideIme() {
@@ -432,52 +417,46 @@ internal class OverlayPanelWindow(
      * 不主动 requestFocus——打开 Panel ≠ 开始输入。
      */
     fun present(restorePosition: Boolean = false): Boolean {
-        isHiddenForScreenshot = false
         val cv = composeView ?: return false
         val p = cv.layoutParams as? WindowManager.LayoutParams ?: return false
+        isHiddenForScreenshot = false
         cancelExitAnimation()
         restoreFadeBaseline(cv)
 
-        val previousFlags = p.flags
-        val previousWidth = p.width
-        val previousHeight = p.height
-        val previousX = p.x
-        val previousY = p.y
-        val previousAlpha = p.alpha
-        val previousAnimations = p.windowAnimations
-        val previousCap = maxHeightCapPx
-
         val targetCap = fittedHeightCap()
         val pw = fittedWidth()
-        maxHeightCapPx = targetCap
-        p.windowAnimations = resolveWindowAnimations()
-        p.alpha = WINDOW_SHOWN_ALPHA
-        p.flags = panelFlagsFor(PanelFocusMode.PASSIVE)
-        focus.setMode(PanelFocusMode.PASSIVE, "show_panel")
-        if (focus.mode != PanelFocusMode.PASSIVE) {
-            p.flags = p.flags or WindowManager.LayoutParams.FLAG_NOT_FOCUSABLE
-            maxHeightCapPx = previousCap
-            cv.visibility = View.GONE
+        val applied = updateLayoutParamsAtomically(
+            cv = cv,
+            p = p,
+            tag = "panel_present",
+            restoreHiddenBaselineOnFailure = true
+        ) {
+            maxHeightCapPx = targetCap
+            p.windowAnimations = resolveWindowAnimations()
+            p.alpha = WINDOW_SHOWN_ALPHA
+            p.width = pw
+            p.height = targetCap
+            p.flags = panelFlagsFor(PanelFocusMode.PASSIVE)
+            if (!restorePosition) {
+                val (px, py) = positionFor(pw, targetCap)
+                p.x = px
+                p.y = py
+            }
+            clampToFixedBounds()
+        }
+        if (!applied) {
+            isHiddenForScreenshot = false
             isShowing = false
+            cv.visibility = View.GONE
+            focus.releaseInput("present_failed")
             return false
         }
-        p.width = pw
-        p.height = targetCap
-        if (!restorePosition) {
-            val (px, py) = positionFor(pw, targetCap)
-            p.x = px
-            p.y = py
-        }
-        clampToFixedBounds()
-        if (!host.updateLayout(cv, p)) {
-            p.flags = previousFlags
-            p.width = previousWidth
-            p.height = previousHeight
-            p.x = previousX
-            p.y = previousY
-            p.alpha = previousAlpha
-            p.windowAnimations = previousAnimations
-            maxHeightCapPx = previousCap
+        focus.setMode(PanelFocusMode.PASSIVE, "show_panel")
+        if (focus.mode != PanelFocusMode.PASSIVE) {
+            parkHiddenWindow(cv)
+            focus.releaseInput("present_failed")
+            isHiddenForScreenshot = false
+            isShowing = false
             return false
         }
         // 上一次的手势可能被系统打断（来电 / 临时隐藏）而没走到松手：每次打开都从干净的手势态开始，
@@ -490,7 +469,7 @@ internal class OverlayPanelWindow(
         cv.visibility = View.VISIBLE
         // 读屏播报（固定文案，不拼用户内容）
         cv.post {
-            cv.announceForAccessibility("军师面板已打开")
+            cv.announceForAccessibility("助手面板已打开")
         }
         return true
     }
@@ -528,10 +507,16 @@ internal class OverlayPanelWindow(
         }
         val lp = cv.layoutParams as? WindowManager.LayoutParams
         val touchPassivated = if (lp != null) {
-            lp.windowAnimations = resolveWindowAnimations()
-            lp.alpha = WINDOW_SHOWN_ALPHA
-            lp.flags = lp.flags or WindowManager.LayoutParams.FLAG_NOT_TOUCHABLE
-            host.updateLayout(cv, lp)
+            updateLayoutParamsAtomically(
+                cv = cv,
+                lp = lp,
+                tag = "panel_fade_out",
+                restoreHiddenBaselineOnFailure = true
+            ) {
+                lp.windowAnimations = resolveWindowAnimations()
+                lp.alpha = WINDOW_SHOWN_ALPHA
+                lp.flags = lp.flags or WindowManager.LayoutParams.FLAG_NOT_TOUCHABLE
+            }
         } else {
             false
         }
@@ -598,7 +583,7 @@ internal class OverlayPanelWindow(
                 p.alpha = 0f
                 p.flags = p.flags or WindowManager.LayoutParams.FLAG_NOT_TOUCHABLE
                 cv.visibility = View.INVISIBLE
-                host.updateLayout(cv, p)
+                host.updateLayout(cv, p, tag = "panel")
             } ?: run {
                 cv.visibility = View.INVISIBLE
             }
@@ -611,6 +596,9 @@ internal class OverlayPanelWindow(
      * → 固定尺寸安全边界钳制 → updateLayout → View.VISIBLE，无闪烁还原面板；
      * 不在此处重新挂回 `PanelWindowAnimation`，避免恢复或布局更新触发淡入闪烁，
      * 后续正常打开（[present]）或收起（[fadeOut]）时会恢复标准窗口动画。
+     *
+     * 隐藏态（`!restoreShowing || !wasHiddenForScreenshot`）一律走 [updateLayoutParamsAtomically]
+     * 强制保持 `FLAG_NOT_TOUCHABLE` 且绝不把 `alpha`/`windowAnimations` 回滚成截屏瞬隐的 `0f`/`0`。
      */
     fun restoreFromScreenshot(restoreShowing: Boolean = isHiddenForScreenshot): Boolean {
         val wasHiddenForScreenshot = isHiddenForScreenshot
@@ -619,81 +607,55 @@ internal class OverlayPanelWindow(
         if (!restoreShowing || !wasHiddenForScreenshot) {
             isHiddenForScreenshot = false
             if (!restoreShowing && wasHiddenForScreenshot) {
-                cancelExitAnimation()
-                restoreFadeBaseline(cv)
-                val prevFlags = p.flags
-                val prevWidth = p.width
-                val prevHeight = p.height
-                val prevX = p.x
-                val prevY = p.y
-                val prevCap = maxHeightCapPx
-                p.windowAnimations = resolveWindowAnimations()
-                p.alpha = WINDOW_SHOWN_ALPHA
-                val targetCap = fittedHeightCap()
-                val pw = fittedWidth()
-                maxHeightCapPx = targetCap
-                p.width = pw
-                p.height = targetCap
-                clampToFixedBounds()
-                p.flags = prevFlags and WindowManager.LayoutParams.FLAG_NOT_TOUCHABLE.inv()
-                if (!host.updateLayout(cv, p)) {
-                    p.flags = prevFlags
-                    p.width = prevWidth
-                    p.height = prevHeight
-                    p.x = prevX
-                    p.y = prevY
-                    maxHeightCapPx = prevCap
-                }
-                cv.visibility = View.GONE
+                parkHiddenWindow(cv)
                 isShowing = false
             } else if (!isShowing) {
-                p.windowAnimations = resolveWindowAnimations()
-                p.alpha = WINDOW_SHOWN_ALPHA
-                clearNotTouchableFlag(cv, p)
+                updateLayoutParamsAtomically(
+                    cv = cv,
+                    p = p,
+                    tag = "panel_restore_reset",
+                    restoreHiddenBaselineOnFailure = true
+                ) {
+                    p.windowAnimations = resolveWindowAnimations()
+                    p.alpha = WINDOW_SHOWN_ALPHA
+                }
             }
             return false
         }
-        val previousFlags = p.flags
-        val previousWidth = p.width
-        val previousHeight = p.height
         val previousX = p.x
         val previousY = p.y
-        val previousCap = maxHeightCapPx
 
         isHiddenForScreenshot = false
         cancelExitAnimation()
         restoreFadeBaseline(cv)
-        focus.setMode(PanelFocusMode.PASSIVE, "screenshot_restore")
-        if (focus.mode != PanelFocusMode.PASSIVE) {
-            p.flags = p.flags or WindowManager.LayoutParams.FLAG_NOT_FOCUSABLE
-            p.windowAnimations = resolveWindowAnimations()
+        val targetCap = fittedHeightCap()
+        val pw = fittedWidth()
+        val applied = updateLayoutParamsAtomically(
+            cv = cv,
+            p = p,
+            tag = "panel_restore",
+            restoreHiddenBaselineOnFailure = true
+        ) {
+            maxHeightCapPx = targetCap
+            p.width = pw
+            p.height = targetCap
+            p.x = previousX
+            p.y = previousY
+            clampToFixedBounds()
+            p.flags = panelFlagsFor(PanelFocusMode.PASSIVE)
+            p.windowAnimations = 0
             p.alpha = WINDOW_SHOWN_ALPHA
-            clearNotTouchableFlag(cv, p)
+        }
+        if (!applied) {
             cv.visibility = View.GONE
+            focus.releaseInput("screenshot_restore_failed")
             isShowing = false
             return false
         }
-        val targetCap = fittedHeightCap()
-        val pw = fittedWidth()
-        maxHeightCapPx = targetCap
-        p.width = pw
-        p.height = targetCap
-        clampToFixedBounds()
-        p.flags = panelFlagsFor(PanelFocusMode.PASSIVE)
-        p.windowAnimations = 0
-        p.alpha = WINDOW_SHOWN_ALPHA
-        if (!host.updateLayout(cv, p)) {
-            p.flags = previousFlags or WindowManager.LayoutParams.FLAG_NOT_FOCUSABLE or
-                WindowManager.LayoutParams.FLAG_NOT_TOUCHABLE
-            p.width = previousWidth
-            p.height = previousHeight
-            p.x = previousX
-            p.y = previousY
-            p.alpha = WINDOW_SHOWN_ALPHA
-            p.windowAnimations = resolveWindowAnimations()
-            maxHeightCapPx = previousCap
-            host.updateLayout(cv, p)
-            cv.visibility = View.GONE
+        focus.setMode(PanelFocusMode.PASSIVE, "screenshot_restore")
+        if (focus.mode != PanelFocusMode.PASSIVE) {
+            parkHiddenWindow(cv)
+            focus.releaseInput("screenshot_restore_failed")
             isShowing = false
             return false
         }
@@ -705,7 +667,7 @@ internal class OverlayPanelWindow(
         return true
     }
 
-    /** Service 销毁：取消退出动画（：防动画回调持有已销毁 Service） */
+    /** Service 销毁：取消退出动画（防动画回调持有已销毁 Service） */
     fun cancelExitAnimation() {
         val animation = panelExitAnim
         panelExitAnim = null
@@ -732,41 +694,86 @@ internal class OverlayPanelWindow(
         composeView = null
     }
 
-    /** 隐藏态收尾：复位淡出动画基准、固定窗口尺寸与安全边界，并附加 FLAG_NOT_TOUCHABLE（updateLayout 失败回滚几何与 flags，绝不把 alpha/windowAnimations 回滚成截屏隐形态） */
+    /**
+     * 隐藏态收尾：置 `View.GONE`、复位淡出动画基准、恢复标准窗口动画与 `alpha=1f`、
+     * 按固定尺寸安全边界钳制并强制保持 `FLAG_NOT_TOUCHABLE`。
+     * 全部走 [updateLayoutParamsAtomically]，失败时原子回滚且绝不回滚成截屏瞬隐的 `0f`/`0`。
+     */
     private fun parkHiddenWindow(cv: View) {
         cv.visibility = View.GONE
         restoreFadeBaseline(cv)
         val p = cv.layoutParams as? WindowManager.LayoutParams ?: return
-        val prevFlags = p.flags
-        val prevWidth = p.width
-        val prevHeight = p.height
-        val prevX = p.x
-        val prevY = p.y
-        val prevCap = maxHeightCapPx
-        p.windowAnimations = resolveWindowAnimations()
-        p.alpha = WINDOW_SHOWN_ALPHA
-        val targetCap = fittedHeightCap()
-        val pw = fittedWidth()
-        maxHeightCapPx = targetCap
-        p.width = pw
-        p.height = targetCap
-        clampToFixedBounds()
-        p.flags = prevFlags or WindowManager.LayoutParams.FLAG_NOT_TOUCHABLE
-        if (!host.updateLayout(cv, p)) {
-            p.flags = prevFlags
-            p.width = prevWidth
-            p.height = prevHeight
-            p.x = prevX
-            p.y = prevY
-            maxHeightCapPx = prevCap
+        updateLayoutParamsAtomically(
+            cv = cv,
+            p = p,
+            tag = "panel_park",
+            restoreHiddenBaselineOnFailure = true
+        ) {
+            p.windowAnimations = resolveWindowAnimations()
+            p.alpha = WINDOW_SHOWN_ALPHA
+            val targetCap = fittedHeightCap()
+            val pw = fittedWidth()
+            maxHeightCapPx = targetCap
+            p.width = pw
+            p.height = targetCap
+            clampToFixedBounds()
+            p.flags = p.flags or WindowManager.LayoutParams.FLAG_NOT_TOUCHABLE
         }
     }
 
-    private fun clearNotTouchableFlag(cv: View, lp: WindowManager.LayoutParams): Boolean {
-        if (lp.flags and WindowManager.LayoutParams.FLAG_NOT_TOUCHABLE == 0) return true
-        lp.flags = lp.flags and WindowManager.LayoutParams.FLAG_NOT_TOUCHABLE.inv()
-        if (host.updateLayout(cv, lp)) return true
-        lp.flags = lp.flags or WindowManager.LayoutParams.FLAG_NOT_TOUCHABLE
+    /**
+     * 唯一的 `LayoutParams` 原子更新与回滚入口：
+     * 1. 严格守住隐藏态不变量：`cv.visibility != View.VISIBLE` 时强制保留 `FLAG_NOT_TOUCHABLE`；
+     * 2. `host.updateLayout` 失败时全量原子回滚 `width/height/x/y/flags/maxHeightCapPx`（及调用方附加回滚）；
+     * 3. 绝不把 `alpha` / `windowAnimations` 回滚成截屏瞬隐的 `0f` / `0`：若失败前为瞬隐态且允许恢复隐藏基线，
+     *    则在内存中复位为 `WINDOW_SHOWN_ALPHA` + `resolveWindowAnimations()` + `FLAG_NOT_TOUCHABLE`。
+     */
+    private fun updateLayoutParamsAtomically(
+        cv: View,
+        p: WindowManager.LayoutParams,
+        tag: String,
+        restoreHiddenBaselineOnFailure: Boolean = true,
+        onRollback: (() -> Unit)? = null,
+        mutate: () -> Unit
+    ): Boolean {
+        val previousFlags = p.flags
+        val previousWidth = p.width
+        val previousHeight = p.height
+        val previousX = p.x
+        val previousY = p.y
+        val previousAlpha = p.alpha
+        val previousAnimations = p.windowAnimations
+        val previousCap = maxHeightCapPx
+        val wasScreenshotTransient =
+            previousAlpha == 0f || (isHiddenForScreenshot && previousAnimations == 0)
+
+        mutate()
+
+        if (cv.visibility != View.VISIBLE) {
+            p.flags = p.flags or WindowManager.LayoutParams.FLAG_NOT_TOUCHABLE
+        }
+
+        if (host.updateLayout(cv, p, tag = tag)) {
+            return true
+        }
+
+        p.flags = previousFlags
+        p.width = previousWidth
+        p.height = previousHeight
+        p.x = previousX
+        p.y = previousY
+        maxHeightCapPx = previousCap
+        onRollback?.invoke()
+        if (wasScreenshotTransient && restoreHiddenBaselineOnFailure) {
+            p.alpha = WINDOW_SHOWN_ALPHA
+            p.windowAnimations = resolveWindowAnimations()
+            if (cv.visibility != View.VISIBLE) {
+                p.flags = p.flags or WindowManager.LayoutParams.FLAG_NOT_TOUCHABLE
+            }
+        } else {
+            p.alpha = previousAlpha
+            p.windowAnimations = previousAnimations
+        }
         return false
     }
 
@@ -802,35 +809,24 @@ internal class OverlayPanelWindow(
         val newW = newWpx.coerceIn(host.dp(AppConfig.PANEL_MIN_W), host.dp(AppConfig.PANEL_MAX_W))
         val newCap = panelClampedMaxHeightCap(newHpx, screenH, host::dp)
 
-        val oldWidth = p.width
-        val oldHeight = p.height
-        val oldX = p.x
-        val oldY = p.y
-        val oldAlpha = p.alpha
-        val oldAnimations = p.windowAnimations
-        val oldFlags = p.flags
         val oldPanelW = panelW
-        val oldCap = maxHeightCapPx
 
         releaseInput("resize")
         val width = panelFittedSize(newW, newCap, screenW, screenH, host::dp).first
 
-        p.width = width
-        p.height = newCap
-        maxHeightCapPx = newCap
-        clampToFixedBounds()
-        if (!host.updateLayout(cv, p)) {
-            p.width = oldWidth
-            p.height = oldHeight
-            p.x = oldX
-            p.y = oldY
-            p.alpha = oldAlpha
-            p.windowAnimations = oldAnimations
-            p.flags = oldFlags
-            panelW = oldPanelW
-            maxHeightCapPx = oldCap
-            return
+        val applied = updateLayoutParamsAtomically(
+            cv = cv,
+            p = p,
+            tag = "panel_resize",
+            restoreHiddenBaselineOnFailure = true,
+            onRollback = { panelW = oldPanelW }
+        ) {
+            p.width = width
+            p.height = newCap
+            maxHeightCapPx = newCap
+            clampToFixedBounds()
         }
+        if (!applied) return
         panelW = newW
     }
 
@@ -853,13 +849,16 @@ internal class OverlayPanelWindow(
         val (x, y) = panelMovedOrigin(
             p.x, p.y, dxPx, dyPx, effectiveW, effectiveH, screenW, screenH
         )
-        p.x = x
-        p.y = y
-        if (!host.updateLayout(cv, p)) {
-            p.x = oldX
-            p.y = oldY
-            return
+        val applied = updateLayoutParamsAtomically(
+            cv = cv,
+            p = p,
+            tag = "panel_move",
+            restoreHiddenBaselineOnFailure = true
+        ) {
+            p.x = x
+            p.y = y
         }
+        if (!applied) return
         // 离散触觉：仅在刚触及屏幕边界时触发一次极轻离散反馈，绝不逐像素震动
         val edge = panelMoveBoundaryEdge(x, y, effectiveW, effectiveH, screenW, screenH)
         if (moveBoundaryTracker.update(edge)) {

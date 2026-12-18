@@ -131,11 +131,25 @@ internal class OverlayWindowHost(
     }
 
     /**
-     * 更新窗口布局（拖拽、吸边、缩放都走这里）。
+     * 更新窗口布局（拖拽、吸边、缩放、焦点 flags 变更都走这里）。
+     * 失败时记录脱敏诊断日志（仅含窗口 tag、异常类型与尺寸，绝不含用户内容）。
      * @return true = 已生效；false = WindowManager 抛错，调用方需要回滚自己记的状态
      */
-    fun updateLayout(view: View, params: WindowManager.LayoutParams): Boolean =
-        runCatching { windowManager.updateViewLayout(view, params) }.isSuccess
+    fun updateLayout(
+        view: View,
+        params: WindowManager.LayoutParams,
+        tag: String = "overlay"
+    ): Boolean =
+        runCatching { windowManager.updateViewLayout(view, params) }.fold(
+            onSuccess = { true },
+            onFailure = { error ->
+                L.w(
+                    "updateLayout failed tag=$tag cause=${error.javaClass.simpleName} " +
+                        "size=${params.width}x${params.height}"
+                )
+                false
+            }
+        )
 
     /** 收起输入法：只清焦点，不关窗口 */
     fun hideImeFor(view: View) {

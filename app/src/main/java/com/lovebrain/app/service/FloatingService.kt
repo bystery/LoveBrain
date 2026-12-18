@@ -48,20 +48,20 @@ import kotlinx.coroutines.isActive
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.suspendCancellableCoroutine
 import kotlinx.coroutines.withContext
+import kotlinx.coroutines.withTimeoutOrNull
 import org.koin.android.ext.android.inject
 import java.io.File
 import java.util.UUID
-import kotlin.coroutines.resume
 
 /**
- * 把一条军师回复写进剪贴板，并标成敏感内容（抑制系统自己的剪贴板预览提示）。
+ * 把一条助手回复写进剪贴板，并标成敏感内容（抑制系统自己的剪贴板预览提示）。
  *
  * 这里**不弹 Toast**：悬浮窗内的复制按钮会就地变成对勾，系统 Toast 出现在屏幕底部、
  * 离视线焦点很远，两者叠加是重复反馈。
  */
 internal fun copyReplyToClipboard(context: Context, text: String) {
     val cm = context.getSystemService(Context.CLIPBOARD_SERVICE) as ClipboardManager
-    val clip = ClipData.newPlainText("军师回复", text)
+    val clip = ClipData.newPlainText("助手回复", text)
     val extras = PersistableBundle()
     if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU) {
         extras.putBoolean(ClipDescription.EXTRA_IS_SENSITIVE, true)
@@ -97,6 +97,9 @@ class FloatingService : Service(), LifecycleOwner, ViewModelStoreOwner, SavedSta
         /** 截屏前悬浮窗瞬隐并等待 Choreographer 提交 2 帧后，留给 SurfaceFlinger 合成落帧的缓冲时长 */
         private const val SCREENSHOT_HIDE_SETTLE_MS = 180L
 
+        /** 透明选图跳板拉起守护窗口（ms）：防止国产 ROM 静默丢弃 startActivity 导致永久挂死 */
+        private const val IMAGE_PICKER_LAUNCH_GUARD_MS = 10_000L
+
         @Volatile
         var instance: FloatingService? = null
             private set
@@ -124,8 +127,10 @@ class FloatingService : Service(), LifecycleOwner, ViewModelStoreOwner, SavedSta
 
         fun setWindowState(state: WindowState) {
             val previous = windowState
+            if (previous == state) return
             windowState = state
-            if (state == WindowState.STOPPED && previous != WindowState.STOPPED) {
+            L.w("windowState: $previous -> $state")
+            if (state == WindowState.STOPPED) {
                 stopActionCount++
             }
             _windowStateFlow.value = state
@@ -269,9 +274,35 @@ class FloatingService : Service(), LifecycleOwner, ViewModelStoreOwner, SavedSta
         }
     }
 
+    private fun canStartMediaCapture(action: String): Boolean {
+        if (windowState != WindowState.VISIBLE_PANEL || !panel.isShowing || panel.isHiding) {
+            L.w("$action ignored: panel not visible (state=$windowState showing=${panel.isShowing} hiding=${panel.isHiding})")
+            return false
+        }
+        if (screenshotJob?.isActive == true || imagePickerJob?.isActive == true) {
+            L.w("$action ignored: another media capture is in flight")
+            return false
+        }
+        return true
+    }
+
+    private fun prepareTransientHide(reason: String): Boolean {
+        if (windowState != WindowState.VISIBLE_PANEL || !panel.isShowing || panel.isHiding) {
+            L.w("transient hide aborted ($reason): panel no longer visible")
+            return false
+        }
+        // 先隐藏选区工具栏 Popup、灯箱探针、面板与悬浮球并释放输入，防止残影入画或宿主输入法悬空
+        hideOverlayTextToolbar?.invoke()
+        panel.registerLightboxShowingProbe(null)
+        panel.releaseInput(reason)
+        panel.hideForScreenshot()
+        bubble.hideForScreenshot()
+        return panel.isHiddenForScreenshotState
+    }
+
     /**
      * 一键截屏编排：瞬隐面板+球+OverlayTextToolbar → Choreographer 挂起等待 2 帧渲染提交 →
-     * delay(180L) → 取屏落盘 → **无论成败都经 NonCancellable 恢复** → 回传。
+     * delay(180L) → 取屏落盘 → **无论成败都经 NonCancellable 恢复并解除截屏状态锁** → 回传。
      *
      * 防重入靠 [screenshotJob]：上一次还没走完时再次点击直接忽略，不会叠出两次取屏、
      * 也不会让两次恢复互相把对方刚立起来的窗口状态盖掉。
@@ -284,22 +315,19 @@ class FloatingService : Service(), LifecycleOwner, ViewModelStoreOwner, SavedSta
      * CancellationException 必须原样抛出，但恢复动作放在 `finally` 里，取消路径同样会把面板还回去。
      */
     private fun captureScreenshot() {
-        if (screenshotJob?.isActive == true || imagePickerJob?.isActive == true) {
-            L.w("screenshot ignored: capture or image pick already in flight")
-            return
-        }
-        // 截屏由面板上的按键发起，所以面板此刻一定在屏上、窗口状态一定是 VISIBLE_PANEL
-        renderer.onScreenshotCaptureStateChanged(true)
-        screenshotJob = scope.launch {
+        if (!canStartMediaCapture("screenshot")) return
+        var captureLockNotified = false
+        val job = scope.launch(start = CoroutineStart.LAZY) {
+            val selfJob = coroutineContext[Job]
+            var panelTransientHidden = false
             try {
-                // 先隐藏选区工具栏 Popup、面板与悬浮球并释放输入，防止工具栏残影入画或宿主输入法悬空
-                hideOverlayTextToolbar?.invoke()
-                panel.releaseInput("screenshot")
-                panel.hideForScreenshot()
-                bubble.hideForScreenshot()
+                panelTransientHidden = prepareTransientHide("screenshot")
                 // 挂起等待 Choreographer 提交 2 帧渲染，再等待 180ms 确保 SurfaceFlinger 合成完全落帧无残影
                 awaitScreenshotHideFrames(frameCount = 2)
-                delay(SCREENSHOT_HIDE_SETTLE_MS)
+                if (windowState == WindowState.STOPPED) return
+                if (panelTransientHidden) {
+                    delay(SCREENSHOT_HIDE_SETTLE_MS)
+                }
                 when (val result = screenshotCapture.captureScreen()) {
                     is ScreenshotCaptureResult.Success -> renderer.onCapturedScreenshot(result.mediaKey)
                     is ScreenshotCaptureResult.Failure -> {
@@ -314,10 +342,36 @@ class FloatingService : Service(), LifecycleOwner, ViewModelStoreOwner, SavedSta
                 renderer.onScreenshotCaptureFailed("截屏失败，请重试")
             } finally {
                 withContext(NonCancellable) {
-                    screenshotJob = null
-                    restoreAfterScreenshot()
+                    val unlock: () -> Unit = {
+                        if (captureLockNotified) {
+                            captureLockNotified = false
+                            renderer.onScreenshotCaptureStateChanged(false)
+                        }
+                    }
+                    try {
+                        restoreAfterScreenshot(unlockCaptureState = unlock)
+                    } finally {
+                        if (screenshotJob === selfJob) {
+                            screenshotJob = null
+                        }
+                        unlock()
+                    }
                 }
             }
+        }
+        screenshotJob = job
+        captureLockNotified = true
+        try {
+            renderer.onScreenshotCaptureStateChanged(true)
+            job.start()
+        } catch (e: Throwable) {
+            screenshotJob = null
+            job.cancel()
+            if (captureLockNotified) {
+                captureLockNotified = false
+                renderer.onScreenshotCaptureStateChanged(false)
+            }
+            throw e
         }
     }
 
@@ -331,7 +385,7 @@ class FloatingService : Service(), LifecycleOwner, ViewModelStoreOwner, SavedSta
             if (windowState == WindowState.STOPPED) return
             suspendCancellableCoroutine<Unit> { cont ->
                 val callback = Choreographer.FrameCallback {
-                    if (cont.isActive) cont.resume(Unit)
+                    if (cont.isActive) cont.resumeWith(Unit)
                 }
                 choreographer.postFrameCallback(callback)
                 cont.invokeOnCancellation {
@@ -342,17 +396,19 @@ class FloatingService : Service(), LifecycleOwner, ViewModelStoreOwner, SavedSta
     }
 
     /**
-     * 截屏收尾：把瞬隐掉的面板还回去，并解除「截屏中」标记（成、败、取消三条路都走这里）。
-     * 以当下的窗口状态为准：取屏期间用户若已把面板收起成球、或临时隐藏，就尊重那个结果。
-     * 调用方已把 [screenshotJob] 置空（防重入闸随之打开），这里只管窗口。
+     * 截屏与相册选图共用的恢复收尾：把瞬隐掉的面板还回去，并按需在恢复完成后解除媒体捕获状态锁。
+     * 以当下的窗口状态为准：取屏/选图期间用户若已把面板收起成球、或临时隐藏，就尊重那个结果。
+     * 若在 `VISIBLE_BUBBLE` 走 `panel.fadeOut` 路径，则在 `fadeOut` 完成回调并亮回悬浮球后再解除状态锁，
+     * 避免淡出尚未结束时提前解锁引发二次点击竞态。
      */
-    private suspend fun restoreAfterScreenshot() {
+    private suspend fun restoreAfterScreenshot(unlockCaptureState: () -> Unit = {}) {
         when (windowState) {
             // 截屏瞬隐保留原窗口与布局：无动画原位恢复，失败时安全回落恢复悬浮球，避免两窗同时消失卡死
             WindowState.VISIBLE_PANEL -> {
                 if (!panel.restoreFromScreenshot()) {
                     fallbackToBubbleAfterPanelRestoreFailure("screenshot_restore")
                 }
+                unlockCaptureState()
             }
             WindowState.VISIBLE_BUBBLE -> {
                 val panelNeedsFadeOut = panel.isOnScreen
@@ -360,92 +416,128 @@ class FloatingService : Service(), LifecycleOwner, ViewModelStoreOwner, SavedSta
                 val bubbleWasHiddenForScreenshot = bubble.isHiddenForScreenshotState
                 if (bubbleWasHiddenForScreenshot && bubble.isPresent) {
                     bubble.restoreAfterScreenshot(restoreVisible = true)
+                    unlockCaptureState()
                 } else if (panelNeedsFadeOut) {
                     panel.fadeOut(revealBubble = {
                         if (windowState == WindowState.VISIBLE_BUBBLE) {
                             bubble.makeVisible()
                             bubble.announcePanelClosed()
                         }
+                        unlockCaptureState()
                     })
-                } else if (!bubble.isPresent) {
-                    showBubble()
+                } else {
+                    if (!bubble.isVisible) {
+                        if (bubble.isPresent) {
+                            bubble.makeVisible()
+                        } else {
+                            showBubble()
+                        }
+                    }
+                    unlockCaptureState()
                 }
             }
             // 用户已临时隐藏 / 服务已停：仅复位窗口参数，不替用户把窗亮回来
             WindowState.TEMP_HIDDEN, WindowState.STOPPED -> {
                 panel.restoreFromScreenshot(restoreShowing = false)
                 bubble.restoreAfterScreenshot(restoreVisible = false)
+                unlockCaptureState()
             }
         }
-        renderer.onScreenshotCaptureStateChanged(false)
         if (windowState != WindowState.STOPPED) {
             resetIdleTimer()
         }
     }
 
+    private fun cancelActiveImagePicker(reason: String) {
+        val job = imagePickerJob ?: return
+        imagePickerJob = null
+        L.w("image picker cancelled by service: reason=$reason")
+        job.cancel()
+    }
+
     /**
      * 从悬浮窗 Service 拉起系统相册选图：
-     * 1. 与 [screenshotJob] 互斥防重入；
-     * 2. 隐藏选区工具栏、释放输入焦点、无动画瞬隐面板与悬浮球；
-     * 3. 经单次 [PickerCallbackRegistry] 拉起独立透明跳板 [FloatingImagePickerActivity]；
+     * 1. 入口门禁校验面板处于可见态且未在淡出，并与 [screenshotJob] 互斥防重入；
+     * 2. 同步清零灯箱与选区工具栏、释放输入焦点、无动画瞬隐面板与悬浮球，并等待 2 帧渲染提交；
+     * 3. 经单次 [PickerCallbackRegistry] 拉起独立透明跳板 [FloatingImagePickerActivity]，
+     *    并配 10s 拉起守护防止国产 ROM 静默丢弃 `startActivity` 导致永久挂死；
      * 4. 收到 `cacheDir` 临时 JPEG 路径后，于 [Dispatchers.IO] 读字节交 [PrivateMediaStorePort.saveChatImageBytes]
      *    落入私有目录，并在 `finally` 中删除临时缓存文件；
-     * 5. 无论成功、失败、用户取消或服务销毁，均在 `NonCancellable` 中恢复面板（尊重当下 [windowState]，
-     *    已停服或已临时隐藏时绝不强行亮回）并回传给 [renderer]。
+     * 5. 无论成功、用户取消、失败、拉起超时还是服务销毁，均保证恢复窗口并在出口调用
+     *    `renderer.onImagePickerStateChanged(false)`，彻底杜绝取消后消息屏永久锁死。
      */
     private fun pickImageFromGallery() {
-        if (imagePickerJob?.isActive == true || screenshotJob?.isActive == true) {
-            L.w("image picker ignored: another media capture is in flight")
-            return
-        }
-        renderer.onImagePickerStateChanged(true)
-        imagePickerJob = scope.launch {
+        if (!canStartMediaCapture("image_picker")) return
+        var pickerLockNotified = false
+        val job = scope.launch(start = CoroutineStart.LAZY) {
+            val selfJob = coroutineContext[Job]
             var pickerResult: ImagePickerResult = ImagePickerResult.Cancelled
+            var requestToken: String? = null
+            var trampolineLaunched = false
+            var unlockPickerLock: () -> Unit = {
+                if (pickerLockNotified) {
+                    pickerLockNotified = false
+                    renderer.onImagePickerStateChanged(false)
+                }
+            }
             try {
-                hideOverlayTextToolbar?.invoke()
-                panel.releaseInput("image_picker")
-                panel.hideForScreenshot()
-                bubble.hideForScreenshot()
+                prepareTransientHide("image_picker")
+                awaitScreenshotHideFrames(frameCount = 2)
+                if (windowState == WindowState.STOPPED) return
 
-                val requestToken = UUID.randomUUID().toString()
-                val job = currentCoroutineContext()
-                pickerResult = suspendCancellableCoroutine { cont ->
-                    val deliver = FloatingImagePickerActivity.callbackRegistry.register(requestToken) { result ->
-                        if (cont.isActive) {
-                            cont.resume(result) { _ ->
-                                if (result is ImagePickerResult.Selected) {
-                                    runCatching { File(result.tempFilePath).delete() }
+                val token = UUID.randomUUID().toString()
+                requestToken = token
+                val coroutineJob = currentCoroutineContext()
+                pickerResult = withTimeoutOrNull(IMAGE_PICKER_LAUNCH_GUARD_MS) {
+                    suspendCancellableCoroutine { cont ->
+                        val deliver = FloatingImagePickerActivity.callbackRegistry.register(token) { result ->
+                            if (cont.isActive) {
+                                try {
+                                    cont.resumeWith(result)
+                                } catch (_: IllegalStateException) {
+                                    if (result is ImagePickerResult.Selected) {
+                                        runCatching { File(result.tempFilePath).delete() }
+                                    }
                                 }
+                            } else if (result is ImagePickerResult.Selected) {
+                                runCatching { File(result.tempFilePath).delete() }
                             }
-                        } else if (result is ImagePickerResult.Selected) {
-                            runCatching { File(result.tempFilePath).delete() }
+                        }
+                        cont.invokeOnCancellation {
+                            FloatingImagePickerActivity.callbackRegistry.cancel(token)
+                        }
+                        try {
+                            val launchIntent = FloatingImagePickerActivity.buildLaunchIntent(this@FloatingService, token)
+                            startActivity(launchIntent)
+                            trampolineLaunched = true
+                        } catch (e: Exception) {
+                            L.e("image picker activity start failed: ${e.javaClass.simpleName}")
+                            deliver(
+                                ImagePickerResult.Failed(
+                                    message = "无法打开系统相册，请重试。",
+                                    reason = "activity_start_failed"
+                                )
+                            )
                         }
                     }
-                    cont.invokeOnCancellation {
-                        FloatingImagePickerActivity.callbackRegistry.cancel(requestToken)
-                    }
-                    try {
-                        val launchIntent = FloatingImagePickerActivity.buildLaunchIntent(this@FloatingService, requestToken)
-                        startActivity(launchIntent)
-                    } catch (e: Exception) {
-                        L.e("image picker activity start failed: ${e.javaClass.simpleName}")
-                        deliver(
-                            ImagePickerResult.Failed(
-                                message = "无法打开系统相册，请重试。",
-                                reason = "activity_start_failed"
-                            )
-                        )
-                    }
+                } ?: run {
+                    trampolineLaunched = false
+                    FloatingImagePickerActivity.callbackRegistry.cancel(token)
+                    L.w("image picker trampoline launch timed out")
+                    ImagePickerResult.Failed(
+                        message = "无法打开系统相册，请重试。",
+                        reason = "trampoline_launch_timeout"
+                    )
                 }
 
-                when (pickerResult) {
+                when (val result = pickerResult) {
                     is ImagePickerResult.Selected -> {
                         val outcome = withContext(Dispatchers.IO) {
                             importStagedPickerFile(
-                                tempFilePath = pickerResult.tempFilePath,
+                                tempFilePath = result.tempFilePath,
                                 cacheDir = applicationContext.cacheDir,
                                 mediaStore = privateMediaStore,
-                                isCancelled = { !job.isActive }
+                                isCancelled = { !coroutineJob.isActive }
                             )
                         }
                         when (outcome) {
@@ -458,8 +550,8 @@ class FloatingService : Service(), LifecycleOwner, ViewModelStoreOwner, SavedSta
                     }
                     ImagePickerResult.Cancelled -> Unit
                     is ImagePickerResult.Failed -> {
-                        L.w("image picker failed: reason=${pickerResult.reason}")
-                        renderer.onImagePickerFailed(pickerResult.message)
+                        L.w("image picker failed: reason=${result.reason}")
+                        renderer.onImagePickerFailed(result.message)
                     }
                 }
             } catch (e: CancellationException) {
@@ -468,23 +560,71 @@ class FloatingService : Service(), LifecycleOwner, ViewModelStoreOwner, SavedSta
                 L.e("image picker flow threw: ${e.javaClass.simpleName}")
                 renderer.onImagePickerFailed("图片导入失败，请重试")
             } finally {
+                val tokenToCancel = requestToken
+                if (tokenToCancel != null) {
+                    FloatingImagePickerActivity.callbackRegistry.cancel(tokenToCancel)
+                }
                 withContext(NonCancellable) {
+                    val unlock = unlockPickerLock
                     val pending = pickerResult
-                    if (pending is ImagePickerResult.Selected) {
-                        runCatching { File(pending.tempFilePath).delete() }
+                    val hasTempFile = pending is ImagePickerResult.Selected
+                    try {
+                        val deleted = !hasTempFile ||
+                            runCatching { File(pending.tempFilePath).delete() }.getOrDefault(false)
+                        withContext(Dispatchers.Main.immediate) {
+                            if (!deleted) {
+                                runCatching { File(pending.tempFilePath).delete() }
+                            }
+                            if (windowState != WindowState.STOPPED) {
+                                restoreAfterScreenshot(unlockCaptureState = unlock)
+                            } else {
+                                panel.restoreFromScreenshot(restoreShowing = false)
+                                bubble.restoreAfterScreenshot(restoreVisible = false)
+                                unlock()
+                            }
+                        }
+                    } finally {
+                        withContext(Dispatchers.Main.immediate) {
+                            if (imagePickerJob === selfJob) {
+                                imagePickerJob = null
+                            }
+                            if (!trampolineLaunched && windowState == WindowState.STOPPED && tokenToCancel != null) {
+                                FloatingImagePickerActivity.callbackRegistry.cancel(tokenToCancel)
+                            }
+                            unlock()
+                        }
                     }
-                    imagePickerJob = null
-                    restoreAfterScreenshot()
                 }
             }
+        }
+        imagePickerJob = job
+        pickerLockNotified = true
+        try {
+            renderer.onImagePickerStateChanged(true)
+            job.start()
+        } catch (e: Throwable) {
+            imagePickerJob = null
+            job.cancel()
+            if (pickerLockNotified) {
+                pickerLockNotified = false
+                renderer.onImagePickerStateChanged(false)
+            }
+            throw e
         }
     }
 
     private fun tempHide() {
         if (windowState == WindowState.TEMP_HIDDEN) return
-        // 已开始收起的面板恢复为球。
-        preHiddenState = if (panel.isShowing) WindowState.VISIBLE_PANEL else WindowState.VISIBLE_BUBBLE
+        cancelActiveImagePicker("temp_hide")
+        // 截屏/选图瞬隐期间 panel.isShowing 已置 false 但 isHiddenForScreenshotState 仍为 true，
+        // 判定两者避免把原本打开的面板误降级成悬浮球。
+        preHiddenState = if (panel.isShowing || panel.isHiddenForScreenshotState) {
+            WindowState.VISIBLE_PANEL
+        } else {
+            WindowState.VISIBLE_BUBBLE
+        }
         hideOverlayTextToolbar?.invoke()
+        panel.registerLightboxShowingProbe(null)
         panel.releaseInput("temp_hide")
         setWindowState(WindowState.TEMP_HIDDEN)
         panel.hideInstantly()
@@ -495,7 +635,7 @@ class FloatingService : Service(), LifecycleOwner, ViewModelStoreOwner, SavedSta
     private fun restoreFromTempHidden() {
         if (windowState != WindowState.TEMP_HIDDEN) return
         if (preHiddenState == WindowState.VISIBLE_PANEL) {
-            if (showPanel(restorePosition = true)) return
+            if (showPanel(restorePosition = true, fallbackToBubbleOnPresentFailure = false)) return
             if (windowState != WindowState.TEMP_HIDDEN) return
             L.w("panel restore from temp_hidden failed, falling back to bubble")
             fallbackToBubbleAfterPanelRestoreFailure("temp_hidden_restore")
@@ -510,13 +650,22 @@ class FloatingService : Service(), LifecycleOwner, ViewModelStoreOwner, SavedSta
         }
     }
 
-    private fun showPanel(restorePosition: Boolean = false): Boolean {
+    private fun showPanel(
+        restorePosition: Boolean = false,
+        fallbackToBubbleOnPresentFailure: Boolean = true
+    ): Boolean {
         val attached = panel.ensureCreated()
         if (attached == OverlayAttach.PERMISSION_REVOKED || attached == OverlayAttach.FAILED) {
             stopSelf()
             return false
         }
-        if (!panel.present(restorePosition)) return false
+        if (!panel.present(restorePosition)) {
+            L.w("panel present failed (restorePosition=$restorePosition)")
+            if (fallbackToBubbleOnPresentFailure) {
+                fallbackToBubbleAfterPanelRestoreFailure("panel_present")
+            }
+            return false
+        }
         bubble.clearBadge()
         bubble.hideForPanel()
         setWindowState(WindowState.VISIBLE_PANEL)
@@ -539,12 +688,16 @@ class FloatingService : Service(), LifecycleOwner, ViewModelStoreOwner, SavedSta
                 bubble.makeVisible()
             }
             setWindowState(WindowState.VISIBLE_BUBBLE)
+            if (windowState != WindowState.STOPPED) {
+                resetIdleTimer()
+            }
         } else {
             showBubble()
         }
     }
 
     private fun hidePanel() {
+        cancelActiveImagePicker("hide_panel")
         panel.fadeOut(revealBubble = {
             if (windowState != WindowState.TEMP_HIDDEN) {
                 bubble.makeVisible()
@@ -596,8 +749,14 @@ class FloatingService : Service(), LifecycleOwner, ViewModelStoreOwner, SavedSta
                         panel.releaseInput("close_window")
                         stopSelf()
                     },
-                    onCaptureScreenshot = ::captureScreenshot,
-                    onUploadImage = ::pickImageFromGallery,
+                    onCaptureScreenshot = {
+                        panel.registerLightboxShowingProbe(null)
+                        captureScreenshot()
+                    },
+                    onUploadImage = {
+                        panel.registerLightboxShowingProbe(null)
+                        pickImageFromGallery()
+                    },
                     maxHeightCapPx = { panel.currentMaxHeightCapPx },
                     onPreviewMediaChange = { mediaKey ->
                         if (mediaKey != null) {

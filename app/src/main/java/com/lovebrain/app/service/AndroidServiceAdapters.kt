@@ -121,8 +121,6 @@ class AndroidCaptureRuntimePort(
         lastRejectUptimeMs = CopyCaptureService.lastRejectUptimeMs
     )
 
-    override fun discardPendingCapture() = Unit
-
     override fun supportsScreenshotCapture(): Boolean =
         sdkIntProvider() >= Build.VERSION_CODES.R
 

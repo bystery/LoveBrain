@@ -3,7 +3,6 @@ package com.lovebrain.app.service
 import android.view.View
 import android.view.WindowManager
 import androidx.compose.ui.platform.ComposeView
-import com.lovebrain.app.AppConfig
 import com.lovebrain.app.R
 import io.mockk.clearMocks
 import io.mockk.every
@@ -18,10 +17,10 @@ import org.junit.Test
 
 /**
  * 悬浮窗 flags 回滚与截屏瞬隐/恢复状态机守卫（无 Robolectric）：
- * 1. WindowManager.updateViewLayout 失败时必须回滚 LayoutParams.flags 与 y，防止永久抢占宿主焦点；
+ * 1. WindowManager.updateViewLayout 失败时必须原子回滚 LayoutParams 与 y，防止永久抢占宿主焦点；
  * 2. 截屏瞬隐/恢复必须按严格顺序置零动画与 alpha，杜绝退出残影与恢复双闪；
- * 3. r2_08 P0-3：present/fadeOut/hideInstantly 入口必须清零 isHiddenForScreenshot 并复位 alpha=1f，
- *    杜绝截屏期间叠加 tempHide/fadeOut 或 updateLayout 失败导致永久 alpha=0 隐形。
+ * 3. present/fadeOut/hideInstantly/restoreFromScreenshot 必须守住隐藏态 FLAG_NOT_TOUCHABLE，
+ *    且失败回滚绝不能把 alpha/windowAnimations 回滚成截屏瞬隐的 0f/0。
  */
 class OverlayPanelWindowFlagsRollbackTest {
 
@@ -48,7 +47,7 @@ class OverlayPanelWindowFlagsRollbackTest {
         every { composeView.layoutParams } returns params
         every { composeView.measuredHeight } returns 600
         every { host.attach(composeView, any(), "panel") } returns OverlayAttach.ATTACHED
-        every { host.updateLayout(composeView, params) } returns true
+        every { host.updateLayout(composeView, params, tag = any()) } returns true
 
         val window = OverlayPanelWindow(
             host = host,
@@ -77,7 +76,7 @@ class OverlayPanelWindowFlagsRollbackTest {
         every { host.newPanelComposeView(any()) } returns composeView
         every { composeView.layoutParams } returns params
         every { host.attach(composeView, any(), "panel") } returns OverlayAttach.ATTACHED
-        every { host.updateLayout(composeView, params) } returns false
+        every { host.updateLayout(composeView, params, tag = any()) } returns false
 
         val window = OverlayPanelWindow(
             host = host,
@@ -124,7 +123,7 @@ class OverlayPanelWindowFlagsRollbackTest {
         )
         verifyOrder {
             composeView.visibility = View.INVISIBLE
-            host.updateLayout(composeView, params)
+            host.updateLayout(composeView, params, tag = any())
         }
 
         // 截屏恢复：windowAnimations=0、alpha=1f、清 FLAG_NOT_TOUCHABLE 并恢复 PASSIVE、updateLayout 严格先于 VISIBLE
@@ -136,19 +135,110 @@ class OverlayPanelWindowFlagsRollbackTest {
         assertEquals(1f, params.alpha, 0.0001f)
         assertEquals(panelFlagsFor(PanelFocusMode.PASSIVE), params.flags)
         verifyOrder {
-            host.updateLayout(composeView, params)
+            host.updateLayout(composeView, params, tag = any())
             composeView.visibility = View.VISIBLE
         }
 
-        // 截屏期间外部临时隐藏：restoreFromScreenshot(restoreShowing = false) 不得亮回窗口且复位动画与 alpha
+        // 截屏期间外部临时隐藏：restoreFromScreenshot(restoreShowing = false) 不得亮回窗口，复位动画与 alpha 且保留 FLAG_NOT_TOUCHABLE
         window.hideForScreenshot()
         assertFalse(window.restoreFromScreenshot(restoreShowing = false))
         assertFalse(window.isShowing)
         assertFalse(window.isOnScreen)
         assertEquals(R.style.PanelWindowAnimation, params.windowAnimations)
         assertEquals(1f, params.alpha, 0.0001f)
-        assertTrue(params.flags and WindowManager.LayoutParams.FLAG_NOT_TOUCHABLE == 0)
+        assertTrue(
+            "隐藏态 restoreFromScreenshot(restoreShowing = false) 必须保留 FLAG_NOT_TOUCHABLE",
+            params.flags and WindowManager.LayoutParams.FLAG_NOT_TOUCHABLE != 0
+        )
         verify { composeView.visibility = View.GONE }
+    }
+
+    @Test
+    fun `restoreFromScreenshot preserves FLAG_NOT_TOUCHABLE on hidden window across non-restoring paths and failures`() {
+        val (host, composeView, params, window) = createPanelHarness()
+        assertTrue(window.present())
+        window.hideForScreenshot()
+        assertTrue(window.isHiddenForScreenshotState)
+
+        // 1. restoreShowing = false 且 wasHiddenForScreenshot = true：必须保留 FLAG_NOT_TOUCHABLE
+        clearMocks(host, composeView, answers = false, childMocks = false)
+        assertFalse(window.restoreFromScreenshot(restoreShowing = false))
+        assertFalse(window.isShowing)
+        assertFalse(window.isHiddenForScreenshotState)
+        assertEquals(View.GONE, composeView.visibility)
+        assertEquals(1f, params.alpha, 0.0001f)
+        assertEquals(R.style.PanelWindowAnimation, params.windowAnimations)
+        assertTrue(
+            "restoreShowing=false 不得摘除隐藏窗的 FLAG_NOT_TOUCHABLE",
+            params.flags and WindowManager.LayoutParams.FLAG_NOT_TOUCHABLE != 0
+        )
+        verify(exactly = 1) { host.updateLayout(composeView, params, tag = any()) }
+
+        // 2. 再次进入截屏瞬隐后调用无参 restoreFromScreenshot（早退分支）：必须保留 FLAG_NOT_TOUCHABLE
+        assertTrue(window.present())
+        window.hideForScreenshot()
+        clearMocks(host, composeView, answers = false, childMocks = false)
+        assertFalse(window.restoreFromScreenshot(restoreShowing = false))
+        clearMocks(host, composeView, answers = false, childMocks = false)
+        assertFalse(window.restoreFromScreenshot())
+        assertTrue(
+            "隐藏态早退分支不得摘除 FLAG_NOT_TOUCHABLE",
+            params.flags and WindowManager.LayoutParams.FLAG_NOT_TOUCHABLE != 0
+        )
+        verify(exactly = 1) { host.updateLayout(composeView, params, tag = any()) }
+
+        // 3. restoreFromScreenshot() 时 focus 切回 PASSIVE 失败：必须回落隐藏态、保留 FLAG_NOT_TOUCHABLE 且允许后续重开
+        assertTrue(window.present())
+        window.applyFlags(panelFlagsFor(PanelFocusMode.EDITING))
+        window.hideForScreenshot()
+        every { host.updateLayout(composeView, params, tag = any()) } answers {
+            val clearsNotFocusable = params.flags and WindowManager.LayoutParams.FLAG_NOT_FOCUSABLE == 0
+            !clearsNotFocusable
+        }
+        assertFalse(window.restoreFromScreenshot())
+        assertFalse(window.isShowing)
+        assertFalse(window.isOnScreen)
+        assertEquals(View.GONE, composeView.visibility)
+        assertEquals(1f, params.alpha, 0.0001f)
+        assertEquals(R.style.PanelWindowAnimation, params.windowAnimations)
+        assertTrue(params.flags and WindowManager.LayoutParams.FLAG_NOT_FOCUSABLE != 0)
+        assertTrue(
+            "focus.setMode(PASSIVE) 失败早退不得摘除隐藏窗的 FLAG_NOT_TOUCHABLE",
+            params.flags and WindowManager.LayoutParams.FLAG_NOT_TOUCHABLE != 0
+        )
+
+        every { host.updateLayout(composeView, params, tag = any()) } returns true
+        assertTrue(window.present())
+        assertTrue(window.isShowing)
+        assertEquals(panelFlagsFor(PanelFocusMode.PASSIVE), params.flags)
+    }
+
+    @Test
+    fun `present failure never leaves dead unfocusable GONE shell or rolls back to 0 alpha`() {
+        val (host, composeView, params, window) = createPanelHarness()
+        assertTrue(window.present())
+        window.applyFlags(panelFlagsFor(PanelFocusMode.EDITING))
+        window.hideForScreenshot()
+        assertEquals(0f, params.alpha, 0.0001f)
+        assertEquals(0, params.windowAnimations)
+
+        // present() 时 updateLayout 失败：绝不能把 alpha/windowAnimations 回滚成 0f/0，也不能留成无 NOT_TOUCHABLE 的 GONE 壳
+        every { host.updateLayout(composeView, params, tag = any()) } returns false
+        assertFalse(window.present())
+        assertFalse(window.isShowing)
+        assertFalse(window.isOnScreen)
+        assertEquals(View.GONE, composeView.visibility)
+        assertEquals(1f, params.alpha, 0.0001f)
+        assertEquals(R.style.PanelWindowAnimation, params.windowAnimations)
+        assertTrue(params.flags and WindowManager.LayoutParams.FLAG_NOT_FOCUSABLE != 0)
+        assertTrue(params.flags and WindowManager.LayoutParams.FLAG_NOT_TOUCHABLE != 0)
+
+        // 下一次 present() 必须能干净恢复
+        every { host.updateLayout(composeView, params, tag = any()) } returns true
+        assertTrue(window.present())
+        assertTrue(window.isShowing)
+        assertEquals(View.VISIBLE, composeView.visibility)
+        assertEquals(panelFlagsFor(PanelFocusMode.PASSIVE), params.flags)
     }
 
     @Test
@@ -157,7 +247,7 @@ class OverlayPanelWindowFlagsRollbackTest {
         assertTrue(window.present())
         window.hideForScreenshot()
 
-        every { host.updateLayout(composeView, params) } answers {
+        every { host.updateLayout(composeView, params, tag = any()) } answers {
             val isRestoreAttempt = params.windowAnimations == 0 &&
                 params.alpha == 1f &&
                 (params.flags and WindowManager.LayoutParams.FLAG_NOT_TOUCHABLE == 0)
@@ -174,7 +264,7 @@ class OverlayPanelWindowFlagsRollbackTest {
         verify { composeView.visibility = View.GONE }
 
         // 失败回落后再次 present() 必须正常恢复可见、alpha=1f 与 PanelWindowAnimation
-        every { host.updateLayout(composeView, params) } returns true
+        every { host.updateLayout(composeView, params, tag = any()) } returns true
         assertTrue(window.present())
         assertTrue(window.isShowing)
         assertEquals(1f, params.alpha, 0.0001f)
@@ -239,7 +329,7 @@ class OverlayPanelWindowFlagsRollbackTest {
 
         // 即使 hideForScreenshot 时 updateLayout 失败，hideInstantly 仍必须复位 alpha=1f 并清零状态
         assertTrue(window.present())
-        every { host.updateLayout(composeView, params) } returns false
+        every { host.updateLayout(composeView, params, tag = any()) } returns false
         window.hideForScreenshot()
         assertEquals(0f, params.alpha, 0.0001f)
         window.hideInstantly()
@@ -287,7 +377,7 @@ class OverlayPanelWindowFlagsRollbackTest {
         every { host.newComposeView() } returns bubbleView
         every { bubbleView.layoutParams } returns params
         every { host.attach(bubbleView, params, "bubble") } returns OverlayAttach.ATTACHED
-        every { host.updateLayout(bubbleView, params) } returns true
+        every { host.updateLayout(bubbleView, params, tag = any()) } returns true
 
         val bubble = OverlayBubbleWindow(
             host = host,
@@ -308,7 +398,7 @@ class OverlayPanelWindowFlagsRollbackTest {
         assertEquals(0f, params.alpha, 0.0001f)
         verifyOrder {
             bubbleView.visibility = View.GONE
-            host.updateLayout(bubbleView, params)
+            host.updateLayout(bubbleView, params, tag = any())
         }
 
         // 截屏恢复：先 updateLayout 复位 alpha=1f、windowAnimations=0，再置 View.VISIBLE
@@ -319,7 +409,7 @@ class OverlayPanelWindowFlagsRollbackTest {
         assertEquals(0, params.windowAnimations)
         assertEquals(1f, params.alpha, 0.0001f)
         verifyOrder {
-            host.updateLayout(bubbleView, params)
+            host.updateLayout(bubbleView, params, tag = any())
             bubbleView.visibility = View.VISIBLE
         }
 
@@ -334,6 +424,13 @@ class OverlayPanelWindowFlagsRollbackTest {
         assertEquals(1f, params.alpha, 0.0001f)
         assertEquals(0, params.windowAnimations)
         verify { bubbleView.visibility = View.GONE }
+
+        // 球已可见时调用 restoreAfterScreenshot(restoreVisible = false) 保持可见态，不闪烁隐藏
+        bubble.makeVisible()
+        assertTrue(bubble.isVisible)
+        bubble.restoreAfterScreenshot(restoreVisible = false)
+        assertTrue(bubble.isVisible)
+        assertEquals(View.VISIBLE, bubbleView.visibility)
     }
 
     @Test
@@ -356,10 +453,8 @@ class OverlayPanelWindowFlagsRollbackTest {
         }
         every { host.newPanelComposeView(any()) } returns composeView
         every { composeView.layoutParams } returns params
-        // 刻意给一个远小于固定窗口高的旧 measuredHeight，验证定位/钳制绝不再依赖它
-        every { composeView.measuredHeight } returns 600
         every { host.attach(composeView, params, "panel") } returns OverlayAttach.ATTACHED
-        every { host.updateLayout(composeView, params) } returns true
+        every { host.updateLayout(composeView, params, tag = any()) } returns true
 
         val window = OverlayPanelWindow(
             host = host,
@@ -387,7 +482,7 @@ class OverlayPanelWindowFlagsRollbackTest {
         assertEquals(window.currentMaxHeightCapPx, params.height)
         assertEquals(900, params.width)
         assertEquals(panelFlagsFor(PanelFocusMode.PASSIVE), params.flags)
-        verify(exactly = 1) { host.updateLayout(composeView, params) }
+        verify(exactly = 1) { host.updateLayout(composeView, params, tag = any()) }
 
         // 3. present(restorePosition = true) 必须按固定 (p.width, p.height) 钳制越界位置，不受 measuredHeight=600 影响
         params.x = 500
@@ -435,7 +530,7 @@ class OverlayPanelWindowFlagsRollbackTest {
         every { host.newPanelComposeView(any()) } returns composeView
         every { composeView.layoutParams } returns params
         every { host.attach(composeView, params, "panel") } returns OverlayAttach.ATTACHED
-        every { host.updateLayout(composeView, params) } returns true
+        every { host.updateLayout(composeView, params, tag = any()) } returns true
 
         val window = OverlayPanelWindow(
             host = host,
@@ -460,7 +555,7 @@ class OverlayPanelWindowFlagsRollbackTest {
         val snapPresentAnim = params.windowAnimations
         val snapPresentCap = window.currentMaxHeightCapPx
 
-        every { host.updateLayout(composeView, params) } returns false
+        every { host.updateLayout(composeView, params, tag = any()) } returns false
         assertFalse(window.present())
         assertFalse(window.isShowing)
         assertEquals(snapPresentFlags, params.flags)
@@ -519,11 +614,11 @@ class OverlayPanelWindowFlagsRollbackTest {
         assertEquals(900 to snapResizeCap, persistedSize)
 
         // 4. move 失败回滚：x/y 恢复原值
-        every { host.updateLayout(composeView, params) } returns true
+        every { host.updateLayout(composeView, params, tag = any()) } returns true
         assertTrue(window.present())
         val snapMoveX = params.x
         val snapMoveY = params.y
-        every { host.updateLayout(composeView, params) } returns false
+        every { host.updateLayout(composeView, params, tag = any()) } returns false
         window.move(200f, 300f)
         assertEquals(snapMoveX, params.x)
         assertEquals(snapMoveY, params.y)
