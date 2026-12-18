@@ -1,5 +1,6 @@
 package com.lovebrain.app.ui.floating
 
+import androidx.compose.animation.Crossfade
 import androidx.compose.animation.animateColorAsState
 import androidx.compose.animation.core.animateFloatAsState
 import androidx.compose.animation.core.tween
@@ -19,6 +20,7 @@ import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
+import androidx.compose.foundation.layout.widthIn
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.itemsIndexed
 import androidx.compose.foundation.lazy.rememberLazyListState
@@ -173,10 +175,11 @@ internal object ReplyCardDimens {
     val CardSpacing = 5.dp
     val SectionGap = 6.dp
 
-    /** 标签与正文间距、标签胶囊内边距、分割线与底边渐隐高度。 */
+    /** 标签与正文间距、标签胶囊内边距、流式占位胶囊最小宽、分割线与底边渐隐高度。 */
     val SegmentGap = 7.dp
     val TagHPad = 6.dp
     val TagVPad = 2.dp
+    val StreamingPlaceholderTagMinWidth = 42.dp
     val DividerThickness = 0.5.dp
     val BottomFadeHeight = 14.dp
 
@@ -186,6 +189,8 @@ internal object ReplyCardDimens {
     val SelectedCheckSize = 14.dp
 }
 
+private const val STREAMING_TAG_PLACEHOLDER = "灵感"
+
 /** 单个风格标签的分层配色：[container] 为底色（渲染时再乘面板透明度），[content] 为文字色。 */
 @Immutable
 internal data class ReplyTagColors(
@@ -193,56 +198,34 @@ internal data class ReplyTagColors(
     val content: Color
 )
 
-private val WarmRoseTagColors = ReplyTagColors(
-    container = Color(0xFFF8E7EA),
-    content = Color(0xFF9C4658)
+private val SoftTagColorSlots = listOf(
+    ReplyTagColors(container = Color(0xFFF8E7EA), content = Color(0xFF9C4658)),
+    ReplyTagColors(container = Color(0xFFF7EFE1), content = Color(0xFF8C5D23)),
+    ReplyTagColors(container = Color(0xFFE8F1E7), content = Color(0xFF3F6D45)),
+    ReplyTagColors(container = Color(0xFFE9EFF5), content = Color(0xFF425C73))
 )
-private val WarmAmberTagColors = ReplyTagColors(
-    container = Color(0xFFF7EFE1),
-    content = Color(0xFF8C5D23)
-)
-private val SoftGreenTagColors = ReplyTagColors(
-    container = Color(0xFFE8F1E7),
-    content = Color(0xFF3F6D45)
-)
-private val CoolSlateTagColors = ReplyTagColors(
-    container = Color(0xFFE9EFF5),
-    content = Color(0xFF425C73)
-)
-
-private val WarmRoseKeys = setOf("escalation.flirt", "escalation.invite")
-private val WarmAmberKeys = setOf("tones.bad_boy", "tones.playful", "directions.expand", "directions.pivot")
-private val SoftGreenKeys = setOf("tones.warm", "social_moves.share_self", "directions.express", "directions.follow")
-private val CoolSlateKeys = setOf("tones.calm", "social_moves.courtesy", "escalation.boundary", "escalation.pull_back")
-
-private val WarmRoseTones = setOf("暧昧", "邀约")
-private val WarmAmberTones = setOf("推拉", "逗趣", "延展", "转场")
-private val SoftGreenTones = setOf("走心", "分享", "表达", "顺接")
-private val CoolSlateTones = setOf("高冷", "礼貌", "边界", "抽离")
 
 /**
- * 15 种风格标签分层配色（适配全部 5 套主 App 主题）：
+ * 动态风格标签分层配色（适配全部 5 套主 App 主题，零硬编码旧策略词表）：
  * - 「推荐」（`key == "recommended"` 或 `tone == "推荐"`）：主题深强调底 + 纯白字，作为第一视觉落点；
- * - 其余 14 种按情绪语义分为暖粉 / 暖琥珀 / 柔草绿 / 冷灰蓝四组极浅低饱和分色；
- * - 未知标签回退到当前主题的 `palette.soft` + `palette.accentDeep`。
+ * - 其余动态 2–4 字自由 tag 按标签文本稳定哈希映射到 4 组柔和低饱和色板；
+ * - 标签与键均为空时回退到当前主题的 `palette.soft` + `palette.accentDeep`。
  */
 internal fun replyTagColors(
     key: String?,
     tone: String,
     palette: LoveBrainPalette
 ): ReplyTagColors {
-    if (key == "recommended" || tone == "推荐") {
+    val trimmedTone = tone.trim()
+    if (key == "recommended" || trimmedTone == "推荐") {
         return ReplyTagColors(container = palette.action, content = Color.White)
     }
-    val normalizedKey = key?.lowercase()
-    val trimmedTone = tone.trim()
-    return when {
-        normalizedKey in WarmRoseKeys || trimmedTone in WarmRoseTones -> WarmRoseTagColors
-        normalizedKey in WarmAmberKeys || trimmedTone in WarmAmberTones -> WarmAmberTagColors
-        normalizedKey in SoftGreenKeys || trimmedTone in SoftGreenTones -> SoftGreenTagColors
-        normalizedKey in CoolSlateKeys || trimmedTone in CoolSlateTones -> CoolSlateTagColors
-        else -> ReplyTagColors(container = palette.soft, content = palette.accentDeep)
+    val seed = trimmedTone.ifEmpty { key?.trim().orEmpty() }
+    if (seed.isEmpty()) {
+        return ReplyTagColors(container = palette.soft, content = palette.accentDeep)
     }
+    val slot = ((seed.hashCode() and 0x7fffffff) % SoftTagColorSlots.size)
+    return SoftTagColorSlots[slot]
 }
 
 /**
@@ -627,7 +610,9 @@ private fun ThinkingCard() {
 }
 
 /**
- * 正在逐字吐出的流式卡：与正式行同宽对齐，复用分层风格标签，不保留复制占位宽。
+ * 正在逐字吐出的流式卡：与正式行同宽对齐，复用分层风格标签，不保留复制占位宽；
+ * 当 `candidate.tone` 尚未吐出（JSON 中 `text` 先于 `tag` 到达）时，左侧渲染定宽轻量占位胶囊，
+ * 待真实 tag 到达后平滑替换，避免正文左右跳动。
  */
 @Composable
 private fun StreamingReplyCard(candidate: StreamingCandidate) {
@@ -645,7 +630,7 @@ private fun StreamingReplyCard(candidate: StreamingCandidate) {
         verticalAlignment = Alignment.CenterVertically,
         horizontalArrangement = Arrangement.spacedBy(ReplyCardDimens.SegmentGap)
     ) {
-        SchemeTag(tone = candidate.tone, key = candidate.key)
+        StreamingSchemeTag(tone = candidate.tone, candidateKey = candidate.key)
         Box(Modifier.weight(1f), contentAlignment = Alignment.CenterStart) {
             key(candidate.key) {
                 StreamingTypewriterText(
@@ -655,6 +640,47 @@ private fun StreamingReplyCard(candidate: StreamingCandidate) {
                     maxLines = 6
                 )
             }
+        }
+    }
+}
+
+/** 流式卡左侧胶囊：空 tag 时渲染固定最小宽 42.dp 轻量占位「灵感」，真实 tag 到达后平滑替换且不抖正文。 */
+@Composable
+private fun StreamingSchemeTag(
+    tone: String,
+    candidateKey: String
+) {
+    val palette = LoveBrainTheme.colors
+    val trimmedTone = tone.trim()
+    val targetTone = trimmedTone.ifEmpty { STREAMING_TAG_PLACEHOLDER }
+    val colors = if (trimmedTone.isEmpty()) {
+        ReplyTagColors(container = palette.soft, content = palette.accentDeep)
+    } else {
+        replyTagColors(key = candidateKey, tone = trimmedTone, palette = palette)
+    }
+    Box(
+        Modifier
+            .widthIn(min = ReplyCardDimens.StreamingPlaceholderTagMinWidth)
+            .clip(RoundedCornerShape(6.dp))
+            .background(colors.container.copy(alpha = LocalPanelSurfaceAlpha.current))
+            .padding(horizontal = ReplyCardDimens.TagHPad, vertical = ReplyCardDimens.TagVPad),
+        contentAlignment = Alignment.Center
+    ) {
+        Crossfade(
+            targetState = targetTone,
+            animationSpec = tween(
+                durationMillis = LoveBrainMotion.SELECTION_MS,
+                easing = LoveBrainMotion.StandardEasing
+            ),
+            label = "streamingTagCrossfade"
+        ) { shownTone ->
+            Text(
+                text = shownTone,
+                color = colors.content,
+                style = PanelLabel.copy(fontWeight = FontWeight.SemiBold),
+                maxLines = 1,
+                overflow = TextOverflow.Ellipsis
+            )
         }
     }
 }
@@ -944,7 +970,8 @@ private fun SchemeTag(
     testTag: String? = null
 ) {
     val palette = LoveBrainTheme.colors
-    val colors = replyTagColors(key = key, tone = tone, palette = palette)
+    val trimmedTone = tone.trim()
+    val colors = replyTagColors(key = key, tone = trimmedTone, palette = palette)
     Box(
         modifier
             .clip(RoundedCornerShape(6.dp))
@@ -952,13 +979,15 @@ private fun SchemeTag(
             .then(if (testTag != null) Modifier.testTag(testTag) else Modifier)
             .padding(horizontal = ReplyCardDimens.TagHPad, vertical = ReplyCardDimens.TagVPad)
     ) {
-        Text(
-            tone,
-            color = colors.content,
-            style = PanelLabel.copy(fontWeight = FontWeight.SemiBold),
-            maxLines = 1,
-            overflow = TextOverflow.Ellipsis
-        )
+        if (trimmedTone.isNotEmpty()) {
+            Text(
+                trimmedTone,
+                color = colors.content,
+                style = PanelLabel.copy(fontWeight = FontWeight.SemiBold),
+                maxLines = 1,
+                overflow = TextOverflow.Ellipsis
+            )
+        }
     }
 }
 

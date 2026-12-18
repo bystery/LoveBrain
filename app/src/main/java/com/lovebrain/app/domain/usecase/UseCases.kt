@@ -1,5 +1,6 @@
 package com.lovebrain.app.domain.usecase
 
+import com.lovebrain.app.AppConfig
 import com.lovebrain.app.domain.port.AiGateway
 import com.lovebrain.app.domain.port.Clock
 import com.lovebrain.app.domain.port.FactsInput
@@ -17,7 +18,6 @@ import com.lovebrain.app.domain.port.UsageRepository
 import com.lovebrain.app.domain.prompt.PromptComposer
 import com.lovebrain.app.model.CapturedMessage
 import com.lovebrain.app.model.CommitResult
-import com.lovebrain.app.model.GenerationId
 import com.lovebrain.app.model.GenerationOutcome
 import com.lovebrain.app.model.GenerationRequest
 import com.lovebrain.app.model.GenerationResult
@@ -30,6 +30,7 @@ import com.lovebrain.app.model.ProviderId
 import com.lovebrain.app.model.ProviderRequestConfig
 import com.lovebrain.app.model.ReplyFailureKind
 import com.lovebrain.app.model.ReplyCandidate
+import com.lovebrain.app.model.SelectedModel
 import com.lovebrain.app.model.ShareGenerationOutcome
 import com.lovebrain.app.model.ShareGenerationRequest
 import com.lovebrain.app.model.ShareGenerationResult
@@ -39,8 +40,11 @@ import com.lovebrain.app.model.ThemeId
 import com.lovebrain.app.model.UsageEntry
 import com.lovebrain.app.model.UsageKind
 import com.lovebrain.app.model.UsageSource
-import com.lovebrain.app.util.L
+import com.lovebrain.app.model.VisionParseOutcome
+import com.lovebrain.app.model.VisionParseRequest
 import com.lovebrain.app.util.IncrementalJsonCandidates
+import com.lovebrain.app.util.L
+import com.lovebrain.app.util.StreamedReplyPartial
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.CoroutineDispatcher
 import kotlinx.coroutines.Dispatchers
@@ -77,8 +81,8 @@ private data class StreamOutcome(
 )
 
 /**
- * 01_reply 预算块（读图 + 拼装 + 收流）的三种结局。[StreamOutcome] 只覆盖「收流完成」；
- * 读图失败与 Prompt 资产/入参失败原先靠块外提前 return，纳入预算后必须作为值交出来，
+ * 01_reply 预算块（拼装 + 收流）的三种结局。[StreamOutcome] 只覆盖「收流完成」；
+ * Prompt 资产/入参失败原先靠块外提前 return，纳入预算后必须作为值交出来，
  * 否则会被 withTimeoutOrNull 的 null（专属「超时」）吞掉。
  */
 private sealed interface ReplyPreparation {
@@ -91,7 +95,7 @@ private sealed interface RawAiTaskOutcome<out T> {
     data class Failure(val message: String, val kind: ReplyFailureKind) : RawAiTaskOutcome<Nothing>
 }
 
-/** 非流式 AI 任务的统一执行入口：绑定工单超时档位、思考开关、响应解析与脱敏错误日志。 */
+/** 非流式 AI 任务的统一执行入口：绑定工单超时档位、思考开关、温度、响应解析与脱敏错误日志。 */
 private suspend fun <T> executeRawAiTask(
     task: String,
     gateway: AiGateway,
@@ -100,6 +104,8 @@ private suspend fun <T> executeRawAiTask(
     systemPrompt: String,
     userPrompt: String,
     enableThinking: Boolean,
+    imageAttachments: List<InlineImageAttachment> = emptyList(),
+    temperature: Double? = null,
     usageId: String,
     personId: PersonId?,
     personDisplayLabel: String = "",
@@ -117,7 +123,9 @@ private suspend fun <T> executeRawAiTask(
                 systemPrompt = systemPrompt,
                 userPrompt = userPrompt,
                 config = config,
-                enableThinking = enableThinking
+                enableThinking = enableThinking,
+                imageAttachments = imageAttachments,
+                temperature = temperature
             )
         }
     } catch (e: CancellationException) {
@@ -193,12 +201,23 @@ class SavePersonUseCase(private val repository: KnowledgeRepository) {
     }
 }
 
-private const val MEDIA_READ_FAILED_MESSAGE = "读取聊天图片失败，请重新截屏后再试"
+private const val MEDIA_READ_FAILED_MESSAGE = "读取聊天图片失败，请重新上传后再试"
+private const val VISION_PARSE_FAILED_MESSAGE = "图片解析失败，请稍后重试"
 private const val SCREENSHOT_PLACEHOLDER_TEXT = "[图片]"
 
-private fun formatChatMessageForPrompt(msg: CapturedMessage): String {
+/**
+ * 01_reply 纯文本消息格式化：带图消息只拼入解析/用户编辑后的文本（优先 mediaSummary，
+ * 其次非空非 "[图片]" 的 text），绝不把原图或占位符发给主回复模型。
+ */
+internal fun formatChatMessageForPrompt(msg: CapturedMessage): String {
     val speaker = if (msg.role == MessageRole.SELF) "USER" else "PARTNER"
-    val body = if (msg.hasMedia && msg.text.trim() == SCREENSHOT_PLACEHOLDER_TEXT) "" else msg.text
+    val body = if (msg.hasMedia) {
+        val summary = msg.mediaSummary?.trim()?.takeIf { it.isNotEmpty() && it != SCREENSHOT_PLACEHOLDER_TEXT }
+        val editedText = msg.text.trim().takeIf { it.isNotEmpty() && it != SCREENSHOT_PLACEHOLDER_TEXT }
+        summary ?: editedText ?: return ""
+    } else {
+        msg.text
+    }
     return "$speaker: $body"
 }
 
@@ -220,64 +239,28 @@ private fun detectImageMimeType(bytes: ByteArray): String = when {
     else -> "image/jpeg"
 }
 
-private fun assignImageNumbers(messages: List<CapturedMessage>): List<Int?> {
-    var nextIndex = 0
-    return messages.map { msg ->
-        if (msg.hasMedia && msg.mediaKey != null) {
-            nextIndex++
-            nextIndex
-        } else {
-            null
-        }
+/** 裁剪 06_vision_parse 输出并剥离最外层 Markdown 代码围栏，保留多行对话结构。 */
+internal fun sanitizeVisionOutput(raw: String): String {
+    val normalized = raw.replace("\r\n", "\n").replace('\r', '\n').trim()
+    if (normalized.isEmpty()) return ""
+    val lines = normalized.split('\n')
+    if (lines.size >= 2 && lines.first().trim().startsWith("```") && lines.last().trim() == "```") {
+        return lines.subList(1, lines.lastIndex).joinToString("\n").trim()
     }
+    return normalized
 }
 
-/** 场景 1（01_reply）：逐条发布候选，完整校验后原子提交候选与账本。 */
+/** 场景 1（01_reply）：纯文本流式生成候选，完整校验后原子提交候选与账本。 */
 class GenerateReplyUseCase(
     private val gateway: AiGateway,
     private val promptComposer: PromptComposer,
     private val commits: GenerationCommitRepository,
     private val clock: Clock,
-    private val usageRepository: UsageRepository,
-    private val mediaStore: PrivateMediaStorePort? = null,
-    private val mediaDispatcher: CoroutineDispatcher = Dispatchers.Default
+    private val usageRepository: UsageRepository
 ) {
-    private suspend fun loadInlineImages(
-        mediaMessages: List<Pair<CapturedMessage, Int?>>
-    ): List<InlineImageAttachment>? {
-        val store = mediaStore ?: run {
-            L.w("chat media store unavailable count=${mediaMessages.size}")
-            return null
-        }
-        return withContext(mediaDispatcher) {
-            val loaded = ArrayList<InlineImageAttachment>(mediaMessages.size)
-            for ((msg, _) in mediaMessages) {
-                val key = msg.mediaKey?.takeIf { PrivateMediaKey.isChatMedia(it) } ?: run {
-                    L.w("chat media key invalid")
-                    return@withContext null
-                }
-                val bytes = store.readChatMediaBytes(key) ?: run {
-                    L.w("chat media read returned null")
-                    return@withContext null
-                }
-                if (bytes.isEmpty() || bytes.size.toLong() > PrivateMediaFormat.CHAT_IMAGE_LIMIT) {
-                    L.w("chat media size invalid bytes=${bytes.size}")
-                    return@withContext null
-                }
-                loaded.add(
-                    InlineImageAttachment(
-                        mimeType = detectImageMimeType(bytes),
-                        base64Data = Base64.getEncoder().encodeToString(bytes)
-                    )
-                )
-            }
-            loaded
-        }
-    }
-
     suspend operator fun invoke(
         request: GenerationRequest,
-        onPartialCandidate: suspend (key: String, partialText: String) -> Unit = { _, _ -> },
+        onPartialCandidate: suspend (StreamedReplyPartial) -> Unit = {},
         onCandidate: suspend (ReplyCandidate) -> Unit = {}
     ): GenerationOutcome {
         require(request.kind == UsageKind.REPLY)
@@ -290,14 +273,11 @@ class GenerateReplyUseCase(
                 ReplyFailureKind.ProviderMissing
             )
 
-        val imageNumbers = assignImageNumbers(request.messages)
-        val mediaMessages = request.messages.zip(imageNumbers)
-            .filter { (msg, _) -> msg.hasMedia && msg.mediaKey != null }
-
         val startedMs = clock.epochMs()
-        val parser = IncrementalJsonCandidates(PromptComposer.REPLY_TONE_LABELS.keys)
+        val parser = IncrementalJsonCandidates()
         val streamed = mutableListOf<ReplyCandidate>()
         val streamedKeys = mutableSetOf<String>()
+        val streamedIndices = mutableSetOf<Int>()
         val streamedTexts = mutableSetOf<String>()
         var invalidChunk: SerializationException? = null
 
@@ -306,30 +286,25 @@ class GenerateReplyUseCase(
         // 外部 CancellationException 原样穿透 collect，不会被误报成超时。
         // 读超时只管断流，管不住慢滴水（每隔几十秒来一个字符的 SSE 永远不触发 OkHttp readTimeout），
         // 整轮必须另有一次总时长封顶，否则前台槽位会被一条慢流永久占住。
-        // 读图编码与 Prompt 拼装同在这一次预算内：它们发生在请求之前，不封顶的话慢存储
-        // （加密媒体解码、磁盘 IO）同样能把前台槽位占满，用户却只看到转圈。
         val collected: ReplyPreparation? = try {
             withTimeoutOrNull(config.generateTimeoutMs) {
-                val imageAttachments = if (mediaMessages.isEmpty()) {
-                    emptyList()
-                } else {
-                    loadInlineImages(mediaMessages)
-                        ?: return@withTimeoutOrNull ReplyPreparation.Failed(
-                            MEDIA_READ_FAILED_MESSAGE,
-                            ReplyFailureKind.Storage
-                        )
+                val formattedMessages = request.messages.map(::formatChatMessageForPrompt)
+                if (formattedMessages.isEmpty()) {
+                    return@withTimeoutOrNull ReplyPreparation.Failed(
+                        "请先添加对方消息或完成图片解析后再生成",
+                        ReplyFailureKind.Parse
+                    )
                 }
                 val payload = try {
                     promptComposer.buildReplyPayload(
-                        chatMessages = request.messages.map(::formatChatMessageForPrompt),
+                        chatMessages = formattedMessages,
                         selfProfile = request.selfProfileSummary,
                         partnerProfile = request.partnerProfileSummary,
                         recentContext = request.recentContextSummary,
                         historyLines = request.historyLines,
                         remark = request.advisorNote,
                         intention = request.persistentIntention,
-                        supplementLines = request.supplementLines,
-                        messageImageNumbers = imageNumbers
+                        supplementLines = request.supplementLines
                     )
                 } catch (e: PromptAssetMissingException) {
                     return@withTimeoutOrNull ReplyPreparation.Failed(
@@ -344,46 +319,48 @@ class GenerateReplyUseCase(
                 var fullText = ""
                 var usage: StreamUsage? = null
                 var streamFailure: ProviderFailure? = null
-                val stream = if (imageAttachments.isEmpty()) {
-                    gateway.generateStream(
-                        systemPrompt = payload.system,
-                        userPrompt = payload.user,
-                        enableThinking = false,
-                        config = config
-                    )
-                } else {
-                    gateway.generateStream(
-                        systemPrompt = payload.system,
-                        userPrompt = payload.user,
-                        enableThinking = false,
-                        config = config,
-                        imageAttachments = imageAttachments
-                    )
-                }
-                stream.collect { event ->
+                gateway.generateStream(
+                    systemPrompt = payload.system,
+                    userPrompt = payload.user,
+                    enableThinking = false,
+                    config = config,
+                    temperature = AppConfig.TEMPERATURE_MAIN
+                ).collect { event ->
                     when (event) {
                         is StreamEvent.Chunk -> {
                             if (firstTokenMs == null) firstTokenMs = (clock.epochMs() - startedMs).coerceAtLeast(0L)
                             if (invalidChunk == null) {
                                 val firstNewCard = streamed.size
+                                val closedInChunk = mutableListOf<ReplyCandidate>()
                                 try {
-                                    parser.append(
-                                        event.text,
-                                        onCandidate = { key, text ->
-                                            if (text.isNotBlank() && streamedKeys.add(key) &&
-                                                streamedTexts.add(PromptComposer.normalizedReplyText(text))
-                                            ) {
-                                                val candidate = promptComposer.replyCandidate(
-                                                    key, text, request.id, request.round.personId, startedMs
-                                                )
-                                                streamed.add(candidate)
+                                    parser.feed(
+                                        chunk = event.text,
+                                        onPartial = { partial ->
+                                            // 已闭合并发布的卡片不再回吐 partial：JSON 重复 key
+                                            // 时后值更短，回吐会让 UI 已逐字显示的文本倒退
+                                            if (partial.key !in streamedKeys && partial.index !in streamedIndices) {
+                                                onPartialCandidate(partial)
                                             }
                                         },
-                                        onPartial = { key, partial ->
-                                            // 已闭合并发布的 key 不再回吐 partial：JSON 重复 key
-                                            // 时后值更短，回吐会让 UI 已逐字显示的文本倒退
-                                            if (key !in streamedKeys) {
-                                                onPartialCandidate(key, partial)
+                                        onCandidate = { card ->
+                                            if (card.text.isNotBlank() &&
+                                                card.key !in streamedKeys &&
+                                                card.index !in streamedIndices &&
+                                                streamedTexts.add(PromptComposer.normalizedReplyText(card.text))
+                                            ) {
+                                                streamedKeys.add(card.key)
+                                                streamedIndices.add(card.index)
+                                                val candidate = promptComposer.replyCandidate(
+                                                    index = card.index,
+                                                    key = card.key,
+                                                    tag = card.tag,
+                                                    text = card.text,
+                                                    generationId = request.id,
+                                                    personId = request.round.personId,
+                                                    createdAtMillis = startedMs
+                                                )
+                                                streamed.add(candidate)
+                                                closedInChunk.add(candidate)
                                             }
                                         }
                                     )
@@ -391,8 +368,8 @@ class GenerateReplyUseCase(
                                     // 收完响应以取得计费帧，再按解析失败结束本次生成。
                                     invalidChunk = e
                                 }
-                                for (index in firstNewCard until streamed.size) {
-                                    onCandidate(streamed[index])
+                                for (candidate in closedInChunk) {
+                                    onCandidate(candidate)
                                 }
                             }
                         }
@@ -415,7 +392,7 @@ class GenerateReplyUseCase(
             val failure = ProviderFailure.fromThrowable(e)
             return GenerationOutcome.Failure(failure.message, failure.kind)
         }
-        // null 专属「整轮超时」；读图 / Prompt 失败作为值带出，与超时、外部取消三者分得开
+        // null 专属「整轮超时」；Prompt 失败作为值带出，与超时、外部取消三者分得开
         val streamedOutcome = when (val prepared = collected) {
             null -> return GenerationOutcome.Failure(ReplyFailureKind.Timeout.userMessage, ReplyFailureKind.Timeout)
             is ReplyPreparation.Failed -> return GenerationOutcome.Failure(prepared.message, prepared.kind)
@@ -439,7 +416,7 @@ class GenerateReplyUseCase(
             currency = streamUsage.currency,
             firstTokenMillis = firstTokenMs
         )
-        val parsedReply = try {
+        val candidates = try {
             invalidChunk?.let { throw it }
             promptComposer.parseAndFlattenReply(
                 rawJson = fullText,
@@ -466,14 +443,165 @@ class GenerateReplyUseCase(
 
         val result = GenerationResult(
             generationId = request.id,
-            candidates = parsedReply.candidates,
-            usage = usage,
-            imageSummaries = parsedReply.imageSummaries
+            candidates = candidates,
+            usage = usage
         )
         return when (val committed = commits.completeReply(request, result)) {
             CommitResult.Success -> GenerationOutcome.Completed(result)
             is CommitResult.Failure -> GenerationOutcome.Failure(committed.message, ReplyFailureKind.Storage)
         }
+    }
+}
+
+/**
+ * 场景 6（06_vision_parse）：独立图片解析入口，将私密聊天截图转成纯文本对话摘要。
+ *
+ * 默认使用首页选定模型（[VisionParseRequest.selectedModel]），预留 [overrideModel] 以便后续
+ * 独立切换视觉专用模型；用量归入 [UsageKind.MEMORY]（与 03_guide / 04_bg_facts / 05_bg_profile 同口径）。
+ */
+class ParseVisionUseCase(
+    private val gateway: AiGateway,
+    private val promptComposer: PromptComposer,
+    private val mediaStore: PrivateMediaStorePort,
+    private val clock: Clock,
+    private val usageRepository: UsageRepository,
+    private val mediaDispatcher: CoroutineDispatcher = Dispatchers.Default
+) {
+    private suspend fun loadImageAttachment(mediaKey: String): InlineImageAttachment? {
+        if (!PrivateMediaKey.isChatMedia(mediaKey)) {
+            L.w("vision parse rejected invalid chat media key")
+            return null
+        }
+        return withContext(mediaDispatcher) {
+            val bytes = mediaStore.readChatMediaBytes(mediaKey) ?: run {
+                L.w("vision parse media read returned null")
+                return@withContext null
+            }
+            if (bytes.isEmpty() || bytes.size.toLong() > PrivateMediaFormat.CHAT_IMAGE_LIMIT) {
+                L.w("vision parse media size invalid bytes=${bytes.size}")
+                return@withContext null
+            }
+            InlineImageAttachment(
+                mimeType = detectImageMimeType(bytes),
+                base64Data = Base64.getEncoder().encodeToString(bytes)
+            )
+        }
+    }
+
+    suspend operator fun invoke(
+        request: VisionParseRequest,
+        overrideModel: SelectedModel? = null
+    ): VisionParseOutcome {
+        val activeModel = overrideModel ?: request.selectedModel
+        val config = gateway.configForTicket(activeModel.providerId.value)
+            ?: return VisionParseOutcome.Failure(
+                ReplyFailureKind.ProviderMissing.userMessage,
+                ReplyFailureKind.ProviderMissing
+            )
+
+        val attachment = try {
+            loadImageAttachment(request.mediaKey)
+        } catch (e: CancellationException) {
+            throw e
+        } catch (e: Exception) {
+            L.w("vision parse media read failed cause=${e.javaClass.simpleName}")
+            return VisionParseOutcome.Failure(MEDIA_READ_FAILED_MESSAGE, ReplyFailureKind.Storage)
+        } ?: return VisionParseOutcome.Failure(MEDIA_READ_FAILED_MESSAGE, ReplyFailureKind.Storage)
+
+        val payload = try {
+            promptComposer.buildVisionParsePayload()
+        } catch (e: PromptAssetMissingException) {
+            return VisionParseOutcome.Failure(
+                ReplyFailureKind.PromptRead.userMessage,
+                ReplyFailureKind.PromptRead
+            )
+        }
+
+        val startedMs = clock.epochMs()
+        val raw = try {
+            withTimeoutOrNull(config.generateTimeoutMs) {
+                gateway.generateRawWithMetadata(
+                    systemPrompt = payload.system,
+                    userPrompt = payload.user,
+                    config = config,
+                    enableThinking = false,
+                    imageAttachments = listOf(attachment),
+                    temperature = AppConfig.TEMPERATURE_VISION
+                )
+            }
+        } catch (e: CancellationException) {
+            throw e
+        } catch (e: Exception) {
+            val failure = ProviderFailure.fromThrowable(e)
+            val message = if (failure.kind is ReplyFailureKind.Unknown) {
+                VISION_PARSE_FAILED_MESSAGE
+            } else {
+                failure.message
+            }
+            return VisionParseOutcome.Failure(message, failure.kind)
+        }
+        if (raw == null) {
+            return VisionParseOutcome.Failure(
+                ReplyFailureKind.Timeout.userMessage,
+                ReplyFailureKind.Timeout
+            )
+        }
+
+        val now = clock.epochMs()
+        val usage = UsageEntry(
+            id = "vision_${UUID.randomUUID()}",
+            personId = request.personId,
+            providerId = activeModel.providerId,
+            providerName = config.providerName,
+            modelName = config.model,
+            kind = UsageKind.MEMORY,
+            source = UsageSource.MODEL_RESPONSE,
+            epochMillis = now,
+            amountMicros = raw.usage.amountMicros,
+            currency = raw.usage.currency,
+            firstTokenMillis = null
+        )
+
+        suspend fun fail(message: String, kind: ReplyFailureKind): VisionParseOutcome.Failure {
+            if (raw.usage != null) {
+                val recorded = usageRepository.record(usage)
+                if (recorded is CommitResult.Failure) {
+                    return VisionParseOutcome.Failure(recorded.message, ReplyFailureKind.Storage)
+                }
+            }
+            return VisionParseOutcome.Failure(message, kind)
+        }
+
+        if (raw.error is CancellationException) throw raw.error
+        if (raw.error != null) {
+            val failure = ProviderFailure.fromThrowable(raw.error)
+            val message = if (failure.kind is ReplyFailureKind.Unknown) {
+                VISION_PARSE_FAILED_MESSAGE
+            } else {
+                failure.message
+            }
+            return fail(message, failure.kind)
+        }
+        if (raw.isContentFiltered) {
+            return fail(ReplyFailureKind.ContentFiltered.userMessage, ReplyFailureKind.ContentFiltered)
+        }
+        if (raw.isTruncatedByTokenLimit) {
+            return fail("图片对话过长导致解析被截断，请裁切后重试", ReplyFailureKind.ContextTooLong)
+        }
+        if (!raw.isSuccess) {
+            return fail("模型未返回有效的图片解析内容，请重试", ReplyFailureKind.Parse)
+        }
+
+        val cleaned = sanitizeVisionOutput(raw.content)
+        if (cleaned.isEmpty()) {
+            return fail("模型未返回有效的图片解析内容，请重试", ReplyFailureKind.Parse)
+        }
+
+        val recorded = usageRepository.record(usage)
+        if (recorded is CommitResult.Failure) {
+            return VisionParseOutcome.Failure(recorded.message, ReplyFailureKind.Storage)
+        }
+        return VisionParseOutcome.Completed(text = cleaned, usage = usage)
     }
 }
 
@@ -519,6 +647,7 @@ class GenerateShareUseCase(
             systemPrompt = payload.system,
             userPrompt = payload.user,
             enableThinking = false,
+            temperature = AppConfig.TEMPERATURE_MAIN,
             usageId = request.id.value,
             personId = request.personId,
             providerId = request.selectedModel.providerId,
@@ -562,7 +691,7 @@ class RefreshGuideUseCase(
         val selfSummary = profile.getProfile().toPromptSummary()
         val partnerSummary = promptComposer.formatPartnerProfile(detail)
         val recentText = promptComposer.formatRecentContext(detail)
-        val history = knowledge.getRecentHistoryLines(personId, maxRounds = 3)
+        val history = knowledge.getRecentHistoryLines(personId, maxRounds = AppConfig.HISTORY_MAX_ROUNDS)
 
         val payload = try {
             promptComposer.buildGuidePayload(
@@ -584,6 +713,7 @@ class RefreshGuideUseCase(
             systemPrompt = payload.system,
             userPrompt = payload.user,
             enableThinking = false,
+            temperature = AppConfig.TEMPERATURE_GUIDE,
             usageId = "guide_${UUID.randomUUID()}",
             personId = personId,
             personDisplayLabel = detail.summary.name,
@@ -686,6 +816,7 @@ class BackgroundKnowledgeCoordinator(
                 systemPrompt = payload.system,
                 userPrompt = payload.user,
                 enableThinking = false,
+                temperature = AppConfig.TEMPERATURE_BG,
                 usageId = "bg_facts_${UUID.randomUUID()}",
                 personId = personId,
                 personDisplayLabel = detail.summary.name,
@@ -750,6 +881,7 @@ class BackgroundKnowledgeCoordinator(
                 systemPrompt = payload.system,
                 userPrompt = payload.user,
                 enableThinking = false,
+                temperature = AppConfig.TEMPERATURE_BG,
                 usageId = "bg_profile_${UUID.randomUUID()}",
                 personId = personId,
                 personDisplayLabel = detail.summary.name,

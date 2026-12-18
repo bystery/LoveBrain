@@ -19,7 +19,8 @@ interface AiGateway {
         userPrompt: String,
         enableThinking: Boolean = false,
         config: ProviderRequestConfig? = null,
-        imageAttachments: List<InlineImageAttachment> = emptyList()
+        imageAttachments: List<InlineImageAttachment> = emptyList(),
+        temperature: Double? = null
     ): Flow<StreamEvent>
 
     suspend fun generateRawWithMetadata(
@@ -27,7 +28,8 @@ interface AiGateway {
         userPrompt: String,
         config: ProviderRequestConfig,
         enableThinking: Boolean = false,
-        imageAttachments: List<InlineImageAttachment> = emptyList()
+        imageAttachments: List<InlineImageAttachment> = emptyList(),
+        temperature: Double? = null
     ): RawGenerationResult
 
     /**

@@ -17,7 +17,6 @@ import com.lovebrain.app.domain.prompt.PromptComposer
 import com.lovebrain.app.model.CandidateId
 import com.lovebrain.app.model.CapturedMessage
 import com.lovebrain.app.model.CommitResult
-import com.lovebrain.app.model.GenerationId
 import com.lovebrain.app.model.MessageRole
 import com.lovebrain.app.model.PersonId
 import com.lovebrain.app.model.RoundContext
@@ -27,17 +26,18 @@ import io.mockk.every
 import io.mockk.mockk
 import io.mockk.mockkStatic
 import io.mockk.unmockkStatic
+import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.test.runTest
 import org.junit.After
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
+import org.junit.Assert.assertNull
 import org.junit.Assert.assertTrue
 import org.junit.Before
 import org.junit.Test
 
 /**
- * 多行聊天截图对话归档闭环（PromptComposer -> RoomKnowledgeRepository -> getRecentHistoryLines / asPromptEvents）
- * 的纯 JVM 单测：覆盖 2000 字上限一致性、全/半角冒号、表情/图片标注、空行裁剪与超限拒收。
+ * 聊天图片归档摘要精简、<history> 10 轮/2000 字头部截断、单轮超限兜底及多行截图展开的纯 JVM 单测。
  */
 class RoomMultilineSummaryTest {
 
@@ -71,7 +71,7 @@ class RoomMultilineSummaryTest {
             id = "gen_1:1",
             generationId = "gen_1",
             personId = personId.value,
-            branchKey = "tones.warm",
+            branchKey = "idea_1",
             tone = "走心",
             text = "辛苦啦周末补顿火锅",
             feedback = "NONE",
@@ -176,27 +176,6 @@ class RoomMultilineSummaryTest {
         }
     )
 
-    private fun buildRawReplyJson(summaries: List<String>): String {
-        val encoded = summaries.joinToString(",") { summary ->
-            val escaped = summary
-                .replace("\\", "\\\\")
-                .replace("\"", "\\\"")
-                .replace("\r", "\\r")
-                .replace("\n", "\\n")
-            "\"$escaped\""
-        }
-        return """
-            {
-              "recommended": "先吃口热乎的别饿着",
-              "tones": {"bad_boy": "这么拼", "playful": "辛苦啦", "warm": "先吃口热乎的别饿着", "calm": "早点歇"},
-              "social_moves": {"courtesy": "注意身体", "share_self": "我也刚加完班"},
-              "escalation": {"flirt": "周末请你吃火锅", "invite": "周末吃火锅？", "boundary": "先顾好自己", "pull_back": "先忙完再聊"},
-              "directions": {"follow": "还在改方案吗", "expand": "晚饭吃了没", "express": "加班真熬人", "pivot": "周末有安排吗"},
-              "image_summaries": [$encoded]
-            }
-        """.trimIndent()
-    }
-
     private fun screenshotMsg(
         id: String = "m_1",
         role: MessageRole = MessageRole.OTHER,
@@ -211,12 +190,55 @@ class RoomMultilineSummaryTest {
         mediaSummary = mediaSummary
     )
 
+    private fun seedRound(roundId: String, messages: List<ChatMessageEntity>) {
+        storedChats.addAll(messages)
+    }
+
     @Test
-    fun `summary limits align at 2000 across PromptComposer, RoomKnowledgeRepository, and backup parser`() {
-        assertEquals(2000, PromptComposer.IMAGE_SUMMARY_LIMIT)
+    fun `summary limits align at 2000 across RoomKnowledgeRepository and backup parser`() {
         assertEquals(2000, RoomKnowledgeRepository.CHAT_MEDIA_SUMMARY_LIMIT)
         assertEquals(2000, BACKUP_CHAT_MEDIA_SUMMARY_LIMIT)
-        assertEquals(PromptComposer.IMAGE_SUMMARY_LIMIT, RoomKnowledgeRepository.CHAT_MEDIA_SUMMARY_LIMIT)
+        assertEquals(280, RoomKnowledgeRepository.ARCHIVE_MEDIA_SUMMARY_LIMIT)
+    }
+
+    @Test
+    fun `compactMediaSummaryForArchive extracts restoration section and truncates safely to 280 chars`() {
+        assertNull(RoomKnowledgeRepository.compactMediaSummaryForArchive(null))
+        assertNull(RoomKnowledgeRepository.compactMediaSummaryForArchive("  \r\n\t  "))
+
+        val structured = """
+            【画面解读】
+            这段解读不应该进入归档摘要，避免占用过多历史预算。
+            【画面还原】
+              对方：今晚加班刚回家
+              我：辛苦了，晚饭吃了没
+
+            对方：[图片：刚煮好的番茄牛腩面]
+            【关键信息】
+            对方在寻求关心
+        """.trimIndent()
+        val compacted = RoomKnowledgeRepository.compactMediaSummaryForArchive(structured)
+        assertEquals(
+            "对方：今晚加班刚回家\n我：辛苦了，晚饭吃了没\n对方：[图片：刚煮好的番茄牛腩面]",
+            compacted
+        )
+        assertFalse(compacted!!.contains("画面解读"))
+        assertFalse(compacted.contains("关键信息"))
+
+        val inlineStructured = "【画面还原】对方：在吗\n我：在的\n画面解读：简短打招呼"
+        assertEquals(
+            "对方：在吗\n我：在的",
+            RoomKnowledgeRepository.compactMediaSummaryForArchive(inlineStructured)
+        )
+
+        val longText = "长".repeat(500)
+        val truncated = RoomKnowledgeRepository.compactMediaSummaryForArchive(longText)
+        assertEquals(280, truncated!!.length)
+        assertEquals("长".repeat(280), truncated)
+
+        // 边界落在转义闭合围栏反斜杠上时不残留孤立反斜杠
+        val fenceBoundary = "a".repeat(278) + "</chat>"
+        assertEquals("a".repeat(278) + "<", RoomKnowledgeRepository.compactMediaSummaryForArchive(fenceBoundary))
     }
 
     @Test
@@ -370,81 +392,37 @@ class RoomMultilineSummaryTest {
     }
 
     @Test
-    fun `PromptComposer 2000-char multiline summary archives into Room and expands intact into history, bg_facts, and prompts`() = runTest {
+    fun `commitRoundAndArchive compacts 06_vision_parse output to 280 chars and feeds pure text reply prompt`() = runTest {
         val composer = stubPromptComposer()
-        val line1 = "对方：[表情：委屈撇嘴]"
-        val line2 = "我：[图片：刚煮好的面条]"
-        val line3Prefix = "对方："
-        val line4Prefix = "我："
-        val fixedHead = "$line1\n$line2\n$line3Prefix"
-        val line3 = line3Prefix + "方".repeat(400)
-        val line4 = line4Prefix + "好".repeat(2000 - fixedHead.length - 400 - 1 - line4Prefix.length)
-        val exact2000 = "$line1\n$line2\n$line3\n$line4"
-        assertEquals(2000, exact2000.length)
+        val visionPayload = composer.buildVisionParsePayload()
+        assertTrue(visionPayload.system.isNotBlank())
 
-        val over2000 = exact2000 + "超"
-        val parsed = composer.parseAndFlattenReply(
-            rawJson = buildRawReplyJson(listOf(exact2000, over2000, "\r\n  对方:半角冒号\r\n\r\n我:也保留  \r\n")),
-            generationId = GenerationId("gen_1"),
-            personId = personId,
-            createdAtMillis = clock.epochMs()
-        )
-
-        assertEquals(3, parsed.imageSummaries.size)
-        assertEquals(exact2000, parsed.imageSummaries[0])
-        assertEquals(exact2000, parsed.imageSummaries[1])
-        assertEquals("对方:半角冒号\n\n我:也保留", parsed.imageSummaries[2])
-        assertTrue(parsed.imageSummaries.all { it.length <= PromptComposer.IMAGE_SUMMARY_LIMIT })
+        val longDialogue = "对方：今晚还在改方案\n我：辛苦了\n" + "对方：补充说明内容".repeat(80)
+        assertTrue(longDialogue.length > 280)
 
         val archiveRes = repo.commitRoundAndArchive(
-            round = RoundContext(RoundId("r_e2e_2000"), personId),
+            round = RoundContext(RoundId("r_compact_archive"), personId),
             capturedMessages = listOf(
-                screenshotMsg(id = "m_1", mediaSummary = parsed.imageSummaries[0]),
-                screenshotMsg(id = "m_2", mediaSummary = parsed.imageSummaries[1]),
-                screenshotMsg(id = "m_3", mediaSummary = parsed.imageSummaries[2])
+                screenshotMsg(id = "m_1", mediaSummary = "【画面还原】\n$longDialogue\n【画面解读】\n这段解读会被剥离")
             ),
             selectedCandidateIds = listOf(CandidateId("gen_1:0"))
         )
-        assertTrue("2000 字多行摘要必须能顺利落库，不得被 require 拒收", archiveRes is CommitResult.Success)
+        assertTrue(archiveRes is CommitResult.Success)
 
-        val storedSummaries = storedChats.filter { it.mediaPath != null }.map { it.mediaSummary }
-        assertEquals(listOf(exact2000, exact2000, "对方:半角冒号\n我:也保留"), storedSummaries)
-        assertTrue(storedSummaries.all { it!!.length <= RoomKnowledgeRepository.CHAT_MEDIA_SUMMARY_LIMIT })
+        val stored = storedChats.first { it.mediaPath != null }.mediaSummary!!
+        assertTrue("归档后单图摘要必须精简到 280 字以内，实际 ${stored.length}", stored.length <= 280)
+        assertFalse("归档摘要不得包含画面解读小节", stored.contains("画面解读"))
+        assertTrue(stored.startsWith("对方：今晚还在改方案"))
 
-        // 验证 04_bg_facts / 05_bg_profile / getRecentHistoryLines 全链不拍扁、不漏行
-        val history = repo.getRecentHistoryLines(personId, maxRounds = 3)
-        assertTrue(history.contains(line1.replace("对方：", "PARTNER: ")))
-        assertTrue(history.contains(line2.replace("我：", "USER: ")))
-        assertTrue(history.contains(line3.replace("对方：", "PARTNER: ")))
-        assertTrue(history.contains(line4.replace("我：", "USER: ")))
-        assertTrue(history.contains("PARTNER: 半角冒号"))
-        assertTrue(history.contains("USER: 也保留"))
+        val history = repo.getRecentHistoryLines(personId)
+        assertTrue(history.all { it.startsWith("USER: ") || it.startsWith("PARTNER: ") })
 
-        val factsEvents = repo.getUnprocessedEventsForFacts(personId).events
-        assertTrue(factsEvents.contains("[$dayKey] PARTNER: [表情：委屈撇嘴]"))
-        assertTrue(factsEvents.contains("[$dayKey] USER: [图片：刚煮好的面条]"))
-        assertTrue(factsEvents.contains("[$dayKey] ${line3.replace("对方：", "PARTNER: ")}"))
-        assertTrue(factsEvents.contains("[$dayKey] ${line4.replace("我：", "USER: ")}"))
-
-        // 喂回 PromptComposer 三套下游 Prompt，确保换行原样保留
         val replyPayload = composer.buildReplyPayload(
-            chatMessages = listOf("PARTNER: [图片]"),
-            historyLines = history,
-            messageImageNumbers = listOf(1)
+            chatMessages = listOf("PARTNER: 你睡了吗"),
+            historyLines = history
         )
-        assertTrue(replyPayload.user.contains("\nPARTNER: [图片#1]\n</chat>"))
-        assertTrue(replyPayload.user.contains("\nPARTNER: [表情：委屈撇嘴]\nUSER: [图片：刚煮好的面条]\n"))
-
-        val factsPayload = composer.buildBgFactsPayload(newEvents = factsEvents)
-        assertTrue(factsPayload.user.contains("\n[$dayKey] PARTNER: [表情：委屈撇嘴]\n[$dayKey] USER: [图片：刚煮好的面条]\n"))
-
-        val profilePayload = composer.buildBgProfilePayload(windowEvents = factsEvents)
-        assertTrue(profilePayload.user.contains("\n[$dayKey] PARTNER: [表情：委屈撇嘴]\n[$dayKey] USER: [图片：刚煮好的面条]\n"))
-
-        // 完整归档导出同样原样保留 2000 字多行摘要
-        val exported = repo.exportPreparedArchive(listOf(personId))
-        val exportedSummaries = exported.records.single().chatMessages.filter { it.mediaKey != null }.map { it.mediaSummary }
-        assertEquals(listOf(exact2000, exact2000, "对方:半角冒号\n我:也保留"), exportedSummaries)
+        assertFalse(replyPayload.user.contains("[图片#"))
+        assertTrue(replyPayload.user.contains("<history>"))
     }
 
     @Test
@@ -467,7 +445,7 @@ class RoomMultilineSummaryTest {
             selectedCandidateIds = listOf(CandidateId("gen_1:1"))
         )
         assertTrue(blankRes is CommitResult.Success)
-        assertEquals("", storedChats.first { it.mediaPath != null }.mediaSummary)
+        assertNull("全空白摘要归一化后应落为 null", storedChats.first { it.mediaPath != null }.mediaSummary)
         assertEquals(
             listOf("PARTNER: [图片/表情]", "USER: 辛苦啦周末补顿火锅"),
             repo.getRecentHistoryLines(personId, maxRounds = 3)
@@ -496,5 +474,109 @@ class RoomMultilineSummaryTest {
         assertEquals(expected, repo.getRecentHistoryLines(personId, maxRounds = 3))
         assertEquals(expected.map { "[$dayKey] $it" }, repo.getUnprocessedEventsForFacts(personId).events)
         assertEquals(expected.map { "[$dayKey] $it" }, repo.getWindowEventsForProfile(personId, maxRounds = 5).events)
+    }
+
+    @Test
+    fun `getRecentHistoryLines caps at 10 rounds and drops oldest rounds first when exceeding 2000 chars`() = runTest {
+        val baseTs = clock.epochMs()
+        // 归档 12 轮，每轮 2 行约 220 字符：10 轮受 maxRounds=10 限制（剔除 r1/r2），2000 字上限进一步从头部剔除更旧轮次
+        for (r in 1..12) {
+            val tag = "R%02d".format(r)
+            seedRound(
+                roundId = tag,
+                messages = listOf(
+                    ChatMessageEntity(
+                        id = "${tag}_m_0",
+                        personId = personId.value,
+                        roundId = tag,
+                        role = MessageRole.OTHER.name,
+                        text = "${tag}对方消息" + "甲".repeat(95),
+                        epochMillis = baseTs + r * 10L,
+                        dayKey = dayKey
+                    ),
+                    ChatMessageEntity(
+                        id = "${tag}_m_1",
+                        personId = personId.value,
+                        roundId = tag,
+                        role = MessageRole.SELF.name,
+                        text = "${tag}我方回复" + "乙".repeat(95),
+                        epochMillis = baseTs + r * 10L + 1L,
+                        dayKey = dayKey
+                    )
+                )
+            )
+        }
+
+        // 默认 maxRounds=10, maxChars=2000：保留最近若干完整轮，最早轮次（含 R01..R04）被丢弃，最新 R12 完整保留
+        val history = repo.getRecentHistoryLines(personId)
+        val totalChars = history.sumOf { it.length + 1 }
+        assertTrue("总字符数必须不超过 2000，实际 $totalChars", totalChars <= 2_000)
+        assertTrue("最新轮 R12 必须完整保留", history.any { it.startsWith("PARTNER: R12对方消息") })
+        assertTrue("最新轮 R12 我方回复必须完整保留", history.any { it.startsWith("USER: R12我方回复") })
+        assertTrue("超出 10 轮上限的旧轮 R01 不得出现", history.none { it.contains("R01") })
+        assertTrue("超出 2000 字预算的旧轮 R03 应从头部丢弃", history.none { it.contains("R03") })
+
+        // 确认轮次保持旧→新时间顺序且无残缺轮（每个保留的 Rxx 成对出现 PARTNER + USER）
+        val roundTags = history.map { it.substringAfter(": ").substring(0, 3) }.distinct()
+        assertTrue("保留轮数应在 1..10 之间，实际 ${roundTags.size}", roundTags.size in 1..10)
+        assertEquals("应保留到最新轮 R12", "R12", roundTags.last())
+        assertEquals("每轮均应完整保留 PARTNER 与 USER 两行", roundTags.size * 2, history.size)
+    }
+
+    @Test
+    fun `getRecentHistoryLines keeps at least latest 1 round bounded to maxChars when single round exceeds budget`() = runTest {
+        val baseTs = clock.epochMs()
+        seedRound(
+            roundId = "r_old",
+            messages = listOf(
+                ChatMessageEntity(
+                    id = "r_old_0",
+                    personId = personId.value,
+                    roundId = "r_old",
+                    role = MessageRole.OTHER.name,
+                    text = "较早的一轮消息",
+                    epochMillis = baseTs + 1,
+                    dayKey = dayKey
+                )
+            )
+        )
+        seedRound(
+            roundId = "r_huge",
+            messages = listOf(
+                ChatMessageEntity(
+                    id = "r_huge_0",
+                    personId = personId.value,
+                    roundId = "r_huge",
+                    role = MessageRole.OTHER.name,
+                    text = "超长单轮消息" + "超".repeat(2_500),
+                    epochMillis = baseTs + 2,
+                    dayKey = dayKey
+                )
+            )
+        )
+
+        val history = repo.getRecentHistoryLines(personId, maxRounds = 10, maxChars = 200)
+        assertTrue("单轮超限时绝不让 <history> 变空", history.isNotEmpty())
+        assertTrue("必须保留最新 1 轮而非旧轮", history.none { it.contains("较早的一轮消息") })
+        val totalChars = history.sumOf { it.length + 1 }
+        assertTrue("截断后总字符数必须 <= maxChars，实际 $totalChars", totalChars <= 200)
+        assertTrue("必须保留清晰的 PARTNER: 说话人前缀", history.first().startsWith("PARTNER: "))
+        assertTrue(history.first().contains("超长单轮消息"))
+    }
+
+    @Test
+    fun `local JSON deserialization ignores unknown keys so upgraded legacy records do not crash`() = runTest {
+        val legacyPerson = samplePerson().copy(
+            recentJson = """{"title":"近况","description":"准备考试","highlights":["周三模拟"],"validUntil":"2099-12-31","removedLegacyField":123}"""
+        )
+        coEvery { personDao.getById(personId.value) } returns legacyPerson
+        every { personDao.observeById(personId.value) } returns kotlinx.coroutines.flow.flowOf(legacyPerson)
+
+        val detail = repo.observeDetail(personId).first()
+        assertEquals("近况", detail?.recent?.title)
+        assertEquals("准备考试", detail?.recent?.description)
+
+        val exported = repo.exportPreparedArchive(listOf(personId))
+        assertEquals("近况", exported.records.single().recent?.title)
     }
 }

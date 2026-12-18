@@ -12,6 +12,8 @@ import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.BoxWithConstraints
 import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.ExperimentalLayoutApi
+import androidx.compose.foundation.layout.FlowRow
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.fillMaxHeight
 import androidx.compose.foundation.layout.fillMaxSize
@@ -38,7 +40,6 @@ import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
-import androidx.compose.ui.draw.drawBehind
 import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.geometry.Size
 import androidx.compose.ui.graphics.Brush
@@ -485,6 +486,17 @@ internal fun formatShareConditionSummary(
     return if (selected.isEmpty()) "" else "已选：${selected.joinToString(" · ")}"
 }
 
+private val LeadingParallelStepPrefix = Regex("^(?:第[一二三四五六七八九十\\d]+[步条个项]?|[①②③④⑤⑥⑦⑧⑨⑩]|\\d+[.、)）])\\s*")
+
+/**
+ * 清洗并列可选项文案：去掉递增编号前缀，拆分旧数据中用 `→` / `->` 连接的串，
+ * 过滤空白与流程提示占位，确保话题建议与分享方向统一呈现为无先后顺序的并列可选项。
+ */
+internal fun sanitizeParallelOptions(rawOptions: List<String>): List<String> = rawOptions
+    .flatMap { item -> item.split("→", "->") }
+    .map { part -> part.trim().replace(LeadingParallelStepPrefix, "").trim() }
+    .filter { it.isNotEmpty() }
+
 /** 生成中、结果尚未到达时的紧凑三圆点呼吸占位（绝不伪造进度百分比）。 */
 @Composable
 private fun ShareThinkingPlaceholder() {
@@ -606,18 +618,44 @@ private fun Advice(advice: GuideAdvice, topic: GuideTopic?) {
             Text(advice.title, style = LoveBrainType.Body13.copy(fontWeight = FontWeight(650)), color = palette.dark)
             Text(advice.text, style = PanelLabel.copy(fontSize = 12.sp, lineHeight = 17.sp), color = bodyInk)
         } else {
-            topic.steps.forEachIndexed { index, step ->
-                Row(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
-                    Box(
-                        Modifier.size(15.dp).background(
-                            panelSurfaceColor(palette.soft, LocalPanelSurfaceAlpha.current),
-                            RoundedCornerShape(5.dp)
-                        ),
-                        contentAlignment = Alignment.Center
-                    ) {
-                        Text((index + 1).toString(), style = PanelMicro, color = palette.accentDeep)
+            val cleanedSteps = remember(topic.id, topic.steps) {
+                sanitizeParallelOptions(topic.steps)
+            }
+            if (cleanedSteps.isEmpty()) {
+                Text(advice.title, style = LoveBrainType.Body13.copy(fontWeight = FontWeight(650)), color = palette.dark)
+                Text(advice.text, style = PanelLabel.copy(fontSize = 12.sp, lineHeight = 17.sp), color = bodyInk)
+            } else {
+                Column(
+                    Modifier.fillMaxWidth(),
+                    verticalArrangement = Arrangement.spacedBy(5.dp)
+                ) {
+                    if (topic.label.isNotBlank()) {
+                        Text(
+                            text = if (topic.label.startsWith("#")) topic.label else "#${topic.label}",
+                            style = PanelMicro.copy(fontWeight = FontWeight.SemiBold),
+                            color = palette.accentDeep,
+                            maxLines = 1,
+                            overflow = TextOverflow.Ellipsis
+                        )
                     }
-                    Text(step, style = PanelLabel.copy(fontSize = 12.sp, lineHeight = 17.sp), color = bodyInk)
+                    cleanedSteps.forEach { option ->
+                        Row(
+                            verticalAlignment = Alignment.Top,
+                            horizontalArrangement = Arrangement.spacedBy(6.dp)
+                        ) {
+                            Box(
+                                Modifier
+                                    .padding(top = 6.dp)
+                                    .size(5.dp)
+                                    .background(palette.accent, CircleShape)
+                            )
+                            Text(
+                                text = option,
+                                style = PanelLabel.copy(fontSize = 12.sp, lineHeight = 17.sp),
+                                color = bodyInk
+                            )
+                        }
+                    }
                 }
             }
         }
@@ -763,43 +801,50 @@ private fun ShareResultsList(results: List<ShareResult>, onCopy: (String) -> Uni
                             }
                         }
                     }
-                    if (result.path.isNotEmpty()) {
-                        val barColor = palette.accent.copy(alpha = 0.55f)
-                        Row(
+                    val pathOptions = remember(result.path) { sanitizeParallelOptions(result.path) }
+                    if (pathOptions.isNotEmpty()) {
+                        Column(
                             Modifier
                                 .fillMaxWidth()
-                                .padding(top = 6.dp)
-                                .drawBehind {
-                                    val strokeWidth = 2.dp.toPx()
-                                    val x = strokeWidth / 2f
-                                    drawLine(
-                                        color = barColor,
-                                        start = Offset(x, 1.dp.toPx()),
-                                        end = Offset(x, size.height - 1.dp.toPx()),
-                                        strokeWidth = strokeWidth,
-                                        cap = StrokeCap.Round
-                                    )
-                                }
-                                .padding(start = 8.dp),
-                            verticalAlignment = Alignment.CenterVertically,
-                            horizontalArrangement = Arrangement.spacedBy(4.dp)
+                                .padding(top = 6.dp),
+                            verticalArrangement = Arrangement.spacedBy(4.dp)
                         ) {
                             Text(
-                                "延展路径",
-                                style = PanelLabel.copy(
-                                    fontSize = 11.sp,
-                                    lineHeight = 15.sp,
-                                    fontWeight = FontWeight.Medium
-                                ),
+                                text = "可选方向",
+                                style = PanelMicro.copy(fontWeight = FontWeight.Medium),
                                 color = palette.accentDeep,
                                 maxLines = 1
                             )
-                            Text(
-                                result.path.joinToString(" → "),
-                                Modifier.weight(1f),
-                                style = PanelLabel.copy(fontSize = 11.sp, lineHeight = 15.sp),
-                                color = palette.textSecondary
-                            )
+                            FlowRow(
+                                modifier = Modifier.fillMaxWidth(),
+                                horizontalArrangement = Arrangement.spacedBy(4.dp),
+                                verticalArrangement = Arrangement.spacedBy(4.dp)
+                            ) {
+                                pathOptions.forEach { option ->
+                                    Box(
+                                        Modifier
+                                            .clip(RoundedCornerShape(6.dp))
+                                            .background(
+                                                panelSurfaceColor(palette.soft, surfaceAlpha),
+                                                RoundedCornerShape(6.dp)
+                                            )
+                                            .border(
+                                                0.5.dp,
+                                                panelBorderColor(palette.line, surfaceAlpha),
+                                                RoundedCornerShape(6.dp)
+                                            )
+                                            .padding(horizontal = 6.dp, vertical = 2.dp)
+                                    ) {
+                                        Text(
+                                            text = option,
+                                            style = PanelMicro.copy(lineHeight = 14.sp),
+                                            color = palette.accentDeep,
+                                            maxLines = 1,
+                                            overflow = TextOverflow.Ellipsis
+                                        )
+                                    }
+                                }
+                            }
                         }
                     }
                 }

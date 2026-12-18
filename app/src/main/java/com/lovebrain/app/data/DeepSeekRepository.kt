@@ -120,10 +120,12 @@ class DeepSeekRepository(securePrefs: SecurePrefs) : AiGateway {
         userPrompt: String,
         enableThinking: Boolean,
         config: ProviderRequestConfig?,
-        imageAttachments: List<InlineImageAttachment>
+        imageAttachments: List<InlineImageAttachment>,
+        temperature: Double?
     ): Flow<StreamEvent> = flow {
         val imageCount = imageAttachments.size
         val imageBase64Chars = imageAttachments.sumOf { it.base64Data.length }
+        val resolvedTemperature = temperature ?: AppConfig.TEMPERATURE_MAIN
         // 一次性冻结请求配置快照——后续 build body / build URL / Authorization / logUsage 全用此快照
         val resolvedConfig = config ?: try {
             configResolver.resolveActive()
@@ -179,6 +181,7 @@ class DeepSeekRepository(securePrefs: SecurePrefs) : AiGateway {
                 config = resolvedConfig,
                 systemPrompt = systemPrompt,
                 userPrompt = userPrompt,
+                temperature = resolvedTemperature,
                 enableThinking = attempt.enableThinking,
                 thinkingShapeIndex = attempt.shapeIndex,
                 escalatedFromDirect = attempt.escalatedFromDirect,
@@ -219,6 +222,7 @@ class DeepSeekRepository(securePrefs: SecurePrefs) : AiGateway {
         config: ProviderRequestConfig,
         systemPrompt: String,
         userPrompt: String,
+        temperature: Double,
         enableThinking: Boolean,
         thinkingShapeIndex: Int,
         escalatedFromDirect: Boolean = false,
@@ -230,7 +234,7 @@ class DeepSeekRepository(securePrefs: SecurePrefs) : AiGateway {
             config = config,
             systemPrompt = systemPrompt,
             userPrompt = userPrompt,
-            temperature = AppConfig.TEMPERATURE_MAIN,
+            temperature = temperature,
             stream = true,
             enableThinking = enableThinking,
             thinkingShapeIndex = thinkingShapeIndex,
@@ -566,10 +570,12 @@ class DeepSeekRepository(securePrefs: SecurePrefs) : AiGateway {
         userPrompt: String,
         config: ProviderRequestConfig,
         enableThinking: Boolean,
-        imageAttachments: List<InlineImageAttachment>
+        imageAttachments: List<InlineImageAttachment>,
+        temperature: Double?
     ): RawGenerationResult {
         val imageCount = imageAttachments.size
         val imageBase64Chars = imageAttachments.sumOf { it.base64Data.length }
+        val resolvedTemperature = temperature ?: AppConfig.TEMPERATURE_RAW
         // 降级/切换重试是同一次生成内的续发，不是一次新的用户请求：只记一次请求
         val reqTag = "${config.ticketId.take(8)}/${config.model}"
         usageTracker.countRequest()
@@ -580,7 +586,7 @@ class DeepSeekRepository(securePrefs: SecurePrefs) : AiGateway {
                 config = config,
                 systemPrompt = systemPrompt,
                 userPrompt = userPrompt,
-                temperature = AppConfig.TEMPERATURE_RAW,
+                temperature = resolvedTemperature,
                 stream = false,
                 enableThinking = attempt.enableThinking,
                 thinkingShapeIndex = attempt.shapeIndex,

@@ -262,28 +262,46 @@ private fun HintBar(text: String, action: String, tag: String, onClick: () -> Un
 
 // ───────────────────────── 双工具条 ─────────────────────────
 
-/** 工具条一格的文案三元组：标题 / 状态词 / 灯色。 */
-private class UtilityFace(val title: String, val status: String, val lamp: Color)
+/** 状态灯语义色枚举（纯 JVM 可测）。 */
+internal enum class HomeLampTone { GREEN, AMBER, GRAY }
+
+/** 工具条一格的展示快照（标题 / 状态词 / 灯色，纯 JVM 可测）。 */
+internal data class UtilityFace(val title: String, val status: String, val lamp: HomeLampTone)
+
+/** 截屏采集卡片展示态：真值只认 effectiveEnabled，杜绝缺无障碍或未同意时的假开启。 */
+internal fun captureUtilityFace(captureEnabled: Boolean): UtilityFace =
+    if (captureEnabled) {
+        UtilityFace("截屏采集", "已开启", HomeLampTone.GREEN)
+    } else {
+        UtilityFace("截屏采集", "未开启", HomeLampTone.GRAY)
+    }
 
 @Composable
 private fun providerFace(state: HomeUiState): UtilityFace {
     val model = ResolveContext.model(state.providers)
     val provider = state.providers.providers.firstOrNull { it.id == state.providers.activeId }
     return if (model == null) {
-        UtilityFace(stringResource(R.string.home7_provider_add_config), stringResource(R.string.home7_provider_pending), Spec.Lamp.AMBER)
+        UtilityFace(stringResource(R.string.home7_provider_add_config), stringResource(R.string.home7_provider_pending), HomeLampTone.AMBER)
     } else {
-        UtilityFace("${provider?.name.orEmpty()} · ${model.modelName}", stringResource(R.string.home7_provider_ready), Spec.Lamp.GREEN)
+        UtilityFace("${provider?.name.orEmpty()} · ${model.modelName}", stringResource(R.string.home7_provider_ready), HomeLampTone.GREEN)
     }
 }
 
 @Composable
 private fun captureFace(state: HomeUiState): UtilityFace {
-    // 真值只认 effectiveEnabled：requestedEnabled 为真但缺授权/范围时，捕获实际并未生效
-    return if (state.capture.effectiveEnabled) {
-        UtilityFace(stringResource(R.string.home7_capture_on), stringResource(R.string.home7_capture_enabled), Spec.Lamp.GREEN)
-    } else {
-        UtilityFace(stringResource(R.string.home7_capture_pick), stringResource(R.string.home7_capture_disabled), Spec.Lamp.GRAY)
-    }
+    val raw = captureUtilityFace(state.capture.effectiveEnabled)
+    return raw.copy(
+        title = stringResource(R.string.home7_capture_pick),
+        status = stringResource(
+            if (state.capture.effectiveEnabled) R.string.home7_capture_enabled else R.string.home7_capture_disabled
+        )
+    )
+}
+
+private fun HomeLampTone.toColor(): Color = when (this) {
+    HomeLampTone.GREEN -> Spec.Lamp.GREEN
+    HomeLampTone.AMBER -> Spec.Lamp.AMBER
+    HomeLampTone.GRAY -> Spec.Lamp.GRAY
 }
 
 /** 双工具条：20dp 圆角玻璃条，内含线框图标 + 标题 + 状态灯/状态词，中间细分割线。 */
@@ -327,7 +345,7 @@ internal fun UtilityBar(state: HomeUiState, onIntent: (HomeIntent) -> Unit) {
             icon = LbIcons.Capture,
             tag = HomeTags.UTIL_CAPTURE,
             modifier = Modifier.weight(1f),
-            onClick = { onIntent(HomeIntent.Open(HomePage.CAPTURE)) }
+            onClick = { onIntent(HomeIntent.OpenCaptureConfirm) }
         )
     }
 }
@@ -356,7 +374,7 @@ private fun UtilityButton(
                 Text(face.title, style = Spec.UTILITY_TITLE, color = palette.dark, maxLines = 1, overflow = TextOverflow.Ellipsis)
                 Spacer(Modifier.height(4.dp))
                 Row(verticalAlignment = Alignment.CenterVertically) {
-                    StatusLamp(color = face.lamp, size = Spec.UTILITY_LAMP)
+                    StatusLamp(color = face.lamp.toColor(), size = Spec.UTILITY_LAMP)
                     Spacer(Modifier.width(Spec.UTILITY_STATE_GAP))
                     Text(face.status, style = HomeText.State, color = Spec.stateText(palette), maxLines = 1, overflow = TextOverflow.Ellipsis)
                 }

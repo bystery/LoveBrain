@@ -2,8 +2,11 @@ package com.lovebrain.app.viewmodel
 
 import androidx.lifecycle.ViewModel
 import androidx.lifecycle.viewModelScope
+import com.lovebrain.app.domain.port.AssistantServicePort
+import com.lovebrain.app.domain.port.CaptureRuntimePort
 import com.lovebrain.app.domain.port.ProfileRepository
 import com.lovebrain.app.feature.profile.ProfileCatalog
+import com.lovebrain.app.feature.profile.ProfileDiagnosticsSnapshot
 import com.lovebrain.app.feature.profile.ProfileEffect
 import com.lovebrain.app.feature.profile.ProfileIntent
 import com.lovebrain.app.feature.profile.ProfileSheetMode
@@ -22,7 +25,11 @@ import kotlinx.coroutines.launch
 import kotlinx.coroutines.sync.Mutex
 import kotlinx.coroutines.sync.withLock
 
-class ProfileViewModel(private val repository: ProfileRepository) : ViewModel() {
+class ProfileViewModel(
+    private val repository: ProfileRepository,
+    private val captureRuntime: CaptureRuntimePort? = null,
+    private val assistantService: AssistantServicePort? = null
+) : ViewModel() {
     private val _uiState = MutableStateFlow(ProfileUiState())
     val uiState = _uiState.asStateFlow()
 
@@ -37,11 +44,27 @@ class ProfileViewModel(private val repository: ProfileRepository) : ViewModel() 
                 _uiState.update { it.withProfile(profile) }
             }
         }
+        if (captureRuntime != null) {
+            viewModelScope.launch {
+                if (assistantService != null) {
+                    assistantService.permissions.collect {
+                        refreshDiagnosticsNow()
+                    }
+                } else {
+                    refreshDiagnosticsNow()
+                }
+            }
+        }
     }
 
     fun dispatch(intent: ProfileIntent) {
+        if (intent == ProfileIntent.RefreshDiagnostics) {
+            refreshDiagnosticsNow()
+            return
+        }
         if (_uiState.value.saving) return
         when (intent) {
+            ProfileIntent.RefreshDiagnostics -> Unit
             ProfileIntent.OpenBaseEditor -> openBaseEditor()
             ProfileIntent.OpenMbtiPicker -> openSheet(ProfileSheetMode.MbtiPicker)
             ProfileIntent.OpenZodiacPicker -> openSheet(ProfileSheetMode.ZodiacPicker)
@@ -64,6 +87,18 @@ class ProfileViewModel(private val repository: ProfileRepository) : ViewModel() 
                 it.copy(coverExpanded = intent.expanded)
             }
         }
+    }
+
+    private fun refreshDiagnosticsNow() {
+        if (captureRuntime == null) return
+        assistantService?.refreshPermissions()
+        val snapshot = ProfileDiagnosticsSnapshot(
+            diagnostics = captureRuntime.diagnostics(),
+            permissions = assistantService?.permissions?.value ?: _uiState.value.diagnostics.permissions,
+            supportsScreenshotCapture = captureRuntime.supportsScreenshotCapture(),
+            sdkInt = captureRuntime.sdkInt()
+        )
+        _uiState.update { it.copy(diagnostics = snapshot) }
     }
 
     private fun ProfileUiState.withProfile(next: UserProfile): ProfileUiState = copy(

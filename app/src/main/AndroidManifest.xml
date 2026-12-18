@@ -53,6 +53,14 @@
             </intent-filter>
         </activity>
 
+        <!-- 悬浮窗相册选图零侵入透明跳板（独立空 taskAffinity + 不入最近任务，绝不顶掉宿主主任务栈） -->
+        <activity
+            android:name=".service.FloatingImagePickerActivity"
+            android:exported="false"
+            android:taskAffinity=""
+            android:excludeFromRecents="true"
+            android:theme="@android:style/Theme.Translucent.NoTitleBar" />
+
     </application>
 
 </manifest>

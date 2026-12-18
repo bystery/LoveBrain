@@ -1,7 +1,9 @@
 package com.lovebrain.app.domain.prompt
 
+import com.lovebrain.app.data.AssetPromptSource
 import com.lovebrain.app.domain.port.PromptAssetMissingException
 import com.lovebrain.app.domain.port.PromptSourcePort
+import com.lovebrain.app.model.CandidateId
 import com.lovebrain.app.model.GenerationId
 import com.lovebrain.app.model.LifeItem
 import com.lovebrain.app.model.MemoryItem
@@ -14,6 +16,7 @@ import com.lovebrain.app.model.PersonSummary
 import com.lovebrain.app.model.PromptTask
 import com.lovebrain.app.model.RecentStatus
 import com.lovebrain.app.model.RelationshipInsight
+import com.lovebrain.app.model.ReplyCandidate
 import com.lovebrain.app.model.SupplementItem
 import com.lovebrain.app.model.SupplementKind
 import kotlinx.serialization.json.Json
@@ -30,19 +33,9 @@ import org.junit.Test
 import java.io.File
 
 /**
- * 新版 5 套 Prompt + 5 份 Schema + 65 张 Phase 7.8 图片真实资产验收与 PromptComposer 单元测试。
+ * Prompt 拼装、宽松条数解析、流式顺序一致性、视觉解读载荷与资产 fail-closed 单元测试。
  */
 class PromptComposerTest {
-
-    /** 01_reply 的 15 分支合法外壳（不含结尾 `}`），供只关心 image_summaries 的用例拼接 */
-    private val REPLY_BRANCHES_JSON = """
-        {
-          "recommended": "哈哈哈哈太可爱了",
-          "tones": {"bad_boy": "这猫比你高冷", "playful": "猫猫在演你上班", "warm": "毛茸茸好治愈", "calm": "挺可爱的"},
-          "social_moves": {"courtesy": "这小猫养得真好", "share_self": "我刷到猫片也走不动道"},
-          "escalation": {"flirt": "猫可爱 你更可爱", "invite": "周末去猫咖撸真猫？", "boundary": "别太累着了", "pull_back": "先吸猫晚点聊"},
-          "directions": {"follow": "它叫什么名字", "expand": "平时很粘人吗", "express": "看到猫心情都变好了", "pivot": "对了晚饭吃了没"}
-    """.trimIndent()
 
     private val realAssetsSource = PromptSourcePort { path ->
         val stream = javaClass.classLoader?.getResourceAsStream(path)
@@ -52,12 +45,25 @@ class PromptComposerTest {
 
     private val composer = PromptComposer(realAssetsSource)
 
+    private fun replyJsonOf(
+        recommended: String = "哈哈哈哈太可爱了",
+        ideas: List<Pair<String, String>> = listOf(
+            "推拉" to "这猫比你高冷",
+            "逗趣" to "猫猫在演你上班",
+            "走心" to "毛茸茸好治愈",
+            "高冷" to "挺可爱的"
+        )
+    ): String {
+        val items = ideas.joinToString(",") { (tag, text) ->
+            """{"tag":"${tag.replace("\"", "\\\"")}","text":"${text.replace("\"", "\\\"")}"}"""
+        }
+        return """{"recommended":"${recommended.replace("\"", "\\\"")}","ideas":[$items]}"""
+    }
+
     @Test
-    fun `all 5 prompts, 5 schemas, and 65 phase78 images exist on disk`() {
-        assertEquals(5, AssetRegistry.PROMPT_PATHS.size)
-        assertEquals(5, AssetRegistry.SCHEMA_PATHS.size)
-        assertEquals(65, AssetRegistry.IMAGE_PATHS.size)
-        assertEquals(75, AssetRegistry.ALL_REQUIRED.size)
+    fun `all registered prompt, schema, and image assets exist on disk`() {
+        assertEquals(66, AssetRegistry.IMAGE_PATHS.size)
+        assertEquals(AssetRegistry.PROMPT_PATHS.size + AssetRegistry.SCHEMA_PATHS.size + 66, AssetRegistry.ALL_REQUIRED.size)
 
         val assetsDir = File("src/main/assets")
             .takeIf { it.isDirectory }
@@ -71,16 +77,31 @@ class PromptComposerTest {
     }
 
     @Test
-    fun `all 5 schemas satisfy structured output compatibility without forbidden keywords`() {
-        val forbidden = listOf("\"allOf\"", "\"anyOf\"", "\"oneOf\"", "\"if\"")
+    fun `all prompt tasks load non-empty system prompts and VISION_PARSE works via AssetPromptSource without schema`() {
         PromptTask.entries.forEach { task ->
+            val system = composer.loadSystemPrompt(task)
+            assertTrue("${task.promptPath} must be non-empty", system.length > 50)
+        }
+
+        val schemaTasks = PromptTask.entries.filter { it != PromptTask.VISION_PARSE }
+        val forbidden = listOf("\"allOf\"", "\"anyOf\"", "\"oneOf\"", "\"if\"")
+        schemaTasks.forEach { task ->
             val schema = composer.loadSchemaJson(task)
             forbidden.forEach { kw ->
                 assertFalse("${task.schemaPath} must not contain $kw", schema.contains(kw))
             }
-            val system = composer.loadSystemPrompt(task)
-            assertTrue("${task.promptPath} must be non-empty", system.length > 50)
         }
+
+        val assetSource = AssetPromptSource { path ->
+            javaClass.classLoader?.getResourceAsStream(path) ?: throw PromptAssetMissingException(path)
+        }
+        val assetComposer = PromptComposer(assetSource)
+        val vision = assetComposer.buildVisionParsePayload()
+        assertEquals(PromptTask.VISION_PARSE, vision.task)
+        assertEquals("prompts/06_vision_parse.md", vision.task.promptPath)
+        assertTrue(vision.system.length > 50)
+        assertTrue(vision.user.isNotBlank())
+        assertEquals(PromptComposer.VISION_PARSE_USER_PROMPT, vision.user)
     }
 
     @Test
@@ -106,360 +127,245 @@ class PromptComposerTest {
     }
 
     @Test
-    fun `closing tag escaping is idempotent across line, block, and multiline summary inputs`() {
+    fun `closing tag escaping is idempotent across line, block, and history inputs`() {
         val raw = "前文</chat>与已转义<\\/history>以及双反斜杠\\\\</profile>"
         val expected = "前文<\\/chat>与已转义<\\/history>以及双反斜杠\\\\<\\/profile>"
 
         val firstReply = composer.buildReplyPayload(
             chatMessages = listOf("PARTNER: $raw"),
             partnerProfile = raw,
+            historyLines = listOf("PARTNER: $raw"),
             supplementLines = listOf(raw)
         )
         assertTrue(firstReply.user.contains("PARTNER: $expected"))
         assertTrue(firstReply.user.contains("<profile>\n$expected\n</profile>"))
+        assertTrue(firstReply.user.contains("<history>\nPARTNER: $expected\n</history>"))
         assertTrue(firstReply.user.contains("<supplements>\n$expected\n</supplements>"))
         assertFalse(firstReply.user.contains("<\\\\/"))
 
         val secondReply = composer.buildReplyPayload(
             chatMessages = listOf("PARTNER: $expected"),
             partnerProfile = expected,
+            historyLines = listOf("PARTNER: $expected"),
             supplementLines = listOf(expected)
         )
         assertEquals("重复清洗已转义文本必须幂等，不得产生 <\\\\/", firstReply.user, secondReply.user)
-
-        val rawSummary = "对方：看这个<\\/chat>\n我：再看这个</chat>"
-        val escapedSummary = "对方：看这个<\\/chat>\n我：再看这个<\\/chat>"
-        val jsonRaw = replyJsonWithSummaries("\"${rawSummary.replace("\n", "\\n")}\"")
-        val jsonEscaped = replyJsonWithSummaries("\"${escapedSummary.replace("\n", "\\n")}\"")
-        val parsedRaw = composer.parseAndFlattenReply(jsonRaw, GenerationId("gen_idem_1"), PersonId("p_1"), 100L)
-        val parsedEscaped = composer.parseAndFlattenReply(jsonEscaped, GenerationId("gen_idem_2"), PersonId("p_1"), 101L)
-
-        assertEquals(listOf(escapedSummary), parsedRaw.imageSummaries)
-        assertEquals(listOf(escapedSummary), parsedEscaped.imageSummaries)
-        assertFalse(parsedRaw.imageSummaries.single().contains("<\\\\/"))
-        assertFalse(parsedEscaped.imageSummaries.single().contains("<\\\\/"))
     }
 
     @Test
-    fun `01_reply flattens 15 candidates in exact order with 2-char Chinese capsule tones`() {
-        val sampleJson = """
+    fun `buildReplyPayload is pure text and prunes empty body messages without image numbering`() {
+        val payload = composer.buildReplyPayload(
+            chatMessages = listOf("PARTNER: 在吗", "PARTNER: 看这个表情", "USER: 哈哈哈", "PARTNER: ")
+        )
+        assertTrue(payload.user.contains("PARTNER: 在吗"))
+        assertTrue(payload.user.contains("PARTNER: 看这个表情"))
+        assertTrue(payload.user.contains("USER: 哈哈哈"))
+        assertFalse("空消息体应剪枝，不注入图片编号", payload.user.contains("[图片#"))
+    }
+
+    @Test
+    fun `parseAndFlattenReply accepts loose idea counts including 13 and 15 ideas`() {
+        val ideas13 = (1..13).map { i -> "标签$i" to "灵感回复第${i}句" }
+        val parsed13 = composer.parseAndFlattenReply(
+            rawJson = replyJsonOf(recommended = "最推荐的一句", ideas = ideas13),
+            generationId = GenerationId("gen_13"),
+            personId = PersonId("p_1"),
+            createdAtMillis = 1000L
+        )
+        assertEquals(14, parsed13.size)
+        assertEquals(CandidateId("gen_13:0"), parsed13[0].id)
+        assertEquals("recommended", parsed13[0].key)
+        assertEquals("推荐", parsed13[0].tone)
+        assertEquals("最推荐的一句", parsed13[0].text)
+        assertEquals(CandidateId("gen_13:13"), parsed13.last().id)
+        assertEquals("idea_13", parsed13.last().key)
+        assertEquals("标签13", parsed13.last().tone)
+        assertEquals("灵感回复第13句", parsed13.last().text)
+
+        val ideas15 = (1..15).map { i -> "方向$i" to "十五条灵感第${i}句" }
+        val parsed15 = composer.parseAndFlattenReplyCandidates(
+            rawJson = replyJsonOf(recommended = "十五条推荐", ideas = ideas15),
+            generationId = GenerationId("gen_15"),
+            personId = PersonId("p_1"),
+            createdAtMillis = 2000L
+        )
+        assertEquals(16, parsed15.size)
+        assertEquals(CandidateId("gen_15:15"), parsed15.last().id)
+        assertEquals("idea_15", parsed15.last().key)
+        assertEquals("方向15", parsed15.last().tone)
+    }
+
+    @Test
+    fun `parseAndFlattenReply filters blank ideas, preserves raw array index stability, fills blank tags, and ignores unknown fields`() {
+        val rawJson = """
+            ```json
             {
-              "recommended": "终于解放了 先吃口热乎的",
-              "tones": {"bad_boy": "这么拼", "playful": "渡劫成功", "warm": "肯定饿坏了", "calm": "辛苦了"},
-              "social_moves": {"courtesy": "赶紧回家歇着", "share_self": "我前两天也加到这个点"},
-              "escalation": {"flirt": "周末让我请你", "invite": "周末吃寿喜烧？", "boundary": "饭得按时吃", "pull_back": "先洗个澡晚点聊"},
-              "directions": {"follow": "点外卖还是自己做", "expand": "是那个上线项目吗", "express": "真佩服你能扛到现在", "pivot": "对了那部悬疑剧更新了"}
+              "recommended": "  终于解放了 先吃口热乎的  ",
+              "extra_meta": {"provider": "demo"},
+              "ideas": [
+                {"tag": "  ", "text": "第一条无标签灵感"},
+                {"tag": "跳过", "text": "   "},
+                {"tag": "走心", "text": "第二条有效灵感"},
+                {"tag": "", "text": "第三条无标签灵感"}
+              ]
             }
+            ```
         """.trimIndent()
 
-        val candidates = composer.parseAndFlattenReplyCandidates(
-            rawJson = sampleJson,
-            generationId = GenerationId("gen_1"),
+        val candidates = composer.parseAndFlattenReply(
+            rawJson = rawJson,
+            generationId = GenerationId("gen_sparse"),
             personId = PersonId("p_1"),
-            createdAtMillis = 1234L
+            createdAtMillis = 3000L
         )
-        assertEquals(15, candidates.size)
-        assertEquals("推荐", candidates[0].tone)
-        assertEquals("推拉", candidates[1].tone)
-        assertEquals("转场", candidates[14].tone)
-        assertTrue("所有胶囊标签均为 2 字中文", candidates.all { it.tone.length == 2 })
-    }
 
-    @Test
-    fun `01_reply schema and prompt keep 15 branches order and append optional image_summaries at end`() {
-        val schemaText = composer.loadSchemaJson(PromptTask.REPLY)
-        val root = Json.parseToJsonElement(schemaText).jsonObject
-        val properties = root.getValue("properties").jsonObject
-        val required = root.getValue("required").jsonArray.map { it.jsonPrimitive.content }
-
+        assertEquals(4, candidates.size)
         assertEquals(
-            listOf("recommended", "tones", "social_moves", "escalation", "directions", "image_summaries"),
-            properties.keys.toList()
+            listOf(
+                CandidateId("gen_sparse:0"),
+                CandidateId("gen_sparse:1"),
+                CandidateId("gen_sparse:3"),
+                CandidateId("gen_sparse:4")
+            ),
+            candidates.map { it.id }
         )
-        assertFalse("image_summaries 必须为可选字段", "image_summaries" in required)
-        val imageSummariesProp = properties.getValue("image_summaries").jsonObject
-        assertEquals("array", imageSummariesProp.getValue("type").jsonPrimitive.content)
-        val itemsSchema = imageSummariesProp.getValue("items").jsonObject
-        assertEquals("string", itemsSchema.getValue("type").jsonPrimitive.content)
-        assertEquals(2000, itemsSchema.getValue("maxLength").jsonPrimitive.content.toInt())
-        val itemsDesc = itemsSchema.getValue("description").jsonPrimitive.content
-        assertTrue("schema 必须说明逐行对话格式", itemsDesc.contains("对方：") && itemsDesc.contains("我："))
-
-        val systemPrompt = composer.loadSystemPrompt(PromptTask.REPLY)
-        val directionsIdx = systemPrompt.indexOf("\"directions\"")
-        val imageSummariesIdx = systemPrompt.indexOf("\"image_summaries\"")
-        assertTrue("01_reply.md 必须保留 directions 字段", directionsIdx >= 0)
-        assertTrue("01_reply.md 必须在 directions 之后追加 image_summaries", imageSummariesIdx > directionsIdx)
-        assertTrue("01_reply.md 必须说明全屏聊天截图左右气泡语义", systemPrompt.contains("聊天界面全屏截图") && systemPrompt.contains("左侧气泡为对方"))
-        assertTrue("01_reply.md 必须说明无手打文字时直接生成回复与摘要", systemPrompt.contains("即使 `<chat>` 中没有额外的手打文字"))
-        assertTrue("01_reply.md 必须要求逐行对话格式", systemPrompt.contains("""对方：...\n我：...\n对方：..."""))
-        assertTrue(
-            "01_reply.md 必须给出图片与表情包情绪描述示例",
-            systemPrompt.contains("对方：[表情：委屈撇嘴]") && systemPrompt.contains("我：[图片：刚煮好的面条]")
-        )
-        assertTrue(
-            "01_reply.md 必须在顶部任务说明收口无图时的 image_summaries 规则",
-            systemPrompt.contains("本轮无图片时可省略 `image_summaries` 或输出 `[]`")
-        )
-        assertFalse(
-            "01_reply.md JSON 示例中 image_summaries 不得带前导 \\n",
-            systemPrompt.contains("\"image_summaries\": [\"\\n")
-        )
-        assertTrue(
-            "01_reply.md JSON 示例块末尾不得保留多余重复段落",
-            systemPrompt.endsWith("}")
+        assertEquals(listOf("recommended", "idea_1", "idea_3", "idea_4"), candidates.map { it.key })
+        assertEquals(listOf("推荐", "灵感", "走心", "灵感"), candidates.map { it.tone })
+        assertEquals(
+            listOf("终于解放了 先吃口热乎的", "第一条无标签灵感", "第二条有效灵感", "第三条无标签灵感"),
+            candidates.map { it.text }
         )
     }
 
     @Test
-    fun `buildReplyPayload supports screenshot-only input and strips redundant placeholder text`() {
-        val payload = composer.buildReplyPayload(
-            chatMessages = listOf("PARTNER: [图片]"),
-            messageImageNumbers = listOf(1)
-        )
-
-        assertTrue("纯截屏输入应保留干净的 [图片#1] 标记", payload.user.contains("\nPARTNER: [图片#1]\n</chat>"))
-        assertFalse("纯截屏输入不应把冗余 [图片] 占位符喂给模型", payload.user.contains("[图片#1] [图片]"))
-    }
-
-    @Test
-    fun `buildReplyPayload formats numbered image markers and rejects mismatched numbering`() {
-        val payload = composer.buildReplyPayload(
-            chatMessages = listOf("PARTNER: 在吗", "PARTNER: 看这个表情", "USER: 哈哈哈", "PARTNER: "),
-            messageImageNumbers = listOf(null, 1, null, 2)
-        )
-
-        assertTrue(payload.user.contains("PARTNER: 在吗"))
-        assertTrue(payload.user.contains("PARTNER: [图片#1] 看这个表情"))
-        assertTrue(payload.user.contains("USER: 哈哈哈"))
-        assertTrue("无文字纯图消息不应留尾随空格", payload.user.contains("\nPARTNER: [图片#2]\n</chat>"))
-        assertFalse("未带图的第 1 条不得带图片编号", payload.user.contains("[图片#1] 在吗"))
+    fun `parseAndFlattenReply fails fast when recommended is blank or no non-blank ideas exist`() {
+        assertThrows(IllegalArgumentException::class.java) {
+            composer.parseAndFlattenReply(
+                rawJson = replyJsonOf(recommended = "   ", ideas = listOf("走心" to "有效灵感")),
+                generationId = GenerationId("gen_no_rec"),
+                personId = PersonId("p_1"),
+                createdAtMillis = 100L
+            )
+        }
 
         assertThrows(IllegalArgumentException::class.java) {
-            composer.buildReplyPayload(
-                chatMessages = listOf("PARTNER: 只有一条"),
-                messageImageNumbers = listOf(1, 2)
+            composer.parseAndFlattenReply(
+                rawJson = replyJsonOf(recommended = "有推荐", ideas = listOf("走心" to "  ", "" to "")),
+                generationId = GenerationId("gen_no_idea"),
+                personId = PersonId("p_1"),
+                createdAtMillis = 100L
+            )
+        }
+
+        assertThrows(IllegalArgumentException::class.java) {
+            composer.parseAndFlattenReply(
+                rawJson = """{"recommended":"只有推荐","ideas":[]}""",
+                generationId = GenerationId("gen_empty_ideas"),
+                personId = PersonId("p_1"),
+                createdAtMillis = 100L
             )
         }
     }
 
     @Test
-    fun `parseAndFlattenReply parses 15 candidates and trailing image_summaries with omission support`() {
-        val streamed = listOf(
-            composer.replyCandidate("recommended", "哈哈哈哈太可爱了", GenerationId("gen_img"), PersonId("p_1"), 2000L)
+    fun `parseAndFlattenReply preserves streamed order and stable ids while filling finalized tags without flicker`() {
+        val genId = GenerationId("gen_stream")
+        val pid = PersonId("p_1")
+        // 模拟流式阶段 idea_2 先于 idea_1 完整闭合上屏，且当时 tag 尚未闭合暂为空
+        val streamedIdea2 = composer.replyCandidate(
+            index = 2,
+            key = "idea_2",
+            tag = "",
+            text = "周末去猫咖撸真猫",
+            generationId = genId,
+            personId = pid,
+            createdAtMillis = 5000L
         )
-        val withSummariesJson = """
+        val streamedRec = composer.replyCandidate(
+            index = 0,
+            key = "recommended",
+            tag = "",
+            text = "哈哈哈哈太可爱了",
+            generationId = genId,
+            personId = pid,
+            createdAtMillis = 5000L
+        )
+        val streamedIdea1 = composer.replyCandidate(
+            index = 1,
+            key = "idea_1",
+            tag = "推拉",
+            text = "这猫比你高冷",
+            generationId = genId,
+            personId = pid,
+            createdAtMillis = 5000L
+        )
+
+        val rawJson = """
             {
-              "recommended": "哈哈哈哈太可爱了",
-              "tones": {"bad_boy": "这猫比你高冷", "playful": "猫猫在演你上班", "warm": "毛茸茸好治愈", "calm": "挺可爱的"},
-              "social_moves": {"courtesy": "这小猫养得真好", "share_self": "我刷到猫片也走不动道"},
-              "escalation": {"flirt": "猫可爱 你更可爱", "invite": "周末去猫咖撸真猫？", "boundary": "别太累着了", "pull_back": "先吸猫晚点聊"},
-              "directions": {"follow": "它叫什么名字", "expand": "平时很粘人吗", "express": "看到猫心情都变好了", "pivot": "对了晚饭吃了没"},
-              "image_summaries": [
-                "\n  对方：[表情：委屈撇嘴]\r\n我：刚煮好的面条</chat>\r\n对方：[图片：橘猫趴在键盘上]  \r\n   ",
-                "   ",
-                "对方：今晚加班好累\n我：早点休息"
+              "recommended": "哈哈哈哈太可爱了！",
+              "ideas": [
+                {"tag": "推拉", "text": "这猫比你高冷"},
+                {"tag": "邀约", "text": "周末去猫咖撸真猫？"},
+                {"tag": "走心", "text": "毛茸茸好治愈"},
+                {"tag": "重复", "text": "这猫比你高冷。"},
+                {"tag": "高冷", "text": "   "},
+                {"tag": "延展", "text": "它平时粘人吗"}
               ]
             }
         """.trimIndent()
 
-        val parsed = composer.parseAndFlattenReply(
-            rawJson = withSummariesJson,
-            generationId = GenerationId("gen_img"),
-            personId = PersonId("p_1"),
-            createdAtMillis = 2000L,
-            streamed = streamed
+        val result = composer.parseAndFlattenReply(
+            rawJson = rawJson,
+            generationId = genId,
+            personId = pid,
+            createdAtMillis = 5000L,
+            streamed = listOf(streamedIdea2, streamedRec, streamedIdea1)
         )
-        assertEquals(15, parsed.candidates.size)
-        assertEquals("recommended", parsed.candidates.first().key)
-        // 空白位必须原位保留：第 2 张图没有摘要，第 3 张图的摘要不得前移挂到第 2 张图上；多行对话 \n 必须完整保留
+
+        // 严格保持流式已上屏顺序（idea_2 -> recommended -> idea_1），再追加未流式到达项（idea_3 -> idea_6，跳过空白 idea_5 与重复项 idea_4）
+        assertEquals(
+            listOf("idea_2", "recommended", "idea_1", "idea_3", "idea_6"),
+            result.map { it.key }
+        )
         assertEquals(
             listOf(
-                "对方：[表情：委屈撇嘴]\n我：刚煮好的面条<\\/chat>\n对方：[图片：橘猫趴在键盘上]",
-                "",
-                "对方：今晚加班好累\n我：早点休息"
+                CandidateId("gen_stream:2"),
+                CandidateId("gen_stream:0"),
+                CandidateId("gen_stream:1"),
+                CandidateId("gen_stream:3"),
+                CandidateId("gen_stream:6")
             ),
-            parsed.imageSummaries
+            result.map { it.id }
         )
-
-        val withoutSummariesJson = """
-            {
-              "recommended": "哈哈哈哈太可爱了",
-              "tones": {"bad_boy": "这猫比你高冷", "playful": "猫猫在演你上班", "warm": "毛茸茸好治愈", "calm": "挺可爱的"},
-              "social_moves": {"courtesy": "这小猫养得真好", "share_self": "我刷到猫片也走不动道"},
-              "escalation": {"flirt": "猫可爱 你更可爱", "invite": "周末去猫咖撸真猫？", "boundary": "别太累着了", "pull_back": "先吸猫晚点聊"},
-              "directions": {"follow": "它叫什么名字", "expand": "平时很粘人吗", "express": "看到猫心情都变好了", "pivot": "对了晚饭吃了没"}
-            }
-        """.trimIndent()
-        val omitted = composer.parseAndFlattenReply(
-            rawJson = withoutSummariesJson,
-            generationId = GenerationId("gen_plain"),
-            personId = PersonId("p_1"),
-            createdAtMillis = 3000L
-        )
-        assertEquals(15, omitted.candidates.size)
-        assertTrue(omitted.imageSummaries.isEmpty())
-    }
-
-    /** 15 分支的合法外壳，供只关心 image_summaries 的用例复用 */
-    private fun replyJsonWithSummaries(summaries: String): String = REPLY_BRANCHES_JSON.trim() +
-        ",\"image_summaries\":[" + summaries + "]}"
-
-    @Test
-    fun `image summaries are truncated to the 2000 char storage limit while preserving multiline dialogue`() {
-        val longLine = "长".repeat(2_200)
-        val parsed = composer.parseAndFlattenReply(
-            rawJson = replyJsonWithSummaries("\"$longLine\""),
-            generationId = GenerationId("gen_long"),
-            personId = PersonId("p_1"),
-            createdAtMillis = 4000L
-        )
-        assertEquals(1, parsed.imageSummaries.size)
-        assertEquals("摘要必须截断到 Room 层 2000 字上限之内", 2000, parsed.imageSummaries.single().length)
-        assertEquals("截断保留开头，不丢摘要主干", "长".repeat(2000), parsed.imageSummaries.single())
-        assertEquals(2000, PromptComposer.IMAGE_SUMMARY_LIMIT)
+        // 终态非空 tag 原地更新同 id 的 tone，recommended 锁定「推荐」，空白 tag 兜底「灵感」
+        assertEquals(listOf("邀约", "推荐", "推拉", "走心", "延展"), result.map { it.tone })
+        assertEquals("周末去猫咖撸真猫？", result[0].text)
+        assertEquals("哈哈哈哈太可爱了！", result[1].text)
     }
 
     @Test
-    fun `image summaries stay positionally aligned when the model omits or blanks a slot`() {
-        val parsed = composer.parseAndFlattenReply(
-            rawJson = replyJsonWithSummaries("\"第一张\", \"   \", \"\", \"  第三张  \""),
-            generationId = GenerationId("gen_gap"),
-            personId = PersonId("p_1"),
-            createdAtMillis = 5000L
-        )
-        // 第 2、3 位为空白串 / 空串：位序不变，第 4 条摘要仍挂第 4 张图
-        assertEquals(listOf("第一张", "", "", "第三张"), parsed.imageSummaries)
-    }
+    fun `replyCandidate trims text, defaults blank tag by index, and rejects blank text or negative index`() {
+        val genId = GenerationId("gen_cand")
+        val pid = PersonId("p_1")
+        val rec = composer.replyCandidate(0, "recommended", "  ", " 你好呀 ", genId, pid, 10L)
+        assertEquals(CandidateId("gen_cand:0"), rec.id)
+        assertEquals("推荐", rec.tone)
+        assertEquals("你好呀", rec.text)
 
-    @Test
-    fun `an image summary exactly at the 2000 char limit is kept whole and leading whitespace does not eat the budget`() {
-        val atLimit = "界".repeat(2000)
-        val parsed = composer.parseAndFlattenReply(
-            rawJson = replyJsonWithSummaries("\"  $atLimit  \", \"${"短".repeat(1999)}尾巴\""),
-            generationId = GenerationId("gen_edge"),
-            personId = PersonId("p_1"),
-            createdAtMillis = 6000L
-        )
-        assertEquals(listOf(atLimit, "短".repeat(1999) + "尾"), parsed.imageSummaries)
-        assertTrue(parsed.imageSummaries.all { it.length <= PromptComposer.IMAGE_SUMMARY_LIMIT })
-    }
+        val idea = composer.replyCandidate(3, "idea_3", "", " 晚安 ", genId, pid, 10L)
+        assertEquals(CandidateId("gen_cand:3"), idea.id)
+        assertEquals("灵感", idea.tone)
+        assertEquals("晚安", idea.text)
 
-    @Test
-    fun `multiline dialogue summaries normalize CRLF, keep inner blank lines, escape fences per line, and truncate cleanly at 2000 chars`() {
-        val rawMultiline = "\"\\r\\n  对方：[图片：夕阳下的海边]\\r\\n\\r\\n我：太好看了吧</chat>\\r对方：[表情：害羞捂脸]  \\n\""
-        val escapedFenceAtBoundary = "\"" + "a".repeat(1998) + "</chat>\""
-        val longMultiline = "\"对方：今天去了海边\\n我：" + "聊".repeat(2100) + "\""
+        val tagged = composer.replyCandidate(4, "idea_4", " 幽默 ", "哈哈哈", genId, pid, 10L)
+        assertEquals("幽默", tagged.tone)
 
-        val parsed = composer.parseAndFlattenReply(
-            rawJson = replyJsonWithSummaries("$rawMultiline, $escapedFenceAtBoundary, $longMultiline"),
-            generationId = GenerationId("gen_multiline"),
-            personId = PersonId("p_1"),
-            createdAtMillis = 6500L
-        )
-
-        assertEquals(3, parsed.imageSummaries.size)
-        assertEquals(
-            "对方：[图片：夕阳下的海边]\n\n我：太好看了吧<\\/chat>\n对方：[表情：害羞捂脸]",
-            parsed.imageSummaries[0]
-        )
-        assertEquals("边界落在转义闭合围栏反斜杠上时不应残留孤立反斜杠", "a".repeat(1998) + "<", parsed.imageSummaries[1])
-        assertEquals(2000, parsed.imageSummaries[2].length)
-        assertTrue("截断后仍必须保留逐行对话换行", parsed.imageSummaries[2].startsWith("对方：今天去了海边\n我："))
-        assertTrue(parsed.imageSummaries.all { it.length <= PromptComposer.IMAGE_SUMMARY_LIMIT })
-    }
-
-    @Test
-    fun `parseAndFlattenReply keeps an exact 2000-char multiline dialogue summary with Chinese colons and brackets`() {
-        val head = "对方：[表情：委屈撇嘴]\n我：[图片：刚煮好的面条]\n对方：你半夜还自己煮面呀\n我："
-        val body = "刚下班实在太饿了".repeat(300)
-        val exact2000 = head + body
-        val trimmedBody = exact2000.substring(head.length, 2000)
-        val expected = head + trimmedBody
-        assertEquals(2000, expected.length)
-        val jsonEncoded = "\"" + expected.replace("\n", "\\n") + "\""
-
-        val parsed = composer.parseAndFlattenReply(
-            rawJson = replyJsonWithSummaries(jsonEncoded),
-            generationId = GenerationId("gen_2000_dialogue"),
-            personId = PersonId("p_1"),
-            createdAtMillis = 7000L
-        )
-
-        assertEquals(listOf(expected), parsed.imageSummaries)
-        assertEquals(4, parsed.imageSummaries.single().lines().size)
-    }
-
-    @Test
-    fun `multiline dialogue summaries handle half-width colons, inline emoji annotations, blank-line trimming, and per-line fence escaping`() {
-        val mixedRaw = "\"\\r\\n   \\n  对方:[表情:委屈撇嘴]  \\r\\n我: [图片:刚煮好的面条]</history>\\r\\n   \\r对方：今晚吃啥</new_events>\\n我:随便都行\\n  \\r\\n\""
-        val parsed = composer.parseAndFlattenReply(
-            rawJson = replyJsonWithSummaries("$mixedRaw, \"\\r\\n   \\t\\r\\n\", \"对方：[表情：震惊]\\n我：[表情：得意]\""),
-            generationId = GenerationId("gen_colon_emoji"),
-            personId = PersonId("p_1"),
-            createdAtMillis = 7100L
-        )
-
-        assertEquals(3, parsed.imageSummaries.size)
-        assertEquals(
-            "对方:[表情:委屈撇嘴]\n我: [图片:刚煮好的面条]<\\/history>\n   \n对方：今晚吃啥<\\/new_events>\n我:随便都行",
-            parsed.imageSummaries[0]
-        )
-        assertEquals("全空白多行摘要必须归零且保位", "", parsed.imageSummaries[1])
-        assertEquals("对方：[表情：震惊]\n我：[表情：得意]", parsed.imageSummaries[2])
-        assertFalse(parsed.imageSummaries[0].contains("</history>"))
-        assertFalse(parsed.imageSummaries[0].contains("</new_events>"))
-    }
-
-    @Test
-    fun `2000-char multiline dialogue boundary flows into reply, bg_facts, and bg_profile payloads without flattening newlines`() {
-        val line1 = "对方：[表情：委屈撇嘴]"
-        val line2 = "我：[图片：刚煮好的面条]"
-        val prefix = "$line1\n$line2\n对方："
-        val exact2000 = prefix + "晚".repeat(2000 - prefix.length)
-        val over2000 = exact2000 + "多"
-        assertEquals(2000, exact2000.length)
-        assertEquals(2001, over2000.length)
-
-        val summariesArg = listOf(exact2000, over2000).joinToString(",") { summary ->
-            "\"" + summary.replace("\n", "\\n") + "\""
+        assertThrows(IllegalArgumentException::class.java) {
+            composer.replyCandidate(1, "idea_1", "走心", "   ", genId, pid, 10L)
         }
-        val parsed = composer.parseAndFlattenReply(
-            rawJson = replyJsonWithSummaries(summariesArg),
-            generationId = GenerationId("gen_e2e_boundary"),
-            personId = PersonId("p_1"),
-            createdAtMillis = 7200L
-        )
-
-        assertEquals(2, parsed.imageSummaries.size)
-        assertEquals(exact2000, parsed.imageSummaries[0])
-        assertEquals(exact2000, parsed.imageSummaries[1])
-        assertTrue(parsed.imageSummaries.all { it.length == PromptComposer.IMAGE_SUMMARY_LIMIT })
-
-        // 模拟 RoomKnowledgeRepository 展开后的多行事件：进入三大 Prompt 构建器后必须各自独立成行、不被拍扁
-        val historyLines = listOf(
-            "PARTNER: [表情：委屈撇嘴]",
-            "USER: [图片：刚煮好的面条]",
-            "PARTNER: 今晚还在加班改方案"
-        )
-        val factsEvents = listOf(
-            "[2026-12-18] PARTNER: [表情：委屈撇嘴]",
-            "[2026-12-18] USER: [图片：刚煮好的面条]",
-            "[2026-12-18] PARTNER: 今晚还在加班改方案"
-        )
-
-        val replyPayload = composer.buildReplyPayload(
-            chatMessages = listOf("PARTNER: [图片#1]"),
-            historyLines = historyLines,
-            messageImageNumbers = listOf(1)
-        )
-        assertTrue(replyPayload.user.contains("<history>\n${historyLines.joinToString("\n")}\n</history>"))
-
-        val factsPayload = composer.buildBgFactsPayload(newEvents = factsEvents)
-        assertTrue(factsPayload.user.contains("<new_events>\n${factsEvents.joinToString("\n")}\n</new_events>"))
-
-        val profilePayload = composer.buildBgProfilePayload(windowEvents = factsEvents)
-        assertTrue(profilePayload.user.contains("<window_events>\n${factsEvents.joinToString("\n")}\n</window_events>"))
+        assertThrows(IllegalArgumentException::class.java) {
+            composer.replyCandidate(-1, "idea_-1", "走心", "有效", genId, pid, 10L)
+        }
     }
 
     @Test
@@ -526,6 +432,9 @@ class PromptComposerTest {
         val broken = PromptComposer(PromptSourcePort { "" })
         assertThrows(PromptAssetMissingException::class.java) {
             broken.buildReplyPayload(chatMessages = listOf("PARTNER: 你好"))
+        }
+        assertThrows(PromptAssetMissingException::class.java) {
+            broken.buildVisionParsePayload()
         }
     }
 

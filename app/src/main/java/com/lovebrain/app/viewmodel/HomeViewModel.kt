@@ -2,6 +2,7 @@ package com.lovebrain.app.viewmodel
 
 import androidx.lifecycle.ViewModel
 import androidx.lifecycle.viewModelScope
+import com.lovebrain.app.AppConfig
 import com.lovebrain.app.domain.port.AssistantServicePort
 import com.lovebrain.app.domain.port.CaptureRepository
 import com.lovebrain.app.domain.port.CaptureRuntimePort
@@ -13,9 +14,11 @@ import com.lovebrain.app.domain.port.ThemeRepository
 import com.lovebrain.app.domain.port.UsageRepository
 import com.lovebrain.app.domain.usecase.ResolveContext
 import com.lovebrain.app.domain.usecase.SelectThemeUseCase
+import com.lovebrain.app.feature.home.CaptureConfirmSheetMode
 import com.lovebrain.app.feature.home.CaptureUiState
 import com.lovebrain.app.feature.home.HomeEffect
 import com.lovebrain.app.feature.home.HomeIntent
+import com.lovebrain.app.feature.home.HomeSheetMode
 import com.lovebrain.app.feature.home.HomeUiState
 import com.lovebrain.app.feature.home.ProviderEditorState
 import com.lovebrain.app.model.AssistantBlocker
@@ -46,7 +49,7 @@ import kotlinx.coroutines.launch
 import java.util.UUID
 
 /**
- * 首页及 7 个二级详情页 ViewModel（零 Context/Service/Data 具体类依赖）。
+ * 首页及 6 个二级详情页 ViewModel（零 Context/Service/Data 具体类依赖）。
  */
 class HomeViewModel(
     private val knowledge: KnowledgeRepository,
@@ -124,19 +127,27 @@ class HomeViewModel(
                 )
             }.collect { captureUi ->
                 val before = _uiState.value
-                val permissionResolved = captureUi.permissions.overlayGranted &&
-                    before.showOverlayPermissionSheet &&
+                val overlayResolved = captureUi.permissions.overlayGranted &&
+                    before.activeSheet == HomeSheetMode.OverlayPermission &&
                     before.assistant == AssistantState.Blocked(AssistantBlocker.OVERLAY_PERMISSION)
-                // 授权后返回本页：引导抽屉自己收起，「等待授权」的临时态复位回空闲——
-                // 弹层文案承诺「去授权后返回本页会自动刷新状态」，状态与真实权限必须一致
+                val captureEnabledResolved =
+                    before.activeSheet == HomeSheetMode.CaptureConfirm(CaptureConfirmSheetMode.ENABLE) &&
+                        captureUi.effectiveEnabled
+                // 授权后返回本页：引导弹层自动收起，临时态复位回空闲；
+                // 若截屏采集已真正生效，同样收起原地确认弹层，状态与真实权限一致。
                 _uiState.update { state ->
+                    val nextSheet = when {
+                        overlayResolved -> HomeSheetMode.None
+                        captureEnabledResolved -> HomeSheetMode.None
+                        else -> state.activeSheet
+                    }
                     state.copy(
                         capture = captureUi,
-                        showOverlayPermissionSheet = state.showOverlayPermissionSheet && !captureUi.permissions.overlayGranted,
-                        assistant = if (permissionResolved) AssistantState.Idle else state.assistant
+                        activeSheet = nextSheet,
+                        assistant = if (overlayResolved) AssistantState.Idle else state.assistant
                     )
                 }
-                if (permissionResolved) {
+                if (overlayResolved) {
                     // 授权成功是明确的回合终态：放行下一轮（普通权限流发射不在此复位）
                     resetOverlayConfirmation()
                 }
@@ -207,16 +218,19 @@ class HomeViewModel(
                 // 这里复位的是「已发过设置 effect」的同步门闩，不是把普通 refresh 当成任意时刻可异步解除的开关。
                 resetOverlayConfirmation()
                 assistantService.refreshPermissions()
+                reconcileCaptureAfterPermissionRefresh()
             }
             HomeIntent.RequestAccessibilityPermission ->
                 _effects.tryEmit(HomeEffect.RequestAccessibilityPermission)
-            HomeIntent.DismissPermissionSheet -> {
-                resetOverlayConfirmation()
-                _uiState.update { it.copy(showOverlayPermissionSheet = false) }
+            HomeIntent.DismissSheet -> {
+                if (_uiState.value.activeSheet == HomeSheetMode.OverlayPermission) {
+                    resetOverlayConfirmation()
+                }
+                _uiState.update { it.copy(activeSheet = HomeSheetMode.None) }
             }
             HomeIntent.OpenOverlaySettings -> {
                 // 判闩与置位同步完成：接连点确认只有第一发能穿过，避免重复拉起系统设置页。
-                if (_uiState.value.showOverlayPermissionSheet && overlaySettingsLease == null) {
+                if (_uiState.value.activeSheet == HomeSheetMode.OverlayPermission && overlaySettingsLease == null) {
                     overlaySettingsLease = ++overlayAuthRound
                     _effects.tryEmit(HomeEffect.RequestOverlayPermission)
                 }
@@ -254,7 +268,8 @@ class HomeViewModel(
             }
             is HomeIntent.VerifyDraftModel -> verifyDraftModel(intent.modelId)
             is HomeIntent.VerifyProviderModel -> verifyProviderModel(intent.providerId, intent.modelId)
-            HomeIntent.ToggleCapture -> toggleCapture()
+            HomeIntent.OpenCaptureConfirm -> openCaptureConfirm()
+            HomeIntent.ConfirmCaptureAction -> confirmCaptureAction()
             is HomeIntent.AcceptCaptureConsent -> viewModelScope.launch {
                 val cur = _uiState.value.capture.settings
                 val result = capture.save(cur.copy(consentVersion = intent.version))
@@ -310,7 +325,7 @@ class HomeViewModel(
             assistantStartRevoked = true
             assistantService.stop()
             resetOverlayConfirmation()
-            _uiState.update { it.copy(assistant = AssistantState.Idle, showOverlayPermissionSheet = false) }
+            _uiState.update { it.copy(assistant = AssistantState.Idle, activeSheet = HomeSheetMode.None) }
             return
         }
         val current = assistantService.windowState.value
@@ -318,6 +333,7 @@ class HomeViewModel(
             assistantService.stop()
             return
         }
+        // 悬浮窗与无障碍彻底解耦：启动悬浮助手只检查悬浮窗权限，绝不因缺无障碍拦截。
         val perms = assistantService.permissions.value
         if (!perms.overlayGranted) {
             // 每次（重新）弹出权限引导都是新一轮授权，门闩必须复位，否则上一轮确认后会挡住后续重试
@@ -325,13 +341,13 @@ class HomeViewModel(
             _uiState.update {
                 it.copy(
                     assistant = AssistantState.Blocked(AssistantBlocker.OVERLAY_PERMISSION),
-                    showOverlayPermissionSheet = true
+                    activeSheet = HomeSheetMode.OverlayPermission
                 )
             }
             return
         }
         assistantStartRevoked = false
-        _uiState.update { it.copy(assistant = AssistantState.Checking, showOverlayPermissionSheet = false) }
+        _uiState.update { it.copy(assistant = AssistantState.Checking, activeSheet = HomeSheetMode.None) }
         val started = assistantService.start()
         if (!started) {
             _uiState.update { it.copy(assistant = AssistantState.Blocked(AssistantBlocker.SERVICE_FAILURE)) }
@@ -339,56 +355,137 @@ class HomeViewModel(
         }
     }
 
-    private fun toggleCapture() {
-        val captureUi = _uiState.value.capture
-        if (!captureRuntime.supportsScreenshotCapture()) {
-            _uiState.update { it.copy(capture = captureUi.copy(supportsScreenshotCapture = false)) }
-            _effects.tryEmit(HomeEffect.ShowMessage("截屏采集需要 Android 11 及以上系统"))
-            return
-        }
-        val nextEnabled = !captureUi.effectiveEnabled
-        val cur = captureUi.settings
-        if (nextEnabled) {
-            val updated = cur.copy(requestedEnabled = true)
-            val changed = updated != cur
-            // 先同步反映目标状态，避免流异步回写前二次连点按旧 effectiveEnabled 反复判定；
-            // 未同意披露前绝不自动写入 consentVersion，只允许经 AcceptCaptureConsent 写入
+    private fun openCaptureConfirm() {
+        assistantService.refreshPermissions()
+        val cur = _uiState.value.capture
+        val freshCapture = cur.copy(diagnostics = captureRuntime.diagnostics())
+        if (freshCapture.effectiveEnabled) {
             _uiState.update {
                 it.copy(
-                    capture = it.capture.copy(
-                        settings = updated,
-                        diagnostics = captureRuntime.diagnostics()
-                    )
+                    capture = freshCapture,
+                    activeSheet = HomeSheetMode.CaptureConfirm(CaptureConfirmSheetMode.DISABLE)
                 )
             }
-            if (changed) {
-                viewModelScope.launch {
-                    val result = capture.save(updated)
-                    if (result is CommitResult.Failure) _effects.tryEmit(HomeEffect.ShowMessage(result.message))
-                }
+            return
+        }
+        if (!captureRuntime.supportsScreenshotCapture()) {
+            _uiState.update {
+                it.copy(
+                    capture = freshCapture.copy(supportsScreenshotCapture = false),
+                    activeSheet = HomeSheetMode.None
+                )
             }
-            if (!captureUi.consentAgreed) {
-                _effects.tryEmit(HomeEffect.ShowMessage("请先阅读并同意隐私披露与授权说明"))
-                return
-            }
-            if (!captureUi.permissions.accessibilityGranted) {
-                _effects.tryEmit(HomeEffect.RequestAccessibilityPermission)
-            }
+            _effects.tryEmit(HomeEffect.ShowMessage("截屏采集需要 Android 11 及以上系统"))
             return
         }
         _uiState.update {
             it.copy(
-                capture = it.capture.copy(
-                    settings = cur.copy(requestedEnabled = false),
-                    diagnostics = captureRuntime.diagnostics()
-                )
+                capture = freshCapture,
+                activeSheet = HomeSheetMode.CaptureConfirm(CaptureConfirmSheetMode.ENABLE)
             )
         }
-        if (cur.requestedEnabled) {
-            viewModelScope.launch {
-                val result = capture.save(cur.copy(requestedEnabled = false))
-                if (result is CommitResult.Failure) _effects.tryEmit(HomeEffect.ShowMessage(result.message))
+    }
+
+    private fun confirmCaptureAction() {
+        val sheet = _uiState.value.activeSheet as? HomeSheetMode.CaptureConfirm ?: return
+        val captureUi = _uiState.value.capture
+        when (sheet.mode) {
+            CaptureConfirmSheetMode.ENABLE -> {
+                if (!captureRuntime.supportsScreenshotCapture()) {
+                    _uiState.update {
+                        it.copy(
+                            capture = captureUi.copy(supportsScreenshotCapture = false),
+                            activeSheet = HomeSheetMode.None
+                        )
+                    }
+                    _effects.tryEmit(HomeEffect.ShowMessage("截屏采集需要 Android 11 及以上系统"))
+                    return
+                }
+                val cur = captureUi.settings
+                val updated = cur.copy(
+                    consentVersion = AppConfig.CAPTURE_DISCLOSURE_VERSION,
+                    requestedEnabled = true
+                )
+                val needsAccessibility = !captureUi.permissions.accessibilityGranted
+                // 同步收起弹层并更新本地快照，防止连点重复落盘或重复拉起系统无障碍设置
+                _uiState.update {
+                    it.copy(
+                        capture = it.capture.copy(
+                            settings = updated,
+                            diagnostics = captureRuntime.diagnostics()
+                        ),
+                        activeSheet = HomeSheetMode.None
+                    )
+                }
+                if (updated != cur) {
+                    viewModelScope.launch {
+                        val result = capture.save(updated)
+                        if (result is CommitResult.Failure) {
+                            _effects.tryEmit(HomeEffect.ShowMessage(result.message))
+                        }
+                    }
+                }
+                if (needsAccessibility) {
+                    _effects.tryEmit(HomeEffect.RequestAccessibilityPermission)
+                }
             }
+            CaptureConfirmSheetMode.DISABLE -> {
+                val cur = captureUi.settings
+                val updated = cur.copy(requestedEnabled = false)
+                _uiState.update {
+                    it.copy(
+                        capture = it.capture.copy(
+                            settings = updated,
+                            diagnostics = captureRuntime.diagnostics()
+                        ),
+                        activeSheet = HomeSheetMode.None
+                    )
+                }
+                if (updated != cur) {
+                    viewModelScope.launch {
+                        val result = capture.save(updated)
+                        if (result is CommitResult.Failure) {
+                            _effects.tryEmit(HomeEffect.ShowMessage(result.message))
+                        }
+                    }
+                }
+                assistantService.disableCaptureServiceIfRunning()
+            }
+        }
+    }
+
+    /**
+     * 从系统设置返回（onResume）后的真状态收敛：
+     * 1. 用户同意开启并跳转无障碍设置但返回仍未授权：清理未完成的 requestedEnabled（保留已同意的 consentVersion），杜绝“假开启”；
+     * 2. 用户在系统设置中手动关闭无障碍服务：若服务仍存活则停用，并将 requestedEnabled 同步落盘为 false。
+     */
+    private fun reconcileCaptureAfterPermissionRefresh() {
+        val cur = _uiState.value.capture
+        if (!cur.permissions.accessibilityGranted) {
+            if (cur.diagnostics.isServiceRunning) {
+                assistantService.disableCaptureServiceIfRunning()
+            }
+            if (cur.settings.requestedEnabled) {
+                val cleaned = cur.settings.copy(requestedEnabled = false)
+                _uiState.update { state ->
+                    state.copy(
+                        capture = state.capture.copy(
+                            settings = cleaned,
+                            diagnostics = captureRuntime.diagnostics()
+                        )
+                    )
+                }
+                viewModelScope.launch {
+                    val result = capture.save(cleaned)
+                    if (result is CommitResult.Failure) {
+                        _effects.tryEmit(HomeEffect.ShowMessage(result.message))
+                    }
+                }
+                return
+            }
+        }
+        _uiState.update { state ->
+            state.copy(capture = state.capture.copy(diagnostics = captureRuntime.diagnostics()))
         }
     }
 

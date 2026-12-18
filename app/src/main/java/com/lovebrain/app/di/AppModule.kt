@@ -45,6 +45,7 @@ import com.lovebrain.app.domain.prompt.PromptComposer
 import com.lovebrain.app.domain.usecase.BackgroundKnowledgeCoordinator
 import com.lovebrain.app.domain.usecase.GenerateReplyUseCase
 import com.lovebrain.app.domain.usecase.GenerateShareUseCase
+import com.lovebrain.app.domain.usecase.ParseVisionUseCase
 import com.lovebrain.app.domain.usecase.RefreshGuideUseCase
 import com.lovebrain.app.domain.usecase.SavePersonUseCase
 import com.lovebrain.app.domain.usecase.SelectThemeUseCase
@@ -143,8 +144,8 @@ val appModule = module {
     single { ForegroundOperationCoordinator(get()) }
     single { SelectThemeUseCase(get()) }
     single { SavePersonUseCase(get()) }
-    // 带图消息经 PrivateMediaStorePort 读成 base64 内联图喂多模态模型
-    single { GenerateReplyUseCase(get(), get(), get(), get(), get(), get()) }
+    single { GenerateReplyUseCase(get(), get(), get(), get(), get()) }
+    single { ParseVisionUseCase(get(), get(), get(), get(), get()) }
     single { GenerateShareUseCase(get(), get(), get(), get(), get()) }
     single { RefreshGuideUseCase(get(), get(), get(), get(), get(), get(), get()) }
     single { BackgroundKnowledgeCoordinator(get(), get(), get(), get(), get(), get()) }
@@ -171,6 +172,7 @@ val appModule = module {
             assistantService = get(),
             promptComposer = get(),
             generateReply = get(),
+            parseVision = get(),
             generateShare = get(),
             backgroundCoordinator = get(),
             coordinator = get(),
@@ -214,6 +216,7 @@ val appModule = module {
                         onTemporarilyHide = callbacks.onTemporarilyHide,
                         onCloseWindow = callbacks.onCloseWindow,
                         onCaptureScreenshot = callbacks.onCaptureScreenshot,
+                        onUploadImage = callbacks.onUploadImage,
                         maxHeightCapPx = callbacks.maxHeightCapPx,
                         onPreviewMediaChange = callbacks.onPreviewMediaChange
                     )
@@ -226,6 +229,12 @@ val appModule = module {
                 vm.onScreenshotCaptureStateChanged(capturing)
 
             override fun onScreenshotCaptureFailed(message: String) = vm.onScreenshotCaptureFailed(message)
+
+            override fun onUploadedImage(mediaKey: String): Boolean = vm.onUploadedImage(mediaKey)
+
+            override fun onImagePickerStateChanged(picking: Boolean) = vm.onImagePickerStateChanged(picking)
+
+            override fun onImagePickerFailed(message: String) = vm.onImagePickerFailed(message)
 
             override fun onPanelOpened() = vm.onPanelOpened()
 

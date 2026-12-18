@@ -34,13 +34,8 @@ data class ComposedPromptPayload(
     val user: String
 )
 
-data class ParsedReplyOutput(
-    val candidates: List<ReplyCandidate>,
-    val imageSummaries: List<String>
-)
-
 /**
- * 5 任务 Prompt 拼装与严格 JSON 解析器。
+ * 全任务 Prompt 拼装与结构化响应解析器。
  *
  * 前缀缓存规则：
  * 1. System Prompt 逐字节固定，不插入任何动态变量；缺失时 fail-closed 抛 [PromptAssetMissingException]。
@@ -56,7 +51,11 @@ class PromptComposer(
         coerceInputValues = false
     }
 
-    private val replyJson = Json(strictJson) { ignoreUnknownKeys = true }
+    private val replyJson = Json {
+        ignoreUnknownKeys = true
+        isLenient = true
+        coerceInputValues = false
+    }
 
     private val lenientJson = Json {
         ignoreUnknownKeys = true
@@ -76,6 +75,13 @@ class PromptComposer(
         return raw
     }
 
+    /** 06_vision_parse：单张截图/图片还原与解读（无 schema.json，直接返回文本摘要）。 */
+    fun buildVisionParsePayload(): ComposedPromptPayload = ComposedPromptPayload(
+        task = PromptTask.VISION_PARSE,
+        system = loadSystemPrompt(PromptTask.VISION_PARSE),
+        user = VISION_PARSE_USER_PROMPT
+    )
+
     fun buildReplyPayload(
         chatMessages: List<String>,
         selfProfile: String = "",
@@ -84,30 +90,21 @@ class PromptComposer(
         historyLines: List<String> = emptyList(),
         remark: String = "",
         intention: String = "",
-        supplementLines: List<String> = emptyList(),
-        messageImageNumbers: List<Int?> = emptyList()
+        supplementLines: List<String> = emptyList()
     ): ComposedPromptPayload {
-        require(messageImageNumbers.isEmpty() || messageImageNumbers.size == chatMessages.size) {
-            "messageImageNumbers 长度必须与 chatMessages 一致"
-        }
-        val sanitizedChat = chatMessages.mapIndexed { index, raw ->
+        val sanitizedChat = chatMessages.mapNotNull { raw ->
             val trimmed = raw.trim()
+            if (trimmed.isEmpty()) return@mapNotNull null
             val colonIdx = trimmed.indexOf(':')
             val hasSpeaker = colonIdx > 0 && trimmed.substring(0, colonIdx).none { it.isWhitespace() }
             val speaker = if (hasSpeaker) trimmed.substring(0, colonIdx + 1) else ""
-            val rawBody = sanitizeLine(if (hasSpeaker) trimmed.substring(colonIdx + 1) else trimmed)
-            val imageTag = messageImageNumbers.getOrNull(index)?.let { "[图片#$it]" }
-            val body = if (imageTag != null && rawBody == "[图片]") "" else rawBody
-            val bodyWithImage = when {
-                imageTag != null && body.isNotEmpty() -> "$imageTag $body"
-                imageTag != null -> imageTag
+            val body = sanitizeLine(if (hasSpeaker) trimmed.substring(colonIdx + 1) else trimmed)
+            when {
+                speaker.isNotEmpty() && body.isNotEmpty() -> "$speaker $body"
+                speaker.isNotEmpty() -> speaker
                 else -> body
             }
-            when {
-                speaker.isNotEmpty() && bodyWithImage.isNotEmpty() -> "$speaker $bodyWithImage"
-                else -> bodyWithImage
-            }
-        }.filter { it.isNotEmpty() }.toMutableList()
+        }.toMutableList()
         require(sanitizedChat.isNotEmpty()) { "chatMessages 为空时应由业务层拦截，不调用模型" }
 
         val cleanRemark = sanitizeLine(remark)
@@ -251,50 +248,95 @@ class PromptComposer(
         )
     }
 
-    // ═══════════ 5 任务响应解析与拍平 ═══════════
+    // ═══════════ 任务响应解析与拍平 ═══════════
 
-    /** 校验全部 15 分支顺序并解析末尾可选的 image_summaries（每张图多行逐行对话描述）。 */
+    /**
+     * 解析 01_reply 响应（recommended + ideas[]）：
+     * - 数量宽松验收：要求 recommended 非空且至少有 1 条非空 idea，不写死 ideas 条数；
+     * - 按 rawArrayIndex + 1 生成稳定 CandidateId 与 key（"recommended" / "idea_$index"）；
+     * - 严格保留已流式上屏 [streamed] 的顺序与稳定 id，终态补齐非空 tag 时仅原地更新同 id 的 tone，
+     *   不闪烁不重排，再追加未流式到达的有效项并按 [normalizedReplyText] 去重。
+     */
     fun parseAndFlattenReply(
         rawJson: String,
         generationId: GenerationId,
         personId: PersonId,
         createdAtMillis: Long,
         streamed: List<ReplyCandidate> = emptyList()
-    ): ParsedReplyOutput {
+    ): List<ReplyCandidate> {
         val cleaned = Jsons.extractJsonObject(rawJson) ?: rawJson.trim()
         val parsed = replyJson.decodeFromString<ReplyPromptOutput>(cleaned)
-        val orderedPairs = listOf(
-            "recommended" to parsed.recommended,
-            "tones.bad_boy" to parsed.tones.badBoy,
-            "tones.playful" to parsed.tones.playful,
-            "tones.warm" to parsed.tones.warm,
-            "tones.calm" to parsed.tones.calm,
-            "social_moves.courtesy" to parsed.socialMoves.courtesy,
-            "social_moves.share_self" to parsed.socialMoves.shareSelf,
-            "escalation.flirt" to parsed.escalation.flirt,
-            "escalation.invite" to parsed.escalation.invite,
-            "escalation.boundary" to parsed.escalation.boundary,
-            "escalation.pull_back" to parsed.escalation.pullBack,
-            "directions.follow" to parsed.directions.follow,
-            "directions.expand" to parsed.directions.expand,
-            "directions.express" to parsed.directions.express,
-            "directions.pivot" to parsed.directions.pivot
-        )
-        val all = orderedPairs.associate { (key, text) ->
-            key to replyCandidate(key, text, generationId, personId, createdAtMillis)
+        require(parsed.recommended.isNotBlank()) { "01_reply recommended 不能为空" }
+        val validIdeas = parsed.ideas.mapIndexedNotNull { rawIndex, idea ->
+            val trimmed = idea.text.trim()
+            if (trimmed.isEmpty()) null
+            else ValidIdea(
+                index = rawIndex + 1,
+                key = "idea_${rawIndex + 1}",
+                tag = idea.tag,
+                text = trimmed
+            )
         }
-        require(streamed.all { all[it.key] == it }) { "01_reply 流式分支与完整输出不一致" }
-        val candidates = (streamed + all.values).distinctBy { normalizedReplyText(it.text) }
-        // 摘要与图片按位一一对应，空白位必须原位保留（过滤会让后面的摘要前移挂到错的图上）；
-        // 保留逐行对话结构中的 \n，再截断到存储上限内，否则「下一轮」归档会被 ChatMediaSummary 上限的 require 卡死
-        val imageSummaries = parsed.imageSummaries.map { sanitizeMultilineSummary(it, IMAGE_SUMMARY_LIMIT) }
-        return ParsedReplyOutput(
-            candidates = candidates,
-            imageSummaries = imageSummaries
+        require(validIdeas.isNotEmpty()) { "01_reply ideas 至少需要 1 条非空回复" }
+
+        val recommendedText = parsed.recommended.trim()
+        val parsedById = LinkedHashMap<CandidateId, ReplyCandidate>(validIdeas.size + 1)
+        parsedById[CandidateId("${generationId.value}:0")] = replyCandidate(
+            index = 0,
+            key = "recommended",
+            tag = "推荐",
+            text = recommendedText,
+            generationId = generationId,
+            personId = personId,
+            createdAtMillis = createdAtMillis
         )
+        validIdeas.forEach { idea ->
+            val id = CandidateId("${generationId.value}:${idea.index}")
+            parsedById[id] = replyCandidate(
+                index = idea.index,
+                key = idea.key,
+                tag = idea.tag,
+                text = idea.text,
+                generationId = generationId,
+                personId = personId,
+                createdAtMillis = createdAtMillis
+            )
+        }
+
+        val result = ArrayList<ReplyCandidate>(parsedById.size)
+        val seenIds = HashSet<CandidateId>(parsedById.size)
+        val seenNormalized = HashSet<String>(parsedById.size)
+
+        for (candidate in streamed) {
+            if (candidate.text.isBlank()) continue
+            val normalized = normalizedReplyText(candidate.text)
+            if (!seenIds.add(candidate.id) || !seenNormalized.add(normalized)) continue
+            val authoritative = parsedById[candidate.id]
+            val merged = if (authoritative != null) {
+                val resolvedText = authoritative.text
+                val resolvedTone = when {
+                    authoritative.tone == "推荐" -> "推荐"
+                    authoritative.tone != "灵感" -> authoritative.tone
+                    candidate.tone.isNotBlank() && candidate.tone != "灵感" -> candidate.tone
+                    else -> "灵感"
+                }
+                candidate.copy(text = resolvedText, tone = resolvedTone)
+            } else {
+                candidate
+            }
+            result.add(merged)
+        }
+
+        for (candidate in parsedById.values) {
+            if (candidate.id in seenIds) continue
+            val normalized = normalizedReplyText(candidate.text)
+            if (seenNormalized.add(normalized)) {
+                result.add(candidate)
+            }
+        }
+        return result
     }
 
-    /** Validate all 15 branches and preserve the order of cards already displayed by the stream. */
     fun parseAndFlattenReplyCandidates(
         rawJson: String,
         generationId: GenerationId,
@@ -307,27 +349,27 @@ class PromptComposer(
         personId = personId,
         createdAtMillis = createdAtMillis,
         streamed = streamed
-    ).candidates
+    )
 
-    /** 01_reply 分支键 → 界面语气标签。分支键只来自词表，出现表外键说明解析器与词表分叉，直接失败。 */
-    fun replyToneLabel(key: String): String =
-        REPLY_TONE_LABELS[key] ?: error("01_reply 流式分支 $key 不在语气词表里")
-
-    internal fun replyCandidate(
+    fun replyCandidate(
+        index: Int,
         key: String,
+        tag: String,
         text: String,
         generationId: GenerationId,
         personId: PersonId,
         createdAtMillis: Long
     ): ReplyCandidate {
+        require(index >= 0) { "01_reply 候选下标不能为负数: $index" }
         val trimmed = text.trim()
         require(trimmed.isNotEmpty()) { "01_reply 分支 $key 不能为空" }
+        val resolvedTone = tag.trim().ifEmpty { if (index == 0) "推荐" else "灵感" }
         return ReplyCandidate(
-            id = CandidateId("${generationId.value}:${REPLY_TONE_LABELS.keys.indexOf(key)}"),
+            id = CandidateId("${generationId.value}:$index"),
             generationId = generationId,
             personId = personId,
             key = key,
-            tone = REPLY_TONE_LABELS.getValue(key),
+            tone = resolvedTone,
             text = trimmed,
             createdAtMillis = createdAtMillis
         )
@@ -447,6 +489,13 @@ class PromptComposer(
         detail.summary.zodiac?.takeIf { it.isNotBlank() }?.let { put("zodiac", it) }
     }
 
+    private data class ValidIdea(
+        val index: Int,
+        val key: String,
+        val tag: String,
+        val text: String
+    )
+
     private fun xmlBlock(tag: String, content: String): String {
         val body = content.trim()
         if (body.isEmpty()) return ""
@@ -466,26 +515,7 @@ class PromptComposer(
     private fun sanitizeLine(raw: String): String =
         escapeClosingTag(singleLine(raw)).trim()
 
-    /** 清洗多行图片摘要：保留逐行对话的 \n 与中间空行，标准化换行、去每行首尾缩进、逐行幂等转义 </ 防注入，再按上限截断 */
-    private fun sanitizeMultilineSummary(raw: String, limit: Int): String {
-        val cleaned = raw
-            .replace("\r\n", "\n")
-            .replace('\r', '\n')
-            .split('\n')
-            .map { line -> if (line.isBlank()) line else escapeClosingTag(line.trimStart()).trimEnd() }
-            .dropWhile { it.isBlank() }
-            .dropLastWhile { it.isBlank() }
-            .joinToString("\n")
-        if (cleaned.length <= limit) return cleaned
-        // 边界刚好落在 `<\/` 中间的 `\` 时一并退格，避免截出孤立反斜杠
-        val cutLength = if (cleaned[limit - 1] == '\\' && cleaned.getOrNull(limit) == '/') {
-            limit - 1
-        } else {
-            limit
-        }
-        return cleaned.substring(0, cutLength).trimEnd()
-    }
-
+    /** 清洗多行块输入：标准化换行、逐行幂等转义闭合 XML 围栏标签 */
     private fun sanitizeBlock(raw: String): String =
         escapeClosingTag(raw).trim()
 
@@ -493,10 +523,8 @@ class PromptComposer(
         const val BG_FACTS_INTERVAL_ROUNDS = 10
         const val BG_PROFILE_INTERVAL_ROUNDS = 20
         const val MIN_SHARE_RESULTS = 8
-        const val REPLY_CANDIDATE_COUNT = 15
         const val PARTNER_PROFILE_MEMORY_LIMIT = 12
-        /** 每条图片摘要的存储上限（字符数），与 Room 层 CHAT_MEDIA_SUMMARY_LIMIT 的 require 同口径 */
-        const val IMAGE_SUMMARY_LIMIT = 2000
+        const val VISION_PARSE_USER_PROMPT = "请按要求还原并解读这张图片。"
         private const val PARTNER_SUPPLEMENT_LIMIT = 8
         /** 05_bg_profile 评估关系阶段时参考的共同记忆条数上限 */
         const val BG_PROFILE_MEMORY_LIMIT = 20
@@ -522,24 +550,6 @@ class PromptComposer(
             MemoryStatus.PLANNED to "计划中",
             MemoryStatus.OCCURRED to "已发生",
             null to "已发生"
-        )
-
-        val REPLY_TONE_LABELS: Map<String, String> = linkedMapOf(
-            "recommended" to "推荐",
-            "tones.bad_boy" to "推拉",
-            "tones.playful" to "逗趣",
-            "tones.warm" to "走心",
-            "tones.calm" to "高冷",
-            "social_moves.courtesy" to "礼貌",
-            "social_moves.share_self" to "分享",
-            "escalation.flirt" to "暧昧",
-            "escalation.invite" to "邀约",
-            "escalation.boundary" to "边界",
-            "escalation.pull_back" to "抽离",
-            "directions.follow" to "顺接",
-            "directions.expand" to "延展",
-            "directions.express" to "表达",
-            "directions.pivot" to "转场"
         )
 
         private val CLOSING_TAG_REGEX = Regex("""(?<!\\)((?:\\\\)*)</""")

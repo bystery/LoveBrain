@@ -1,8 +1,18 @@
 package com.lovebrain.app.feature.profile
 
+import com.lovebrain.app.model.CaptureRuntimeDiagnostics
+import com.lovebrain.app.model.PermissionSnapshot
 import com.lovebrain.app.model.ProfileCategory
 import com.lovebrain.app.model.ProfileDraft
 import com.lovebrain.app.model.UserProfile
+
+/** 「我的」页底部深层「开发者诊断」只读快照（绝不包含截屏正文或敏感内容）。 */
+data class ProfileDiagnosticsSnapshot(
+    val diagnostics: CaptureRuntimeDiagnostics = CaptureRuntimeDiagnostics(),
+    val permissions: PermissionSnapshot = PermissionSnapshot(),
+    val supportsScreenshotCapture: Boolean = true,
+    val sdkInt: Int = 0
+)
 
 /** 「我的」页面全部弹窗抽屉模式 */
 sealed interface ProfileSheetMode {
@@ -38,7 +48,9 @@ data class ProfileUiState(
     val saving: Boolean = false,
     val error: String? = null,
     /** 有未保存修改却要关抽屉：先叠一层「放弃修改？」确认，用户点了放弃才真关。 */
-    val confirmDiscard: Boolean = false
+    val confirmDiscard: Boolean = false,
+    /** 底部开发者诊断折叠区只读快照（默认收起，不影响主体视觉）。 */
+    val diagnostics: ProfileDiagnosticsSnapshot = ProfileDiagnosticsSnapshot()
 ) {
     val hasOpenModal: Boolean get() = sheet != ProfileSheetMode.Closed
 }
@@ -62,6 +74,8 @@ sealed interface ProfileIntent {
     data class ToggleChoice(val category: ProfileCategory, val groupKey: String, val option: String) : ProfileIntent
     data class AddCustomOption(val category: ProfileCategory, val groupKey: String, val option: String) : ProfileIntent
     data class SetCoverExpanded(val expanded: Boolean) : ProfileIntent
+    /** 刷新「我的」页底部开发者诊断只读快照。 */
+    data object RefreshDiagnostics : ProfileIntent
 }
 
 sealed interface ProfileEffect {

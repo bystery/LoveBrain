@@ -93,6 +93,7 @@ import com.lovebrain.app.feature.floating.FloatingUiState
 import com.lovebrain.app.feature.floating.roundAdvisorNote
 import com.lovebrain.app.feature.floating.roundMessages
 import com.lovebrain.app.model.CapturedMessage
+import com.lovebrain.app.model.MediaParseStatus
 import com.lovebrain.app.model.MessageRole
 import com.lovebrain.app.model.PersonSummary
 import com.lovebrain.app.model.UserProfile
@@ -112,12 +113,19 @@ internal const val MESSAGE_GENERATE_TAG = "floating_generate_reply"
 internal const val MESSAGE_STOP_TAG = "floating_stop_generation"
 internal const val MESSAGE_CONFIRM_NOTE_TAG = "floating_confirm_note"
 internal const val MESSAGE_SCREENSHOT_TAG = "floating_capture_screenshot"
+internal const val MESSAGE_UPLOAD_TAG = "floating_upload_image"
+internal const val MESSAGE_TOP_UPLOAD_TAG = "floating_top_upload_image"
 internal const val MESSAGE_CLEAR_NOTE_TAG = "floating_clear_note"
+internal const val MESSAGE_MEDIA_RETRY_TAG_PREFIX = "floating_message_media_retry_"
+internal const val MESSAGE_MEDIA_SUPPLEMENT_TAG_PREFIX = "floating_message_media_supplement_"
+internal const val MESSAGE_MEDIA_DELETE_TAG_PREFIX = "floating_message_media_delete_"
+internal const val MESSAGE_MEDIA_SUMMARY_INPUT_TAG_PREFIX = "floating_message_summary_input_"
+internal const val MESSAGE_MEDIA_SUMMARY_DONE_TAG_PREFIX = "floating_message_summary_done_"
 /** 消息屏根容器：有界高度下铺满，无界高度下仅铺宽 */
 internal const val MESSAGE_SCREEN_ROOT_TAG = "floating_messages_root"
 /** 消息屏底段：补充小字 / 供应商提示（可让位块）+ 三键操作行 */
 internal const val MESSAGE_FOOTER_TAG = "floating_messages_footer"
-/** 消息屏三键操作行《补充》《生成回复》《截屏》，恒完整贴底 */
+/** 消息屏三键操作行《补充》《生成回复/解析中…》《上传/截屏》，恒完整贴底 */
 internal const val MESSAGE_ACTIONS_TAG = "floating_messages_actions"
 
 internal enum class MessageCenterActionRole {
@@ -126,25 +134,36 @@ internal enum class MessageCenterActionRole {
     CONFIRM_NOTE
 }
 
+internal enum class MessageRightActionRole {
+    UPLOAD,
+    SCREENSHOT
+}
+
 internal data class MessageActionBarSpec(
     val supplementWeight: Float,
     val primaryWeight: Float,
-    val screenshotWeight: Float,
+    val rightWeight: Float,
     val supplementLabel: String,
     val primaryLabel: String,
     val primaryRole: MessageCenterActionRole,
     val primaryEmphasized: Boolean,
-    val screenshotLabel: String,
+    val rightLabel: String,
+    val rightRole: MessageRightActionRole,
+    val showTopUploadButton: Boolean,
     val actionsLocked: Boolean,
     val supplementEnabled: Boolean,
     val primaryEnabled: Boolean,
-    val screenshotEnabled: Boolean
+    val rightEnabled: Boolean,
+    val topUploadEnabled: Boolean
 )
 
 /**
  * 消息屏底部三键操作栏纯状态规格：
- * - 三键顺序恒为《补充》《生成回复/停止生成/确认补充》《截屏》，宽度比例严格 `1 : 2 : 1`；
- * - `capturingScreenshot` 期间整行禁用防连点；`generating` 期间禁用截屏与补充、保留停止生成。
+ * - 三键顺序恒为《补充》《生成回复/停止生成/确认补充/解析中…》《上传/截屏》，宽度比例严格 `1 : 2 : 1`；
+ * - 未开启截屏采集（`!screenshotCaptureEnabled`，默认）：右下角直达「上传」；
+ * - 已开启截屏采集（`screenshotCaptureEnabled`）：右下角为「截屏」，同时顶部输入行「+」旁提供轻量「上传图片」小按钮；
+ * - `pickingImage` 或 `capturingScreenshot` 期间整行锁死防连点；
+ * - `hasParsingMedia` 期间暂禁「生成回复」并显示「解析中…」，防止发空文本。
  */
 internal fun resolveMessageActionBarSpec(
     hasMessages: Boolean,
@@ -152,9 +171,13 @@ internal fun resolveMessageActionBarSpec(
     editingAdvisorNote: Boolean,
     generating: Boolean,
     capturingScreenshot: Boolean,
+    pickingImage: Boolean = false,
+    hasParsingMedia: Boolean = false,
+    screenshotCaptureEnabled: Boolean = true,
     providerReady: Boolean
 ): MessageActionBarSpec {
-    val actionsLocked = capturingScreenshot
+    val actionsLocked = capturingScreenshot || pickingImage
+    val busyMediaAction = capturingScreenshot || pickingImage
     val primaryRole = when {
         generating -> MessageCenterActionRole.STOP
         editingAdvisorNote -> MessageCenterActionRole.CONFIRM_NOTE
@@ -163,55 +186,70 @@ internal fun resolveMessageActionBarSpec(
     val primaryLabel = when (primaryRole) {
         MessageCenterActionRole.STOP -> "停止生成"
         MessageCenterActionRole.CONFIRM_NOTE -> "确认补充"
-        MessageCenterActionRole.GENERATE -> "生成回复"
+        MessageCenterActionRole.GENERATE -> if (hasParsingMedia) "解析中…" else "生成回复"
     }
     val supplementLabel = when {
         editingAdvisorNote -> "退出补充"
         hasNote -> "改补充"
         else -> "补充"
     }
+    val rightRole = if (screenshotCaptureEnabled) {
+        MessageRightActionRole.SCREENSHOT
+    } else {
+        MessageRightActionRole.UPLOAD
+    }
+    val rightLabel = when (rightRole) {
+        MessageRightActionRole.SCREENSHOT -> "截屏"
+        MessageRightActionRole.UPLOAD -> "上传"
+    }
     val supplementEnabled = !actionsLocked && !generating
     val primaryEnabled = when (primaryRole) {
-        MessageCenterActionRole.STOP -> !capturingScreenshot
+        MessageCenterActionRole.STOP -> !busyMediaAction
         MessageCenterActionRole.CONFIRM_NOTE -> !actionsLocked
-        MessageCenterActionRole.GENERATE -> !actionsLocked && providerReady && hasMessages
+        MessageCenterActionRole.GENERATE -> !actionsLocked && !hasParsingMedia && providerReady && hasMessages
     }
     val primaryEmphasized = when (primaryRole) {
         MessageCenterActionRole.STOP -> true
         MessageCenterActionRole.CONFIRM_NOTE -> true
-        MessageCenterActionRole.GENERATE -> hasMessages
+        MessageCenterActionRole.GENERATE -> hasMessages && !hasParsingMedia
     }
     return MessageActionBarSpec(
         supplementWeight = 1f,
         primaryWeight = 2f,
-        screenshotWeight = 1f,
+        rightWeight = 1f,
         supplementLabel = supplementLabel,
         primaryLabel = primaryLabel,
         primaryRole = primaryRole,
         primaryEmphasized = primaryEmphasized,
-        screenshotLabel = "截屏",
+        rightLabel = rightLabel,
+        rightRole = rightRole,
+        showTopUploadButton = screenshotCaptureEnabled,
         actionsLocked = actionsLocked,
         supplementEnabled = supplementEnabled,
         primaryEnabled = primaryEnabled,
-        screenshotEnabled = !actionsLocked && !generating
+        rightEnabled = !actionsLocked && !generating,
+        topUploadEnabled = !actionsLocked && !generating
     )
 }
 
 internal const val MESSAGE_MEDIA_SUMMARY_TAG_PREFIX = "floating_message_summary_"
 private const val SCREENSHOT_PLACEHOLDER_TEXT = "[图片]"
-private const val MESSAGE_MEDIA_SUMMARY_MAX_LINES = 6
+internal const val MESSAGE_MEDIA_SUMMARY_COLLAPSED_MAX_LINES = 3
 private val MessageBubbleScreenshotMaxSize = 160.dp
 
 internal data class MessageBubbleContentSpec(
     val mediaKey: String?,
     val text: String,
-    val summary: String?
+    val summary: String?,
+    val parseStatus: MediaParseStatus,
+    val parseError: String?
 )
 
 /**
  * 解析单条消息气泡的渲染载荷：
- * - 兼容纯文本、纯截屏图片与图文混合消息，并归一化空摘要（完整保留多行 `\n` 对话结构）；
- * - 带图消息若文本为空或仅为占位符 `[图片]`，不输出冗余占位文字（仅在用户手打文字或存在 `mediaSummary` 时展示文字）。
+ * - 兼容纯文本、纯图片与图文混合消息，并归一化空摘要（完整保留多行 `\n` 对话结构）；
+ * - 带图消息若文本为空或仅为占位符 `[图片]`，不输出冗余占位文字（仅在用户手打文字或存在 `mediaSummary` 时展示文字）；
+ * - 带图消息若存在非空 `mediaSummary`，无论当前处于 `READY` 还是 `FAILED` 均保留摘要展示。
  */
 internal fun resolveMessageBubbleContent(message: CapturedMessage): MessageBubbleContentSpec {
     val mediaKey = message.mediaKey?.trim()?.takeIf { it.isNotEmpty() }
@@ -226,34 +264,69 @@ internal fun resolveMessageBubbleContent(message: CapturedMessage): MessageBubbl
     } else {
         rawText
     }
+    val parseError = message.mediaParseError?.trim()?.takeIf { it.isNotEmpty() }
     return MessageBubbleContentSpec(
         mediaKey = mediaKey,
         text = visibleText,
-        summary = summary
+        summary = summary,
+        parseStatus = message.mediaParseStatus,
+        parseError = parseError
     )
 }
 
-/** 截屏卡片缩略图下方的紧凑多行描述上限（行数与字数），超出时省略并引导点缩略图看灯箱全文。 */
-internal data class MessageMediaSummaryPreview(
-    val text: String,
-    val overflowed: Boolean
+/** 缩略图下方自动看图解析区的 4 种渲染态（纯函数，UI 与单测共用）。 */
+internal enum class MessageMediaParseUiMode {
+    PARSING,
+    READY,
+    FAILED,
+    NONE
+}
+
+internal data class MessageMediaParseUiSpec(
+    val mode: MessageMediaParseUiMode,
+    val summary: String?,
+    val errorText: String?,
+    val canRetry: Boolean,
+    val canDelete: Boolean
 )
 
-internal fun resolveMessageMediaSummaryPreview(
-    summary: String,
-    maxLines: Int = MESSAGE_MEDIA_SUMMARY_MAX_LINES,
-    maxChars: Int = MESSAGE_MEDIA_SUMMARY_MAX_CHARS
-): MessageMediaSummaryPreview {
-    val lines = summary.split('\n')
-    val truncatedText = if (summary.length > maxChars) summary.take(maxChars) else summary
-    val overflowed = lines.size > maxLines || truncatedText.length < summary.length
-    return MessageMediaSummaryPreview(
-        text = truncatedText,
-        overflowed = overflowed
+/**
+ * 解析带图消息缩略图下方的看图解析区状态：
+ * - [MediaParseStatus.PARSING]：展示轻量看图 loading；
+ * - [MediaParseStatus.READY]（或任意态下 `mediaSummary` 非空）：展示默认折叠 3 行可展开编辑的解析文本；
+ * - [MediaParseStatus.FAILED]（且无摘要）：展示错误原因 + 重试 / 补字 / 删除；
+ * - [MediaParseStatus.NONE]：兼容旧历史无解析态图片，不额外占位。
+ */
+internal fun resolveMessageMediaParseUi(
+    content: MessageBubbleContentSpec,
+    actionsEnabled: Boolean
+): MessageMediaParseUiSpec {
+    if (content.mediaKey == null) {
+        return MessageMediaParseUiSpec(
+            mode = MessageMediaParseUiMode.NONE,
+            summary = content.summary,
+            errorText = null,
+            canRetry = false,
+            canDelete = false
+        )
+    }
+    val mode = when {
+        content.parseStatus == MediaParseStatus.PARSING -> MessageMediaParseUiMode.PARSING
+        content.parseStatus == MediaParseStatus.READY || content.summary != null -> MessageMediaParseUiMode.READY
+        content.parseStatus == MediaParseStatus.FAILED -> MessageMediaParseUiMode.FAILED
+        else -> MessageMediaParseUiMode.NONE
+    }
+    val defaultError = "看图解析失败，可重试或手动补字"
+    return MessageMediaParseUiSpec(
+        mode = mode,
+        summary = content.summary,
+        errorText = if (mode == MessageMediaParseUiMode.FAILED) (content.parseError ?: defaultError) else null,
+        canRetry = mode == MessageMediaParseUiMode.FAILED && actionsEnabled,
+        canDelete = mode == MessageMediaParseUiMode.FAILED && actionsEnabled
     )
 }
 
-private const val MESSAGE_MEDIA_SUMMARY_MAX_CHARS = 120
+internal const val MESSAGE_MEDIA_SUMMARY_COLLAPSED_MAX_LINES = 3
 private val MediaDialogueSpeakerPrefix = Regex("^(对方|我)([：:])")
 
 /** 顶部输入与底部动作区按内容测量，消息列表按内容撑开，超出窗口上限才内部滚动。 */
@@ -266,7 +339,8 @@ internal fun FloatingMessagesScreen(
     onOpenAppPage: () -> Unit,
     onReleaseInput: () -> Unit = {},
     onPreviewMediaChange: ((String?) -> Unit)? = null,
-    onCaptureScreenshot: () -> Unit = {}
+    onCaptureScreenshot: () -> Unit = {},
+    onUploadImage: () -> Unit = {}
 ) {
     // 使用共享契约扩展属性兼容 Editing 与 Results（从回复页滑回消息页时完整保留列表与补充）
     val messages = state.round.roundMessages
@@ -339,7 +413,9 @@ internal fun FloatingMessagesScreen(
     var edgeSpeedPx by remember { mutableFloatStateOf(0f) }
     var pendingSwapFrom by remember { mutableIntStateOf(-1) }
     val currentMessages by rememberUpdatedState(messages)
-    val canReorder by rememberUpdatedState(!state.generating && !state.capturingScreenshot)
+    val hasParsingMedia = messages.any { it.mediaParseStatus == MediaParseStatus.PARSING }
+    val actionsLocked = state.generating || state.capturingScreenshot || state.pickingImage
+    val canReorder by rememberUpdatedState(!actionsLocked)
     val edgeZonePx = MessageDrag.EDGE_ZONE_DP * density
 
     val endDrag = {
@@ -425,8 +501,6 @@ internal fun FloatingMessagesScreen(
         enteringEnabled = true
     }
 
-    val actionsLocked = state.generating || state.capturingScreenshot
-
     // 宿主契约：真实悬浮窗下本屏被挂载在精确固定高度的容器内（hasBoundedHeight == true）；
     // 部分独立单测里处于无界高度（hasBoundedHeight == false）。
     //
@@ -475,7 +549,7 @@ internal fun FloatingMessagesScreen(
                 if (editingNote) {
                     AdvisorNoteComposer(state, inputEvents, onIntent)
                 } else {
-                    MessageInputRow(state, inputEvents, onIntent)
+                    MessageInputRow(state, inputEvents, onIntent, onUploadImage)
                 }
             }
 
@@ -536,7 +610,11 @@ internal fun FloatingMessagesScreen(
                     if (messages.isEmpty()) {
                         item {
                             Text(
-                                "暂无消息，在上方输入或点击截屏添加",
+                                if (state.screenshotCaptureEnabled) {
+                                    "暂无消息，在上方输入、上传图片或点击截屏添加"
+                                } else {
+                                    "暂无消息，在上方输入或点击「上传」添加聊天截图"
+                                },
                                 Modifier
                                     .fillMaxWidth()
                                     .padding(horizontal = 6.dp, vertical = 4.dp),
@@ -568,7 +646,9 @@ internal fun FloatingMessagesScreen(
                             isDragged = isDragged,
                             draggedOffsetY = { dragOffsetY },
                             playEnter = shouldPlayEnter,
+                            inputEvents = inputEvents,
                             onIntent = onIntent,
+                            onReleaseInput = onReleaseInput,
                             onPreviewMedia = { key ->
                                 onReleaseInput()
                                 onPreviewMediaChange?.invoke(key)
@@ -581,7 +661,7 @@ internal fun FloatingMessagesScreen(
 
             // ── 底段：固定段（非 weight，第一遍先测，恒完整） ──
             // 补充小字 / 供应商提示都是动态高度块，收进底段的可让位块里让路，
-            // 三键操作行《补充》《生成回复》《截屏》永远完整贴底、绝不被底边裁切。
+            // 三键操作行《补充》《生成回复》《上传/截屏》永远完整贴底、绝不被底边裁切。
             Column(
                 Modifier
                     .fillMaxWidth()
@@ -626,8 +706,10 @@ internal fun FloatingMessagesScreen(
                     state = state,
                     hasMessages = messages.isNotEmpty(),
                     hasNote = note.isNotBlank(),
+                    hasParsingMedia = hasParsingMedia,
                     onIntent = onIntent,
-                    onCaptureScreenshot = onCaptureScreenshot
+                    onCaptureScreenshot = onCaptureScreenshot,
+                    onUploadImage = onUploadImage
                 )
             }
         }
@@ -648,10 +730,11 @@ internal fun messagesFooterHasYieldingBlock(
 ): Boolean = noteVisible || providerMissingVisible
 
 /**
- * 底部严格 `1 : 2 : 1` 三键紧凑贴底操作栏《补充》《生成回复》《截屏》。
+ * 底部严格 `1 : 2 : 1` 三键紧凑贴底操作栏《补充》《生成回复/解析中…》《上传/截屏》。
  *
- * 左侧次级按钮为「补充 / 退出补充 / 改补充」，中间主按钮互斥复用「生成回复 / 停止生成 / 确认补充」，
- * 右侧按钮为「截屏」；截屏进行中（`state.capturingScreenshot`）三键全部禁用防连点，不抢宿主焦点。
+ * 左侧次级按钮为「补充 / 退出补充 / 改补充」，中间主按钮互斥复用「生成回复 / 解析中… / 停止生成 / 确认补充」，
+ * 右侧按钮在默认未开启截屏采集时直达「上传」，已开启截屏采集时为「截屏」（顶部输入行旁提供轻量相册上传按钮）；
+ * 选图进行中（`state.pickingImage`）或截屏中（`state.capturingScreenshot`）三键全部禁用防连点，不抢宿主焦点。
  * 供应商未就绪提示已上提到消息屏底段的可让位块，这里只保留恒完整的三键行。
  */
 @Composable
@@ -659,8 +742,10 @@ private fun MessageActionBar(
     state: FloatingUiState,
     hasMessages: Boolean,
     hasNote: Boolean,
+    hasParsingMedia: Boolean,
     onIntent: (FloatingIntent) -> Unit,
-    onCaptureScreenshot: () -> Unit
+    onCaptureScreenshot: () -> Unit,
+    onUploadImage: () -> Unit
 ) {
     val hapticView = LocalView.current
     val spec = resolveMessageActionBarSpec(
@@ -669,6 +754,9 @@ private fun MessageActionBar(
         editingAdvisorNote = state.editingAdvisorNote,
         generating = state.generating,
         capturingScreenshot = state.capturingScreenshot,
+        pickingImage = state.pickingImage,
+        hasParsingMedia = hasParsingMedia,
+        screenshotCaptureEnabled = state.screenshotCaptureEnabled,
         providerReady = state.providerReady
     )
     val primaryTag = when (spec.primaryRole) {
@@ -752,21 +840,32 @@ private fun MessageActionBar(
                 )
             }
         }
+        val rightTag = when (spec.rightRole) {
+            MessageRightActionRole.SCREENSHOT -> MESSAGE_SCREENSHOT_TAG
+            MessageRightActionRole.UPLOAD -> MESSAGE_UPLOAD_TAG
+        }
+        val rightIcon = when (spec.rightRole) {
+            MessageRightActionRole.SCREENSHOT -> LbIcons.Screenshot
+            MessageRightActionRole.UPLOAD -> LbIcons.Image
+        }
         PanelAction(
-            spec.screenshotLabel,
+            spec.rightLabel,
             onClick = {
-                if (spec.screenshotEnabled) {
+                if (spec.rightEnabled) {
                     LoveBrainHaptics.threshold(hapticView)
-                    onCaptureScreenshot()
+                    when (spec.rightRole) {
+                        MessageRightActionRole.SCREENSHOT -> onCaptureScreenshot()
+                        MessageRightActionRole.UPLOAD -> onUploadImage()
+                    }
                 }
             },
             modifier = Modifier
-                .weight(spec.screenshotWeight)
-                .testTag(MESSAGE_SCREENSHOT_TAG),
+                .weight(spec.rightWeight)
+                .testTag(rightTag),
             primary = false,
             outlined = true,
             fillWidth = true,
-            enabled = spec.screenshotEnabled,
+            enabled = spec.rightEnabled,
             height = 34.dp,
             horizontalPadding = 6.dp
         ) { textColor ->
@@ -775,13 +874,13 @@ private fun MessageActionBar(
                 verticalAlignment = Alignment.CenterVertically
             ) {
                 Icon(
-                    imageVector = LbIcons.Screenshot,
+                    imageVector = rightIcon,
                     contentDescription = null,
                     modifier = Modifier.size(13.dp),
                     tint = textColor
                 )
                 Text(
-                    spec.screenshotLabel,
+                    spec.rightLabel,
                     style = PanelLabel,
                     color = textColor,
                     maxLines = 1,
@@ -893,32 +992,59 @@ private fun RemovalUndoRow(onIntent: (FloatingIntent) -> Unit) {
 }
 
 /**
- * 顶部消息输入行：直接复用 [PanelComposer]（左侧自适应多行输入框 + 右侧外部 34dp 主色 `+` 按钮），
- * 与图三像素级统一，回车换行、点 `+` 提交。
+ * 顶部消息输入行：直接复用 [PanelComposer]（左侧自适应多行输入框 + 右侧外部 34dp 主色 `+` 按钮）；
+ * 已开启截屏采集时在「+」按钮旁额外展示极轻量相册小图标按钮，点击直达相册上传图片。
  */
 @Composable
 private fun MessageInputRow(
     state: FloatingUiState,
     inputEvents: PanelInputEvents,
-    onIntent: (FloatingIntent) -> Unit
+    onIntent: (FloatingIntent) -> Unit,
+    onUploadImage: () -> Unit
 ) {
-    PanelComposer(
-        inputId = "panel_input",
-        value = state.inputDraft,
-        placeholder = "粘贴或输入聊天消息…",
-        inputEvents = inputEvents,
-        onChange = { onIntent(FloatingIntent.UpdateInputDraft(it)) },
-        actionLabel = "添加消息",
-        onAction = { onIntent(FloatingIntent.AddManualMessage()) },
-        enabled = !state.generating && !state.capturingScreenshot,
-        actionEnabled = !state.generating && !state.capturingScreenshot,
-        supplement = false,
-        actionIcon = LbIcons.FloatingPlus,
-        actionPrimary = true,
-        actionEmphasized = !state.generating && !state.capturingScreenshot && state.inputDraft.isNotBlank(),
-        onImeDone = null,
-        maxLines = 3
-    )
+    val inputEnabled = !state.generating && !state.capturingScreenshot && !state.pickingImage
+    Row(
+        modifier = Modifier.fillMaxWidth(),
+        horizontalArrangement = Arrangement.spacedBy(7.dp),
+        verticalAlignment = Alignment.Bottom
+    ) {
+        PanelComposer(
+            inputId = "panel_input",
+            value = state.inputDraft,
+            placeholder = "粘贴或输入聊天消息…",
+            inputEvents = inputEvents,
+            onChange = { onIntent(FloatingIntent.UpdateInputDraft(it)) },
+            actionLabel = "添加消息",
+            onAction = { onIntent(FloatingIntent.AddManualMessage()) },
+            modifier = Modifier.weight(1f),
+            enabled = inputEnabled,
+            actionEnabled = inputEnabled,
+            supplement = false,
+            actionIcon = LbIcons.FloatingPlus,
+            actionPrimary = true,
+            actionEmphasized = inputEnabled && state.inputDraft.isNotBlank(),
+            onImeDone = null,
+            maxLines = 3
+        )
+        if (state.screenshotCaptureEnabled) {
+            PanelIconButton(
+                icon = LbIcons.Image,
+                label = "上传图片",
+                onClick = {
+                    if (inputEnabled) {
+                        onUploadImage()
+                    }
+                },
+                modifier = Modifier.testTag(MESSAGE_TOP_UPLOAD_TAG),
+                size = PANEL_FIELD_HEIGHT,
+                radius = 10.dp,
+                glyph = 17.dp,
+                enabled = inputEnabled,
+                filled = false,
+                tint = LoveBrainTheme.colors.accentDeep
+            )
+        }
+    }
 }
 
 /**
@@ -934,6 +1060,7 @@ private fun AdvisorNoteComposer(
     val palette = LoveBrainTheme.colors
     val clearInteraction = remember { MutableInteractionSource() }
     val clearScale by panelPressScale(clearInteraction)
+    val noteEnabled = !state.generating && !state.capturingScreenshot && !state.pickingImage
     PanelField(
         inputId = "advisor_note",
         value = state.advisorNoteDraft,
@@ -941,7 +1068,7 @@ private fun AdvisorNoteComposer(
         inputEvents = inputEvents,
         onChange = { onIntent(FloatingIntent.UpdateAdvisorNoteDraft(it)) },
         modifier = Modifier.fillMaxWidth(),
-        enabled = !state.generating && !state.capturingScreenshot,
+        enabled = noteEnabled,
         maxLines = 3,
         supplement = false,
         onImeDone = null,
@@ -964,7 +1091,7 @@ private fun AdvisorNoteComposer(
                         .size(24.dp)
                         .clip(CircleShape)
                         .clickable(
-                            enabled = !state.generating && !state.capturingScreenshot,
+                            enabled = noteEnabled,
                             interactionSource = clearInteraction,
                             indication = null,
                             role = Role.Button,
@@ -993,9 +1120,9 @@ private fun AdvisorNoteComposer(
 }
 
 /**
- * 单条消息气泡：支持纯文本、带 `mediaKey` 的截屏图片与图文混合展示；
+ * 单条消息气泡：支持纯文本、带 `mediaKey` 的图片与图文混合展示；
  * 保留点击头像切换归属、水平轻滑（切归属 / 删除）与长按竖向拖拽重排。
- * 长按重排进行中（`isDragged` 或 `!enabled`）禁用水平轻滑，两套手势互不干扰。
+ * 长按重排进行中（`isDragged` 或 `!enabled`）或内联编辑看图摘要时禁用水平轻滑，手势互不干扰。
  */
 @Composable
 private fun MessageBubble(
@@ -1009,7 +1136,9 @@ private fun MessageBubble(
     isDragged: Boolean,
     draggedOffsetY: () -> Float,
     playEnter: Boolean,
+    inputEvents: PanelInputEvents,
     onIntent: (FloatingIntent) -> Unit,
+    onReleaseInput: () -> Unit,
     onPreviewMedia: (mediaKey: String) -> Unit,
     modifier: Modifier = Modifier
 ) {
@@ -1040,7 +1169,8 @@ private fun MessageBubble(
         }
     }
 
-    val swipeEnabled = enabled && !isDragged
+    var editingSummary by remember(message.id) { mutableStateOf(false) }
+    val swipeEnabled = enabled && !isDragged && !editingSummary
     val swipeThresholdPx = with(density) { MessageSwipe.THRESHOLD_DP.dp.toPx() }
     val swipeMaxOffsetPx = with(density) { MessageSwipe.MAX_DRAG_DP.dp.toPx() }
     val latestSwipeEnabled by rememberUpdatedState(swipeEnabled)
@@ -1120,11 +1250,15 @@ private fun MessageBubble(
             imageMaxWidth = imageMaxWidth,
             imageMaxHeight = imageMaxHeight,
             enabled = enabled,
+            editingSummary = editingSummary,
+            onEditingSummaryChange = { editingSummary = it },
+            inputEvents = inputEvents,
             shape = shape,
             bubbleColor = bubbleColor,
             bubbleBorder = bubbleBorder,
             bubbleInk = bubbleInk,
             onIntent = onIntent,
+            onReleaseInput = onReleaseInput,
             onPreviewMedia = onPreviewMedia,
             rowModifier = rowModifier
         )
@@ -1141,17 +1275,33 @@ private fun MessageBubbleRowContent(
     imageMaxWidth: Dp,
     imageMaxHeight: Dp,
     enabled: Boolean,
+    editingSummary: Boolean,
+    onEditingSummaryChange: (Boolean) -> Unit,
+    inputEvents: PanelInputEvents,
     shape: RoundedCornerShape,
     bubbleColor: Color,
     bubbleBorder: Color,
     bubbleInk: Color,
     onIntent: (FloatingIntent) -> Unit,
+    onReleaseInput: () -> Unit,
     onPreviewMedia: (mediaKey: String) -> Unit,
     rowModifier: Modifier
 ) {
     val hapticView = LocalView.current
     val content = resolveMessageBubbleContent(message)
     val mediaKey = content.mediaKey
+    val parseSpec = resolveMessageMediaParseUi(content = content, actionsEnabled = enabled)
+    val showSummaryEditor = editingSummary &&
+        enabled &&
+        parseSpec.mode != MessageMediaParseUiMode.PARSING &&
+        (parseSpec.mode == MessageMediaParseUiMode.READY || parseSpec.mode == MessageMediaParseUiMode.FAILED)
+
+    var summaryDraft by remember(message.id) { mutableStateOf(content.summary.orEmpty()) }
+    var lastSyncedSummary by remember(message.id) { mutableStateOf(content.summary.orEmpty()) }
+    if (!showSummaryEditor && content.summary.orEmpty() != lastSyncedSummary) {
+        lastSyncedSummary = content.summary.orEmpty()
+        summaryDraft = content.summary.orEmpty()
+    }
 
     // 对方的行是 [头像][气泡]，我方的行是 [气泡][我的头像]；无裸露删除图标，靠左右滑或点头像操作。
     Row(
@@ -1205,18 +1355,121 @@ private fun MessageBubbleRowContent(
                     color = bubbleInk
                 )
             }
-            if (content.summary != null) {
-                MessageMediaSummaryBlock(
-                    summary = content.summary,
-                    ink = bubbleInk,
-                    onTapThumbnail = mediaKey?.takeIf { enabled }?.let { key ->
-                        {
-                            LoveBrainHaptics.threshold(hapticView)
-                            onPreviewMedia(key)
+            if (mediaKey != null) {
+                when (parseSpec.mode) {
+                    MessageMediaParseUiMode.PARSING -> {
+                        MessageMediaParsingBlock(
+                            ink = bubbleInk,
+                            modifier = Modifier.testTag(MESSAGE_MEDIA_SUMMARY_TAG_PREFIX + message.id)
+                        )
+                    }
+                    MessageMediaParseUiMode.READY -> {
+                        val summaryText = parseSpec.summary.orEmpty()
+                        if (showSummaryEditor) {
+                            MessageMediaSummaryEditor(
+                                messageId = message.id,
+                                draft = summaryDraft,
+                                placeholder = "输入或修改图片中的对话内容…",
+                                primaryLabel = if (summaryDraft.trim().isNotEmpty() && summaryDraft.trim() != content.summary) {
+                                    "完成"
+                                } else {
+                                    "收起"
+                                },
+                                primaryEnabled = true,
+                                showCancel = false,
+                                inputEvents = inputEvents,
+                                onDraftChange = { summaryDraft = it },
+                                onCommit = {
+                                    val trimmed = summaryDraft.trim()
+                                    if (trimmed.isNotEmpty() && trimmed != content.summary) {
+                                        onIntent(FloatingIntent.UpdateMessageMediaSummary(message.id, trimmed))
+                                        lastSyncedSummary = trimmed
+                                    }
+                                    onEditingSummaryChange(false)
+                                    onReleaseInput()
+                                },
+                                onCancel = {
+                                    summaryDraft = content.summary.orEmpty()
+                                    onEditingSummaryChange(false)
+                                    onReleaseInput()
+                                },
+                                modifier = Modifier.testTag(MESSAGE_MEDIA_SUMMARY_TAG_PREFIX + message.id)
+                            )
+                        } else if (summaryText.isNotEmpty()) {
+                            MessageMediaSummaryBlock(
+                                summary = summaryText,
+                                ink = bubbleInk,
+                                actionsEnabled = enabled,
+                                onExpandEdit = {
+                                    summaryDraft = summaryText
+                                    lastSyncedSummary = summaryText
+                                    onEditingSummaryChange(true)
+                                },
+                                modifier = Modifier.testTag(MESSAGE_MEDIA_SUMMARY_TAG_PREFIX + message.id)
+                            )
                         }
-                    },
-                    modifier = Modifier.testTag(MESSAGE_MEDIA_SUMMARY_TAG_PREFIX + message.id)
-                )
+                    }
+                    MessageMediaParseUiMode.FAILED -> {
+                        if (showSummaryEditor) {
+                            MessageMediaSummaryEditor(
+                                messageId = message.id,
+                                draft = summaryDraft,
+                                placeholder = "手动补充图片里的关键对话…",
+                                primaryLabel = "保存",
+                                primaryEnabled = summaryDraft.isNotBlank(),
+                                showCancel = true,
+                                inputEvents = inputEvents,
+                                onDraftChange = { summaryDraft = it },
+                                onCommit = {
+                                    val trimmed = summaryDraft.trim()
+                                    if (trimmed.isNotEmpty()) {
+                                        onIntent(FloatingIntent.UpdateMessageMediaSummary(message.id, trimmed))
+                                        lastSyncedSummary = trimmed
+                                        onEditingSummaryChange(false)
+                                        onReleaseInput()
+                                    }
+                                },
+                                onCancel = {
+                                    summaryDraft = content.summary.orEmpty()
+                                    onEditingSummaryChange(false)
+                                    onReleaseInput()
+                                },
+                                modifier = Modifier.testTag(MESSAGE_MEDIA_SUMMARY_TAG_PREFIX + message.id)
+                            )
+                        } else {
+                            MessageMediaParseFailedBlock(
+                                messageId = message.id,
+                                errorText = parseSpec.errorText.orEmpty(),
+                                actionsEnabled = enabled,
+                                canRetry = parseSpec.canRetry,
+                                canDelete = parseSpec.canDelete,
+                                onRetry = { onIntent(FloatingIntent.RetryVisionParse(message.id)) },
+                                onSupplement = {
+                                    summaryDraft = content.summary.orEmpty()
+                                    lastSyncedSummary = content.summary.orEmpty()
+                                    onEditingSummaryChange(true)
+                                },
+                                onDelete = { onIntent(FloatingIntent.RemoveMessage(message.id)) },
+                                modifier = Modifier.testTag(MESSAGE_MEDIA_SUMMARY_TAG_PREFIX + message.id)
+                            )
+                        }
+                    }
+                    MessageMediaParseUiMode.NONE -> {
+                        if (content.summary != null) {
+                            MessageMediaSummaryBlock(
+                                summary = content.summary,
+                                ink = bubbleInk,
+                                actionsEnabled = enabled,
+                                onExpandEdit = {
+                                    summaryDraft = content.summary
+                                    lastSyncedSummary = content.summary
+                                    onEditingSummaryChange(true)
+                                },
+                                modifier = Modifier.testTag(MESSAGE_MEDIA_SUMMARY_TAG_PREFIX + message.id)
+                            )
+                        }
+                    }
+                }
             }
         }
         if (mine) {
@@ -1232,70 +1485,255 @@ private fun MessageBubbleRowContent(
     }
 }
 
+/** 缩略图下方看图解析进行中的轻量 loading 提示。 */
+@Composable
+private fun MessageMediaParsingBlock(
+    ink: Color,
+    modifier: Modifier = Modifier
+) {
+    val palette = LoveBrainTheme.colors
+    Row(
+        modifier = modifier
+            .fillMaxWidth()
+            .padding(vertical = 1.dp),
+        verticalAlignment = Alignment.CenterVertically,
+        horizontalArrangement = Arrangement.spacedBy(6.dp)
+    ) {
+        PanelThinkingDots(
+            color = palette.accent,
+            dotSize = 4.dp,
+            spacing = 3.dp
+        )
+        Text(
+            text = "正在看图解析…",
+            style = PanelMicro,
+            color = ink.copy(alpha = 0.78f),
+            maxLines = 1,
+            overflow = TextOverflow.Ellipsis
+        )
+    }
+}
+
+/** 看图解析失败提示与三联紧凑操作：重试 / 补字（原地展开内联编辑）/ 删除。 */
+@Composable
+private fun MessageMediaParseFailedBlock(
+    messageId: String,
+    errorText: String,
+    actionsEnabled: Boolean,
+    canRetry: Boolean,
+    canDelete: Boolean,
+    onRetry: () -> Unit,
+    onSupplement: () -> Unit,
+    onDelete: () -> Unit,
+    modifier: Modifier = Modifier
+) {
+    val palette = LoveBrainTheme.colors
+    Column(
+        modifier = modifier.fillMaxWidth(),
+        verticalArrangement = Arrangement.spacedBy(4.dp)
+    ) {
+        Row(
+            verticalAlignment = Alignment.Top,
+            horizontalArrangement = Arrangement.spacedBy(4.dp)
+        ) {
+            Icon(
+                imageVector = LbIcons.Info,
+                contentDescription = null,
+                modifier = Modifier.padding(top = 1.dp).size(12.dp),
+                tint = palette.error
+            )
+            Text(
+                text = errorText,
+                style = PanelMicro.copy(lineHeight = 14.sp),
+                color = palette.error,
+                maxLines = 2,
+                overflow = TextOverflow.Ellipsis
+            )
+        }
+        Row(
+            modifier = Modifier.fillMaxWidth(),
+            horizontalArrangement = Arrangement.spacedBy(4.dp),
+            verticalAlignment = Alignment.CenterVertically
+        ) {
+            PanelAction(
+                label = "重试",
+                onClick = onRetry,
+                modifier = Modifier
+                    .weight(1f)
+                    .testTag(MESSAGE_MEDIA_RETRY_TAG_PREFIX + messageId),
+                primary = true,
+                enabled = canRetry,
+                height = 22.dp,
+                shape = RoundedCornerShape(6.dp),
+                horizontalPadding = 4.dp,
+                fillWidth = true
+            )
+            PanelAction(
+                label = "补字",
+                onClick = onSupplement,
+                modifier = Modifier
+                    .weight(1f)
+                    .testTag(MESSAGE_MEDIA_SUPPLEMENT_TAG_PREFIX + messageId),
+                primary = false,
+                enabled = actionsEnabled,
+                height = 22.dp,
+                shape = RoundedCornerShape(6.dp),
+                horizontalPadding = 4.dp,
+                fillWidth = true
+            )
+            PanelAction(
+                label = "删除",
+                onClick = onDelete,
+                modifier = Modifier
+                    .weight(1f)
+                    .testTag(MESSAGE_MEDIA_DELETE_TAG_PREFIX + messageId),
+                primary = false,
+                enabled = canDelete,
+                height = 22.dp,
+                shape = RoundedCornerShape(6.dp),
+                horizontalPadding = 4.dp,
+                fillWidth = true
+            )
+        }
+    }
+}
+
+/** 缩略图下方内联看图解析编辑框：复用 [PanelField] 与 [PanelInputEvents] 走悬浮窗安全焦点通道。 */
+@Composable
+private fun MessageMediaSummaryEditor(
+    messageId: String,
+    draft: String,
+    placeholder: String,
+    primaryLabel: String,
+    primaryEnabled: Boolean,
+    showCancel: Boolean,
+    inputEvents: PanelInputEvents,
+    onDraftChange: (String) -> Unit,
+    onCommit: () -> Unit,
+    onCancel: () -> Unit,
+    modifier: Modifier = Modifier
+) {
+    Column(
+        modifier = modifier.fillMaxWidth(),
+        verticalArrangement = Arrangement.spacedBy(4.dp)
+    ) {
+        PanelField(
+            inputId = MESSAGE_MEDIA_SUMMARY_INPUT_TAG_PREFIX + messageId,
+            value = draft,
+            placeholder = placeholder,
+            inputEvents = inputEvents,
+            onChange = onDraftChange,
+            modifier = Modifier
+                .fillMaxWidth()
+                .testTag(MESSAGE_MEDIA_SUMMARY_INPUT_TAG_PREFIX + messageId),
+            enabled = true,
+            maxLines = 4,
+            supplement = false,
+            onImeDone = null
+        )
+        Row(
+            modifier = Modifier.fillMaxWidth(),
+            horizontalArrangement = Arrangement.spacedBy(4.dp, Alignment.End),
+            verticalAlignment = Alignment.CenterVertically
+        ) {
+            if (showCancel) {
+                PanelAction(
+                    label = "取消",
+                    onClick = onCancel,
+                    primary = false,
+                    height = 22.dp,
+                    shape = RoundedCornerShape(6.dp),
+                    horizontalPadding = 7.dp
+                )
+            }
+            PanelAction(
+                label = primaryLabel,
+                onClick = onCommit,
+                modifier = Modifier.testTag(MESSAGE_MEDIA_SUMMARY_DONE_TAG_PREFIX + messageId),
+                primary = primaryLabel != "收起",
+                enabled = primaryEnabled,
+                height = 22.dp,
+                shape = RoundedCornerShape(6.dp),
+                horizontalPadding = 7.dp
+            )
+        }
+    }
+}
+
+private fun buildHighlightedSummaryText(
+    text: String,
+    speakerColor: Color,
+    bodyColor: Color
+) = buildAnnotatedString {
+    val lines = text.split('\n')
+    lines.forEachIndexed { index, line ->
+        if (index > 0) append('\n')
+        val match = MediaDialogueSpeakerPrefix.find(line)
+        if (match != null) {
+            val prefixEnd = match.range.last + 1
+            withStyle(SpanStyle(color = speakerColor, fontWeight = FontWeight.SemiBold)) {
+                append(line.substring(0, prefixEnd))
+            }
+            append(line.substring(prefixEnd))
+        } else {
+            append(line)
+        }
+    }
+}
+
 /**
- * 截屏缩略图下方的紧凑多行对话描述块：
- * - 最多展示 6 行（`maxLines = 6` + `TextOverflow.Ellipsis`），对「对方：」「我：」发言人前缀加粗提亮；
- * - 若描述超过展示上限被截断，末行附轻提示「点图看完整对话」，点击直接打开缩略图灯箱看大图与完整可滚动描述。
+ * 缩略图下方自动看图解析文本块（默认折叠 3 行 + 点击原地展开编辑）：
+ * - 默认折叠为最多 3 行（`maxLines = 3` + `TextOverflow.Ellipsis`），对「对方：」「我：」发言人前缀加粗提亮；
+ * - 底部附极轻提示「点击展开/编辑」，点击后原地切换为紧凑内联可编辑文本框。
  */
 @Composable
 private fun MessageMediaSummaryBlock(
     summary: String,
     ink: Color,
-    onTapThumbnail: (() -> Unit)?,
+    actionsEnabled: Boolean,
+    onExpandEdit: () -> Unit,
     modifier: Modifier = Modifier
 ) {
     val palette = LoveBrainTheme.colors
-    val preview = remember(summary) { resolveMessageMediaSummaryPreview(summary) }
     val speakerColor = palette.accentDeep
-    val bodyColor = ink.copy(alpha = 0.82f)
-    val annotated = remember(preview.text, speakerColor, bodyColor) {
-        buildAnnotatedString {
-            val lines = preview.text.split('\n')
-            lines.forEachIndexed { index, line ->
-                if (index > 0) append('\n')
-                val match = MediaDialogueSpeakerPrefix.find(line)
-                if (match != null) {
-                    val prefixEnd = match.range.last + 1
-                    withStyle(SpanStyle(color = speakerColor, fontWeight = FontWeight.SemiBold)) {
-                        append(line.substring(0, prefixEnd))
-                    }
-                    append(line.substring(prefixEnd))
-                } else {
-                    append(line)
-                }
-            }
-        }
+    val bodyColor = ink.copy(alpha = 0.84f)
+    val annotated = remember(summary, speakerColor, bodyColor) {
+        buildHighlightedSummaryText(summary, speakerColor, bodyColor)
     }
+    val interaction = remember { MutableInteractionSource() }
+    val pressScale by panelPressScale(interaction)
     Column(
-        modifier = modifier,
+        modifier = modifier
+            .fillMaxWidth()
+            .graphicsLayer {
+                scaleX = pressScale
+                scaleY = pressScale
+            }
+            .clip(RoundedCornerShape(6.dp))
+            .clickable(
+                enabled = actionsEnabled,
+                interactionSource = interaction,
+                indication = null,
+                role = Role.Button,
+                onClickLabel = "展开并编辑图片解析内容",
+                onClick = onExpandEdit
+            )
+            .padding(vertical = 1.dp),
         verticalArrangement = Arrangement.spacedBy(2.dp)
     ) {
         Text(
             text = annotated,
             style = PanelMicro.copy(lineHeight = 14.sp),
             color = bodyColor,
-            maxLines = MESSAGE_MEDIA_SUMMARY_MAX_LINES,
+            maxLines = MESSAGE_MEDIA_SUMMARY_COLLAPSED_MAX_LINES,
             overflow = TextOverflow.Ellipsis
         )
-        if (preview.overflowed) {
-            val hintModifier = if (onTapThumbnail != null) {
-                Modifier
-                    .clip(RoundedCornerShape(4.dp))
-                    .clickable(
-                        role = Role.Button,
-                        onClickLabel = "查看大图和完整对话描述",
-                        onClick = onTapThumbnail
-                    )
-            } else {
-                Modifier
-            }
-            Text(
-                text = "点图看完整对话",
-                modifier = hintModifier.padding(top = 1.dp),
-                style = PanelMicro,
-                color = speakerColor
-            )
-        }
+        Text(
+            text = "点击展开/编辑",
+            style = PanelMicro,
+            color = speakerColor.copy(alpha = 0.88f),
+            maxLines = 1
+        )
     }
 }
 

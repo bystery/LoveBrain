@@ -1,7 +1,8 @@
 package com.lovebrain.app.ui.home
 
 import androidx.activity.compose.BackHandler
-import androidx.compose.animation.AnimatedVisibility
+import androidx.compose.animation.AnimatedContent
+import androidx.compose.animation.togetherWith
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
@@ -18,7 +19,6 @@ import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.offset
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
-import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.layout.widthIn
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.RoundedCornerShape
@@ -47,7 +47,9 @@ import com.lovebrain.app.core.designsystem.LoveBrainGlass
 import com.lovebrain.app.core.designsystem.LoveBrainMotion
 import com.lovebrain.app.core.designsystem.LoveBrainTheme
 import com.lovebrain.app.core.designsystem.Spacing
+import com.lovebrain.app.feature.home.CaptureConfirmSheetMode
 import com.lovebrain.app.feature.home.HomeIntent
+import com.lovebrain.app.feature.home.HomeSheetMode
 import com.lovebrain.app.feature.home.HomeUiState
 import com.lovebrain.app.model.HomePage
 import com.lovebrain.app.ui.home.HomeSpec as Spec
@@ -111,24 +113,36 @@ fun HomeOverviewScreen(
             Modifier.fillMaxWidth().height(topInset * 1.5f)
                 .background(Brush.verticalGradient(0f to statusColor.copy(alpha = (1f - fade) * 0.84f), 1f to Color.Transparent))
         )
-        AnimatedVisibility(
-            visible = state.showOverlayPermissionSheet,
-            modifier = Modifier.fillMaxSize(),
-            enter = LoveBrainMotion.sheetIn,
-            exit = LoveBrainMotion.sheetOut
-        ) {
-            OverlayPermissionSheet(onIntent = onIntent)
+        AnimatedContent(
+            targetState = state.activeSheet,
+            transitionSpec = { (LoveBrainMotion.sheetIn togetherWith LoveBrainMotion.sheetOut).using(null) },
+            label = "home sheet"
+        ) { sheet ->
+            when (sheet) {
+                HomeSheetMode.None -> Unit
+                HomeSheetMode.OverlayPermission -> OverlayPermissionSheet(onIntent = onIntent)
+                is HomeSheetMode.CaptureConfirm -> CaptureConfirmSheet(
+                    mode = sheet.mode,
+                    onIntent = onIntent
+                )
+            }
         }
     }
 }
 
 /**
- * 自绘底部浮层：遮罩通顶，纸色圆角大底板 + 顶部把手条。
+ * 自绘底部浮层通用骨架：遮罩通顶，纸色圆角大底板 + 顶部把手条 + 关闭钮。
  * 无 Activity token 的 AlertDialog 会崩，且内弹窗禁用 AlertDialog。
  */
 @Composable
-private fun OverlayPermissionSheet(onIntent: (HomeIntent) -> Unit) {
-    BackHandler { onIntent(HomeIntent.DismissPermissionSheet) }
+private fun HomeBottomSheet(
+    title: String,
+    tag: String,
+    onDismiss: () -> Unit,
+    body: @Composable () -> Unit,
+    actions: @Composable () -> Unit
+) {
+    BackHandler(onBack = onDismiss)
     val palette = LoveBrainTheme.colors
     val shape = RoundedCornerShape(topStart = 22.dp, topEnd = 22.dp)
     Box(
@@ -138,13 +152,14 @@ private fun OverlayPermissionSheet(onIntent: (HomeIntent) -> Unit) {
             .background(palette.dark.copy(alpha = Spec.VEIL_ALPHA))
             .clickable(
                 interactionSource = remember { MutableInteractionSource() },
-                indication = null
-            ) { onIntent(HomeIntent.DismissPermissionSheet) },
+                indication = null,
+                onClick = onDismiss
+            ),
         contentAlignment = Alignment.BottomCenter
     ) {
         Column(
             modifier = Modifier
-                .testTag(HomeTags.PERMISSION_SHEET)
+                .testTag(tag)
                 .widthIn(max = Spec.SHEET_MAX_WIDTH)
                 .fillMaxWidth()
                 .clip(shape)
@@ -167,25 +182,40 @@ private fun OverlayPermissionSheet(onIntent: (HomeIntent) -> Unit) {
             Spacer(Modifier.height(Spacing.md))
             Row(verticalAlignment = Alignment.CenterVertically) {
                 Text(
-                    text = stringResource(R.string.home7_sheet_overlay_title),
+                    text = title,
                     style = HomeText.PageTitle,
                     color = palette.dark,
                     modifier = Modifier.weight(1f)
                 )
                 IconButton(
                     label = stringResource(R.string.home7_page_close),
-                    onClick = { onIntent(HomeIntent.DismissPermissionSheet) },
+                    onClick = onDismiss,
                     icon = LbIcons.Close
                 )
             }
             Spacer(Modifier.height(Spacing.sm))
+            body()
+            Spacer(Modifier.height(Spacing.lg))
+            actions()
+        }
+    }
+}
+
+@Composable
+private fun OverlayPermissionSheet(onIntent: (HomeIntent) -> Unit) {
+    HomeBottomSheet(
+        title = stringResource(R.string.home7_sheet_overlay_title),
+        tag = HomeTags.PERMISSION_SHEET,
+        onDismiss = { onIntent(HomeIntent.DismissSheet) },
+        body = {
             Text(
                 text = stringResource(R.string.home7_sheet_overlay_body),
                 style = HomeText.Small,
-                color = Spec.subText(palette),
+                color = Spec.subText(LoveBrainTheme.colors),
                 modifier = Modifier.padding(end = 37.dp)
             )
-            Spacer(Modifier.height(Spacing.lg))
+        },
+        actions = {
             PrimaryButton(
                 text = stringResource(R.string.home7_sheet_go_settings),
                 onClick = { onIntent(HomeIntent.OpenOverlaySettings) },
@@ -193,5 +223,71 @@ private fun OverlayPermissionSheet(onIntent: (HomeIntent) -> Unit) {
                 modifier = Modifier.fillMaxWidth()
             )
         }
-    }
+    )
+}
+
+/**
+ * 首页「截屏采集」原地轻量确认弹层：
+ * - 未开启态：2–3 句说明平时零监控与按需截取一帧；「暂不开启」/「同意并开启」；
+ * - 已开启态：说明关闭后悬浮窗切回图片上传；「保持开启」/「确认关闭」。
+ */
+@Composable
+private fun CaptureConfirmSheet(
+    mode: CaptureConfirmSheetMode,
+    onIntent: (HomeIntent) -> Unit
+) {
+    val palette = LoveBrainTheme.colors
+    val title = stringResource(
+        if (mode == CaptureConfirmSheetMode.ENABLE) R.string.home7_capture_sheet_enable_title
+        else R.string.home7_capture_sheet_disable_title
+    )
+    val body = stringResource(
+        if (mode == CaptureConfirmSheetMode.ENABLE) R.string.home7_capture_sheet_enable_body
+        else R.string.home7_capture_sheet_disable_body
+    )
+    HomeBottomSheet(
+        title = title,
+        tag = HomeTags.CONSENT_PANEL,
+        onDismiss = { onIntent(HomeIntent.DismissSheet) },
+        body = {
+            Text(
+                text = body,
+                style = HomeText.Small,
+                color = Spec.subText(palette),
+                modifier = Modifier.padding(end = 24.dp)
+            )
+        },
+        actions = {
+            Row(
+                modifier = Modifier.fillMaxWidth(),
+                horizontalArrangement = Arrangement.spacedBy(Spacing.sm)
+            ) {
+                if (mode == CaptureConfirmSheetMode.ENABLE) {
+                    SecondaryButton(
+                        text = stringResource(R.string.home7_capture_sheet_enable_cancel),
+                        onClick = { onIntent(HomeIntent.DismissSheet) },
+                        modifier = Modifier.weight(1f)
+                    )
+                    PrimaryButton(
+                        text = stringResource(R.string.home7_capture_sheet_enable_confirm),
+                        onClick = { onIntent(HomeIntent.ConfirmCaptureAction) },
+                        haptic = true,
+                        modifier = Modifier.weight(1f)
+                    )
+                } else {
+                    SecondaryButton(
+                        text = stringResource(R.string.home7_capture_sheet_disable_cancel),
+                        onClick = { onIntent(HomeIntent.DismissSheet) },
+                        modifier = Modifier.weight(1f)
+                    )
+                    PrimaryButton(
+                        text = stringResource(R.string.home7_capture_sheet_disable_confirm),
+                        onClick = { onIntent(HomeIntent.ConfirmCaptureAction) },
+                        haptic = true,
+                        modifier = Modifier.weight(1f)
+                    )
+                }
+            }
+        }
+    )
 }

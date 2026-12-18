@@ -166,6 +166,7 @@ fun FloatingPanelRoot(
     onCloseWindow: () -> Unit,
     maxHeightCapPx: () -> Int = { 0 },
     onCaptureScreenshot: () -> Unit = {},
+    onUploadImage: () -> Unit = {},
     onPreviewMediaChange: ((String?) -> Unit)? = null
 ) {
     val state by viewModel.uiState.collectAsState()
@@ -174,6 +175,7 @@ fun FloatingPanelRoot(
     val copy by rememberUpdatedState(onCopy)
     val releaseInput by rememberUpdatedState(onReleaseInput)
     val captureScreenshot by rememberUpdatedState(onCaptureScreenshot)
+    val uploadImage by rememberUpdatedState(onUploadImage)
     val debouncer = remember { FloatingPanelDebouncer() }
     var notice by remember { mutableStateOf<String?>(null) }
     var noticeVersion by remember { mutableIntStateOf(0) }
@@ -278,6 +280,12 @@ fun FloatingPanelRoot(
                 captureScreenshot()
             }
         },
+        onUploadImage = {
+            if (debouncer.tryAcquire(SystemClock.uptimeMillis())) {
+                releaseInput()
+                uploadImage()
+            }
+        },
         previewMediaKey = activePreview?.mediaKey,
         onPreviewMediaDismiss = { previewMediaKey = null },
         onPreviewMediaChange = onPreviewMediaChange,
@@ -304,6 +312,7 @@ internal fun FloatingPanel(
     archiveCelebration: Int = 0,
     maxHeightCapPx: () -> Int = { 0 },
     onCaptureScreenshot: () -> Unit = {},
+    onUploadImage: () -> Unit = {},
     previewMediaKey: String? = null,
     onPreviewMediaDismiss: () -> Unit = {},
     onPreviewMediaChange: ((String?) -> Unit)? = null,
@@ -362,6 +371,7 @@ internal fun FloatingPanel(
                         onCloseWindow = onCloseWindow,
                         notice = notice,
                         onCaptureScreenshot = onCaptureScreenshot,
+                        onUploadImage = onUploadImage,
                         onPreviewMediaChange = onPreviewMediaChange
                     )
                 }
@@ -404,6 +414,7 @@ private fun PanelBody(
     onCloseWindow: () -> Unit,
     notice: String?,
     onCaptureScreenshot: () -> Unit,
+    onUploadImage: () -> Unit = {},
     onPreviewMediaChange: ((String?) -> Unit)?
 ) {
     val palette = LoveBrainTheme.colors
@@ -510,7 +521,8 @@ private fun PanelBody(
                             onOpenAppPage = onOpenAppPage,
                             onReleaseInput = onReleaseInput,
                             onPreviewMediaChange = onPreviewMediaChange,
-                            onCaptureScreenshot = onCaptureScreenshot
+                            onCaptureScreenshot = onCaptureScreenshot,
+                            onUploadImage = onUploadImage
                         )
                     PanelScreen.RESULTS ->
                         FloatingResultsScreen(

@@ -6,26 +6,34 @@ import com.lovebrain.app.ReplyCardLayout
 import kotlinx.serialization.SerialName
 import kotlinx.serialization.Serializable
 
-/** 新版 5 套 Prompt 与 Schema 唯一任务枚举 */
+/** 新版 6 套 Prompt 任务枚举（06_vision_parse 无 Schema，仅输出纯文本摘要） */
 enum class PromptTask(val taskId: String) {
     REPLY("01_reply"),
     SHARE("02_share"),
     GUIDE("03_guide"),
     BG_FACTS("04_bg_facts"),
-    BG_PROFILE("05_bg_profile");
+    BG_PROFILE("05_bg_profile"),
+    VISION_PARSE("06_vision_parse");
 
     val promptPath: String get() = "prompts/$taskId.md"
     val schemaPath: String get() = "schemas/$taskId.schema.json"
+    val hasSchema: Boolean get() = this != VISION_PARSE
 }
 
-/** 悬浮窗消息条目（支持横滑切换 SELF/OTHER，及按需截屏图片附件） */
+/** 媒体视觉解析状态（老数据缺省反序列化为 NONE） */
+@Serializable
+enum class MediaParseStatus { NONE, PARSING, READY, FAILED }
+
+/** 悬浮窗消息条目（支持横滑切换 SELF/OTHER，及按需图片附件与视觉解析状态） */
 @Serializable
 data class CapturedMessage(
     val id: String,
     val role: MessageRole,
     val text: String,
     val mediaKey: String? = null,
-    val mediaSummary: String? = null
+    val mediaSummary: String? = null,
+    val mediaParseStatus: MediaParseStatus = MediaParseStatus.NONE,
+    val mediaParseError: String? = null
 ) {
     val hasMedia: Boolean get() = !mediaKey.isNullOrBlank()
 }
@@ -155,13 +163,24 @@ data class ShareGenerationRequest(
 data class GenerationResult(
     val generationId: GenerationId,
     val candidates: List<ReplyCandidate>,
-    val usage: UsageEntry,
-    val imageSummaries: List<String> = emptyList()
+    val usage: UsageEntry
 )
 
 sealed interface GenerationOutcome {
     data class Completed(val result: GenerationResult) : GenerationOutcome
     data class Failure(val message: String, val kind: ReplyFailureKind = ReplyFailureKind.Unknown(message)) : GenerationOutcome
+}
+
+/** 06_vision_parse 单图视觉解析请求快照 */
+data class VisionParseRequest(
+    val mediaKey: String,
+    val selectedModel: SelectedModel,
+    val personId: PersonId? = null
+)
+
+sealed interface VisionParseOutcome {
+    data class Completed(val text: String, val usage: UsageEntry) : VisionParseOutcome
+    data class Failure(val message: String, val kind: ReplyFailureKind = ReplyFailureKind.Unknown(message)) : VisionParseOutcome
 }
 
 data class ShareGenerationResult(
@@ -175,46 +194,18 @@ sealed interface ShareGenerationOutcome {
     data class Failure(val message: String, val kind: ReplyFailureKind = ReplyFailureKind.Unknown(message)) : ShareGenerationOutcome
 }
 
-// ═══════════ 5 份 Prompt 严格 JSON Schema 解析模型 ═══════════
+// ═══════════ 6 份 Prompt 解析模型（01/02/03/04/05 严格 Schema，06 纯文本） ═══════════
+
+@Serializable
+data class ReplyIdeaOutput(
+    val text: String = "",
+    val tag: String = ""
+)
 
 @Serializable
 data class ReplyPromptOutput(
-    val recommended: String,
-    val tones: ReplyTonesOutput,
-    @SerialName("social_moves") val socialMoves: ReplySocialMovesOutput,
-    val escalation: ReplyEscalationOutput,
-    val directions: ReplyDirectionsOutput,
-    @SerialName("image_summaries") val imageSummaries: List<String> = emptyList()
-)
-
-@Serializable
-data class ReplyTonesOutput(
-    @SerialName("bad_boy") val badBoy: String,
-    val playful: String,
-    val warm: String,
-    val calm: String
-)
-
-@Serializable
-data class ReplySocialMovesOutput(
-    val courtesy: String,
-    @SerialName("share_self") val shareSelf: String
-)
-
-@Serializable
-data class ReplyEscalationOutput(
-    val flirt: String,
-    val invite: String,
-    val boundary: String,
-    @SerialName("pull_back") val pullBack: String
-)
-
-@Serializable
-data class ReplyDirectionsOutput(
-    val follow: String,
-    val expand: String,
-    val express: String,
-    val pivot: String
+    val recommended: String = "",
+    val ideas: List<ReplyIdeaOutput> = emptyList()
 )
 
 @Serializable

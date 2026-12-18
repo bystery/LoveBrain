@@ -52,7 +52,6 @@ fun HomeRoute(
             ) {
                 when (page) {
                     HomePage.PROVIDERS -> HomeProvidersPage(state = state, onIntent = dispatch)
-                    HomePage.CAPTURE -> HomeCapturePage(state = state, onIntent = dispatch)
                     HomePage.INSPIRATION -> HomeInspirationPage(state = state, onIntent = dispatch)
                     HomePage.WEEK -> HomeWeekPage(state = state, onIntent = dispatch)
                     HomePage.USAGE -> HomeUsagePage(state = state, onIntent = dispatch)

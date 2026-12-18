@@ -82,6 +82,12 @@ class AndroidAssistantServicePort(
         FloatingService.instance?.refreshOverlayDisplaySettings()
     }
 
+    override fun disableCaptureServiceIfRunning(): Boolean {
+        val stopped = CopyCaptureService.disableServiceIfRunning()
+        refreshPermissions()
+        return stopped
+    }
+
     private fun readPermissions(): PermissionSnapshot {
         val overlay = runCatching { Settings.canDrawOverlays(context) }.getOrDefault(false)
         val accessibility = runCatching {
@@ -106,7 +112,9 @@ class AndroidAssistantServicePort(
 /**
  * [CaptureRuntimePort] 的 Android 无障碍服务适配器。
  */
-class AndroidCaptureRuntimePort : CaptureRuntimePort {
+class AndroidCaptureRuntimePort(
+    private val sdkIntProvider: () -> Int = { Build.VERSION.SDK_INT }
+) : CaptureRuntimePort {
     override fun diagnostics(): CaptureRuntimeDiagnostics = CaptureRuntimeDiagnostics(
         isServiceRunning = CopyCaptureService.isRunning,
         lastRejectReason = CopyCaptureService.lastRejectReason,
@@ -116,7 +124,9 @@ class AndroidCaptureRuntimePort : CaptureRuntimePort {
     override fun discardPendingCapture() = Unit
 
     override fun supportsScreenshotCapture(): Boolean =
-        Build.VERSION.SDK_INT >= Build.VERSION_CODES.R
+        sdkIntProvider() >= Build.VERSION_CODES.R
+
+    override fun sdkInt(): Int = sdkIntProvider()
 }
 
 /**

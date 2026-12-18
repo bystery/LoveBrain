@@ -1,6 +1,7 @@
 package com.lovebrain.app.data
 
 import androidx.room.withTransaction
+import com.lovebrain.app.AppConfig
 import com.lovebrain.app.data.db.ChatMessageEntity
 import com.lovebrain.app.data.db.LoveBrainDatabase
 import com.lovebrain.app.data.db.PersonEntity
@@ -83,12 +84,103 @@ class RoomKnowledgeRepository(
     private val candidateRetentionMillis = Duration.ofDays(1).toMillis()
 
     companion object {
-        /** 聊天图片摘要的存储与归档校验上限（字符数），与 PromptComposer.IMAGE_SUMMARY_LIMIT 同口径 */
+        /** 聊天图片摘要的存储与归档校验上限（字符数），与备份解析器同口径 */
         const val CHAT_MEDIA_SUMMARY_LIMIT: Int = BACKUP_CHAT_MEDIA_SUMMARY_LIMIT
+
+        /** 单图归档默认精简上限（字符数），避免多张长截图占满 <history> 预算 */
+        const val ARCHIVE_MEDIA_SUMMARY_LIMIT = 280
+
         private const val MANUAL_RECORD_LIMIT = 200
         private val SCREENSHOT_PLACEHOLDERS = setOf("[图片]", "[图片/表情]", "[图片/表情: ]")
         private val PARTNER_PREFIXES = listOf("对方：", "对方:")
         private val USER_PREFIXES = listOf("我：", "我:")
+        private val RESTORATION_HEADER_LINE_REGEX = Regex(
+            """^(?:[【\[]\s*画面还原\s*[】\]]|[【\[]\s*画面解读\s*[】\]]|#+\s*画面(?:还原|解读)|(?:画面还原|画面解读|\*\*画面(?:还原|解读)\*\*)\s*[:：]?)$"""
+        )
+        private val RESTORATION_INLINE_HEADER_REGEX = Regex(
+            """^(?:[【\[]\s*画面还原\s*[】\]]\s*(?:[:：]\s*)?(.+)|(?:\*\*)?画面还原(?:\*\*)?\s*[:：]\s*(.*))$"""
+        )
+        private val INTERPRETATION_INLINE_HEADER_REGEX = Regex(
+            """^(?:[【\[]\s*画面解读\s*[】\]]|(?:\*\*)?画面解读(?:\*\*)?)\s*[:：]\s*(.*)$"""
+        )
+        private val NEXT_SECTION_HEADER_REGEX = Regex(
+            """^(?:[【\[]\s*.+?\s*[】\]]|#+\s+.+|(?:\*\*)?(?:画面解读|关键信息|情绪与关系|回复建议|解读|总结|分析)(?:\*\*)?\s*[:：]?)$"""
+        )
+        private val INLINE_SECTION_SPLIT_REGEX = Regex("""\s*(?:[【\[]\s*画面解读\s*[】\]]|(?:\*\*)?画面解读(?:\*\*)?\s*[:：])\s*""")
+
+        /**
+         * 单图归档摘要精简纯函数：优先提取「【画面还原】」正文并按 [maxChars] 安全截断，
+         * 避免长图解读或多张截图挤占 `<history>` 字符预算。
+         */
+        fun compactMediaSummaryForArchive(
+            summary: String?,
+            maxChars: Int = ARCHIVE_MEDIA_SUMMARY_LIMIT
+        ): String? {
+            require(maxChars > 0) { "maxChars 必须大于 0" }
+            if (summary.isNullOrBlank()) return null
+            val extracted = extractRestorationSection(summary)
+            val normalized = extracted
+                .replace("\r\n", "\n")
+                .replace('\r', '\n')
+                .split('\n')
+                .map { it.trim() }
+                .filter { it.isNotEmpty() }
+                .joinToString("\n")
+            if (normalized.isEmpty()) return null
+            return truncateSummarySafely(normalized, maxChars).takeIf { it.isNotEmpty() }
+        }
+
+        private fun extractRestorationSection(raw: String): String {
+            val lines = raw.replace("\r\n", "\n").replace('\r', '\n').split('\n')
+            val restorationStart = lines.indexOfFirst { line ->
+                val trimmed = line.trim()
+                RESTORATION_HEADER_LINE_REGEX.matches(trimmed) ||
+                    RESTORATION_INLINE_HEADER_REGEX.matches(trimmed)
+            }
+            if (restorationStart < 0) return raw
+
+            val collected = mutableListOf<String>()
+            val firstLine = lines[restorationStart].trim()
+            val inlineMatch = RESTORATION_INLINE_HEADER_REGEX.matchEntire(firstLine)
+            if (inlineMatch != null) {
+                val firstBody = inlineMatch.groupValues[1].ifEmpty { inlineMatch.groupValues[2] }.trim()
+                if (firstBody.isNotEmpty()) {
+                    collected.add(firstBody)
+                }
+            }
+            for (i in (restorationStart + 1) until lines.size) {
+                val trimmed = lines[i].trim()
+                if (trimmed.isEmpty()) {
+                    if (collected.isNotEmpty()) collected.add("")
+                    continue
+                }
+                if (NEXT_SECTION_HEADER_REGEX.matches(trimmed)) break
+                val inlineInterpret = INTERPRETATION_INLINE_HEADER_REGEX.matchEntire(trimmed)
+                if (inlineInterpret != null) {
+                    val tail = inlineInterpret.groupValues[1].trim()
+                    if (tail.isNotEmpty()) collected.add(tail)
+                    break
+                }
+                val splitMatch = INLINE_SECTION_SPLIT_REGEX.find(trimmed)
+                if (splitMatch != null) {
+                    val head = trimmed.substring(0, splitMatch.range.first).trim()
+                    if (head.isNotEmpty()) collected.add(head)
+                    break
+                }
+                collected.add(trimmed)
+            }
+            return collected.joinToString("\n").takeIf { it.isNotBlank() } ?: raw
+        }
+
+        private fun truncateSummarySafely(text: String, maxChars: Int): String {
+            if (text.length <= maxChars) return text
+            val cutLength = if (text[maxChars - 1] == '\\' && text.getOrNull(maxChars) == '/') {
+                maxChars - 1
+            } else {
+                maxChars
+            }
+            return text.substring(0, cutLength).trimEnd()
+        }
     }
 
     override fun observeSnapshot(): Flow<KnowledgeSnapshot> =
@@ -602,7 +694,7 @@ class RoomKnowledgeRepository(
 
             val rows = mutableListOf<ChatMessageEntity>()
             var seq = 0L
-            // 媒体键与摘要由调用方（悬浮窗 VM）按 image_summaries 顺序回填进 CapturedMessage 后原样落库。
+            // 媒体键与视觉解析摘要由调用方回填进 CapturedMessage，归档时精简截断后落库。
             val mediaMessages = capturedMessages.filter { it.hasMedia }
             require(mediaMessages.all { PrivateMediaKey.isChatMedia(it.mediaKey ?: error("hasMedia 但 mediaKey 为空")) }) {
                 "聊天图片标识不合法"
@@ -623,7 +715,7 @@ class RoomKnowledgeRepository(
                             epochMillis = now + seq,
                             dayKey = dayKey,
                             mediaPath = msg.mediaKey,
-                            mediaSummary = msg.mediaSummary?.normalizeMediaSummary()
+                            mediaSummary = if (msg.hasMedia) compactMediaSummaryForArchive(msg.mediaSummary) else null
                         )
                     )
                 }
@@ -661,13 +753,70 @@ class RoomKnowledgeRepository(
         }
     }
 
-    override suspend fun getRecentHistoryLines(personId: PersonId, maxRounds: Int): List<String> {
-        val all = db.chatDao().getForPerson(personId.value)
-        if (all.isEmpty()) return emptyList()
-        val recentRoundIds = all.map { it.roundId }.distinct().takeLast(maxRounds).toSet()
-        return all.filter { it.roundId in recentRoundIds }.flatMap { msg ->
-            msg.promptLines(if (msg.role == MessageRole.SELF.name) "USER" else "PARTNER")
+    override suspend fun getRecentHistoryLines(
+        personId: PersonId,
+        maxRounds: Int,
+        maxChars: Int
+    ): List<String> {
+        if (maxRounds <= 0 || maxChars <= 0) return emptyList()
+        val rounds = db.chatDao().getInArchiveOrder(personId.value).groupByArchiveRound()
+        if (rounds.isEmpty()) return emptyList()
+        val recentRounds = rounds.values.toList().takeLast(maxRounds)
+        val roundsWithLines = recentRounds.map { round ->
+            round.flatMap { msg ->
+                msg.promptLines(if (msg.role == MessageRole.SELF.name) "USER" else "PARTNER")
+            }
         }
+        return boundedRoundHistoryLines(roundsWithLines, maxChars)
+    }
+
+    private fun boundedRoundHistoryLines(
+        roundsWithLines: List<List<String>>,
+        maxChars: Int
+    ): List<String> {
+        if (roundsWithLines.isEmpty()) return emptyList()
+        val selected = ArrayDeque<List<String>>()
+        var remaining = maxChars
+        for (roundLines in roundsWithLines.asReversed()) {
+            if (roundLines.isEmpty()) continue
+            val cost = roundLines.sumOf { it.length + 1 }
+            if (cost <= remaining) {
+                selected.addFirst(roundLines)
+                remaining -= cost
+            } else if (selected.isEmpty()) {
+                // 最新单轮自身超限时至少保留最新 1 轮并截断至 maxChars 内，绝不让 <history> 变空
+                return trimLatestRoundLines(roundLines, maxChars)
+            } else {
+                break
+            }
+        }
+        return selected.flatten()
+    }
+
+    private fun trimLatestRoundLines(lines: List<String>, maxChars: Int): List<String> {
+        val result = mutableListOf<String>()
+        var remaining = maxChars
+        for (line in lines) {
+            if (remaining <= 0) break
+            if (line.length + 1 <= remaining) {
+                result.add(line)
+                remaining -= line.length + 1
+            } else {
+                val bodyBudget = remaining - 1
+                if (bodyBudget > 0) {
+                    val colonIdx = line.indexOf(':')
+                    val speakerPrefix = if (colonIdx in 1..bodyBudget) line.substring(0, colonIdx + 1) else ""
+                    val rawBody = if (speakerPrefix.isNotEmpty()) line.substring(colonIdx + 1) else line
+                    val bodyTrimmed = rawBody.trimStart().take(bodyBudget - speakerPrefix.length).trimEnd()
+                    val clipped = if (bodyTrimmed.isNotEmpty()) "$speakerPrefix $bodyTrimmed" else line.take(remaining)
+                    if (clipped.isNotEmpty()) result.add(clipped)
+                } else if (result.isEmpty()) {
+                    result.add(line.take(remaining))
+                }
+                break
+            }
+        }
+        return result
     }
 
     override suspend fun getUnprocessedEventsForFacts(personId: PersonId): FactsInput = db.withTransaction {
@@ -1159,7 +1308,7 @@ class RoomKnowledgeRepository(
                     life = if (full) emptyList() else life.map { listOf(it.category, it.content) },
                     memories = if (full) emptyList() else memories.filter { it.status != MemoryStatus.CANCELLED }
                         .map { listOf(it.fullDate, it.title, it.content) },
-                    recent = if (full) e.recentJson?.let { json.decodeFromString<RecentStatus>(it) }
+                    recent = if (full) decodeRecent(e.recentJson)
                     else activeRecent(e.recentJson),
                     insight = decodeInsight(e.insightJson),
                     trend = decodeTrend(e.trendJson),
@@ -1205,8 +1354,8 @@ class RoomKnowledgeRepository(
             intro = intro,
             photoPath = photoPath,
             avatarIndex = avatarIndex,
-            customOptions = json.decodeFromString(customOptionsJson),
-            choices = json.decodeFromString(choicesJson)
+            customOptions = safeDecode(customOptionsJson),
+            choices = safeDecode(choicesJson)
         ),
         updatedAtMillis = updatedAtMillis
     )
@@ -1568,6 +1717,16 @@ class RoomKnowledgeRepository(
 
     private fun nextSequence(ids: List<String>, prefix: String): Int =
         (ids.maxOfOrNull { (it.removePrefix(prefix).toIntOrNull() ?: 0).coerceAtLeast(0) } ?: 0) + 1
+
+    private inline fun <reified T> safeDecode(raw: String): T =
+        try {
+            json.decodeFromString<T>(raw)
+        } catch (e: CancellationException) {
+            throw e
+        } catch (e: Exception) {
+            L.w("decode DB JSON failed cause=${e.javaClass.simpleName} rawLen=${raw.length}")
+            throw IllegalArgumentException("本地数据反序列化失败: ${e.javaClass.simpleName}", e)
+        }
 
     private inline fun <reified T> decodeOrNull(field: String, raw: String?): T? =
         decodeRoomJsonOrNull(field, raw)
