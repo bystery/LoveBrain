@@ -27,6 +27,7 @@ import androidx.savedstate.SavedStateRegistryOwner
 import com.lovebrain.app.AppConfig
 import com.lovebrain.app.core.designsystem.OverlayTextToolbarHost
 import com.lovebrain.app.core.designsystem.rememberOverlayTextToolbar
+import com.lovebrain.app.domain.port.PrivateMediaStorePort
 import com.lovebrain.app.domain.port.ScreenshotCapturePort
 import com.lovebrain.app.domain.port.ScreenshotCaptureResult
 import com.lovebrain.app.domain.port.SettingsStorePort
@@ -38,14 +39,18 @@ import kotlinx.coroutines.Job
 import kotlinx.coroutines.NonCancellable
 import kotlinx.coroutines.SupervisorJob
 import kotlinx.coroutines.cancel
+import kotlinx.coroutines.currentCoroutineContext
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asStateFlow
+import kotlinx.coroutines.isActive
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.suspendCancellableCoroutine
 import kotlinx.coroutines.withContext
 import org.koin.android.ext.android.inject
+import java.io.File
+import java.util.UUID
 import kotlin.coroutines.resume
 
 /**
@@ -129,6 +134,7 @@ class FloatingService : Service(), LifecycleOwner, ViewModelStoreOwner, SavedSta
 
     private val settings: SettingsStorePort by inject()
     private val screenshotCapture: ScreenshotCapturePort by inject()
+    private val privateMediaStore: PrivateMediaStorePort by inject()
     private val renderer: OverlayContentRenderer by inject()
 
     private val lifecycleRegistry = LifecycleRegistry(this)
@@ -149,6 +155,8 @@ class FloatingService : Service(), LifecycleOwner, ViewModelStoreOwner, SavedSta
     private var idleJob: Job? = null
     /** 在途的那一次截屏；非空即「截屏进行中」，同时是防重入闸与取消句柄 */
     private var screenshotJob: Job? = null
+    /** 在途的那一次相册选图；与 [screenshotJob] 互斥，防止双隐藏/双恢复踩踏窗口状态 */
+    private var imagePickerJob: Job? = null
     /** 面板内 OverlayTextToolbar 隐藏句柄：截屏与临时隐藏前主动隐藏选区工具栏，防止残影入画 */
     private var hideOverlayTextToolbar: (() -> Unit)? = null
 
@@ -234,6 +242,9 @@ class FloatingService : Service(), LifecycleOwner, ViewModelStoreOwner, SavedSta
         // 截屏在途时服务被销毁：取消在途任务。窗口状态已置 STOPPED，协程稍后在 finally 里据此跳过恢复
         screenshotJob?.cancel()
         screenshotJob = null
+        // 选图在途时服务被销毁：同步撤销待决回调，确保透明跳板若稍后返回立刻自毁，绝不残留孤儿任务
+        imagePickerJob?.cancel()
+        imagePickerJob = null
         bubble.cancelAnimation()
         panel.cancelExitAnimation()
         hideOverlayTextToolbar = null
@@ -273,8 +284,8 @@ class FloatingService : Service(), LifecycleOwner, ViewModelStoreOwner, SavedSta
      * CancellationException 必须原样抛出，但恢复动作放在 `finally` 里，取消路径同样会把面板还回去。
      */
     private fun captureScreenshot() {
-        if (screenshotJob?.isActive == true) {
-            L.w("screenshot ignored: capture already in flight")
+        if (screenshotJob?.isActive == true || imagePickerJob?.isActive == true) {
+            L.w("screenshot ignored: capture or image pick already in flight")
             return
         }
         // 截屏由面板上的按键发起，所以面板此刻一定在屏上、窗口状态一定是 VISIBLE_PANEL
@@ -369,6 +380,103 @@ class FloatingService : Service(), LifecycleOwner, ViewModelStoreOwner, SavedSta
         renderer.onScreenshotCaptureStateChanged(false)
         if (windowState != WindowState.STOPPED) {
             resetIdleTimer()
+        }
+    }
+
+    /**
+     * 从悬浮窗 Service 拉起系统相册选图：
+     * 1. 与 [screenshotJob] 互斥防重入；
+     * 2. 隐藏选区工具栏、释放输入焦点、无动画瞬隐面板与悬浮球；
+     * 3. 经单次 [PickerCallbackRegistry] 拉起独立透明跳板 [FloatingImagePickerActivity]；
+     * 4. 收到 `cacheDir` 临时 JPEG 路径后，于 [Dispatchers.IO] 读字节交 [PrivateMediaStorePort.saveChatImageBytes]
+     *    落入私有目录，并在 `finally` 中删除临时缓存文件；
+     * 5. 无论成功、失败、用户取消或服务销毁，均在 `NonCancellable` 中恢复面板（尊重当下 [windowState]，
+     *    已停服或已临时隐藏时绝不强行亮回）并回传给 [renderer]。
+     */
+    private fun pickImageFromGallery() {
+        if (imagePickerJob?.isActive == true || screenshotJob?.isActive == true) {
+            L.w("image picker ignored: another media capture is in flight")
+            return
+        }
+        renderer.onImagePickerStateChanged(true)
+        imagePickerJob = scope.launch {
+            var pickerResult: ImagePickerResult = ImagePickerResult.Cancelled
+            try {
+                hideOverlayTextToolbar?.invoke()
+                panel.releaseInput("image_picker")
+                panel.hideForScreenshot()
+                bubble.hideForScreenshot()
+
+                val requestToken = UUID.randomUUID().toString()
+                val job = currentCoroutineContext()
+                pickerResult = suspendCancellableCoroutine { cont ->
+                    val deliver = FloatingImagePickerActivity.callbackRegistry.register(requestToken) { result ->
+                        if (cont.isActive) {
+                            cont.resume(result) { _ ->
+                                if (result is ImagePickerResult.Selected) {
+                                    runCatching { File(result.tempFilePath).delete() }
+                                }
+                            }
+                        } else if (result is ImagePickerResult.Selected) {
+                            runCatching { File(result.tempFilePath).delete() }
+                        }
+                    }
+                    cont.invokeOnCancellation {
+                        FloatingImagePickerActivity.callbackRegistry.cancel(requestToken)
+                    }
+                    try {
+                        val launchIntent = FloatingImagePickerActivity.buildLaunchIntent(this@FloatingService, requestToken)
+                        startActivity(launchIntent)
+                    } catch (e: Exception) {
+                        L.e("image picker activity start failed: ${e.javaClass.simpleName}")
+                        deliver(
+                            ImagePickerResult.Failed(
+                                message = "无法打开系统相册，请重试。",
+                                reason = "activity_start_failed"
+                            )
+                        )
+                    }
+                }
+
+                when (pickerResult) {
+                    is ImagePickerResult.Selected -> {
+                        val outcome = withContext(Dispatchers.IO) {
+                            importStagedPickerFile(
+                                tempFilePath = pickerResult.tempFilePath,
+                                cacheDir = applicationContext.cacheDir,
+                                mediaStore = privateMediaStore,
+                                isCancelled = { !job.isActive }
+                            )
+                        }
+                        when (outcome) {
+                            is PickerImportOutcome.Saved -> renderer.onUploadedImage(outcome.mediaKey)
+                            is PickerImportOutcome.Failed -> {
+                                L.w("image picker import failed: reason=${outcome.reason}")
+                                renderer.onImagePickerFailed(outcome.userMessage)
+                            }
+                        }
+                    }
+                    ImagePickerResult.Cancelled -> Unit
+                    is ImagePickerResult.Failed -> {
+                        L.w("image picker failed: reason=${pickerResult.reason}")
+                        renderer.onImagePickerFailed(pickerResult.message)
+                    }
+                }
+            } catch (e: CancellationException) {
+                throw e
+            } catch (e: Exception) {
+                L.e("image picker flow threw: ${e.javaClass.simpleName}")
+                renderer.onImagePickerFailed("图片导入失败，请重试")
+            } finally {
+                withContext(NonCancellable) {
+                    val pending = pickerResult
+                    if (pending is ImagePickerResult.Selected) {
+                        runCatching { File(pending.tempFilePath).delete() }
+                    }
+                    imagePickerJob = null
+                    restoreAfterScreenshot()
+                }
+            }
         }
     }
 
@@ -489,6 +597,7 @@ class FloatingService : Service(), LifecycleOwner, ViewModelStoreOwner, SavedSta
                         stopSelf()
                     },
                     onCaptureScreenshot = ::captureScreenshot,
+                    onUploadImage = ::pickImageFromGallery,
                     maxHeightCapPx = { panel.currentMaxHeightCapPx },
                     onPreviewMediaChange = { mediaKey ->
                         if (mediaKey != null) {

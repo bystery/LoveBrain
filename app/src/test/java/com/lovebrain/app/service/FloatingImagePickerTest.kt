@@ -1,0 +1,513 @@
+package com.lovebrain.app.service
+
+import android.content.Context
+import android.content.Intent
+import android.graphics.Bitmap
+import android.net.Uri
+import android.util.Log
+import com.lovebrain.app.domain.port.MediaImportException
+import com.lovebrain.app.domain.port.PrivateMediaKey
+import com.lovebrain.app.domain.port.PrivateMediaStorePort
+import io.mockk.coEvery
+import io.mockk.coVerify
+import io.mockk.every
+import io.mockk.mockk
+import io.mockk.mockkStatic
+import io.mockk.unmockkStatic
+import kotlinx.coroutines.CancellationException
+import kotlinx.coroutines.ExperimentalCoroutinesApi
+import kotlinx.coroutines.test.runTest
+import org.junit.After
+import org.junit.Assert.assertArrayEquals
+import org.junit.Assert.assertEquals
+import org.junit.Assert.assertFalse
+import org.junit.Assert.assertNotNull
+import org.junit.Assert.assertTrue
+import org.junit.Assert.fail
+import org.junit.Before
+import org.junit.Rule
+import org.junit.Test
+import org.junit.rules.TemporaryFolder
+import org.w3c.dom.Element
+import java.io.ByteArrayInputStream
+import java.io.File
+import java.io.IOException
+import java.util.concurrent.CountDownLatch
+import java.util.concurrent.Executors
+import java.util.concurrent.TimeUnit
+import java.util.concurrent.atomic.AtomicInteger
+import javax.xml.parsers.DocumentBuilderFactory
+
+@OptIn(ExperimentalCoroutinesApi::class)
+class FloatingImagePickerTest {
+
+    @get:Rule
+    val tmp = TemporaryFolder()
+
+    private val validJpegHeader = byteArrayOf(
+        0xFF.toByte(), 0xD8.toByte(), 0xFF.toByte(), 0xE0.toByte(),
+        0x00, 0x10, 0x4A, 0x46, 0x49, 0x46, 0x00, 0x01
+    )
+
+    @Before
+    fun setUp() {
+        mockkStatic(Log::class)
+        every { Log.w(any(), any<String>()) } returns 0
+        every { Log.e(any(), any<String>()) } returns 0
+        FloatingImagePickerActivity.callbackRegistry.clearForTest()
+    }
+
+    @After
+    fun tearDown() {
+        FloatingImagePickerActivity.callbackRegistry.clearForTest()
+        unmockkStatic(Log::class)
+    }
+
+    private fun mainDir(): File =
+        File("src/main").takeIf { it.isDirectory } ?: File("app/src/main")
+
+    @Test
+    fun `manifest registers FloatingImagePickerActivity with strict zero-intrusion attributes`() {
+        val manifestFile = File(mainDir(), "AndroidManifest.xml")
+        assertTrue("找不到 AndroidManifest.xml：$manifestFile", manifestFile.isFile)
+
+        val factory = DocumentBuilderFactory.newInstance().apply { isNamespaceAware = true }
+        val root = factory.newDocumentBuilder().parse(manifestFile).documentElement
+        val activities = root.getElementsByTagName("activity")
+        var found: Element? = null
+        for (i in 0 until activities.length) {
+            val el = activities.item(i) as Element
+            if (el.getAttribute("android:name") == ".service.FloatingImagePickerActivity") {
+                found = el
+                break
+            }
+        }
+        assertNotNull("AndroidManifest.xml 必须注册 .service.FloatingImagePickerActivity", found)
+        val activity = checkNotNull(found)
+        assertEquals("exported 必须为 false", "false", activity.getAttribute("android:exported"))
+        assertEquals("taskAffinity 必须为空串以避免压入主任务栈", "", activity.getAttribute("android:taskAffinity"))
+        assertEquals("excludeFromRecents 必须为 true", "true", activity.getAttribute("android:excludeFromRecents"))
+        assertEquals(
+            "必须使用透明无标题主题",
+            "@android:style/Theme.Translucent.NoTitleBar",
+            activity.getAttribute("android:theme")
+        )
+        assertEquals("透明跳板不得声明 intent-filter", 0, activity.getElementsByTagName("intent-filter").length)
+    }
+
+    @Test
+    fun `buildLaunchIntent enforces NEW_TASK and MULTIPLE_TASK flags and rejects blank token`() {
+        val expectedFlags = Intent.FLAG_ACTIVITY_NEW_TASK or Intent.FLAG_ACTIVITY_MULTIPLE_TASK
+        assertEquals(expectedFlags, FloatingImagePickerActivity.LAUNCH_FLAGS)
+        assertTrue(
+            "LAUNCH_FLAGS 必须包含 FLAG_ACTIVITY_NEW_TASK",
+            FloatingImagePickerActivity.LAUNCH_FLAGS and Intent.FLAG_ACTIVITY_NEW_TASK != 0
+        )
+        assertTrue(
+            "LAUNCH_FLAGS 必须包含 FLAG_ACTIVITY_MULTIPLE_TASK",
+            FloatingImagePickerActivity.LAUNCH_FLAGS and Intent.FLAG_ACTIVITY_MULTIPLE_TASK != 0
+        )
+
+        val spec = FloatingImagePickerActivity.createLaunchIntentSpec("picker-token-1")
+        assertEquals(expectedFlags, spec.flags)
+        assertEquals("picker-token-1", spec.requestToken)
+        assertEquals(FloatingImagePickerActivity::class.java.name, spec.componentClassName)
+        assertEquals(FloatingImagePickerActivity.ACTION_PICK_IMAGE, spec.action)
+
+        try {
+            FloatingImagePickerActivity.createLaunchIntentSpec("   ")
+            fail("空白 requestToken 必须抛出 IllegalArgumentException")
+        } catch (_: IllegalArgumentException) {
+            // expected
+        }
+
+        val srcFile = File(
+            mainDir(),
+            "java/com/lovebrain/app/service/FloatingImagePickerActivity.kt"
+        )
+        assertTrue("找不到 FloatingImagePickerActivity.kt", srcFile.isFile)
+        val src = srcFile.readText(Charsets.UTF_8)
+        assertTrue(src.contains("Intent.FLAG_ACTIVITY_NEW_TASK or Intent.FLAG_ACTIVITY_MULTIPLE_TASK"))
+        assertTrue(src.contains("fun buildLaunchIntent(context: Context, requestToken: String): Intent"))
+        assertTrue(src.contains(".addFlags(spec.flags)"))
+        assertTrue(src.contains(".putExtra(EXTRA_REQUEST_TOKEN, spec.requestToken)"))
+        assertTrue(src.contains("ActivityResultContracts.PickVisualMedia()"))
+        assertTrue(src.contains("ActivityResultContracts.PickVisualMedia.ImageOnly"))
+        assertTrue(src.contains("AtomicBoolean(false)"))
+    }
+
+    @Test
+    fun `PickerCallbackRegistry delivers exactly once across duplicate success, cancel, and unknown tokens`() {
+        var now = 10_000L
+        val registry = PickerCallbackRegistry(clockMs = { now })
+        val received = mutableListOf<ImagePickerResult>()
+
+        registry.register("tok-1") { received.add(it) }
+        assertTrue(registry.hasPending("tok-1"))
+        assertEquals(1, registry.pendingCount())
+
+        val tempPath = File(tmp.root, "lb_picker_1.jpg").absolutePath
+        assertTrue(registry.deliver("tok-1", ImagePickerResult.Selected(tempPath)))
+        assertFalse(registry.hasPending("tok-1"))
+        assertEquals(0, registry.pendingCount())
+        assertEquals(listOf<ImagePickerResult>(ImagePickerResult.Selected(tempPath)), received)
+
+        // 重复投递、取消与旧进程冷启动孤儿 token 均不得二次触发回调
+        assertFalse(registry.deliver("tok-1", ImagePickerResult.Cancelled))
+        assertFalse(registry.cancel("tok-1"))
+        assertFalse(registry.deliver("unknown-cold-start-token", ImagePickerResult.Cancelled))
+        assertEquals(1, received.size)
+
+        // 超时过期条目自动清理防泄漏
+        registry.register("tok-stale") { received.add(it) }
+        assertTrue(registry.hasPending("tok-stale"))
+        now += 31L * 60_000L
+        assertFalse(registry.hasPending("tok-stale"))
+        assertEquals(0, registry.pendingCount())
+    }
+
+    @Test
+    fun `PickerCallbackRegistry single-shot handle guarantees single callback on cancel, destroy, and concurrency`() {
+        val registry = PickerCallbackRegistry(clockMs = { 50_000L })
+        val cancelEvents = mutableListOf<ImagePickerResult>()
+        val deliverCancel = registry.register("tok-destroy") { cancelEvents.add(it) }
+
+        // 模拟 Activity 异常销毁走 AtomicBoolean 单次句柄
+        assertTrue(deliverCancel(ImagePickerResult.Cancelled))
+        assertFalse(deliverCancel(ImagePickerResult.Failed("late error", "late")))
+        assertFalse(registry.deliver("tok-destroy", ImagePickerResult.Cancelled))
+        assertEquals(listOf<ImagePickerResult>(ImagePickerResult.Cancelled), cancelEvents)
+
+        // 模拟主动 cancel 路径恰好回调一次 Cancelled
+        val cancelByRegistry = mutableListOf<ImagePickerResult>()
+        registry.register("tok-cancel") { cancelByRegistry.add(it) }
+        assertTrue(registry.cancel("tok-cancel"))
+        assertFalse(registry.cancel("tok-cancel"))
+        assertEquals(listOf<ImagePickerResult>(ImagePickerResult.Cancelled), cancelByRegistry)
+
+        // 并发竞态：多线程同时投递成功 / 取消 / 失败，总回调次数必须严格为 1
+        val raceCount = AtomicInteger(0)
+        val raceResults = java.util.Collections.synchronizedList(mutableListOf<ImagePickerResult>())
+        registry.register("tok-race") { result ->
+            raceCount.incrementAndGet()
+            raceResults.add(result)
+        }
+        val pool = Executors.newFixedThreadPool(4)
+        val startGate = CountDownLatch(1)
+        val doneGate = CountDownLatch(4)
+        val tasks = listOf<() -> Unit>(
+            { registry.deliver("tok-race", ImagePickerResult.Selected("/tmp/a.jpg")) },
+            { registry.deliver("tok-race", ImagePickerResult.Cancelled) },
+            { registry.deliver("tok-race", ImagePickerResult.Failed("err", "r")) },
+            { registry.cancel("tok-race") }
+        )
+        try {
+            tasks.forEach { action ->
+                pool.execute {
+                    startGate.await(5, TimeUnit.SECONDS)
+                    action()
+                    doneGate.countDown()
+                }
+            }
+            startGate.countDown()
+            assertTrue(doneGate.await(5, TimeUnit.SECONDS))
+        } finally {
+            pool.shutdownNow()
+        }
+        assertEquals("并发竞态下回调总次数必须严格等于 1", 1, raceCount.get())
+        assertEquals(1, raceResults.size)
+        assertFalse(registry.hasPending("tok-race"))
+    }
+
+    @Test
+    fun `computeInSampleSize and computeScaledSize enforce 1280px max long edge without upscaling`() {
+        assertEquals(1, FloatingImagePickerActivity.computeInSampleSize(0, 100, 1280))
+        assertEquals(1, FloatingImagePickerActivity.computeInSampleSize(1280, 960, 1280))
+        assertEquals(1, FloatingImagePickerActivity.computeInSampleSize(2560, 1440, 1280))
+        assertEquals(2, FloatingImagePickerActivity.computeInSampleSize(2561, 1440, 1280))
+        assertEquals(2, FloatingImagePickerActivity.computeInSampleSize(5120, 3840, 1280))
+        assertEquals(4, FloatingImagePickerActivity.computeInSampleSize(10241, 3840, 1280))
+
+        assertEquals(800 to 600, FloatingImagePickerActivity.computeScaledSize(800, 600, 1280))
+        assertEquals(1280 to 960, FloatingImagePickerActivity.computeScaledSize(1280, 960, 1280))
+        assertEquals(1280 to 720, FloatingImagePickerActivity.computeScaledSize(3840, 2160, 1280))
+        assertEquals(576 to 1280, FloatingImagePickerActivity.computeScaledSize(1080, 2400, 1280))
+        assertEquals(1280 to 1, FloatingImagePickerActivity.computeScaledSize(10000, 10, 1280))
+    }
+
+    @Test
+    fun `stageStreamToCompressedJpeg downscales to 1280px, encodes with quality fallback, recycles bitmaps, and writes cache file`() = runTest {
+        var observedSample = -1
+        val triedQualities = mutableListOf<Int>()
+        var hdRecycled = 0
+        var scaledRecycled = 0
+
+        val hdBitmap = mockk<Bitmap>(relaxed = true) {
+            every { width } returns 1920
+            every { height } returns 1080
+            every { config } returns Bitmap.Config.ARGB_8888
+            every { recycle() } answers { hdRecycled++; Unit }
+        }
+        val scaledBitmap = mockk<Bitmap>(relaxed = true) {
+            every { width } returns 1280
+            every { height } returns 720
+            every { config } returns Bitmap.Config.ARGB_8888
+            every { recycle() } answers { scaledRecycled++; Unit }
+        }
+        val codec = object : PickerImageCodec {
+            override fun probeBounds(bytes: ByteArray): PickerImageDimensions =
+                PickerImageDimensions(3840, 2160)
+
+            override fun decodeSampled(bytes: ByteArray, sampleSize: Int): Bitmap {
+                observedSample = sampleSize
+                return hdBitmap
+            }
+
+            override fun scaleBitmap(source: Bitmap, targetWidth: Int, targetHeight: Int): Bitmap {
+                assertEquals(hdBitmap, source)
+                assertEquals(1280, targetWidth)
+                assertEquals(720, targetHeight)
+                return scaledBitmap
+            }
+
+            override fun rotateBitmap(source: Bitmap, rotationDegrees: Int): Bitmap = source
+
+            override fun copyToSoftware(source: Bitmap): Bitmap? = null
+
+            override fun compressJpeg(bitmap: Bitmap, quality: Int): ByteArray {
+                assertEquals(scaledBitmap, bitmap)
+                triedQualities.add(quality)
+                // 首次质量 82 模拟超过自定义上限 1024 字节，触发降档到 72
+                return if (quality >= 82) ByteArray(2048) { 0x55 } else validJpegHeader + byteArrayOf(1, 2, 3, 4)
+            }
+        }
+
+        val result = FloatingImagePickerActivity.stageStreamToCompressedJpeg(
+            inputStream = ByteArrayInputStream(validJpegHeader + byteArrayOf(9, 8, 7)),
+            cacheDir = tmp.root,
+            codec = codec,
+            maxLongEdge = 1280,
+            maxOutputBytes = 1024L
+        )
+
+        assertTrue("应成功落盘，实际：$result", result is PickerStagingResult.Success)
+        val success = result as PickerStagingResult.Success
+        assertEquals(2, observedSample)
+        assertEquals(listOf(82, 72), triedQualities)
+        assertEquals(1280, success.width)
+        assertEquals(720, success.height)
+        assertTrue(success.file.isFile)
+        assertEquals(success.file.canonicalFile.parentFile, tmp.root.canonicalFile)
+        assertTrue(success.file.name.startsWith("lb_picker_"))
+        assertTrue(success.file.name.endsWith(".jpg"))
+        assertArrayEquals(validJpegHeader + byteArrayOf(1, 2, 3, 4), success.file.readBytes())
+        assertEquals(1, hdRecycled)
+        assertEquals(1, scaledRecycled)
+    }
+
+    @Test
+    fun `stageStreamToCompressedJpeg fails fast and cleans up temp file on empty, oversized, corrupt, or cancelled inputs`() = runTest {
+        val noopCodec = object : PickerImageCodec {
+            override fun probeBounds(bytes: ByteArray): PickerImageDimensions? = null
+            override fun decodeSampled(bytes: ByteArray, sampleSize: Int): Bitmap? = null
+            override fun scaleBitmap(source: Bitmap, targetWidth: Int, targetHeight: Int): Bitmap = source
+            override fun rotateBitmap(source: Bitmap, rotationDegrees: Int): Bitmap = source
+            override fun copyToSoftware(source: Bitmap): Bitmap? = null
+            override fun compressJpeg(bitmap: Bitmap, quality: Int): ByteArray = ByteArray(0)
+        }
+
+        // 1. 空输入
+        val emptyRes = FloatingImagePickerActivity.stageStreamToCompressedJpeg(
+            inputStream = ByteArrayInputStream(ByteArray(0)),
+            cacheDir = tmp.root,
+            codec = noopCodec
+        )
+        assertEquals("empty_source", (emptyRes as PickerStagingResult.Failure).reason)
+
+        // 2. 超出源文件上限
+        val hugeRes = FloatingImagePickerActivity.stageStreamToCompressedJpeg(
+            inputStream = ByteArrayInputStream(ByteArray(128)),
+            cacheDir = tmp.root,
+            codec = noopCodec,
+            maxSourceBytes = 64L
+        )
+        assertEquals("source_too_large", (hugeRes as PickerStagingResult.Failure).reason)
+
+        // 3. 损坏图片（probeBounds 返回 null）
+        val corruptRes = FloatingImagePickerActivity.stageStreamToCompressedJpeg(
+            inputStream = ByteArrayInputStream(byteArrayOf(1, 2, 3, 4)),
+            cacheDir = tmp.root,
+            codec = noopCodec
+        )
+        assertEquals("invalid_image", (corruptRes as PickerStagingResult.Failure).reason)
+
+        // 4. cacheDir 创建失败（指向普通文件）
+        val notADir = File(tmp.root, "not_a_dir").apply { writeText("x") }
+        val dirFailBitmap = mockk<Bitmap>(relaxed = true) {
+            every { width } returns 640
+            every { height } returns 480
+            every { config } returns Bitmap.Config.ARGB_8888
+        }
+        val validCodec = object : PickerImageCodec {
+            override fun probeBounds(bytes: ByteArray): PickerImageDimensions = PickerImageDimensions(640, 480)
+            override fun decodeSampled(bytes: ByteArray, sampleSize: Int): Bitmap = dirFailBitmap
+            override fun scaleBitmap(source: Bitmap, targetWidth: Int, targetHeight: Int): Bitmap = source
+            override fun rotateBitmap(source: Bitmap, rotationDegrees: Int): Bitmap = source
+            override fun copyToSoftware(source: Bitmap): Bitmap? = null
+            override fun compressJpeg(bitmap: Bitmap, quality: Int): ByteArray = validJpegHeader
+        }
+        val dirFailRes = FloatingImagePickerActivity.stageStreamToCompressedJpeg(
+            inputStream = ByteArrayInputStream(validJpegHeader),
+            cacheDir = notADir,
+            codec = validCodec
+        )
+        assertEquals("cache_dir_failed", (dirFailRes as PickerStagingResult.Failure).reason)
+
+        // 5. 压缩阶段被取消：必须重抛 CancellationException、回收位图且不留临时文件
+        val cacheSubDir = File(tmp.root, "cancel_cache").apply { mkdirs() }
+        var recycled = 0
+        val bmp = mockk<Bitmap>(relaxed = true) {
+            every { width } returns 640
+            every { height } returns 480
+            every { config } returns Bitmap.Config.ARGB_8888
+            every { recycle() } answers { recycled++; Unit }
+        }
+        val cancelCodec = object : PickerImageCodec {
+            override fun probeBounds(bytes: ByteArray): PickerImageDimensions = PickerImageDimensions(640, 480)
+            override fun decodeSampled(bytes: ByteArray, sampleSize: Int): Bitmap = bmp
+            override fun scaleBitmap(source: Bitmap, targetWidth: Int, targetHeight: Int): Bitmap = source
+            override fun rotateBitmap(source: Bitmap, rotationDegrees: Int): Bitmap = source
+            override fun copyToSoftware(source: Bitmap): Bitmap? = null
+            override fun compressJpeg(bitmap: Bitmap, quality: Int): ByteArray {
+                throw CancellationException("cancelled during encode")
+            }
+        }
+        try {
+            FloatingImagePickerActivity.stageStreamToCompressedJpeg(
+                inputStream = ByteArrayInputStream(validJpegHeader),
+                cacheDir = cacheSubDir,
+                codec = cancelCodec
+            )
+            fail("取消态必须重抛 CancellationException")
+        } catch (_: CancellationException) {
+            // expected
+        }
+        assertEquals(1, recycled)
+        assertTrue("取消后缓存目录不得残留临时文件", cacheSubDir.listFiles().orEmpty().isEmpty())
+
+        // 6. copyUriToCompressedCacheJpeg 拒绝非图片 MIME 且透传 SecurityException
+        val context = mockk<Context>(relaxed = true)
+        val resolver = mockk<android.content.ContentResolver>(relaxed = true)
+        val uri = mockk<Uri>(relaxed = true)
+        every { context.applicationContext } returns context
+        every { context.contentResolver } returns resolver
+        every { context.cacheDir } returns cacheSubDir
+        every { resolver.getType(uri) } returns "application/pdf"
+
+        val mimeRes = FloatingImagePickerActivity.copyUriToCompressedCacheJpeg(
+            context = context,
+            uri = uri,
+            cacheDir = cacheSubDir,
+            codec = noopCodec
+        )
+        assertEquals("unsupported_mime", (mimeRes as PickerStagingResult.Failure).reason)
+
+        every { resolver.getType(uri) } returns "image/jpeg"
+        every { resolver.openInputStream(uri) } throws SecurityException("revoked")
+        try {
+            FloatingImagePickerActivity.copyUriToCompressedCacheJpeg(
+                context = context,
+                uri = uri,
+                cacheDir = cacheSubDir,
+                codec = noopCodec
+            )
+            fail("SecurityException 不得被静默吞掉")
+        } catch (_: SecurityException) {
+            // expected
+        }
+    }
+
+    @Test
+    fun `importStagedPickerFile saves bytes to PrivateMediaStorePort and always deletes cache temp file`() = runTest {
+        val cacheDir = File(tmp.root, "picker_cache").apply { mkdirs() }
+        val mediaStore = mockk<PrivateMediaStorePort>()
+        val payload = validJpegHeader + byteArrayOf(10, 20, 30)
+        val expectedKey = PrivateMediaKey.chatMedia("jpg")
+
+        // 1. 成功落库并删除临时文件
+        val tempOk = File(cacheDir, "lb_picker_ok.jpg").apply { writeBytes(payload) }
+        coEvery { mediaStore.saveChatImageBytes(payload) } returns expectedKey
+        val okOutcome = importStagedPickerFile(tempOk.absolutePath, cacheDir, mediaStore)
+        assertEquals(PickerImportOutcome.Saved(expectedKey), okOutcome)
+        assertFalse("导入成功后必须删除临时缓存文件", tempOk.exists())
+        coVerify(exactly = 1) { mediaStore.saveChatImageBytes(payload) }
+
+        // 2. 私有存储拒绝或 IO 异常时，仍必须删除临时文件并返回明确失败
+        val tempFail = File(cacheDir, "lb_picker_fail.jpg").apply { writeBytes(payload) }
+        coEvery { mediaStore.saveChatImageBytes(payload) } throws MediaImportException("图片损坏")
+        val failOutcome = importStagedPickerFile(tempFail.absolutePath, cacheDir, mediaStore)
+        assertTrue(failOutcome is PickerImportOutcome.Failed)
+        assertEquals("store_rejected", (failOutcome as PickerImportOutcome.Failed).reason)
+        assertEquals("图片损坏", failOutcome.userMessage)
+        assertFalse("导入失败后仍必须删除临时缓存文件", tempFail.exists())
+
+        // 3. 取消态重抛 CancellationException、不写入媒体库且删除临时文件
+        val tempCancel = File(cacheDir, "lb_picker_cancel.jpg").apply { writeBytes(payload) }
+        try {
+            importStagedPickerFile(
+                tempFilePath = tempCancel.absolutePath,
+                cacheDir = cacheDir,
+                mediaStore = mediaStore,
+                isCancelled = { true }
+            )
+            fail("取消态必须重抛 CancellationException")
+        } catch (_: CancellationException) {
+            // expected
+        }
+        assertFalse("取消后必须删除临时缓存文件", tempCancel.exists())
+
+        // 4. 超过 maxBytes 或空文件直接失败并清理临时文件
+        val tempOversized = File(cacheDir, "lb_picker_big.jpg").apply { writeBytes(ByteArray(128)) }
+        val bigOutcome = importStagedPickerFile(
+            tempFilePath = tempOversized.absolutePath,
+            cacheDir = cacheDir,
+            mediaStore = mediaStore,
+            maxBytes = 64L
+        )
+        assertEquals("temp_too_large", (bigOutcome as PickerImportOutcome.Failed).reason)
+        assertFalse("超限临时文件必须被清理", tempOversized.exists())
+
+        // 5. 非 cacheDir 路径拒绝导入且绝不误删外部文件
+        val outsideFile = File(tmp.root, "outside.jpg").apply { writeBytes(payload) }
+        val outsideOutcome = importStagedPickerFile(outsideFile.absolutePath, cacheDir, mediaStore)
+        assertEquals("temp_missing", (outsideOutcome as PickerImportOutcome.Failed).reason)
+        assertTrue("非 cacheDir 路径不得被误删", outsideFile.exists())
+    }
+
+    @Test
+    fun `FloatingService, OverlayRendererContract, and FloatingPanel wire onUploadImage and mutual exclusion`() {
+        val javaRoot = File(mainDir(), "java/com/lovebrain/app")
+
+        val contractSrc = File(javaRoot, "service/OverlayRendererContract.kt").readText(Charsets.UTF_8)
+        assertTrue(contractSrc.contains("val onUploadImage: () -> Unit = {}"))
+        assertTrue(contractSrc.contains("fun onUploadedImage(mediaKey: String): Boolean"))
+        assertTrue(contractSrc.contains("fun onImagePickerStateChanged(picking: Boolean)"))
+        assertTrue(contractSrc.contains("fun onImagePickerFailed(message: String)"))
+
+        val serviceSrc = File(javaRoot, "service/FloatingService.kt").readText(Charsets.UTF_8)
+        assertTrue(serviceSrc.contains("onUploadImage = ::pickImageFromGallery"))
+        assertTrue(serviceSrc.contains("private var imagePickerJob: Job? = null"))
+        assertTrue(serviceSrc.contains("screenshotJob?.isActive == true || imagePickerJob?.isActive == true"))
+        assertTrue(serviceSrc.contains("imagePickerJob?.isActive == true || screenshotJob?.isActive == true"))
+        assertTrue(serviceSrc.contains("renderer.onImagePickerStateChanged(true)"))
+        assertTrue(serviceSrc.contains("renderer.onUploadedImage(outcome.mediaKey)"))
+        assertTrue(serviceSrc.contains("renderer.onImagePickerFailed("))
+        assertTrue(serviceSrc.contains("FloatingImagePickerActivity.buildLaunchIntent("))
+        assertTrue(serviceSrc.contains("importStagedPickerFile("))
+        assertTrue(serviceSrc.contains("imagePickerJob?.cancel()"))
+
+        val panelSrc = File(javaRoot, "ui/floating/FloatingPanel.kt").readText(Charsets.UTF_8)
+        assertTrue(panelSrc.contains("onUploadImage: () -> Unit = {}"))
+        assertTrue(panelSrc.contains("onUploadImage = onUploadImage"))
+    }
+}
