@@ -9,8 +9,11 @@ import kotlinx.serialization.json.Json
 
 internal val roomStorageJson = Json { ignoreUnknownKeys = true; encodeDefaults = true }
 
+private val CJK_CHAR_REGEX = Regex("""[\u4E00-\u9FFF]""")
+
 internal suspend fun safeRoomCommit(
     fallbackError: String = "保存失败，请重试",
+    op: String = "room",
     block: suspend () -> Unit
 ): CommitResult = try {
     block()
@@ -18,7 +21,21 @@ internal suspend fun safeRoomCommit(
 } catch (e: CancellationException) {
     throw e
 } catch (e: Exception) {
-    CommitResult.Failure(e.message ?: fallbackError)
+    val businessMessage = e.message
+        ?.takeIf { e is IllegalArgumentException || e is IllegalStateException }
+        ?.trim()
+        ?.takeIf { msg ->
+            msg.isNotEmpty() &&
+                !msg.contains('\n') &&
+                !msg.contains('\r') &&
+                CJK_CHAR_REGEX.containsMatchIn(msg)
+        }
+    if (businessMessage != null) {
+        CommitResult.Failure(businessMessage)
+    } else {
+        L.w("room commit failed op=$op cause=${e.javaClass.simpleName}")
+        CommitResult.Failure(fallbackError)
+    }
 }
 
 internal inline fun <reified T> decodeRoomJsonOrNull(field: String, raw: String?): T? {

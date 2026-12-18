@@ -95,8 +95,8 @@ class RoomMultilineSummaryTest {
         }
         chatDao = mockk(relaxed = true) {
             coEvery { containsRound(personId.value, any()) } answers {
-                val roundId = secondArg<String>()
-                storedChats.any { it.roundId == roundId }
+                val id = secondArg<String>()
+                storedChats.any { it.roundId == id }
             }
             coEvery { insertAll(any()) } answers {
                 storedChats.addAll(firstArg<List<ChatMessageEntity>>())
@@ -190,7 +190,7 @@ class RoomMultilineSummaryTest {
         mediaSummary = mediaSummary
     )
 
-    private fun seedRound(roundId: String, messages: List<ChatMessageEntity>) {
+    private fun seedRound(messages: List<ChatMessageEntity>) {
         storedChats.addAll(messages)
     }
 
@@ -483,7 +483,6 @@ class RoomMultilineSummaryTest {
         for (r in 1..12) {
             val tag = "R%02d".format(r)
             seedRound(
-                roundId = tag,
                 messages = listOf(
                     ChatMessageEntity(
                         id = "${tag}_m_0",
@@ -527,7 +526,6 @@ class RoomMultilineSummaryTest {
     fun `getRecentHistoryLines keeps at least latest 1 round bounded to maxChars when single round exceeds budget`() = runTest {
         val baseTs = clock.epochMs()
         seedRound(
-            roundId = "r_old",
             messages = listOf(
                 ChatMessageEntity(
                     id = "r_old_0",
@@ -541,7 +539,6 @@ class RoomMultilineSummaryTest {
             )
         )
         seedRound(
-            roundId = "r_huge",
             messages = listOf(
                 ChatMessageEntity(
                     id = "r_huge_0",

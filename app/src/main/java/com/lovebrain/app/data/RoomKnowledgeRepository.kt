@@ -1,7 +1,6 @@
 package com.lovebrain.app.data
 
 import androidx.room.withTransaction
-import com.lovebrain.app.AppConfig
 import com.lovebrain.app.data.db.ChatMessageEntity
 import com.lovebrain.app.data.db.LoveBrainDatabase
 import com.lovebrain.app.data.db.PersonEntity
@@ -64,7 +63,6 @@ import kotlinx.coroutines.flow.Flow
 import kotlinx.coroutines.flow.combine
 import kotlinx.coroutines.flow.map
 import kotlinx.serialization.encodeToString
-import kotlinx.serialization.json.Json
 import java.time.Instant
 import java.time.Duration
 import java.time.LocalDate
