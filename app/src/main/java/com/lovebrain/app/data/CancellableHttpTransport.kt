@@ -11,9 +11,9 @@ import okhttp3.OkHttpClient
 import okhttp3.Request
 import okhttp3.Response
 import java.io.IOException
+import java.util.concurrent.ConcurrentHashMap
 import java.util.concurrent.TimeUnit
 import kotlin.coroutines.resume
-import kotlin.coroutines.resumeWithException
 
 /**
  * 一次 HTTP 交换怎么在协程里发出去、怎么在协程被取消时真的断掉。
@@ -28,107 +28,157 @@ import kotlin.coroutines.resumeWithException
  */
 internal object CancellableHttpTransport {
 
+    /** 非 2xx 错误体有界读取上限（4KB），避免异常大响应把整包读进内存再截断 */
+    private const val MAX_ERROR_BODY_BYTES = 4096
+
     /**
-     * 仅配置超时档位、不覆盖 proxy 的客户端（走系统默认 `ProxySelector.getDefault()`）。
+     * 全局共享的唯一基础客户端：所有超时档位与连通性探测均从它 `newBuilder()` 派生，
+     * 零开销复用同一 `ConnectionPool` 与 `Dispatcher`。
+     * 仅配置连接与写超时、不覆盖 proxy（走系统默认 `ProxySelector.getDefault()`）。
      */
-    fun client(readTimeoutSec: Long): OkHttpClient = OkHttpClient.Builder()
+    private val baseClient: OkHttpClient = OkHttpClient.Builder()
         .connectTimeout(AppConfig.CONNECT_TIMEOUT_SEC, TimeUnit.SECONDS)
-        .readTimeout(readTimeoutSec, TimeUnit.SECONDS)
+        .readTimeout(AppConfig.READ_TIMEOUT_SEC, TimeUnit.SECONDS)
         .writeTimeout(AppConfig.WRITE_TIMEOUT_SEC, TimeUnit.SECONDS)
         .build()
 
+    private val clients = ConcurrentHashMap<Long, OkHttpClient>()
+
     /**
-     * 流式客户端按**读超时档位**复用：一个档位一颗，建过就不再建（OkHttp 自己的连接池与
-     * 线程池都在 client 里，每轮生成 new 一颗等于把连接复用全扔掉）。
+     * 按读超时档位从共享 [baseClient] 派生客户端并缓存（一个档位一颗，共享同一连接池与线程池）。
      *
-     * 档位从哪来：`ProviderRequestConfig.streamReadTimeoutSec`——也就是这张工单上那一档
+     * 档位从哪来：`ProviderRequestConfig.streamReadTimeoutSec`——也就是该供应商配置的超时档位
      * （[com.lovebrain.app.GenerationTimeoutTier] 的有界白名单）。**这里能放开的只有读**：
-     * 连接与写超时仍走上面那两颗固定常量，慢服务不该把"根本联系不上"拖成 300 秒。
+     * 连接与写超时仍走固定常量，慢服务不该把"根本联系不上"拖成 300 秒。
      */
-    fun streamClient(readTimeoutSec: Long): OkHttpClient =
-        streamClients.getOrPut(readTimeoutSec) { client(readTimeoutSec) }
-
-    private val streamClients = java.util.concurrent.ConcurrentHashMap<Long, OkHttpClient>()
+    fun client(readTimeoutSec: Long): OkHttpClient =
+        clients.computeIfAbsent(readTimeoutSec) { sec ->
+            baseClient.newBuilder()
+                .readTimeout(sec, TimeUnit.SECONDS)
+                .build()
+        }
 
     /**
-     * 携带 HTTP 状态码的异常，供连通性探测区分 404/405 与其他错误。
+     * 流式客户端按**读超时档位**复用，与 [client] 共享同一 [baseClient] 派生缓存与连接池。
+     */
+    fun streamClient(readTimeoutSec: Long): OkHttpClient = client(readTimeoutSec)
+
+    /**
+     * 携带 HTTP 状态码的异常，供连通性探测区分 401/403/404/405/429/5xx 与其他错误。
      */
     class HttpCodeException(val code: Int, message: String) : Exception(message)
 
     /** 状态码 + 响应体 */
     data class CodeBody(val code: Int, val body: String)
 
+    private sealed interface ExchangeOutcome {
+        data class HttpError(val code: Int, val body: String) : ExchangeOutcome
+        data class TransportError(val error: IOException) : ExchangeOutcome
+    }
+
+    internal fun readBoundedErrorBody(response: Response): String {
+        val body = response.body ?: return ""
+        return try {
+            body.source().peek().readUtf8(MAX_ERROR_BODY_BYTES.toLong())
+        } catch (_: Exception) {
+            try {
+                body.source().readUtf8(MAX_ERROR_BODY_BYTES.toLong())
+            } catch (_: Exception) {
+                ""
+            }
+        }
+    }
+
+    /**
+     * `execute` 与 `executeWithCode` 的唯一执行收口：
+     * - 协程取消自动 `call.cancel()`；
+     * - OkHttp 4.12 进入 `onResponse` 前已置 `signalledCallback = true`，读体中途断流/超时不会回调 `onFailure`，
+     *   因此 `onResponse` 读体必须 `try-catch` 兜底恢复协程，避免挂死至 300s 超时；
+     * - 2xx 响应由 [mapSuccess] 在 `use` 块内消费并关闭；非 2xx 仅做有界读取，绝不先无界 `body.string()`。
+     */
+    private suspend fun <T> executeCall(
+        client: OkHttpClient,
+        request: Request,
+        mapSuccess: (Response) -> T,
+        mapHttpError: (code: Int, errBody: String) -> T,
+        mapTransportError: (IOException) -> T
+    ): T = suspendCancellableCoroutine { cont ->
+        val call = client.newCall(request)
+        cont.invokeOnCancellation { call.cancel() }
+
+        call.enqueue(object : Callback {
+            override fun onFailure(call: Call, e: IOException) {
+                if (cont.isActive) {
+                    cont.resumeWith(runCatching { mapTransportError(e) })
+                }
+            }
+
+            override fun onResponse(call: Call, response: Response) {
+                val outcome = try {
+                    response.use { resp ->
+                        if (resp.isSuccessful) {
+                            mapSuccess(resp)
+                        } else {
+                            ExchangeOutcome.HttpError(resp.code, readBoundedErrorBody(resp))
+                        }
+                    }
+                } catch (e: Exception) {
+                    ExchangeOutcome.TransportError(
+                        e as? IOException ?: IOException("Failed to read HTTP response", e)
+                    )
+                }
+                if (cont.isActive) {
+                    val result = runCatching {
+                        when (outcome) {
+                            is ExchangeOutcome.HttpError -> mapHttpError(outcome.code, outcome.body)
+                            is ExchangeOutcome.TransportError -> mapTransportError(outcome.error)
+                        }
+                    }
+                    cont.resumeWith(result)
+                }
+            }
+        })
+    }
+
     /**
      * 返回 HTTP 状态码 + body 的可取消请求执行。
-     * 成功（2xx）返回 [CodeBody]；非 2xx 抛 [HttpCodeException]（携带状态码 + body 摘要）。
+     * 成功（2xx）返回 [CodeBody]；非 2xx 抛 [HttpCodeException]（携带状态码 + 有界 body 摘要）。
      * 网络失败抛原始 [IOException]。
      */
     suspend fun executeWithCode(client: OkHttpClient, request: Request): CodeBody =
-        suspendCancellableCoroutine { cont ->
-            val call = client.newCall(request)
-            cont.invokeOnCancellation { call.cancel() }
-
-            call.enqueue(object : Callback {
-                override fun onFailure(call: Call, e: IOException) {
-                    if (cont.isActive) {
-                        cont.resumeWithException(e)
-                    }
-                }
-
-                override fun onResponse(call: Call, response: Response) {
-                    response.use { resp ->
-                        val body = resp.body?.string() ?: ""
-                        if (resp.isSuccessful) {
-                            if (cont.isActive) cont.resume(CodeBody(resp.code, body))
-                        } else {
-                            if (cont.isActive) cont.resumeWithException(
-                                HttpCodeException(resp.code, body.take(200))
-                            )
-                        }
-                    }
-                }
-            })
-        }
+        executeCall(
+            client = client,
+            request = request,
+            mapSuccess = { resp -> CodeBody(resp.code, resp.body?.string() ?: "") },
+            mapHttpError = { code, errBody -> throw HttpCodeException(code, errBody.take(200)) },
+            mapTransportError = { e -> throw e }
+        )
 
     /**
      * 可取消的异步请求执行。协程取消时自动 call.cancel()。
      * 非 2xx 一律翻成 [ProviderFailureException]（typed），不把英文原文甩给下游。
      */
     suspend fun execute(client: OkHttpClient, request: Request): String =
-        suspendCancellableCoroutine { cont ->
-            val call = client.newCall(request)
-            cont.invokeOnCancellation { call.cancel() }
-
-            call.enqueue(object : Callback {
-                override fun onFailure(call: Call, e: IOException) {
-                    if (cont.isActive) {
-                        cont.resumeWithException(e)
-                    }
+        executeCall(
+            client = client,
+            request = request,
+            mapSuccess = { resp -> resp.body?.string() ?: "" },
+            mapHttpError = { code, errBody ->
+                when (code) {
+                    401 -> throw ProviderFailureException(
+                        ProviderFailure(
+                            ReplyFailureKind.Auth,
+                            "API Key 无效，请检查设置"
+                        )
+                    )
+                    429 -> throw ProviderFailureException(
+                        ProviderFailure(ReplyFailureKind.RateLimited)
+                    )
+                    else -> throw ProviderFailureException(
+                        OpenAiChatWire.classifyApiError(errBody, code)
+                    )
                 }
-
-                override fun onResponse(call: Call, response: Response) {
-                    response.use { resp ->
-                        val body = resp.body?.string() ?: ""
-                        when {
-                            resp.code == 401 ->
-                                if (cont.isActive) cont.resumeWithException(
-                                    ProviderFailureException(
-                                        ProviderFailure(
-                                            ReplyFailureKind.Auth,
-                                            "API Key 无效，请检查设置"
-                                        )
-                                    ))
-                            resp.code == 429 ->
-                                if (cont.isActive) cont.resumeWithException(
-                                    ProviderFailureException(ProviderFailure(ReplyFailureKind.RateLimited)))
-                            !resp.isSuccessful ->
-                                if (cont.isActive) cont.resumeWithException(
-                                    ProviderFailureException(OpenAiChatWire.classifyApiError(body.take(200), resp.code)))
-                            else ->
-                                if (cont.isActive) cont.resume(body)
-                        }
-                    }
-                }
-            })
-        }
+            },
+            mapTransportError = { e -> throw e }
+        )
 }

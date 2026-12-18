@@ -58,8 +58,8 @@ internal class ProviderConfigResolver(private val securePrefs: SecurePrefs) {
     /**
      * 按指定 ticketId 解析请求配置。
      *
-     * 生成请求在 GenerationInput 里冻结了 ticketId，Engine 必须按那个 ticketId 取配置，
-     * 不能在准备阶段之后再回读 activeTicketId——否则用户中途切工单，
+     * 生成请求在 GenerationInput 里冻结了 ticketId，必须按那个 ticketId 取配置，
+     * 不能在准备阶段之后再回读 activeTicketId——否则用户中途切供应商配置，
      * 本轮就会用一套从未被冻结、也从未被校验过的配置发出去。
      */
     fun resolveFor(ticketId: String): ProviderRequestConfig? {
@@ -77,11 +77,30 @@ internal class ProviderConfigResolver(private val securePrefs: SecurePrefs) {
             apiKey = apiKey,
             baseUrl = baseUrl,
             model = ticket.model,
-            // 工单上那一档过一遍白名单再冻结成毫秒：老数据（null）与任何非档位值都落回默认档，
+            // 供应商配置的超时档位过一遍白名单再冻结成毫秒：老数据（null）与任何非档位值都落回默认档，
             // 这条回落只住在这里（[GenerationTimeoutTier.fromSecondsOrDefault]），不在消费侧各写一遍。
             generateTimeoutMs = GenerationTimeoutTier.fromSecondsOrDefault(ticket.generateTimeoutSec).millis,
             providerName = ticket.name.takeIf { it.isNotBlank() }
         )
+    }
+
+    /** 诊断指定供应商配置快照为何无法解析（仅返回非敏感原因标签，不含密钥、地址原文或聊天正文）。 */
+    fun diagnoseMissingConfig(ticketId: String): String {
+        if (ticketId.isBlank()) return "missing_ticket"
+        val ticket = allTickets().firstOrNull { it.id == ticketId } ?: return "missing_ticket"
+        return when {
+            ticket.id.isBlank() -> "invalid_ticket_id"
+            ticket.baseUrl.isBlank() -> "missing_base_url"
+            ticket.model.isBlank() -> "missing_model"
+            securePrefs.getWorkerApiKey(ticketId).isNullOrBlank() -> "missing_key"
+            else -> "invalid_config"
+        }
+    }
+
+    /** 诊断当前激活供应商配置为何无法解析（仅返回非敏感原因标签）。 */
+    fun diagnoseMissingActiveConfig(): String {
+        val ticketId = securePrefs.activeTicketId ?: return "missing_ticket"
+        return diagnoseMissingConfig(ticketId)
     }
 }
 

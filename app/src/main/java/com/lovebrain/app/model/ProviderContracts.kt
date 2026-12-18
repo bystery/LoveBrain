@@ -3,6 +3,22 @@ package com.lovebrain.app.model
 import com.lovebrain.app.AppConfig
 
 /**
+ * 归并供应商返回的 `finish_reason`（忽略大小写与常见别名），流式与非流式共用。
+ *
+ * - `"max_tokens"` → `"length"`
+ * - `"safety"` / `"sensitive"` / `"recitation"` → `"content_filter"`
+ * - 其他非空白值归并为小写，空白或 `null` 返回 `null`
+ */
+fun normalizeFinishReason(raw: String?): String? {
+    val normalized = raw?.trim()?.lowercase()?.takeIf { it.isNotEmpty() } ?: return null
+    return when (normalized) {
+        "max_tokens" -> "length"
+        "safety", "sensitive", "recitation" -> "content_filter"
+        else -> normalized
+    }
+}
+
+/**
  * 非流式生成的完整结果——content + finish_reason + 错误信息。
  *
  * [finishReason] 遵循 OpenAI 兼容规范：
@@ -20,10 +36,10 @@ data class RawGenerationResult(
     val usage: StreamUsage? = null
 ) {
     /** 是否因达到 token 上限而截断 */
-    val isTruncatedByTokenLimit: Boolean get() = "length" == finishReason
+    val isTruncatedByTokenLimit: Boolean get() = "length" == normalizeFinishReason(finishReason)
 
     /** 是否因安全过滤截断 */
-    val isContentFiltered: Boolean get() = "content_filter" == finishReason
+    val isContentFiltered: Boolean get() = "content_filter" == normalizeFinishReason(finishReason)
 
     /** 请求是否成功（有内容且无错误） */
     val isSuccess: Boolean get() = error == null && content.isNotBlank()

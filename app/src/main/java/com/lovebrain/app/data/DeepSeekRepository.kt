@@ -12,6 +12,7 @@ import com.lovebrain.app.model.ReplyFailureKind
 import com.lovebrain.app.model.RawGenerationResult
 import com.lovebrain.app.model.StreamEvent
 import com.lovebrain.app.model.StreamUsage
+import com.lovebrain.app.model.normalizeFinishReason
 import com.lovebrain.app.util.L
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.Dispatchers
@@ -29,9 +30,7 @@ import kotlinx.serialization.json.JsonArray
 import kotlinx.serialization.json.JsonNull
 import kotlinx.serialization.json.JsonObject
 import kotlinx.serialization.json.JsonPrimitive
-import kotlinx.serialization.json.jsonArray
 import kotlinx.serialization.json.jsonObject
-import kotlinx.serialization.json.jsonPrimitive
 import okhttp3.Call
 import okhttp3.Callback
 import okhttp3.Request
@@ -46,21 +45,21 @@ import java.io.IOException
  * 自己只留一件事：**端口的实现**（generateStream / generateRawWithMetadata / testConnection，
  * 外加 thinking 降级链与协程取消、背压的接线）。
  * 四个各有变化理由的协作者：
- * - [ProviderConfigResolver]：一张工单怎样冻结成一个请求的身份（含地址准入）；
+ * - [ProviderConfigResolver]：一张供应商配置怎样冻结成一个请求的身份（含地址准入）；
  * - [ApiUsageTracker]：用量计数与计费口径；
  * - [OpenAiChatWire]：OpenAI 兼容协议的读写与错误词汇；
  * - [CancellableHttpTransport]：一次 HTTP 交换的可取消执行。
  */
 class DeepSeekRepository(securePrefs: SecurePrefs) : AiGateway {
 
-    /** 工单身份 → 不可变请求配置快照（含地址准入），判据全在它里面 */
+    /** 供应商配置身份 → 不可变请求配置快照（含地址准入），判据全在它里面 */
     private val configResolver = ProviderConfigResolver(securePrefs)
 
     /** 请求计数、token 用量与双条件计费；构造时即从持久化存储恢复统计 */
     private val usageTracker = ApiUsageTracker(securePrefs)
     private val thinkingShapes = ThinkingShapeCache()
 
-    /** 连接探测客户端（读超时保持固定 [AppConfig.READ_TIMEOUT_SEC]，避免探测长挂）。 */
+    /** 连接探测客户端（从共享 baseClient 派生，读超时固定 [AppConfig.READ_TIMEOUT_SEC] 避免探测长挂）。 */
     private val client = CancellableHttpTransport.client(AppConfig.READ_TIMEOUT_SEC)
 
     private val json = Json {
@@ -72,15 +71,18 @@ class DeepSeekRepository(securePrefs: SecurePrefs) : AiGateway {
     // ═══════════ 请求身份（委托 [ProviderConfigResolver]） ═══════════
 
     /**
-     * 公开快照入口——供 GenerationEngine 在整轮生成开始时冻结 Provider 身份。
-     * 后续所有 retry attempt 使用同一个 ProviderRequestConfig，不因用户切工单而漂移。
+     * 公开快照入口——在整轮生成开始时冻结供应商身份。
+     * 后续所有 retry attempt 使用同一个 ProviderRequestConfig，不因用户切换供应商配置而漂移。
      * 返回 null = 配置不完整（调用方负责处理）。
      */
     override fun snapshotProviderConfig(): ProviderRequestConfig? =
         try {
             configResolver.resolveActive()
         } catch (e: IllegalArgumentException) {
-            L.w("snapshotProviderConfig rejected: ${e.javaClass.simpleName}")
+            L.w("snapshotProviderConfig rejected reason=invalid_url cause=${e.javaClass.simpleName}")
+            null
+        } ?: run {
+            L.w("snapshotProviderConfig missing reason=${configResolver.diagnoseMissingActiveConfig()}")
             null
         }
 
@@ -88,14 +90,17 @@ class DeepSeekRepository(securePrefs: SecurePrefs) : AiGateway {
      * 按 GenerationInput 里冻结的 ticketId 取请求配置。
      *
      * 与 [snapshotProviderConfig] 的区别是它绝不回读 activeTicketId：
-     * 用户中途换工单时这里返回的是**冻结时那张工单**的配置，
-     * Engine 再用非敏感字段比对，任何一项对不上就失败，而不是悄悄换供应商发请求。
+     * 用户中途切换供应商配置时这里返回的是**冻结时那张配置**的参数，
+     * 再用非敏感字段比对，任何一项对不上就失败，而不是悄悄换供应商发请求。
      */
     override fun configForTicket(ticketId: String): ProviderRequestConfig? =
         try {
             configResolver.resolveFor(ticketId)
         } catch (e: IllegalArgumentException) {
-            L.w("configForTicket rejected ticket=${ticketId.take(8)} cause=${e.javaClass.simpleName}")
+            L.w("configForTicket rejected ticket=${ticketId.take(8)} reason=invalid_url cause=${e.javaClass.simpleName}")
+            null
+        } ?: run {
+            L.w("configForTicket missing ticket=${ticketId.take(8)} reason=${configResolver.diagnoseMissingConfig(ticketId)}")
             null
         }
 
@@ -144,21 +149,23 @@ class DeepSeekRepository(securePrefs: SecurePrefs) : AiGateway {
             return@flow
         }
         if (resolvedConfig == null) {
-            // 区分具体缺失项给精确提示
+            // 区分具体缺失项给精确提示，日志仅记脱敏原因标签
             val ticket = configResolver.activeTicket()
+            val reason = configResolver.diagnoseMissingActiveConfig()
+            L.w("generateStream aborted reason=$reason")
             emit(
                 StreamEvent.Error(
                     when {
                         ticket == null -> ProviderFailure(
                             ReplyFailureKind.ProviderMissing, "请先配置一个模型供应商")
                         ticket.id.isBlank() -> ProviderFailure(
-                            ReplyFailureKind.ProviderMissing, "工单 ID 无效，请重新激活")
+                            ReplyFailureKind.ProviderMissing, "供应商配置标识无效，请重新启用")
                         ticket.baseUrl.isBlank() -> ProviderFailure(
                             ReplyFailureKind.ProviderMissing, "接口地址未填写，请在设置中补充")
                         ticket.model.isBlank() -> ProviderFailure(
                             ReplyFailureKind.ProviderMissing, "模型名称未配置，请在设置中补充")
                         else -> ProviderFailure(
-                            ReplyFailureKind.Auth, "API Key 缺失，请检查工单配置")
+                            ReplyFailureKind.Auth, "API Key 缺失，请检查供应商配置")
                     },
                     ""
                 )
@@ -281,21 +288,19 @@ class DeepSeekRepository(securePrefs: SecurePrefs) : AiGateway {
                                 return
                             }
                             !resp.isSuccessful -> {
-                                val errBody = resp.body?.string()?.take(500) ?: ""
-                                L.w("[$reqTag] API error code=${resp.code} bodyLen=${errBody.length}")
+                                val errBody = CancellableHttpTransport.readBoundedErrorBody(resp)
+                                L.w("[$reqTag] API error http_code=${resp.code} bodyLen=${errBody.length}")
                                 trySend(StreamEvent.Error(OpenAiChatWire.classifyApiError(errBody, resp.code), ""))
                                 close()
                                 return
                             }
                         }
 
-                        var streamUsage: StreamUsage? = null
                         try {
                             val source = resp.body?.source()
                                 ?: throw IllegalStateException("响应体为空")
                             var firstChunkLogged = false
                             var sawDone = false
-                            var chunkParseFailed = false
                             var lastFinishReason: String? = null
                             var receivedCharCount = 0
                             var accumulatedNullByte = false
@@ -322,11 +327,10 @@ class DeepSeekRepository(securePrefs: SecurePrefs) : AiGateway {
                                 val frame = try {
                                     OpenAiChatWire.parseChunk(payload)
                                 } catch (e: Exception) {
-                                    chunkParseFailed = true
                                     L.w("[$reqTag] API stream chunk parse failed: ${e.javaClass.simpleName} payloadLen=${payload.length}")
                                     continue
                                 }
-                                frame.finishReason?.let { lastFinishReason = it }
+                                normalizeFinishReason(frame.finishReason)?.let { lastFinishReason = it }
                                 val errorRoot = frame.errorRoot
                                 if (errorRoot != null) {
                                     L.w("[$reqTag] API stream inline error payloadLen=${errorRoot.toString().length}")
@@ -344,7 +348,7 @@ class DeepSeekRepository(securePrefs: SecurePrefs) : AiGateway {
                                 val usageRoot = frame.usageRoot
                                 if (usageRoot != null) {
                                     try {
-                                        streamUsage = usageTracker.logUsage(
+                                        usageTracker.logUsage(
                                             usageRoot, config, CostScope.FOREGROUND
                                         )
                                     } catch (e: Exception) {
@@ -374,8 +378,7 @@ class DeepSeekRepository(securePrefs: SecurePrefs) : AiGateway {
                                         val nonSseFailure = tryHandleNonSseJsonPayload(
                                             rawJson = nonSseText,
                                             reqTag = reqTag,
-                                            config = config,
-                                            onUsage = { streamUsage = it }
+                                            config = config
                                         )
                                         if (nonSseFailure != null) {
                                             trySendBlocking(
@@ -386,8 +389,8 @@ class DeepSeekRepository(securePrefs: SecurePrefs) : AiGateway {
                                         }
                                     }
                                 }
-                                when {
-                                    lastFinishReason == "content_filter" -> {
+                                when (lastFinishReason) {
+                                    "content_filter" -> {
                                         L.w("[$reqTag] API stream filtered finish_reason=content_filter")
                                         trySendBlocking(
                                             StreamEvent.Error(
@@ -396,7 +399,7 @@ class DeepSeekRepository(securePrefs: SecurePrefs) : AiGateway {
                                             )
                                         )
                                     }
-                                    lastFinishReason == "length" -> {
+                                    "length" -> {
                                         L.w("[$reqTag] API stream truncated finish_reason=length")
                                         trySendBlocking(
                                             StreamEvent.Error(
@@ -408,24 +411,26 @@ class DeepSeekRepository(securePrefs: SecurePrefs) : AiGateway {
                                             )
                                         )
                                     }
-                                    !sawDone &&
-                                        lastFinishReason != "stop" &&
-                                        !isCompleteJson(accumulated, accumulatedNullByte, receivedCharCount) -> {
-                                        L.w("[$reqTag] API stream truncated EOF before [DONE] finish_reason=${lastFinishReason ?: "none"} parseFailed=$chunkParseFailed")
-                                        trySendBlocking(
-                                            StreamEvent.Error(
-                                                ProviderFailure(ReplyFailureKind.Network),
-                                                accumulated.toString()
-                                            )
-                                        )
-                                    }
                                     else -> {
-                                        usageTracker.recordSuccess()
-                                        L.w("[$reqTag] PERF t4 stream complete (+${System.currentTimeMillis() - t2}ms, ${accumulated.length} chars)")
-                                        L.w("API stats: ${usageTracker.stats}")
-                                        logStatsSummary()
-                                        // 流结束发射完整文本和 usage，同样用 trySendBlocking 防背压丢字
-                                        trySendBlocking(StreamEvent.Complete(accumulated.toString(), streamUsage))
+                                        if (!sawDone &&
+                                            lastFinishReason != "stop" &&
+                                            !isCompleteJson(accumulated, accumulatedNullByte, receivedCharCount)
+                                        ) {
+                                            L.w("[$reqTag] API stream truncated EOF before [DONE] finish_reason=${lastFinishReason ?: "none"}")
+                                            trySendBlocking(
+                                                StreamEvent.Error(
+                                                    ProviderFailure(ReplyFailureKind.Network),
+                                                    accumulated.toString()
+                                                )
+                                            )
+                                        } else {
+                                            usageTracker.recordSuccess()
+                                            L.w("[$reqTag] PERF t4 stream complete (+${System.currentTimeMillis() - t2}ms, ${accumulated.length} chars)")
+                                            L.w("API stats: ${usageTracker.stats}")
+                                            logStatsSummary()
+                                            // 流结束发射完整文本，同样用 trySendBlocking 防背压丢字
+                                            trySendBlocking(StreamEvent.Complete(accumulated.toString()))
+                                        }
                                     }
                                 }
                             }
@@ -513,15 +518,14 @@ class DeepSeekRepository(securePrefs: SecurePrefs) : AiGateway {
     /**
      * HTTP 200 非 SSE JSON 响应兜底解析：
      * - 若为完整 JSON 且含 `error` 载荷，返回分类后的 [ProviderFailure]；
-     * - 若含 `usage`，通过 [onUsage] 入账；
-     * - 若含 `choices[0].finish_reason` 为 `content_filter` 或 `length`，返回对应 [ProviderFailure]；
+     * - 若含 `usage`，入账统计；
+     * - 若含 `choices[0].finish_reason` 归并后为 `content_filter` 或 `length`，返回对应 [ProviderFailure]；
      * - 否则返回 null，由调用方继续按完整 JSON / 截断 EOF 判定。
      */
     private fun tryHandleNonSseJsonPayload(
         rawJson: String,
         reqTag: String,
-        config: ProviderRequestConfig,
-        onUsage: (StreamUsage?) -> Unit
+        config: ProviderRequestConfig
     ): ProviderFailure? {
         val trimmed = rawJson.trim()
         if (!trimmed.startsWith("{")) return null
@@ -536,17 +540,18 @@ class DeepSeekRepository(securePrefs: SecurePrefs) : AiGateway {
             return OpenAiChatWire.classifyStreamError(root)
         }
         try {
-            onUsage(this.usageTracker.logUsage(root, config, CostScope.FOREGROUND))
+            usageTracker.logUsage(root, config, CostScope.FOREGROUND)
         } catch (e: Exception) {
             L.w("[$reqTag] API stream usage log failed: ${e.javaClass.simpleName}")
         }
         val firstChoice = (root["choices"] as? JsonArray)
             ?.firstOrNull()
             ?.takeIf { it !is JsonNull } as? JsonObject
-        val finishReason = (firstChoice?.get("finish_reason") as? JsonPrimitive)
-            ?.takeUnless { it is JsonNull }
-            ?.content
-            ?.takeIf { it.isNotBlank() }
+        val finishReason = normalizeFinishReason(
+            (firstChoice?.get("finish_reason") as? JsonPrimitive)
+                ?.takeUnless { it is JsonNull }
+                ?.content
+        )
         return when (finishReason) {
             "content_filter" -> {
                 L.w("[$reqTag] API 200 JSON filtered finish_reason=content_filter")
@@ -601,14 +606,16 @@ class DeepSeekRepository(securePrefs: SecurePrefs) : AiGateway {
                     request
                 )
                 val root = json.parseToJsonElement(respBody).jsonObject
-                if (root["error"] != null && root["choices"] == null) {
-                    throw ProviderFailureException(OpenAiChatWire.classifyApiError(respBody))
+                val errorElement = root["error"]?.takeIf { it !is JsonNull }
+                val choicesElement = root["choices"]?.takeIf { it !is JsonNull }
+                if (errorElement != null && choicesElement == null) {
+                    throw ProviderFailureException(OpenAiChatWire.classifyStreamError(root))
                 }
                 // 统计 token 用量 + 计费使用请求开始时冻结的 config + BACKGROUND scope
                 val usage = usageTracker.logUsage(root, config, CostScope.BACKGROUND)
                 shape.accepted()
-                val choices = root["choices"] as? JsonArray
-                val choice = choices?.firstOrNull() as? JsonObject
+                val choices = choicesElement as? JsonArray
+                val choice = choices?.firstOrNull()?.takeIf { it !is JsonNull } as? JsonObject
                 if (choice == null) {
                     usageTracker.recordFailure()
                     return RawGenerationResult(
@@ -621,8 +628,10 @@ class DeepSeekRepository(securePrefs: SecurePrefs) : AiGateway {
                 val message = choice["message"] as? JsonObject
                 val content = (message?.get("content") as? JsonPrimitive)
                     ?.takeUnless { it is JsonNull }?.content.orEmpty()
-                val finishReason = (choice["finish_reason"] as? JsonPrimitive)
-                    ?.takeUnless { it is JsonNull }?.content
+                val finishReason = normalizeFinishReason(
+                    (choice["finish_reason"] as? JsonPrimitive)
+                        ?.takeUnless { it is JsonNull }?.content
+                )
                 usageTracker.recordSuccess()
                 return RawGenerationResult(content = content, finishReason = finishReason, usage = usage)
             } catch (e: CancellationException) {
@@ -662,40 +671,44 @@ class DeepSeekRepository(securePrefs: SecurePrefs) : AiGateway {
         baseUrl: String
     ): ConnectionTestResult {
         if (apiKey.isBlank() || baseUrl.isBlank()) {
+            L.w("testConnection aborted reason=missing_key_or_url")
             return ConnectionTestResult(success = false, message = "API Key 和接口地址不能为空")
         }
-        // normalizeBaseUrl 含脏数据拦截 + HttpsTrustGuard.enforce
-        val url = try {
-            configResolver.normalizeBaseUrl(baseUrl)
-        } catch (e: IllegalArgumentException) {
-            return ConnectionTestResult(success = false, message = e.message)
-        }
-
-        val request = OpenAiChatWire.buildBearerRequest(
-            url, apiKey, OpenAiChatWire.minimalProbeBody(model.ifBlank { AppConfig.DEFAULT_MODEL })
-        )
         return try {
+            // normalizeBaseUrl 含脏数据拦截 + HttpsTrustGuard.enforce；buildBearerRequest 同在 try 内防异常泄露明文 Key
+            val url = configResolver.normalizeBaseUrl(baseUrl)
+            val request = OpenAiChatWire.buildBearerRequest(
+                url, apiKey, OpenAiChatWire.minimalProbeBody(model.ifBlank { AppConfig.DEFAULT_MODEL })
+            )
             val respBody = CancellableHttpTransport.executeWithCode(client, request)
             val root = json.parseToJsonElement(respBody.body).jsonObject
-            if (root["choices"] != null) {
+            val choices = root["choices"]?.takeIf { it !is JsonNull }
+            if (choices != null) {
                 ConnectionTestResult(success = true, resolvedUrl = url)
             } else {
+                L.w("testConnection failed reason=invalid_response")
                 ConnectionTestResult(success = false, message = "接口返回异常，请检查模型名称是否正确")
             }
         } catch (e: CancellationException) {
             throw e
+        } catch (e: ProviderFailureException) {
+            L.w("testConnection failed reason=${e.failure.kind::class.simpleName}")
+            ConnectionTestResult(success = false, message = e.failure.message)
         } catch (e: CancellableHttpTransport.HttpCodeException) {
+            L.w("testConnection failed reason=http_code http_code=${e.code}")
             val message = when (e.code) {
                 401 -> "API Key 无效，请检查密钥"
                 403 -> "没有权限访问该接口，请检查 API Key 权限"
                 429 -> "请求过于频繁，请稍后再试"
-                in 500..599 -> "供应商服务异常（${e.code}），请稍后再试"
+                in 500..599 -> "供应商服务异常，请稍后再试"
                 // 404 / 400 多半是路径或模型名不对：地址已在保存时收敛，让用户核对端点与模型名
-                else -> "连接失败（${e.code}），请检查接口地址与模型名称"
+                else -> "连接失败，请检查接口地址与模型名称"
             }
             ConnectionTestResult(success = false, message = message)
         } catch (e: Exception) {
-            ConnectionTestResult(success = false, message = OpenAiChatWire.classifyApiError(e.message ?: "").message)
+            val failure = ProviderFailure.fromThrowable(e)
+            L.w("testConnection failed reason=${failure.kind::class.simpleName} cause=${e.javaClass.simpleName}")
+            ConnectionTestResult(success = false, message = failure.message)
         }
     }
 
