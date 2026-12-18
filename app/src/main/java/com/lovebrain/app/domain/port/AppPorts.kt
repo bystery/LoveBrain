@@ -84,7 +84,7 @@ interface UsageRepository {
     suspend fun record(entry: UsageEntry): CommitResult
 }
 
-/** 悬浮窗服务控制与状态观察端口（彻底消灭 ui/viewmodel <-> service 双向耦合） */
+/** 悬浮窗服务控制与状态观察端口（彻底消灭 ui/viewmodel <-> service 双向耦合；启动悬浮窗仅依赖悬浮窗权限，不依赖无障碍服务） */
 interface AssistantServicePort {
     val windowState: StateFlow<AssistantWindowState>
     val permissions: StateFlow<PermissionSnapshot>
@@ -94,6 +94,8 @@ interface AssistantServicePort {
     fun tempHide()
     fun restore()
     fun refreshOverlayDisplaySettings()
+    /** 若旧版无障碍采集服务仍在运行则尝试关闭；未运行时返回 false。 */
+    fun disableCaptureServiceIfRunning(): Boolean = false
 }
 
 /** 无障碍捕获运行时诊断与控制端口 */

@@ -1,5 +1,6 @@
 package com.lovebrain.app.domain.port
 
+import com.lovebrain.app.AppConfig
 import com.lovebrain.app.model.BgFactsPromptOutput
 import com.lovebrain.app.model.BgProfilePromptOutput
 import com.lovebrain.app.model.CandidateFeedback
@@ -89,7 +90,11 @@ interface KnowledgeRepository {
         selectedCandidateIds: List<CandidateId>
     ): CommitResult
 
-    suspend fun getRecentHistoryLines(personId: PersonId, maxRounds: Int = 3): List<String>
+    suspend fun getRecentHistoryLines(
+        personId: PersonId,
+        maxRounds: Int = AppConfig.HISTORY_MAX_ROUNDS,
+        maxChars: Int = AppConfig.HISTORY_MAX_CHARS
+    ): List<String>
     suspend fun getUnprocessedEventsForFacts(personId: PersonId): FactsInput
     suspend fun getWindowEventsForProfile(personId: PersonId, maxRounds: Int = 20): ProfileInput
 

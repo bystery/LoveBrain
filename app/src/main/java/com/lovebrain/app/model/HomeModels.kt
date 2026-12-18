@@ -82,7 +82,6 @@ sealed interface AssistantState {
 enum class HomePage {
     OVERVIEW,
     PROVIDERS,
-    CAPTURE,
     INSPIRATION,
     WEEK,
     USAGE,

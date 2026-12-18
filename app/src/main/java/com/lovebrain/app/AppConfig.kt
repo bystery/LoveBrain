@@ -17,9 +17,14 @@ object AppConfig {
     // 生成链路（主回复 / 主动开场）共用这一张快照上的超时预算，
     // 也就是共用 [GenerationTimeoutTier] 这一把尺，不再各自保留固定秒数。
 
-    // ═══ 模型参数 ═══
-    const val TEMPERATURE_MAIN = 0.7
-    const val TEMPERATURE_RAW = 0.5
+    // ═══ 模型参数与历史窗口 ═══
+    const val TEMPERATURE_MAIN = 0.9
+    const val TEMPERATURE_GUIDE = 0.5
+    const val TEMPERATURE_BG = 0.3
+    const val TEMPERATURE_VISION = 0.25
+    const val TEMPERATURE_RAW = 0.3
+    const val HISTORY_MAX_ROUNDS = 10
+    const val HISTORY_MAX_CHARS = 2_000
     const val DEFAULT_MODEL = "deepseek-v4-flash"
 
     // ═══ 面板尺寸 (dp) ═══
