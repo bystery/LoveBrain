@@ -68,8 +68,8 @@ class IncrementalJsonCandidatesTest {
             }
         )
 
-        // 引号与整包均未闭合，partial 必须已经逐字吐出，绝不等待整卡或整包收完
-        assertEquals(listOf("你", "你好"), partials.map { it.text })
+        // 引号与整包均未闭合，chunk 收尾 flush 出合并后的 partial，绝不等待整卡或整包收完
+        assertEquals(listOf("你好"), partials.map { it.text })
         assertTrue(partials.all { it == StreamedReplyPartial(0, "recommended", "推荐", it.text) })
         assertTrue(cards.isEmpty())
 
@@ -92,8 +92,8 @@ class IncrementalJsonCandidatesTest {
             ),
             cards
         )
-        // 第一条 idea 的 text 尚未闭合，也必须已经开始逐字吐字
-        assertEquals(listOf("哈", "哈哈"), partials.filter { it.key == "idea_1" }.map { it.text })
+        // 第一条 idea 的 text 尚未闭合，chunk 收尾已 flush 出当前已收正文
+        assertEquals(listOf("哈哈"), partials.filter { it.key == "idea_1" }.map { it.text })
         // recommended 卡片发射在 idea_1 任何 partial 之前
         val recCardEventIndex = events.indexOf("card:0:recommended:推荐:你好呀")
         val firstIdeaPartialIndex = events.indexOfFirst { it.startsWith("partial:1:idea_1:") }
@@ -141,12 +141,10 @@ class IncrementalJsonCandidatesTest {
             )
         }
 
-        // text 阶段先以 tag = "" 即时逐字吐出
-        assertTrue(events.contains("P:1:idea_1::哈"))
-        assertTrue(events.contains("P:1:idea_1::哈哈太真实了"))
-        // tag 读完后立即补发一次带真实 tag 的 onPartial，且在 onCandidate 之前
+        // text 阶段先以 tag = "" 即时吐字（chunk 收尾 flush 合并）；tag 读完后立即补发一次带真实 tag 的 onPartial
         val tagUpdateIdx = events.indexOf("P:1:idea_1:幽默接梗:哈哈太真实了")
         assertTrue("expected partial update when tag completes", tagUpdateIdx >= 0)
+        // 逐字符 chunk 下每次 feed 至多 flush 一次 partial，正文逐字符增长
         assertEquals(
             listOf(
                 "P:1:idea_1::哈",
@@ -194,11 +192,12 @@ class IncrementalJsonCandidatesTest {
             )
         }
 
-        // 第一条 idea（tag 在前）：所有 partial 从首字起就必须携带真实 tag
+        // 第一条 idea（tag 在前）：所有 partial 从首字起就必须携带真实 tag，且每次 feed 至多 flush 一次
         val idea1Partials = partials.filter { it.key == "idea_1" }
         assertTrue(idea1Partials.isNotEmpty())
         assertTrue(idea1Partials.all { it.tag == "暖心共情" })
-        assertEquals(listOf("辛", "辛苦", "辛苦啦", "辛苦啦，", "辛苦啦，抱", "辛苦啦，抱抱"), idea1Partials.map { it.text })
+        // chunk=2：每次 feed 收尾 flush 一次，正文按 chunk 增量增长
+        assertEquals(listOf("辛", "辛苦啦", "辛苦啦，抱", "辛苦啦，抱抱"), idea1Partials.map { it.text })
 
         // 第二条 idea（text 在前）：先空 tag 吐字，tag 闭合后补发一次带 tag 的 partial
         val idea2Partials = partials.filter { it.key == "idea_2" }
@@ -436,5 +435,109 @@ class IncrementalJsonCandidatesTest {
             val (cards, _) = parseWithChunkSize(raw, step)
             assertEquals("chunkSize=$step", expected, cards)
         }
+    }
+
+    @Test
+    fun `merges multi char chunk into single partial per field per chunk`() = runTest {
+        val parser = IncrementalJsonCandidates()
+        val partials = mutableListOf<StreamedReplyPartial>()
+        val cards = mutableListOf<StreamedReplyCard>()
+
+        // 单 chunk 携带完整 recommended 与第一条 idea（text 在前、tag 在后）：
+        // recommended 与 idea_1 各自只在 chunk 收尾 flush 一次，idea_1 另因 tag 闭合补发一次
+        parser.feed(
+            chunk = """{"recommended":"你好呀","ideas":[{"text":"流式渲染","tag":"标签"}]}""",
+            onPartial = { partials.add(it) },
+            onCandidate = { cards.add(it) }
+        )
+
+        val recPartials = partials.filter { it.key == "recommended" }
+        assertEquals("recommended 每 chunk 至多一次 partial", listOf("你好呀"), recPartials.map { it.text })
+
+        val idea1Partials = partials.filter { it.key == "idea_1" }
+        assertEquals(
+            "text 在前先以空 tag 吐字，tag 闭合补发带真实 tag 的一次，且正文均为合并后的完整值",
+            listOf(
+                StreamedReplyPartial(1, "idea_1", "", "流式渲染"),
+                StreamedReplyPartial(1, "idea_1", "标签", "流式渲染")
+            ),
+            idea1Partials
+        )
+        assertEquals(
+            listOf(
+                StreamedReplyCard(0, "recommended", "推荐", "你好呀"),
+                StreamedReplyCard(1, "idea_1", "标签", "流式渲染")
+            ),
+            cards
+        )
+
+        // 多 chunk 逐 chunk 增量渲染保持正常：每 chunk 收尾恰一次 flush，正文长度按 chunk 增长
+        val parser2 = IncrementalJsonCandidates()
+        val recTexts = mutableListOf<String>()
+        val raw2 = """{"recommended":"一二三四五六七八"}"""
+        for (c in raw2.chunked(3)) {
+            parser2.feed(chunk = c, onPartial = { if (it.key == "recommended") recTexts.add(it.text) }, onCandidate = {})
+        }
+        assertEquals(
+            "每 chunk 至多一次 partial 且逐 chunk 增长（chunk 边界落在正文 2/5/8 字符处）",
+            listOf("一二", "一二三四五", "一二三四五六七八"),
+            recTexts
+        )
+    }
+
+    @Test
+    fun `runaway output is capped and overflowing candidate never emits card`() = runTest {
+        val runaway = "哇".repeat(40_000)
+
+        // recommended 失控输出：缓冲停在 16_384 字符，不发卡（终态校验按缺失失败收尾）
+        val parser1 = IncrementalJsonCandidates()
+        val recPartials = mutableListOf<StreamedReplyPartial>()
+        val cards1 = mutableListOf<StreamedReplyCard>()
+        for (c in """{"recommended":"$runaway","ideas":[]}""".chunked(1_000)) {
+            parser1.feed(chunk = c, onPartial = { if (it.key == "recommended") recPartials.add(it) }, onCandidate = { cards1.add(it) })
+        }
+        assertTrue("partial 长度严格递增且封顶 16_384", recPartials == recPartials.sortedBy { it.text.length } && recPartials.all { it.text.length <= 16_384 })
+        assertEquals("最后一次 partial 恰为上限", 16_384, recPartials.last().text.length)
+        assertTrue("溢出候选绝不发卡", cards1.isEmpty())
+
+        // 单 chunk 即失控：整个 chunk 合并后同样有界，零发卡
+        val parser2 = IncrementalJsonCandidates()
+        val cards2 = mutableListOf<StreamedReplyCard>()
+        parser2.feed(
+            chunk = """{"recommended":"$runaway"}""",
+            onPartial = {},
+            onCandidate = { cards2.add(it) }
+        )
+        assertTrue(cards2.isEmpty())
+
+        // idea 正文失控：该 idea 不发卡，后续正常 idea 不受影响、下标不乱
+        val parser3 = IncrementalJsonCandidates()
+        val cards3 = mutableListOf<StreamedReplyCard>()
+        parser3.feed(
+            chunk = """{"ideas":[{"text":"$runaway","tag":"溢出"},{"text":"正常第二条","tag":"正常"}]}""",
+            onPartial = {},
+            onCandidate = { cards3.add(it) }
+        )
+        assertEquals(
+            listOf(StreamedReplyCard(2, "idea_2", "正常", "正常第二条")),
+            cards3
+        )
+
+        // 恰好 16_384 字符（未越界）必须正常发卡
+        val exact = "界".repeat(16_384)
+        val parser4 = IncrementalJsonCandidates()
+        val cards4 = mutableListOf<StreamedReplyCard>()
+        parser4.feed(chunk = """{"recommended":"$exact"}""", onCandidate = { cards4.add(it) })
+        assertEquals(listOf(StreamedReplyCard(0, "recommended", "推荐", exact)), cards4)
+
+        // 失控 tag 超限（>128 字符）：该 idea 同样不发卡
+        val parser5 = IncrementalJsonCandidates()
+        val cards5 = mutableListOf<StreamedReplyCard>()
+        parser5.feed(
+            chunk = """{"ideas":[{"text":"正常文本","tag":"${"标".repeat(500)}"}]}""",
+            onPartial = {},
+            onCandidate = { cards5.add(it) }
+        )
+        assertTrue("tag 溢出候选绝不发卡", cards5.isEmpty())
     }
 }

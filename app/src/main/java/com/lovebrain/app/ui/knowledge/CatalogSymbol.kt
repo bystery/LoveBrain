@@ -248,7 +248,7 @@ fun CatalogSymbol(
             ) {
                 Box(
                     modifier = Modifier.size(artWidth, artHeight),
-                    // 只改水平方向：竖图（星座）贴起边时靠左，横图（MBTI）顶满宽度无差别；垂直恒居中，与改动前一致
+                    // 只改水平方向：竖图（星座）贴起边时靠左，横图（MBTI）顶满宽度无差别；垂直恒居中
                     contentAlignment = when (align) {
                         CatalogSymbolAlign.Center -> Alignment.Center
                         CatalogSymbolAlign.Leading -> Alignment.CenterStart

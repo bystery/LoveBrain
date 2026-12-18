@@ -302,7 +302,6 @@ class DeepSeekRepository(securePrefs: SecurePrefs) : AiGateway {
                             var firstChunkLogged = false
                             var sawDone = false
                             var lastFinishReason: String? = null
-                            var receivedCharCount = 0
                             var accumulatedNullByte = false
                             var sawNonSseContent = false
                             val nonSseBuffer = StringBuilder()
@@ -363,7 +362,6 @@ class DeepSeekRepository(securePrefs: SecurePrefs) : AiGateway {
                                         firstChunkLogged = true
                                         L.w("[$reqTag] PERF t3 first chunk (+${System.currentTimeMillis() - t2}ms)")
                                     }
-                                    receivedCharCount += chunkContent.length
                                     if ('\u0000' in chunkContent) accumulatedNullByte = true
                                     accumulated.append(chunkContent)
                                     // 高频逐 token 发射，trySend 在 channel 满时静默丢弃导致丢字；
@@ -376,17 +374,31 @@ class DeepSeekRepository(securePrefs: SecurePrefs) : AiGateway {
                                 if (!sawDone && lastFinishReason == null && sawNonSseContent) {
                                     val nonSseText = nonSseBuffer.toString().trim()
                                     if (nonSseText.startsWith("{")) {
-                                        val nonSseFailure = tryHandleNonSseJsonPayload(
+                                        when (val nonSseResult = tryHandleNonSseJsonPayload(
                                             rawJson = nonSseText,
                                             reqTag = reqTag,
                                             config = config
-                                        )
-                                        if (nonSseFailure != null) {
-                                            trySendBlocking(
-                                                StreamEvent.Error(nonSseFailure, accumulated.toString())
-                                            )
-                                            close()
-                                            return
+                                        )) {
+                                            is NonSseParseResult.Rejected -> {
+                                                trySendBlocking(
+                                                    StreamEvent.Error(nonSseResult.failure, accumulated.toString())
+                                                )
+                                                close()
+                                                return
+                                            }
+                                            // 上游忽略 stream=true 返回普通 JSON completion：
+                                            // 正经发射正文与完成事件，usage 已在解析时入账
+                                            is NonSseParseResult.Completion -> {
+                                                L.w("[$reqTag] PERF t4 non-SSE completion (+${System.currentTimeMillis() - t2}ms, ${nonSseResult.content.length} chars)")
+                                                L.w("API stats: ${usageTracker.stats}")
+                                                logStatsSummary()
+                                                usageTracker.recordSuccess()
+                                                trySendBlocking(StreamEvent.Chunk(nonSseResult.content))
+                                                trySendBlocking(StreamEvent.Complete(nonSseResult.content, nonSseResult.usage))
+                                                close()
+                                                return
+                                            }
+                                            null -> Unit
                                         }
                                     }
                                 }
@@ -415,7 +427,7 @@ class DeepSeekRepository(securePrefs: SecurePrefs) : AiGateway {
                                     else -> {
                                         if (!sawDone &&
                                             lastFinishReason != "stop" &&
-                                            !isCompleteJson(accumulated, accumulatedNullByte, receivedCharCount)
+                                            !isCompleteJson(accumulated, accumulatedNullByte)
                                         ) {
                                             L.w("[$reqTag] API stream truncated EOF before [DONE] finish_reason=${lastFinishReason ?: "none"}")
                                             trySendBlocking(
@@ -470,12 +482,8 @@ class DeepSeekRepository(securePrefs: SecurePrefs) : AiGateway {
      * 校验流式累积文本是否为完整 JSON 值（支持顶层 `{...}` 与 `[...]`）：
      * 正向扫描字符串/转义/嵌套深度，且末尾不得残留未闭合或额外尾随字符，避免半截 JSON 被误判为完整。
      */
-    private fun isCompleteJson(
-        text: CharSequence,
-        hasNullByte: Boolean,
-        receivedCharCount: Int
-    ): Boolean {
-        if (hasNullByte || text.isEmpty() || text.length != receivedCharCount) return false
+    private fun isCompleteJson(text: CharSequence, hasNullByte: Boolean): Boolean {
+        if (hasNullByte || text.isEmpty()) return false
         val len = text.length
         var i = 0
         while (i < len && text[i].isWhitespace()) i++
@@ -517,17 +525,22 @@ class DeepSeekRepository(securePrefs: SecurePrefs) : AiGateway {
     }
 
     /**
-     * HTTP 200 非 SSE JSON 响应兜底解析：
-     * - 若为完整 JSON 且含 `error` 载荷，返回分类后的 [ProviderFailure]；
-     * - 若含 `usage`，入账统计；
-     * - 若含 `choices[0].finish_reason` 归并后为 `content_filter` 或 `length`，返回对应 [ProviderFailure]；
-     * - 否则返回 null，由调用方继续按完整 JSON / 截断 EOF 判定。
+     * HTTP 200 非 SSE JSON 响应兜底解析结果：
+     * - [Completion]：上游忽略 stream=true 返回了普通 JSON completion，
+     *   携带待发射的正文（usage 已入账）；
+     * - [Rejected]：JSON 载荷含 error 或 finish_reason 归并为 content_filter / length；
+     * - null：非 JSON 或无 choices，交回调用方按完整 JSON / 截断 EOF 继续判定。
      */
+    private sealed class NonSseParseResult {
+        data class Completion(val content: String, val usage: StreamUsage?) : NonSseParseResult()
+        data class Rejected(val failure: ProviderFailure) : NonSseParseResult()
+    }
+
     private fun tryHandleNonSseJsonPayload(
         rawJson: String,
         reqTag: String,
         config: ProviderRequestConfig
-    ): ProviderFailure? {
+    ): NonSseParseResult? {
         val trimmed = rawJson.trim()
         if (!trimmed.startsWith("{")) return null
         val root = try {
@@ -538,31 +551,57 @@ class DeepSeekRepository(securePrefs: SecurePrefs) : AiGateway {
         val errorElement = root["error"]?.takeIf { it !is JsonNull }
         if (errorElement != null) {
             L.w("[$reqTag] API 200 JSON error bodyLen=${trimmed.length}")
-            return OpenAiChatWire.classifyStreamError(root)
+            return NonSseParseResult.Rejected(OpenAiChatWire.classifyStreamError(root))
         }
         try {
-            usageTracker.logUsage(root, config, CostScope.FOREGROUND)
+            usageTracker.logUsage(root, config, CostScope.FOREGROUND)?.let { usage ->
+                return contentOf(root, reqTag, usage)
+            }
         } catch (e: Exception) {
             L.w("[$reqTag] API stream usage log failed: ${e.javaClass.simpleName}")
         }
-        val firstChoice = (root["choices"] as? JsonArray)
-            ?.firstOrNull()
+        return contentOf(root, reqTag, usage = null)
+    }
+
+    /** 提取 [root] 的 `choices[0]`，按 finish_reason / message.content 产出兜底解析结果。 */
+    private fun contentOf(
+        root: JsonObject,
+        reqTag: String,
+        usage: StreamUsage?
+    ): NonSseParseResult? {
+        val choices = root["choices"] as? JsonArray
+        val firstChoice = choices?.firstOrNull()
             ?.takeIf { it !is JsonNull } as? JsonObject
+            ?: return null
         val finishReason = normalizeFinishReason(
-            (firstChoice?.get("finish_reason") as? JsonPrimitive)
+            (firstChoice["finish_reason"] as? JsonPrimitive)
                 ?.takeUnless { it is JsonNull }
                 ?.content
         )
-        return when (finishReason) {
+        when (finishReason) {
             "content_filter" -> {
                 L.w("[$reqTag] API 200 JSON filtered finish_reason=content_filter")
-                ProviderFailure(ReplyFailureKind.ContentFiltered)
+                return NonSseParseResult.Rejected(ProviderFailure(ReplyFailureKind.ContentFiltered))
             }
             "length" -> {
                 L.w("[$reqTag] API 200 JSON truncated finish_reason=length")
-                ProviderFailure(ReplyFailureKind.ContextTooLong, OpenAiChatWire.STREAM_LENGTH_TRUNCATED_MESSAGE)
+                return NonSseParseResult.Rejected(
+                    ProviderFailure(ReplyFailureKind.ContextTooLong, OpenAiChatWire.STREAM_LENGTH_TRUNCATED_MESSAGE)
+                )
             }
-            else -> null
+        }
+        // 上游忽略 stream=true 的标准 JSON completion：仅当正文非空才视为可用结果，
+        // 空正文（缺 message.content）交回调用方按截断 EOF 判定，不造假成功
+        val content = ((firstChoice["message"] as? JsonObject)
+            ?.get("content") as? JsonPrimitive)
+            ?.takeUnless { it is JsonNull }
+            ?.content
+            .orEmpty()
+        return if (content.isNotEmpty()) {
+            L.w("[$reqTag] API 200 non-SSE JSON completion contentLen=${content.length}")
+            NonSseParseResult.Completion(content, usage)
+        } else {
+            null
         }
     }
 

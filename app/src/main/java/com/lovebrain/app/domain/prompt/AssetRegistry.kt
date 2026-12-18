@@ -4,11 +4,14 @@ import com.lovebrain.app.model.PromptTask
 import com.lovebrain.app.model.ThemeId
 
 /**
- * 全仓 assets 资产唯一注册表：6 套 Prompt + 5 份 JSON Schema + 65 张图片（共 76 份）。
+ * 全仓 assets 资产唯一注册表：7 份 Prompt + 5 份 JSON Schema + 65 张图片（共 77 份）。
+ *
+ * Prompt 路径由 [PromptTask.promptAssetPaths] 显式给出（REPLY 为 daily/flirt 两份，
+ * 其余任务各一份），与 [PromptTask.promptPathFor] 的风格路由保持同一口径。
  */
 object AssetRegistry {
 
-    val PROMPT_PATHS: List<String> = PromptTask.entries.map { it.promptPath }
+    val PROMPT_PATHS: List<String> = PromptTask.entries.flatMap { it.promptAssetPaths }
     val SCHEMA_PATHS: List<String> = PromptTask.entries.filter { it.hasSchema }.map { it.schemaPath }
 
     val MBTI_TYPES: List<String> = listOf(
@@ -49,7 +52,7 @@ object AssetRegistry {
             ROLE_AVATAR_PATHS +
             THEME_IMAGE_PATHS
 
-    /** 全仓必需资产（6 套 Prompt + 5 份 Schema + 65 张图片 = 76 份） */
+    /** 全仓必需资产（7 份 Prompt + 5 份 Schema + 65 张图片 = 77 份） */
     val ALL_REQUIRED: List<String> = PROMPT_PATHS + SCHEMA_PATHS + IMAGE_PATHS
 
     fun roleAvatarPath(index: Int): String =

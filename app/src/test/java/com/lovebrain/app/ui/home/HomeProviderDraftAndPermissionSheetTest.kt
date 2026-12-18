@@ -4,12 +4,14 @@ import com.lovebrain.app.AppConfig
 import com.lovebrain.app.domain.port.AssistantServicePort
 import com.lovebrain.app.domain.port.CaptureRepository
 import com.lovebrain.app.domain.port.CaptureRuntimePort
+import com.lovebrain.app.domain.port.ChatStyleRepository
 import com.lovebrain.app.domain.port.InspirationRepository
 import com.lovebrain.app.domain.port.KnowledgeRepository
 import com.lovebrain.app.domain.port.PersonContextRepository
 import com.lovebrain.app.domain.port.ProviderRepository
 import com.lovebrain.app.domain.port.ThemeRepository
 import com.lovebrain.app.domain.port.UsageRepository
+import com.lovebrain.app.domain.usecase.SelectChatStyleUseCase
 import com.lovebrain.app.domain.usecase.SelectThemeUseCase
 import com.lovebrain.app.feature.home.CaptureConfirmSheetMode
 import com.lovebrain.app.feature.home.CaptureUiState
@@ -21,10 +23,10 @@ import com.lovebrain.app.model.AssistantBlocker
 import com.lovebrain.app.model.AssistantState
 import com.lovebrain.app.model.AssistantWindowState
 import com.lovebrain.app.model.CaptureRuntimeDiagnostics
+import com.lovebrain.app.model.ChatStyle
 import com.lovebrain.app.model.CaptureSettings
 import com.lovebrain.app.model.CommitResult
 import com.lovebrain.app.model.ConnectionTestResult
-import com.lovebrain.app.model.ConnectionVerification
 import com.lovebrain.app.model.CredentialRef
 import com.lovebrain.app.model.HomePage
 import com.lovebrain.app.model.InspirationState
@@ -132,7 +134,9 @@ class HomeProviderDraftAndPermissionSheetTest {
                 every { entries(any()) } returns flowOf(emptyList())
             },
             themeRepository = mockk<ThemeRepository> { every { selectedTheme } returns MutableStateFlow(ThemeId.ROSE) },
+            chatStyleRepository = mockk<ChatStyleRepository> { every { chatStyle } returns MutableStateFlow(ChatStyle.DEFAULT) },
             selectTheme = mockk<SelectThemeUseCase>(),
+            selectChatStyle = mockk<SelectChatStyleUseCase>(),
             assistantService = assistantService,
             captureRuntime = mockk<CaptureRuntimePort> {
                 every { diagnostics() } answers { captureDiagnostics }
@@ -343,7 +347,6 @@ class HomeProviderDraftAndPermissionSheetTest {
             drain()
 
             assertNoUncaughtCoroutineException()
-            assertEquals(ConnectionVerification.FAILED, viewModel.uiState.value.verificationStatus)
             assertTrue("探测异常后不得残留「检测中」", viewModel.uiState.value.verifyingModelIds.isEmpty())
             // 草稿原样保留：失败的是探测，不是表单内容
             assertEquals(draft, editing().draft)
@@ -417,7 +420,6 @@ class HomeProviderDraftAndPermissionSheetTest {
         assertTrue(viewModel.uiState.value.verifyingModelIds.isEmpty())
         assertFalse("第二个测连失败，不标已验证", editing().draft.models.first { it.id == second }.verified)
         assertTrue("第一个的结果不被第二个覆盖", editing().draft.models.first { it.id == first }.verified)
-        assertEquals(ConnectionVerification.FAILED, viewModel.uiState.value.verificationStatus)
     }
 
     /** 同一模型连点两次：第一发作废并被取消，只有最新一发的结果算数。 */
@@ -455,8 +457,8 @@ class HomeProviderDraftAndPermissionSheetTest {
         staleGate.complete(Unit)
         drain()
         assertTrue(viewModel.uiState.value.verifyingModelIds.isEmpty())
-        assertEquals("最新一发失败 ⇒ 不得标已验证", ConnectionVerification.FAILED, viewModel.uiState.value.verificationStatus)
-        assertFalse(editing().draft.models.single().verified)
+        // 最新一发失败 ⇒ 不得标已验证：按模型粒度的 verified 是 UI 唯一消费的验证结果
+        assertFalse("最新一发失败 ⇒ 不得标已验证", editing().draft.models.single().verified)
         assertEquals("被取消那发带回的地址不得写进草稿", "https://api.deepseek.com/v1/chat/completions", editing().draft.endpoint)
     }
 

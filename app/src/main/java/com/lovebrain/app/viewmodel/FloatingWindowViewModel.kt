@@ -103,7 +103,7 @@ class FloatingWindowViewModel(
     private val guideCacheRepository: GuideCacheRepository,
     private val candidateRepository: ReplyCandidateRepository,
     private val usageRepository: UsageRepository,
-    settingsStore: SettingsStorePort,
+    private val settingsStore: SettingsStorePort,
     private val captureRepository: CaptureRepository,
     captureRuntime: CaptureRuntimePort,
     private val assistantService: AssistantServicePort,
@@ -130,7 +130,7 @@ class FloatingWindowViewModel(
     private val _effects = MutableSharedFlow<FloatingEffect>(extraBufferCapacity = 16)
     val effects: SharedFlow<FloatingEffect> = _effects.asSharedFlow()
     private val settings = FloatingWindowSettings(
-        scope, _uiState, _effects, settingsStore, personContext, assistantService, captureRepository
+        scope, _uiState, _effects, settingsStore, personContext, assistantService
     )
 
     private var latestProviderSnapshot: ProviderSnapshot = ProviderSnapshot()
@@ -183,7 +183,17 @@ class FloatingWindowViewModel(
                     is RoundState.Editing -> !ResolveContext.roundCanAccept(r.context, resolved?.id)
                     is RoundState.Results -> !ResolveContext.roundCanAccept(r.context, resolved?.id)
                 }
-                val imagesOfDroppedRound = if (roundDropped) _uiState.value.round.roundMessages else emptyList()
+                val imagesOfDroppedRound = if (roundDropped) {
+                    _uiState.value.round.roundMessages
+                } else {
+                    emptyList()
+                }
+                // 旧人物的待撤销条跟着作废：它的图不属于旧轮次列表，单独记下来一并待回收
+                val supersededRemoval = if (resolved?.id != prevId || roundDropped) {
+                    _uiState.value.pendingMessageRemoval?.message
+                } else {
+                    null
+                }
                 _uiState.update { state ->
                     // 换人物后若原轮次不属于当前人物则自动清空，防跨人污染（含 advisorNoteDraft）
                     val roundValid = when (val r = state.round) {
@@ -219,8 +229,11 @@ class FloatingWindowViewModel(
                     // 换人 = 旧人物身上的一切在途生成都作废：不取消的话回包仍是「当前租约」，
                     // 会把旧人物的候选/分享建议盖到新人物脸上
                     cancelVisionParseJobs(clearPendingParse = false)
-                    recycleImages(emptyList(), imagesOfDroppedRound)
+                    // 与 clearPendingRemoval 同一回收口径：待撤销条立即作废，未引用的私有图立刻回收，
+                    // 不留到下次启动 sweep。旧人物的一切已整体作废：引用列表为空，dropped 轮次与
+                    // 待撤销条的图（含极端共享同一 key 的情形）一并交媒体库按 Room 引用兜底筛选
                     removalExpiryJob?.cancel()
+                    recycleImages(emptyList(), listOfNotNull(supersededRemoval) + imagesOfDroppedRound)
                     stopForegroundOperations()
                     observePersonArtifacts(resolved?.id)
                 }
@@ -359,40 +372,30 @@ class FloatingWindowViewModel(
             L.w("$sourceLabel dropped: no active person")
             recycleImages(emptyList(), listOf(capturedImage(mediaKey)))
             clearInFlightMediaOwner(personId = null)
+            // 瞬时提示归 pendingCaptureNotice 单通道：气泡 UI 专门消费它，不与 lastError/ShowMessage 同文案三发
             _uiState.update {
-                resetAcquisitionFlag(it).copy(
-                    pendingCaptureNotice = NO_ACTIVE_PERSON_NOTICE,
-                    lastError = NO_ACTIVE_PERSON_NOTICE,
-                    lastErrorKind = null
-                )
+                resetAcquisitionFlag(it).copy(pendingCaptureNotice = NO_ACTIVE_PERSON_NOTICE)
             }
-            _effects.tryEmit(FloatingEffect.ShowMessage(NO_ACTIVE_PERSON_NOTICE))
             return false
         }
         if (initiatedForPersonId != null && person.id != initiatedForPersonId) {
             L.w("$sourceLabel dropped: active person changed since capture started")
             recycleImages(emptyList(), listOf(capturedImage(mediaKey)))
             clearInFlightMediaOwner(personId = initiatedForPersonId)
+            // 换人提示归气泡通道：常驻错误条会在新人物的消息页顶一条与本轮无关的错误
             _uiState.update {
-                resetAcquisitionFlag(it).copy(
-                    lastError = personChangedNotice,
-                    lastErrorKind = null
-                )
+                resetAcquisitionFlag(it).copy(pendingCaptureNotice = personChangedNotice)
             }
-            _effects.tryEmit(FloatingEffect.ShowMessage(personChangedNotice))
             return false
         }
         if (state.committingRound) {
             L.w("$sourceLabel dropped: round is committing")
             recycleImages(emptyList(), listOf(capturedImage(mediaKey)))
             clearInFlightMediaOwner(personId = initiatedForPersonId)
+            // 提交是瞬时态，误触提示同样归气泡通道单发
             _uiState.update {
-                resetAcquisitionFlag(it).copy(
-                    lastError = CAPTURE_BLOCKED_NOTICE,
-                    lastErrorKind = null
-                )
+                resetAcquisitionFlag(it).copy(pendingCaptureNotice = CAPTURE_BLOCKED_NOTICE)
             }
-            _effects.tryEmit(FloatingEffect.ShowMessage(CAPTURE_BLOCKED_NOTICE))
             return false
         }
         clearInFlightMediaOwner(personId = initiatedForPersonId)
@@ -433,6 +436,7 @@ class FloatingWindowViewModel(
 
     fun onScreenshotCaptureFailed(message: String) {
         inFlightMediaPersonId = null
+        // 常驻错误态归 lastError 单通道：截屏面板本就在眼前，不与 ShowMessage 气泡同文案双发叠两条
         _uiState.update {
             it.copy(
                 capturingScreenshot = false,
@@ -440,7 +444,6 @@ class FloatingWindowViewModel(
                 lastErrorKind = ReplyFailureKind.Unknown(message)
             )
         }
-        _effects.tryEmit(FloatingEffect.ShowMessage(message))
     }
 
     fun onImagePickerStateChanged(picking: Boolean) {
@@ -450,6 +453,7 @@ class FloatingWindowViewModel(
 
     fun onImagePickerFailed(message: String) {
         inFlightMediaPersonId = null
+        // 与截屏失败同一去重口径：lastError 常驻单通道，不再 ShowMessage 双发
         _uiState.update {
             it.copy(
                 pickingImage = false,
@@ -457,7 +461,6 @@ class FloatingWindowViewModel(
                 lastErrorKind = ReplyFailureKind.Unknown(message)
             )
         }
-        _effects.tryEmit(FloatingEffect.ShowMessage(message))
     }
 
     fun dispose() {
@@ -1039,7 +1042,7 @@ class FloatingWindowViewModel(
                     return@launch
                 }
                 visionParseJobs.remove(messageId)
-                L.w("vision parse threw: ${e::class.simpleName}")
+                L.w("vision parse threw: messageId=$messageId error=${e::class.simpleName}")
                 applyVisionParseOutcome(
                     messageId = messageId,
                     expectedPersonId = expectedPersonId,
@@ -1239,11 +1242,18 @@ class FloatingWindowViewModel(
             _effects.tryEmit(FloatingEffect.ShowMessage(MEDIA_FAILED_EMPTY_BLOCK_REPLY_NOTICE))
             return
         }
+        // 与 commitNextRound / share 同一语义：REPLY 在途时拒绝并发重入。
+        // 双击生成的第二次触发在这里直接返回：若放行，它会用新 generationId 覆盖在途请求的
+        // activeReplyRequestId，又在抢不到租约时把它清空，令在途回包被静默作废、进度条永久卡死。
+        if (coordinator.isBusy(ForegroundOperationCoordinator.OperationType.REPLY)) return
+
         // 轮次一旦进入生成，消息列表的索引就不再对应可编辑的列表：撤销条随之作废
         clearPendingRemoval()
 
         val requestId = "gen_${UUID.randomUUID()}"
         val generationId = GenerationId(requestId)
+        // 租约前登记：body 的准入检查依赖它识别「自己这代」。上方守卫已保证登记时无并发 REPLY，
+        // 拿不到租约（仅剩 SHARE 占用互斥槽）时才会在下方清掉自己这条登记，不动任何在途任务
         activeReplyRequestId = generationId
         val lease = coordinator.start(
             type = ForegroundOperationCoordinator.OperationType.REPLY,
@@ -1255,7 +1265,11 @@ class FloatingWindowViewModel(
                         activeReplyRequestId != generationId ||
                         _uiState.value.activePerson?.id != context.personId
                     ) {
-                        L.w("reply dropped before start: leaseStale=${!coordinator.isCurrent(lease)} personChanged=${_uiState.value.activePerson?.id != context.personId}")
+                        L.w(
+                            "reply dropped before start: gen=$generationId " +
+                                "leaseStale=${!coordinator.isCurrent(lease)} " +
+                                "personChanged=${_uiState.value.activePerson?.id != context.personId}"
+                        )
                         false
                     } else {
                         val current = _uiState.value
@@ -1302,6 +1316,7 @@ class FloatingWindowViewModel(
                     selectedModel = selectedModel,
                     kind = UsageKind.REPLY,
                     messages = messages,
+                    chatStyle = settingsStore.chatStyle,
                     advisorNote = advisorNote,
                     persistentIntention = intentionText,
                     selfProfileSummary = selfProfile,
@@ -1358,7 +1373,11 @@ class FloatingWindowViewModel(
                 )
                 withContext(Dispatchers.Main.immediate) {
                     if (!coordinator.isCurrent(lease) || _uiState.value.activePerson?.id != context.personId) {
-                        L.w("reply outcome dropped: leaseStale=${!coordinator.isCurrent(lease)} personChanged=${_uiState.value.activePerson?.id != context.personId}")
+                        L.w(
+                            "reply outcome dropped: gen=$generationId " +
+                                "leaseStale=${!coordinator.isCurrent(lease)} " +
+                                "personChanged=${_uiState.value.activePerson?.id != context.personId}"
+                        )
                         return@withContext
                     }
                     when (outcome) {
@@ -1416,6 +1435,7 @@ class FloatingWindowViewModel(
                 }
             }
         }
+        // 没抢到租约（互斥槽被 SHARE 占用）：清掉自己刚登记的 ID，绝不动任何在途请求
         if (lease == null && activeReplyRequestId == generationId) {
             activeReplyRequestId = null
         }
@@ -1559,7 +1579,11 @@ class FloatingWindowViewModel(
                 val outcome = generateShare(request)
                 // 与回复生成同一道复核：租约有效之外，人物也必须还是发起时的那一个
                 if (!coordinator.isCurrent(lease) || _uiState.value.activePerson?.id != personId) {
-                    L.w("share outcome dropped: leaseStale=${!coordinator.isCurrent(lease)} personChanged=${_uiState.value.activePerson?.id != personId}")
+                    L.w(
+                        "share outcome dropped: gen=$generationId " +
+                            "leaseStale=${!coordinator.isCurrent(lease)} " +
+                            "personChanged=${_uiState.value.activePerson?.id != personId}"
+                    )
                     return@start
                 }
 

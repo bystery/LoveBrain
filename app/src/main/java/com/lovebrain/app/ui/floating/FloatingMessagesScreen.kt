@@ -339,7 +339,8 @@ internal fun FloatingMessagesScreen(
     onReleaseInput: () -> Unit = {},
     onPreviewMediaChange: ((String?) -> Unit)? = null,
     onCaptureScreenshot: () -> Unit = {},
-    onUploadImage: () -> Unit = {}
+    onUploadImage: () -> Unit = {},
+    resizeHandle: (@Composable () -> Unit)? = null
 ) {
     // 使用共享契约扩展属性兼容 Editing 与 Results（从回复页滑回消息页时完整保留列表与补充）
     val messages = state.round.roundMessages
@@ -708,7 +709,8 @@ internal fun FloatingMessagesScreen(
                     hasParsingMedia = hasParsingMedia,
                     onIntent = onIntent,
                     onCaptureScreenshot = onCaptureScreenshot,
-                    onUploadImage = onUploadImage
+                    onUploadImage = onUploadImage,
+                    resizeHandle = resizeHandle
                 )
             }
         }
@@ -735,6 +737,7 @@ internal fun messagesFooterHasYieldingBlock(
  * 右侧按钮在默认未开启截屏采集时直达「上传」，已开启截屏采集时为「截屏」（顶部输入行旁提供轻量相册上传按钮）；
  * 选图进行中（`state.pickingImage`）或截屏中（`state.capturingScreenshot`）三键全部禁用防连点，不抢宿主焦点。
  * 供应商未就绪提示已上提到消息屏底段的可让位块，这里只保留恒完整的三键行。
+ * 最右侧同行收纳 [resizeHandle]，与「建议」「回复」两屏一致：手柄恒贴右下角可见可拖、不与按钮重叠。
  */
 @Composable
 private fun MessageActionBar(
@@ -744,7 +747,8 @@ private fun MessageActionBar(
     hasParsingMedia: Boolean,
     onIntent: (FloatingIntent) -> Unit,
     onCaptureScreenshot: () -> Unit,
-    onUploadImage: () -> Unit
+    onUploadImage: () -> Unit,
+    resizeHandle: (@Composable () -> Unit)? = null
 ) {
     val hapticView = LocalView.current
     val spec = resolveMessageActionBarSpec(
@@ -887,6 +891,7 @@ private fun MessageActionBar(
                 )
             }
         }
+        resizeHandle?.invoke()
     }
 }
 

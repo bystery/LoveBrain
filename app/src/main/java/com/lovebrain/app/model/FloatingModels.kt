@@ -3,6 +3,7 @@ package com.lovebrain.app.model
 import com.lovebrain.app.BubbleSizeTier
 import com.lovebrain.app.PanelBackdropOpacity
 import com.lovebrain.app.ReplyCardLayout
+import com.lovebrain.app.model.ChatStyle
 import kotlinx.serialization.SerialName
 import kotlinx.serialization.Serializable
 
@@ -15,9 +16,29 @@ enum class PromptTask(val taskId: String) {
     BG_PROFILE("05_bg_profile"),
     VISION_PARSE("06_vision_parse");
 
-    val promptPath: String get() = "prompts/$taskId.md"
     val schemaPath: String get() = "schemas/$taskId.schema.json"
     val hasSchema: Boolean get() = this != VISION_PARSE
+
+    /**
+     * 该任务默认风格下的 Prompt 资产路径。仅 01_reply 按风格拆分为
+     * `01_reply_daily.md`（日常，默认）/ `01_reply_flirt.md`（暧昧）两份，共用同一份
+     * 01_reply.schema.json 与解析逻辑，无单独 `01_reply.md` 资产，此处恒为日常份；
+     * 其余任务与风格无关，路径恒定。
+     */
+    val promptPath: String get() = promptPathFor(ChatStyle.DEFAULT)
+
+    /** 该任务全部真实 Prompt 资产路径（REPLY 为 daily/flirt 两份，其余各一份） */
+    val promptAssetPaths: List<String>
+        get() = when (this) {
+            REPLY -> ChatStyle.entries.map { promptPathFor(it) }
+            else -> listOf(promptPath)
+        }
+
+    /** 按聊天风格解析实际要读的 Prompt 资产路径；REPLY 之外路径与风格无关。 */
+    fun promptPathFor(style: ChatStyle): String = when (this) {
+        REPLY -> "prompts/${taskId}_${style.wireValue}.md"
+        else -> "prompts/$taskId.md"
+    }
 }
 
 /** 媒体视觉解析状态（老数据缺省反序列化为 NONE） */
@@ -135,6 +156,8 @@ data class GenerationRequest(
     val selectedModel: SelectedModel,
     val kind: UsageKind,
     val messages: List<CapturedMessage>,
+    /** 本次生成使用的聊天风格：仅决定 01_reply 读哪份 Prompt 文件，解析逻辑共用 */
+    val chatStyle: ChatStyle = ChatStyle.DEFAULT,
     val advisorNote: String = "",
     val persistentIntention: String = "",
     val selfProfileSummary: String = "",

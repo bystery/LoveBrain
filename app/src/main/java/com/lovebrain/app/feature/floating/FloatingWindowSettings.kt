@@ -3,7 +3,6 @@ package com.lovebrain.app.feature.floating
 import com.lovebrain.app.BubbleSizeTier
 import com.lovebrain.app.PanelBackdropOpacity
 import com.lovebrain.app.domain.port.AssistantServicePort
-import com.lovebrain.app.domain.port.CaptureRepository
 import com.lovebrain.app.domain.port.PersonContextRepository
 import com.lovebrain.app.domain.port.SettingsStorePort
 import com.lovebrain.app.model.CommitResult
@@ -23,17 +22,8 @@ internal class FloatingWindowSettings(
     private val _effects: MutableSharedFlow<FloatingEffect>,
     private val settingsStore: SettingsStorePort,
     private val personContext: PersonContextRepository,
-    private val assistantService: AssistantServicePort,
-    private val captureRepository: CaptureRepository
+    private val assistantService: AssistantServicePort
 ) {
-    init {
-        scope.launch {
-            captureRepository.settings.collect { settings ->
-                _uiState.update { it.copy(captureSettings = settings) }
-            }
-        }
-    }
-
     fun refresh() {
         val fresh = settingsStore.readFloatingWindowSettings()
         _uiState.update { state ->

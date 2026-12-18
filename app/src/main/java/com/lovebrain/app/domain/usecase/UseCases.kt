@@ -5,6 +5,7 @@ import com.lovebrain.app.domain.port.AiGateway
 import com.lovebrain.app.domain.port.Clock
 import com.lovebrain.app.domain.port.FactsInput
 import com.lovebrain.app.domain.port.GenerationCommitRepository
+import com.lovebrain.app.domain.port.ChatStyleRepository
 import com.lovebrain.app.domain.port.GuideCacheRepository
 import com.lovebrain.app.domain.port.KnowledgeRepository
 import com.lovebrain.app.domain.port.PrivateMediaFormat
@@ -17,6 +18,7 @@ import com.lovebrain.app.domain.port.ThemeRepository
 import com.lovebrain.app.domain.port.UsageRepository
 import com.lovebrain.app.domain.prompt.PromptComposer
 import com.lovebrain.app.model.CapturedMessage
+import com.lovebrain.app.model.ChatStyle
 import com.lovebrain.app.model.CommitResult
 import com.lovebrain.app.model.GenerationOutcome
 import com.lovebrain.app.model.GenerationRequest
@@ -202,6 +204,10 @@ class SelectThemeUseCase(private val repository: ThemeRepository) {
     suspend operator fun invoke(theme: ThemeId): CommitResult = repository.select(theme)
 }
 
+class SelectChatStyleUseCase(private val repository: ChatStyleRepository) {
+    suspend operator fun invoke(style: ChatStyle): CommitResult = repository.select(style)
+}
+
 class SavePersonUseCase(private val repository: KnowledgeRepository) {
     suspend operator fun invoke(draft: PersonDraft, original: PersonDraft? = null): CommitResult {
         val clean = draft.copy(
@@ -225,17 +231,20 @@ private const val SCREENSHOT_PLACEHOLDER_TEXT = "[图片]"
 /**
  * 01_reply 纯文本消息格式化：带图消息只拼入解析/用户编辑后的文本（优先 mediaSummary，
  * 其次非空非 "[图片]" 的 text），绝不把原图或占位符发给主回复模型。
+ *
+ * 图片看图解析文本（mediaSummary）用中性标识 `[图片记录]` 直接承接：06_vision_parse 的输出
+ * 内部自带 `对方：/我：` 发言人标注，外层再强加 USER/PARTNER 前缀会覆盖内部视角，导致
+ * 01_reply 把截图里"我"刚说的话当成对方说的（Bug 3），发言人视角一律以文本内部标注为准。
+ * 无解析摘要、仅用户手输文本的带图消息仍保留发言人前缀，避免丢掉归属信息。
  */
 internal fun formatChatMessageForPrompt(msg: CapturedMessage): String {
+    if (!msg.hasMedia) return msg.text
+    val summary = msg.mediaSummary?.trim()?.takeIf { it.isNotEmpty() && it != SCREENSHOT_PLACEHOLDER_TEXT }
+    if (summary != null) return "${PromptComposer.MEDIA_RECORD_PREFIX} $summary"
+    val editedText = msg.text.trim().takeIf { it.isNotEmpty() && it != SCREENSHOT_PLACEHOLDER_TEXT }
+        ?: return ""
     val speaker = if (msg.role == MessageRole.SELF) "USER" else "PARTNER"
-    val body = if (msg.hasMedia) {
-        val summary = msg.mediaSummary?.trim()?.takeIf { it.isNotEmpty() && it != SCREENSHOT_PLACEHOLDER_TEXT }
-        val editedText = msg.text.trim().takeIf { it.isNotEmpty() && it != SCREENSHOT_PLACEHOLDER_TEXT }
-        summary ?: editedText ?: return ""
-    } else {
-        msg.text
-    }
-    return "$speaker: $body"
+    return "$speaker: $editedText"
 }
 
 private fun detectImageMimeType(bytes: ByteArray): String = when {
@@ -315,6 +324,7 @@ class GenerateReplyUseCase(
                 val payload = try {
                     promptComposer.buildReplyPayload(
                         chatMessages = formattedMessages,
+                        style = request.chatStyle,
                         selfProfile = request.selfProfileSummary,
                         partnerProfile = request.partnerProfileSummary,
                         recentContext = request.recentContextSummary,
@@ -406,6 +416,7 @@ class GenerateReplyUseCase(
             throw e
         } catch (e: Exception) {
             val failure = ProviderFailure.fromThrowable(e)
+            logTaskFailure("01_reply", failure.kind, e)
             return GenerationOutcome.Failure(failure.message, failure.kind)
         }
         // null 专属「整轮超时」；Prompt 失败作为值带出，与超时、外部取消三者分得开
@@ -416,7 +427,10 @@ class GenerateReplyUseCase(
         }
         val (firstTokenMs, fullText, streamUsage, streamFailure) = streamedOutcome
 
-        streamFailure?.let { return GenerationOutcome.Failure(it.message, it.kind) }
+        streamFailure?.let {
+            logTaskFailure("01_reply", it.kind)
+            return GenerationOutcome.Failure(it.message, it.kind)
+        }
 
         val now = clock.epochMs()
         val usage = UsageEntry(

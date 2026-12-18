@@ -3,12 +3,14 @@ package com.lovebrain.app.data
 import com.lovebrain.app.GenerationTimeoutTier
 import com.lovebrain.app.domain.port.AiGateway
 import com.lovebrain.app.domain.port.CaptureRepository
+import com.lovebrain.app.domain.port.ChatStyleRepository
 import com.lovebrain.app.domain.port.InspirationRepository
 import com.lovebrain.app.domain.port.PersonContextRepository
 import com.lovebrain.app.domain.port.ProviderRepository
 import com.lovebrain.app.domain.port.SettingsStorePort
 import com.lovebrain.app.domain.port.ThemeRepository
 import com.lovebrain.app.model.CaptureSettings
+import com.lovebrain.app.model.ChatStyle
 import com.lovebrain.app.model.CommitResult
 import com.lovebrain.app.model.ConnectionTestResult
 import com.lovebrain.app.model.CredentialRef
@@ -38,6 +40,20 @@ class SettingsThemeRepository(
     override suspend fun select(theme: ThemeId): CommitResult {
         settings.themeId = theme
         _selectedTheme.value = theme
+        return CommitResult.Success
+    }
+}
+
+/** 聊天风格仓库（先持久化到 SettingsStorePort 再发布 StateFlow，默认 DAILY；仅切换 01_reply Prompt） */
+class SettingsChatStyleRepository(
+    private val settings: SettingsStorePort
+) : ChatStyleRepository {
+    private val _chatStyle = MutableStateFlow(settings.chatStyle)
+    override val chatStyle: StateFlow<ChatStyle> = _chatStyle.asStateFlow()
+
+    override suspend fun select(style: ChatStyle): CommitResult {
+        settings.chatStyle = style
+        _chatStyle.value = style
         return CommitResult.Success
     }
 }

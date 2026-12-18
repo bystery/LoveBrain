@@ -6,6 +6,7 @@ import com.lovebrain.app.AppConfig
 import com.lovebrain.app.domain.port.AssistantServicePort
 import com.lovebrain.app.domain.port.CaptureRepository
 import com.lovebrain.app.domain.port.CaptureRuntimePort
+import com.lovebrain.app.domain.port.ChatStyleRepository
 import com.lovebrain.app.domain.port.InspirationRepository
 import com.lovebrain.app.domain.port.KnowledgeRepository
 import com.lovebrain.app.domain.port.PersonContextRepository
@@ -13,6 +14,7 @@ import com.lovebrain.app.domain.port.ProviderRepository
 import com.lovebrain.app.domain.port.ThemeRepository
 import com.lovebrain.app.domain.port.UsageRepository
 import com.lovebrain.app.domain.usecase.ResolveContext
+import com.lovebrain.app.domain.usecase.SelectChatStyleUseCase
 import com.lovebrain.app.domain.usecase.SelectThemeUseCase
 import com.lovebrain.app.feature.home.CaptureConfirmSheetMode
 import com.lovebrain.app.feature.home.CaptureUiState
@@ -26,7 +28,6 @@ import com.lovebrain.app.model.AssistantState
 import com.lovebrain.app.model.AssistantWindowState
 import com.lovebrain.app.model.CommitResult
 import com.lovebrain.app.model.ConnectionTestResult
-import com.lovebrain.app.model.ConnectionVerification
 import com.lovebrain.app.model.HomePage
 import com.lovebrain.app.model.InspirationTab
 import com.lovebrain.app.model.ModelConfig
@@ -59,12 +60,19 @@ class HomeViewModel(
     private val inspiration: InspirationRepository,
     private val usage: UsageRepository,
     private val themeRepository: ThemeRepository,
+    private val chatStyleRepository: ChatStyleRepository,
     private val selectTheme: SelectThemeUseCase,
+    private val selectChatStyle: SelectChatStyleUseCase,
     private val assistantService: AssistantServicePort,
     private val captureRuntime: CaptureRuntimePort
 ) : ViewModel() {
 
-    private val _uiState = MutableStateFlow(HomeUiState(themeId = themeRepository.selectedTheme.value))
+    private val _uiState = MutableStateFlow(
+        HomeUiState(
+            themeId = themeRepository.selectedTheme.value,
+            chatStyle = chatStyleRepository.chatStyle.value
+        )
+    )
     val uiState: StateFlow<HomeUiState> = _uiState.asStateFlow()
 
     private val _effects = MutableSharedFlow<HomeEffect>(extraBufferCapacity = 16)
@@ -190,6 +198,11 @@ class HomeViewModel(
                 _uiState.update { it.copy(themeId = theme) }
             }
         }
+        viewModelScope.launch {
+            chatStyleRepository.chatStyle.collect { style ->
+                _uiState.update { it.copy(chatStyle = style) }
+            }
+        }
     }
 
     private fun observeUsageEntries(filter: UsageFilter) {
@@ -278,6 +291,10 @@ class HomeViewModel(
             }
             is HomeIntent.SelectTheme -> viewModelScope.launch {
                 val res = selectTheme(intent.themeId)
+                if (res is CommitResult.Failure) _effects.tryEmit(HomeEffect.ShowMessage(res.message))
+            }
+            is HomeIntent.SelectChatStyle -> viewModelScope.launch {
+                val res = selectChatStyle(intent.style)
                 if (res is CommitResult.Failure) _effects.tryEmit(HomeEffect.ShowMessage(res.message))
             }
             HomeIntent.NextInspiration -> viewModelScope.launch { inspiration.next() }
@@ -515,8 +532,7 @@ class HomeViewModel(
         _uiState.update {
             it.copy(
                 providerEditor = ProviderEditorState.Editing(originalId = existing?.id, draft = draft),
-                verifyingModelIds = emptySet(),
-                verificationStatus = ConnectionVerification.UNTESTED
+                verifyingModelIds = emptySet()
             )
         }
     }
@@ -527,8 +543,7 @@ class HomeViewModel(
         _uiState.update {
             it.copy(
                 providerEditor = ProviderEditorState.Closed,
-                verifyingModelIds = emptySet(),
-                verificationStatus = ConnectionVerification.UNTESTED
+                verifyingModelIds = emptySet()
             )
         }
     }
@@ -626,10 +641,7 @@ class HomeViewModel(
         verifications.remove(modelId)?.job?.cancel()
         val seq = ++verificationSeq
         _uiState.update {
-            it.copy(
-                verifyingModelIds = it.verifyingModelIds + modelId,
-                verificationStatus = ConnectionVerification.CHECKING
-            )
+            it.copy(verifyingModelIds = it.verifyingModelIds + modelId)
         }
         // 先登记再启动：viewModelScope 走 Main.immediate，probe 若不挂起，协程体会在 launch 返回前同步跑完，
         // 那一刻复核要能查到本发探测。Job() 只是占位，真正的 Job 在 launch 返回后回填（仅供取消用）。
@@ -645,7 +657,7 @@ class HomeViewModel(
                     val resolvedUrl = checkNotNull(result.resolvedUrl) { "连接探测成功但未携带 resolvedUrl" }
                     onResolved?.invoke(resolvedUrl)
                 }
-                finishVerification(modelId, seq, if (result.success) ConnectionVerification.VERIFIED else ConnectionVerification.FAILED)
+                finishVerification(modelId, seq)
                 _effects.tryEmit(
                     HomeEffect.ShowMessage(
                         if (result.success) "连接验证成功" else (result.message ?: "连接失败")
@@ -657,21 +669,18 @@ class HomeViewModel(
                 // viewModelScope 没有异常处理器：这里不接住，probe 抛出的任何异常都会直接击穿到进程崩溃。
                 // 接住后翻成可见的失败态（按钮复位 + 明确提示），用户知道发生了什么、能重试。
                 if (verifications[modelId]?.takeIf { it.seq == seq } == null) return@launch
-                finishVerification(modelId, seq, ConnectionVerification.FAILED)
+                finishVerification(modelId, seq)
                 _effects.tryEmit(HomeEffect.ShowMessage("连接验证失败：${e.message ?: "未知错误"}"))
             }
         }
     }
 
     /** 完成一发探测：只移除它自己那一格，别的模型的在途探测不受影响。 */
-    private fun finishVerification(modelId: ModelId, seq: Long, status: ConnectionVerification) {
+    private fun finishVerification(modelId: ModelId, seq: Long) {
         if (verifications[modelId]?.seq != seq) return
         verifications.remove(modelId)
         _uiState.update {
-            it.copy(
-                verifyingModelIds = it.verifyingModelIds - modelId,
-                verificationStatus = status
-            )
+            it.copy(verifyingModelIds = it.verifyingModelIds - modelId)
         }
     }
 

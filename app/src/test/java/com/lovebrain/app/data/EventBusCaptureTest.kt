@@ -4,6 +4,7 @@ import com.lovebrain.app.AppConfig
 import com.lovebrain.app.ReplyCardLayout
 import com.lovebrain.app.domain.port.SettingsStorePort
 import com.lovebrain.app.model.CaptureSettings
+import com.lovebrain.app.model.ChatStyle
 import com.lovebrain.app.model.CommitResult
 import com.lovebrain.app.model.PersistentIntention
 import com.lovebrain.app.model.ProviderTicket
@@ -30,6 +31,7 @@ class EventBusCaptureTest {
         override var themeId: ThemeId = ThemeId.GREEN
         override var selectedPersonId: String? = null
         override var activeTicketId: String? = null
+        override var chatStyle: ChatStyle = ChatStyle.DEFAULT
         override var panelWidth: Int = 0
         override var panelHeight: Int = 0
         override var panelBackdropOpacityPercent: Int = 100
@@ -85,6 +87,24 @@ class EventBusCaptureTest {
         val store = FakeCaptureSettingsStore(enabled = false, disclosureVersion = 0)
         val repo = SettingsCaptureRepository(store)
         assertNull(repo.settings.first().consentVersion)
+    }
+
+    @Test
+    fun `SettingsChatStyleRepository persists selection before publishing and defaults to daily`() = runTest {
+        val store = FakeCaptureSettingsStore()
+        assertEquals("未设置时必须回落默认日常模式", ChatStyle.DAILY, store.chatStyle)
+        val repo = SettingsChatStyleRepository(store)
+        assertEquals(ChatStyle.DAILY, repo.chatStyle.first())
+
+        val result = repo.select(ChatStyle.FLIRT)
+        assertEquals(CommitResult.Success, result)
+        assertEquals("先落盘再发布", ChatStyle.FLIRT, store.chatStyle)
+        assertEquals(ChatStyle.FLIRT, repo.chatStyle.first())
+
+        assertEquals("wireValue 与 prompts/01_reply_<wire>.md 资产片段同源", "flirt", ChatStyle.FLIRT.wireValue)
+        assertEquals("未知 wire 值回落默认", ChatStyle.DAILY, ChatStyle.fromWire(null))
+        assertEquals(ChatStyle.DAILY, ChatStyle.fromWire("  DAILY "))
+        assertEquals(ChatStyle.FLIRT, ChatStyle.fromWire("flirt"))
     }
 
     @Test

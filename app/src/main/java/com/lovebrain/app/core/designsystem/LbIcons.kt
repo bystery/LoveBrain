@@ -421,52 +421,6 @@ object LbIcons {
         }.build()
     }
 
-    val Play: ImageVector by lazy {
-        ImageVector.Builder(
-            name = "LbIcons.Play",
-            defaultWidth = 24.dp,
-            defaultHeight = 24.dp,
-            viewportWidth = 24f,
-            viewportHeight = 24f,
-        ).apply {
-            addPath(
-                pathData = addPathNodes("m8 5 12 7-12 7z"),
-                fill = null,
-                stroke = SolidColor(Color.Black),
-                strokeLineWidth = LB_ICON_STROKE_F,
-                strokeLineCap = StrokeCap.Round,
-                strokeLineJoin = StrokeJoin.Round
-            )
-        }.build()
-    }
-
-    val Panel: ImageVector by lazy {
-        ImageVector.Builder(
-            name = "LbIcons.Panel",
-            defaultWidth = 24.dp,
-            defaultHeight = 24.dp,
-            viewportWidth = 24f,
-            viewportHeight = 24f,
-        ).apply {
-            addPath(
-                pathData = addPathNodes("M6 4H18C19.6569 4 21 5.3431 21 7V17C21 18.6569 19.6569 20 18 20H6C4.3431 20 3 18.6569 3 17V7C3 5.3431 4.3431 4 6 4Z"),
-                fill = null,
-                stroke = SolidColor(Color.Black),
-                strokeLineWidth = LB_ICON_STROKE_F,
-                strokeLineCap = StrokeCap.Round,
-                strokeLineJoin = StrokeJoin.Round
-            )
-            addPath(
-                pathData = addPathNodes("M3 9h18M15 9v11M7 6.5h.01"),
-                fill = null,
-                stroke = SolidColor(Color.Black),
-                strokeLineWidth = LB_ICON_STROKE_F,
-                strokeLineCap = StrokeCap.Round,
-                strokeLineJoin = StrokeJoin.Round
-            )
-        }.build()
-    }
-
     val Info: ImageVector by lazy {
         ImageVector.Builder(
             name = "LbIcons.Info",
@@ -643,25 +597,6 @@ object LbIcons {
         }.build()
     }
 
-    val Transfer: ImageVector by lazy {
-        ImageVector.Builder(
-            name = "LbIcons.Transfer",
-            defaultWidth = 24.dp,
-            defaultHeight = 24.dp,
-            viewportWidth = 24f,
-            viewportHeight = 24f,
-        ).apply {
-            addPath(
-                pathData = addPathNodes("M7 3v15m-4-4 4 4 4-4M17 21V6m-4 4 4-4 4 4"),
-                fill = null,
-                stroke = SolidColor(Color.Black),
-                strokeLineWidth = LB_ICON_STROKE_F,
-                strokeLineCap = StrokeCap.Round,
-                strokeLineJoin = StrokeJoin.Round
-            )
-        }.build()
-    }
-
     val AddPerson: ImageVector by lazy {
         ImageVector.Builder(
             name = "LbIcons.AddPerson",
@@ -799,33 +734,6 @@ object LbIcons {
         ).apply {
             addPath(
                 pathData = addPathNodes("M4 14c3-5 6-7 8-7 2.3 0 3.6 1.6 5 1.6 1.5 0 2.4-1.2 3-2.6M3 20h18"),
-                fill = null,
-                stroke = SolidColor(Color.Black),
-                strokeLineWidth = LB_ICON_STROKE_F,
-                strokeLineCap = StrokeCap.Round,
-                strokeLineJoin = StrokeJoin.Round
-            )
-        }.build()
-    }
-
-    val Mic: ImageVector by lazy {
-        ImageVector.Builder(
-            name = "LbIcons.Mic",
-            defaultWidth = 24.dp,
-            defaultHeight = 24.dp,
-            viewportWidth = 24f,
-            viewportHeight = 24f,
-        ).apply {
-            addPath(
-                pathData = addPathNodes("M12 3H12C13.6569 3 15 4.3431 15 6V12C15 13.6569 13.6569 15 12 15H12C10.3431 15 9 13.6569 9 12V6C9 4.3431 10.3431 3 12 3Z"),
-                fill = null,
-                stroke = SolidColor(Color.Black),
-                strokeLineWidth = LB_ICON_STROKE_F,
-                strokeLineCap = StrokeCap.Round,
-                strokeLineJoin = StrokeJoin.Round
-            )
-            addPath(
-                pathData = addPathNodes("M5 11v1a7 7 0 0 0 14 0v-1M12 19v3M9 22h6"),
                 fill = null,
                 stroke = SolidColor(Color.Black),
                 strokeLineWidth = LB_ICON_STROKE_F,
@@ -1081,60 +989,6 @@ object LbIcons {
         }.build()
     }
 
-    val Copy: ImageVector by lazy {
-        ImageVector.Builder(
-            name = "LbIcons.Copy",
-            defaultWidth = 24.dp,
-            defaultHeight = 24.dp,
-            viewportWidth = 24f,
-            viewportHeight = 24f,
-        ).apply {
-            addPath(
-                pathData = addPathNodes("M10 8H18C19.1046 8 20 8.8954 20 10V18C20 19.1046 19.1046 20 18 20H10C8.8954 20 8 19.1046 8 18V10C8 8.8954 8.8954 8 10 8Z"),
-                fill = null,
-                stroke = SolidColor(Color.Black),
-                strokeLineWidth = LB_ICON_STROKE_F,
-                strokeLineCap = StrokeCap.Round,
-                strokeLineJoin = StrokeJoin.Round
-            )
-            addPath(
-                pathData = addPathNodes("M16 8V4H4v12h4"),
-                fill = null,
-                stroke = SolidColor(Color.Black),
-                strokeLineWidth = LB_ICON_STROKE_F,
-                strokeLineCap = StrokeCap.Round,
-                strokeLineJoin = StrokeJoin.Round
-            )
-        }.build()
-    }
-
-    val Supplement: ImageVector by lazy {
-        ImageVector.Builder(
-            name = "LbIcons.Supplement",
-            defaultWidth = 24.dp,
-            defaultHeight = 24.dp,
-            viewportWidth = 24f,
-            viewportHeight = 24f,
-        ).apply {
-            addPath(
-                pathData = addPathNodes("M11 3 13.5 9.5 20 12 13.5 14.5 11 21 8.5 14.5 2 12 8.5 9.5 11 3Z"),
-                fill = null,
-                stroke = SolidColor(Color.Black),
-                strokeLineWidth = LB_ICON_STROKE_F,
-                strokeLineCap = StrokeCap.Round,
-                strokeLineJoin = StrokeJoin.Round
-            )
-            addPath(
-                pathData = addPathNodes("M20 2v6m-3-3h6"),
-                fill = null,
-                stroke = SolidColor(Color.Black),
-                strokeLineWidth = LB_ICON_STROKE_F,
-                strokeLineCap = StrokeCap.Round,
-                strokeLineJoin = StrokeJoin.Round
-            )
-        }.build()
-    }
-
     val FloatingBack: ImageVector by lazy {
         ImageVector.Builder(
             name = "LbIcons.FloatingBack",
@@ -1173,25 +1027,6 @@ object LbIcons {
         }.build()
     }
 
-    val FloatingCheck: ImageVector by lazy {
-        ImageVector.Builder(
-            name = "LbIcons.FloatingCheck",
-            defaultWidth = 24.dp,
-            defaultHeight = 24.dp,
-            viewportWidth = 24f,
-            viewportHeight = 24f,
-        ).apply {
-            addPath(
-                pathData = addPathNodes("m5 12 4 4L19 6"),
-                fill = null,
-                stroke = SolidColor(Color.Black),
-                strokeLineWidth = LB_ICON_STROKE_F,
-                strokeLineCap = StrokeCap.Round,
-                strokeLineJoin = StrokeJoin.Round
-            )
-        }.build()
-    }
-
     val Send: ImageVector by lazy {
         ImageVector.Builder(
             name = "LbIcons.Send",
@@ -1213,25 +1048,6 @@ object LbIcons {
 
     // ---- 首页图标变体 ----
     // Why: 与上方同语义图标（Back/Plus/Edit/Trash/Shield/Clock）几何不同，故以 Home 前缀区分、不合并。
-
-    val HomeBack: ImageVector by lazy {
-        ImageVector.Builder(
-            name = "LbIcons.HomeBack",
-            defaultWidth = 24.dp,
-            defaultHeight = 24.dp,
-            viewportWidth = 24f,
-            viewportHeight = 24f,
-        ).apply {
-            addPath(
-                pathData = addPathNodes("m14 5-7 7 7 7"),
-                fill = null,
-                stroke = SolidColor(Color.Black),
-                strokeLineWidth = LB_ICON_STROKE_F,
-                strokeLineCap = StrokeCap.Round,
-                strokeLineJoin = StrokeJoin.Round
-            )
-        }.build()
-    }
 
     val HomePlus: ImageVector by lazy {
         ImageVector.Builder(
@@ -1449,33 +1265,4 @@ object LbIcons {
         }.build()
     }
 
-    // ---- 知识库详情图标变体 ----
-
-    /** 定位针（区别于上方图钉形的 [PushPin]）。 */
-    val LocationPin: ImageVector by lazy {
-        ImageVector.Builder(
-            name = "LbIcons.LocationPin",
-            defaultWidth = 24.dp,
-            defaultHeight = 24.dp,
-            viewportWidth = 24f,
-            viewportHeight = 24f,
-        ).apply {
-            addPath(
-                pathData = addPathNodes("M19 10c0 5-7 11-7 11S5 15 5 10a7 7 0 1 1 14 0Z"),
-                fill = null,
-                stroke = SolidColor(Color.Black),
-                strokeLineWidth = LB_ICON_STROKE_F,
-                strokeLineCap = StrokeCap.Round,
-                strokeLineJoin = StrokeJoin.Round
-            )
-            addPath(
-                pathData = addPathNodes("M14 10C14 11.1046 13.1046 12 12 12C10.8954 12 10 11.1046 10 10C10 8.8954 10.8954 8 12 8C13.1046 8 14 8.8954 14 10Z"),
-                fill = null,
-                stroke = SolidColor(Color.Black),
-                strokeLineWidth = LB_ICON_STROKE_F,
-                strokeLineCap = StrokeCap.Round,
-                strokeLineJoin = StrokeJoin.Round
-            )
-        }.build()
-    }
 }

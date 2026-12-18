@@ -137,6 +137,7 @@ object HomeTags {
     const val PEOPLE_LIST = "home7_people_list"
     const val PEOPLE_EMPTY_ACTION = "home7_people_empty_action"
     const val THEME_OPTION = "home7_theme_option"
+    const val CHAT_STYLE_OPTION = "home7_chat_style_option"
     const val LAUNCH_GUIDE = "home7_launch_guide"
     const val VERIFY_LOADING = "home7_verify_loading"
     const val KEY_FIELD = "home7_key_field"

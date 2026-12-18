@@ -1,6 +1,7 @@
 package com.lovebrain.app.service
 
 import android.app.Activity
+import android.content.ActivityNotFoundException
 import android.content.Context
 import android.content.Intent
 import android.graphics.Bitmap
@@ -222,6 +223,12 @@ class FloatingImagePickerActivity : ComponentActivity() {
         handlePickedUri(uri)
     }
 
+    private val fallbackContentLauncher = registerForActivityResult(
+        ActivityResultContracts.GetContent()
+    ) { uri: Uri? ->
+        handlePickedUri(uri)
+    }
+
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
         applyNoTransitionOverride(overrideType = Activity.OVERRIDE_TRANSITION_OPEN)
@@ -271,6 +278,20 @@ class FloatingImagePickerActivity : ComponentActivity() {
             pickMediaLauncher.launch(
                 PickVisualMediaRequest(ActivityResultContracts.PickVisualMedia.ImageOnly)
             )
+        } catch (e: ActivityNotFoundException) {
+            L.w("system photo picker unavailable, falling back to GetContent")
+            try {
+                fallbackContentLauncher.launch("image/*")
+            } catch (fallbackError: Exception) {
+                L.e("image picker fallback launch failed: ${fallbackError.javaClass.simpleName}")
+                deliverOnce(
+                    ImagePickerResult.Failed(
+                        message = "无法打开系统相册，请重试。",
+                        reason = "picker_launch_failed"
+                    )
+                )
+                finishSilently()
+            }
         } catch (e: Exception) {
             L.e("image picker launch failed: ${e.javaClass.simpleName}")
             deliverOnce(

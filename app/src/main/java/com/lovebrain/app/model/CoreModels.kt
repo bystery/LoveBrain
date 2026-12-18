@@ -20,6 +20,24 @@ enum class ThemeId(val wireValue: String, val displayName: String, val englishNa
     }
 }
 
+/**
+ * 聊天风格（仅切换 01_reply 的 Prompt 文件；02_share / 03_guide 等其余任务共用，不受影响）。
+ * 默认 DAILY；wireValue 同时是 `prompts/01_reply_<wire>.md` 的资产文件片段。
+ */
+@Serializable
+enum class ChatStyle(val wireValue: String, val displayName: String) {
+    DAILY("daily", "日常"),
+    FLIRT("flirt", "暧昧");
+
+    companion object {
+        val DEFAULT: ChatStyle = DAILY
+
+        fun fromWire(raw: String?): ChatStyle =
+            raw?.let { w -> entries.firstOrNull { it.wireValue.equals(w.trim(), ignoreCase = true) } }
+                ?: DEFAULT
+    }
+}
+
 @Serializable
 @JvmInline
 value class PersonId(val value: String)

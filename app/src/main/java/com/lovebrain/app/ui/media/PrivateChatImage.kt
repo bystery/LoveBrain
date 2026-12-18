@@ -71,7 +71,6 @@ import com.lovebrain.app.domain.port.PrivateMediaKey
 import com.lovebrain.app.domain.port.PrivateMediaStorePort
 import java.io.IOException
 import kotlinx.coroutines.CancellationException
-import kotlinx.coroutines.CompletableDeferred
 import kotlinx.coroutines.CoroutineDispatcher
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.currentCoroutineContext
@@ -228,8 +227,11 @@ internal object PrivateChatImageCache {
         override fun removeEldestEntry(eldest: MutableMap.MutableEntry<String, ProbedImageSize>?): Boolean =
             size > PROBED_SIZE_MAX_ENTRIES
     }
-    private val inFlightLock = Any()
-    private val inFlight = HashMap<String, CompletableDeferred<ImageBitmap?>>()
+    private val concurrentDecode = ConcurrentDecodeCache<String, ImageBitmap>(
+        toEntryKey = { entryKey -> entryKey },
+        cacheGet = lru::get,
+        cachePut = lru::put
+    )
 
     private fun cacheKey(mediaKey: String, maxEdge: Int): String = "$maxEdge:$mediaKey"
 
@@ -264,55 +266,7 @@ internal object PrivateChatImageCache {
         mediaKey: String,
         maxEdge: Int,
         decode: suspend () -> ImageBitmap?
-    ): ImageBitmap? {
-        while (true) {
-            currentCoroutineContext().ensureActive()
-            get(mediaKey, maxEdge)?.let { return it }
-            val key = cacheKey(mediaKey, maxEdge)
-            var ownsDecode = false
-            val deferred = synchronized(inFlightLock) {
-                get(mediaKey, maxEdge)?.let { return it }
-                inFlight[key]?.also {
-                    ownsDecode = false
-                } ?: CompletableDeferred<ImageBitmap?>().also { created ->
-                    inFlight[key] = created
-                    ownsDecode = true
-                }
-            }
-            if (!ownsDecode) {
-                try {
-                    return deferred.await()
-                } catch (_: CancellationException) {
-                    // 首调协程被取消时会传导给共享 deferred；若当前等待者仍活跃则重新接力解码，避免被连带毒化
-                    currentCoroutineContext().ensureActive()
-                    continue
-                }
-            }
-            try {
-                currentCoroutineContext().ensureActive()
-                val decoded = decode()
-                currentCoroutineContext().ensureActive()
-                if (decoded != null) {
-                    lru.put(key, decoded)
-                }
-                synchronized(inFlightLock) {
-                    if (inFlight[key] === deferred) {
-                        inFlight.remove(key)
-                    }
-                }
-                deferred.complete(decoded)
-                return decoded
-            } catch (t: Throwable) {
-                synchronized(inFlightLock) {
-                    if (inFlight[key] === deferred) {
-                        inFlight.remove(key)
-                    }
-                }
-                deferred.completeExceptionally(t)
-                throw t
-            }
-        }
-    }
+    ): ImageBitmap? = concurrentDecode.loadOrDecode(cacheKey(mediaKey, maxEdge), decode)
 }
 
 private sealed interface ChatImageLoadState {

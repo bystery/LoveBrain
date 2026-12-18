@@ -3,6 +3,7 @@ package com.lovebrain.app.domain.port
 import com.lovebrain.app.model.AssistantWindowState
 import com.lovebrain.app.model.CaptureRuntimeDiagnostics
 import com.lovebrain.app.model.CaptureSettings
+import com.lovebrain.app.model.ChatStyle
 import com.lovebrain.app.model.CommitResult
 import com.lovebrain.app.model.ConnectionTestResult
 import com.lovebrain.app.model.InspirationState
@@ -24,6 +25,12 @@ import kotlinx.coroutines.flow.StateFlow
 interface ThemeRepository {
     val selectedTheme: StateFlow<ThemeId>
     suspend fun select(theme: ThemeId): CommitResult
+}
+
+/** 聊天风格单一权威源（仅切换 01_reply Prompt；先持久化再发布，与主题同一模式） */
+interface ChatStyleRepository {
+    val chatStyle: StateFlow<ChatStyle>
+    suspend fun select(style: ChatStyle): CommitResult
 }
 
 /** 当前选中人物上下文（仅存稳定 ID，不等同特别关注） */

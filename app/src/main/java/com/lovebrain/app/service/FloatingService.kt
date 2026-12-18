@@ -216,7 +216,11 @@ class FloatingService : Service(), LifecycleOwner, ViewModelStoreOwner, SavedSta
             content = { PanelContent() },
             bubbleSizeDp = { settings.bubbleSizeDp },
             autoCollapseOutside = { settings.autoCollapseOutside },
-            onAutoCollapseOutside = { dismissPanelToBubble("outside_auto_collapse") }
+            onAutoCollapseOutside = {
+                if (screenshotJob?.isActive != true && imagePickerJob?.isActive != true) {
+                    dismissPanelToBubble("outside_auto_collapse")
+                }
+            }
         )
 
         bubble = OverlayBubbleWindow(
@@ -286,6 +290,12 @@ class FloatingService : Service(), LifecycleOwner, ViewModelStoreOwner, SavedSta
             return false
         }
         return true
+    }
+
+    private fun releasePanelInputsBeforePickerLaunch() {
+        hideOverlayTextToolbar?.invoke()
+        panel.registerLightboxShowingProbe(null)
+        panel.releaseInput("image_picker")
     }
 
     private fun prepareTransientHide(reason: String): Boolean {
@@ -468,13 +478,15 @@ class FloatingService : Service(), LifecycleOwner, ViewModelStoreOwner, SavedSta
     /**
      * 从悬浮窗 Service 拉起系统相册选图：
      * 1. 入口门禁校验面板处于可见态且未在淡出，并与 [screenshotJob] 互斥防重入；
-     * 2. 同步清零灯箱与选区工具栏、释放输入焦点、无动画瞬隐面板与悬浮球，并等待 2 帧渲染提交；
+     * 2. 先释放输入焦点、关闭选区工具栏与灯箱探针，但**保持悬浮窗仍为 `View.VISIBLE` 直到跳板拉起**：
+     *    未开启无障碍截屏且位于微信等外部 App 上方时，Android 14/15 与国产 ROM 依赖可见
+     *    `TYPE_APPLICATION_OVERLAY` 窗口豁免后台拉起限制；先隐藏再 `startActivity` 会触发拦截或闪消失；
      * 3. 经单次 [PickerCallbackRegistry] 拉起独立透明跳板 [FloatingImagePickerActivity]，
-     *    并配 10s 拉起守护防止国产 ROM 静默丢弃 `startActivity` 导致永久挂死；
+     *    跳板进入 `onCreate` 回调 `onLaunched` 后立即解除 10s 拉起守护并瞬隐面板与悬浮球；
      * 4. 收到 `cacheDir` 临时 JPEG 路径后，于 [Dispatchers.IO] 读字节交 [PrivateMediaStorePort.saveChatImageBytes]
      *    落入私有目录，并在 `finally` 中删除临时缓存文件；
-     * 5. 无论成功、用户取消、失败、拉起超时还是服务销毁，均保证恢复窗口并在出口调用
-     *    `renderer.onImagePickerStateChanged(false)`，彻底杜绝取消后消息屏永久锁死。
+     * 5. 无论成功、用户取消、失败、拉起超时还是服务销毁，均保证恢复窗口（未隐藏过则保持原面板不误降级为球）
+     *    并在出口调用 `renderer.onImagePickerStateChanged(false)`，彻底杜绝取消后消息屏永久锁死。
      */
     private fun pickImageFromGallery() {
         if (!canStartMediaCapture("image_picker")) return
@@ -491,8 +503,7 @@ class FloatingService : Service(), LifecycleOwner, ViewModelStoreOwner, SavedSta
                 }
             }
             try {
-                prepareTransientHide("image_picker")
-                awaitScreenshotHideFrames(frameCount = 2)
+                releasePanelInputsBeforePickerLaunch()
                 if (windowState == WindowState.STOPPED) return@launch
 
                 val token = UUID.randomUUID().toString()
@@ -502,7 +513,14 @@ class FloatingService : Service(), LifecycleOwner, ViewModelStoreOwner, SavedSta
                 pickerResult = suspendCancellableCoroutine { cont ->
                     val deliver = FloatingImagePickerActivity.callbackRegistry.register(
                         requestToken = token,
-                        onLaunched = { launchGuardJob?.cancel() }
+                        onLaunched = {
+                            launchGuardJob?.cancel()
+                            scope.launch(start = CoroutineStart.UNDISPATCHED) {
+                                if (windowState != WindowState.STOPPED && imagePickerJob === selfJob) {
+                                    prepareTransientHide("image_picker")
+                                }
+                            }
+                        }
                     ) { result ->
                         launchGuardJob?.cancel()
                         if (cont.isActive) {
@@ -595,8 +613,13 @@ class FloatingService : Service(), LifecycleOwner, ViewModelStoreOwner, SavedSta
                             if (!deleted && tempFilePath != null) {
                                 runCatching { File(tempFilePath).delete() }
                             }
+                            val needsRestore = panel.isHiddenForScreenshotState || bubble.isHiddenForScreenshotState
                             if (windowState != WindowState.STOPPED) {
-                                unlockDeferred = restoreAfterScreenshot(unlockCaptureState = unlock)
+                                if (needsRestore) {
+                                    unlockDeferred = restoreAfterScreenshot(unlockCaptureState = unlock)
+                                } else {
+                                    unlock()
+                                }
                             } else {
                                 panel.restoreFromScreenshot(restoreShowing = false)
                                 bubble.restoreAfterScreenshot(restoreVisible = false)

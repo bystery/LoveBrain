@@ -35,6 +35,7 @@ import com.lovebrain.app.feature.floating.StreamingCandidate
 import com.lovebrain.app.feature.floating.roundFingerprint
 import com.lovebrain.app.feature.floating.roundMessages
 import com.lovebrain.app.model.CandidateId
+import com.lovebrain.app.model.ChatStyle
 import com.lovebrain.app.model.CapturedMessage
 import com.lovebrain.app.model.CaptureSettings
 import com.lovebrain.app.model.CommitResult
@@ -156,6 +157,7 @@ class FloatingWindowViewModelPhase2Test {
         override var themeId: ThemeId = ThemeId.DEFAULT
         override var selectedPersonId: String? = null
         override var activeTicketId: String? = null
+        override var chatStyle: ChatStyle = ChatStyle.DEFAULT
         override var panelWidth: Int = 0
         override var panelHeight: Int = 0
         override var panelBackdropOpacityPercent: Int = 100
@@ -1176,6 +1178,80 @@ class FloatingWindowViewModelPhase2Test {
             awaitTrue { (h.media as RecordingMediaStore).discarded.isNotEmpty() }
             assertEquals(listOf(listOf("lb_chat_p1.jpg", "lb_chat_p2.jpg")), (h.media as RecordingMediaStore).discarded)
         } finally {
+            h.close()
+        }
+    }
+
+    @Test
+    fun `switching person immediately recycles the pending removal image without waiting for the undo window`() = runBlocking {
+        val h = createHarness()
+        try {
+            assertTrue(screenshot(h, "lb_chat_pending_a.jpg"))
+            assertTrue(screenshot(h, "lb_chat_keep_b.jpg"))
+            val messages = (h.vm.uiState.value.round as RoundState.Editing).messages
+            h.vm.dispatch(FloatingIntent.RemoveMessage(messages[0].id))
+            assertNotNull(h.vm.uiState.value.pendingMessageRemoval)
+            assertTrue("撤销窗口内不得提前回收", (h.media as RecordingMediaStore).discarded.isEmpty())
+
+            // 换人：待撤销条与未归档轮次随旧人物作废，两张图均应一次性立即回收，不留到下次启动 sweep
+            h.selectedPersonFlow.value = personB
+            awaitTrue { h.vm.uiState.value.activePerson?.id == personB }
+            assertNull(h.vm.uiState.value.pendingMessageRemoval)
+            awaitTrue { (h.media as RecordingMediaStore).discarded.size == 1 }
+            assertEquals(
+                setOf("lb_chat_pending_a.jpg", "lb_chat_keep_b.jpg"),
+                (h.media as RecordingMediaStore).discarded.single().toSet()
+            )
+
+            // 推进虚拟时钟越过撤销窗口：已回收的图不得被再回收一次
+            testDispatcher.scheduler.advanceTimeBy(FloatingWindowViewModel.REMOVAL_UNDO_WINDOW_MS)
+            testDispatcher.scheduler.runCurrent()
+            assertEquals("过期定时器醒来后不得重复回收", 1, (h.media as RecordingMediaStore).discarded.size)
+        } finally {
+            h.close()
+        }
+    }
+
+    @Test
+    fun `double-tap GenerateReply during an in-flight generation is rejected without voiding the active request`() = runBlocking {
+        val entered = CompletableDeferred<Unit>()
+        val gate = CompletableDeferred<Unit>()
+        val h = createHarness(streamProvider = { call ->
+            if (call == 1) {
+                flow {
+                    emit(StreamEvent.Chunk("""{"recommended":"第一拍","ideas":[{"text":"流式点子","tag":"自然"}"""))
+                    entered.complete(Unit)
+                    gate.await()
+                    emit(StreamEvent.Complete(buildReplyJson("v1")))
+                }
+            } else {
+                flow { emit(StreamEvent.Complete(buildReplyJson("second"))) }
+            }
+        })
+        try {
+            say(h, "别重复点")
+            h.vm.dispatch(FloatingIntent.GenerateReply)
+            entered.await()
+            assertEquals(ReplyGenerationProgress(2, PromptComposer.REPLY_CANDIDATE_COUNT), h.vm.uiState.value.replyProgress)
+            assertEquals("在途生成只发起一次请求", 1, h.streamCallCount())
+
+            // 双击生成：重入被拒，在途请求的 activeReplyRequestId 不得被覆盖或清空，
+            // 流式字继续落在同一代候选上，进度条不得卡死或被作废
+            h.vm.dispatch(FloatingIntent.GenerateReply)
+            h.vm.dispatch(FloatingIntent.RegenerateReply)
+            assertEquals("重入不得另起新请求", 1, h.streamCallCount())
+            assertEquals(ReplyGenerationProgress(2, PromptComposer.REPLY_CANDIDATE_COUNT), h.vm.uiState.value.replyProgress)
+            assertTrue(h.vm.uiState.value.generating)
+
+            gate.complete(Unit)
+            awaitTrue { !h.vm.uiState.value.generating }
+            val finished = h.vm.uiState.value.round as RoundState.Results
+            assertEquals("在途回包正常收口为 15 卡，不被静默作废", 15, finished.candidates.size)
+            assertTrue(finished.candidates.first().text.startsWith("v1-"))
+            assertNull(h.vm.uiState.value.replyProgress)
+            assertNull(h.vm.uiState.value.lastError)
+        } finally {
+            gate.complete(Unit)
             h.close()
         }
     }
@@ -2271,12 +2347,8 @@ class FloatingWindowViewModelPhase2Test {
             assertFalse(uploadImage(h, "lb_chat_upload_cross_person.jpg"))
             assertEquals(RoundState.Empty, h.vm.uiState.value.round)
             assertFalse(h.vm.uiState.value.pickingImage)
-            assertEquals(FloatingWindowViewModel.UPLOAD_PERSON_CHANGED_NOTICE, h.vm.uiState.value.lastError)
-            assertNull(h.vm.uiState.value.lastErrorKind)
-            assertTrue(
-                h.effects.filterIsInstance<FloatingEffect.ShowMessage>()
-                    .any { it.message == FloatingWindowViewModel.UPLOAD_PERSON_CHANGED_NOTICE }
-            )
+            assertEquals("换人提示归 pendingCaptureNotice 气泡单通道", FloatingWindowViewModel.UPLOAD_PERSON_CHANGED_NOTICE, h.vm.uiState.value.pendingCaptureNotice)
+            assertNull(h.vm.uiState.value.lastError)
             awaitTrue { media.discarded.isNotEmpty() }
             assertEquals(listOf(listOf("lb_chat_upload_cross_person.jpg")), media.discarded)
 
@@ -2295,14 +2367,15 @@ class FloatingWindowViewModelPhase2Test {
             awaitTrue { !h.vm.uiState.value.hasParsingMedia }
             assertEquals(2, h.vm.uiState.value.round.roundMessages.size)
 
-            // 4) 相册失败与截屏失败保持一致提示口径（lastError + ShowMessage）
+            // 4) 相册失败与截屏失败保持一致口径：lastError 常驻单通道，不再 ShowMessage 双发同文案
             h.vm.onImagePickerStateChanged(true)
             h.vm.onImagePickerFailed("图片导入失败，请重试")
             assertFalse(h.vm.uiState.value.pickingImage)
             assertEquals("图片导入失败，请重试", h.vm.uiState.value.lastError)
             assertTrue(
+                "失败提示不得再经 ShowMessage 双发",
                 h.effects.filterIsInstance<FloatingEffect.ShowMessage>()
-                    .any { it.message == "图片导入失败，请重试" }
+                    .none { it.message == "图片导入失败，请重试" }
             )
         } finally {
             h.close()

@@ -584,6 +584,66 @@ class OpenAiMultimodalWireTest {
     }
 
     @Test
+    fun `generateStream accepts non-SSE JSON completion when upstream ignores stream flag`() = runBlocking {
+        val stats = captureSavedStats()
+        stubStreamWire { _, _ ->
+            httpResponse(
+                200,
+                """
+                {
+                  "choices": [
+                    {
+                      "message": {"role": "assistant", "content": "上游忽略了 stream 参数的完整回复"},
+                      "finish_reason": "stop"
+                    }
+                  ],
+                  "usage": {"prompt_tokens": 12, "completion_tokens": 34}
+                }
+                """.trimIndent()
+            )
+        }
+
+        val events = repo.generateStream("sys", "usr", enableThinking = false, config = config).toList()
+
+        assertTrue("不得发射任何 Error", events.none { it is StreamEvent.Error })
+        assertTrue("正文应通过 Chunk 事件照常流出", events.any { it is StreamEvent.Chunk && it.text == "上游忽略了 stream 参数的完整回复" })
+        val complete = events.last() as StreamEvent.Complete
+        assertEquals("上游忽略了 stream 参数的完整回复", complete.fullText)
+        assertEquals("非 SSE completion 的 usage 应带入 Complete", 12, complete.usage?.promptTokens)
+        assertEquals(34, complete.usage?.completionTokens)
+        assertEquals("成功记 1 次 successCount", 1, stats()?.get("successCount")?.jsonPrimitive?.int)
+        assertEquals("不得记 failCount", 0, stats()?.get("failCount")?.jsonPrimitive?.int)
+    }
+
+    @Test
+    fun `generateStream keeps empty non-SSE JSON completion as Network truncation failure`() = runBlocking {
+        val stats = captureSavedStats()
+        stubStreamWire { _, _ ->
+            httpResponse(
+                200,
+                """
+                {
+                  "choices": [
+                    {
+                      "message": {"role": "assistant"},
+                      "finish_reason": "stop"
+                    }
+                  ]
+                }
+                """.trimIndent()
+            )
+        }
+
+        val events = repo.generateStream("sys", "usr", enableThinking = false, config = config).toList()
+
+        assertTrue("空正文不得造假成功", events.none { it is StreamEvent.Complete })
+        val err = events.last() as StreamEvent.Error
+        assertEquals(ReplyFailureKind.Network, err.failure.kind)
+        assertEquals(0, stats()?.get("successCount")?.jsonPrimitive?.int)
+        assertEquals(1, stats()?.get("failCount")?.jsonPrimitive?.int)
+    }
+
+    @Test
     fun `generateStream tracks last non-null finish_reason so trailing null does not mask stop`() = runBlocking {
         val stats = captureSavedStats()
         stubStreamWire { _, _ ->

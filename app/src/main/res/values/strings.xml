@@ -198,6 +198,10 @@
     <string name="home7_theme_desc_lilac">紫调珍珠 · 柔雾</string>
     <string name="home7_theme_desc_blue">冷调玻璃 · 清透</string>
     <string name="home7_theme_desc_green">自然绿调 · 安静</string>
+    <string name="home7_chat_style_title">聊天风格</string>
+    <string name="home7_chat_style_desc">切换灵感回复的语气与策略 · 全局生效</string>
+    <string name="home7_chat_style_daily">自然日常 · 松弛口语，像普通朋友随手聊天</string>
+    <string name="home7_chat_style_flirt">暧昧张力 · 推拉调情，14 个分支策略全开</string>
 
     <string name="home7_people_current">当前</string>
     <string name="home7_people_empty">还没有人物档案</string>

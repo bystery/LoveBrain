@@ -4,7 +4,7 @@ import com.lovebrain.app.AppConfig
 import com.lovebrain.app.model.AssistantState
 import com.lovebrain.app.model.CaptureRuntimeDiagnostics
 import com.lovebrain.app.model.CaptureSettings
-import com.lovebrain.app.model.ConnectionVerification
+import com.lovebrain.app.model.ChatStyle
 import com.lovebrain.app.model.HomePage
 import com.lovebrain.app.model.InspirationState
 import com.lovebrain.app.model.InspirationTab
@@ -79,8 +79,6 @@ data class HomeUiState(
     val providerTab: ProviderTab = ProviderTab.CURRENT,
     /** 正在测连接的模型：表单上有几个模型就能同时测几个，各自独立。 */
     val verifyingModelIds: Set<ModelId> = emptySet(),
-    /** 最近一发探测的状态；进行中与否以 [verifyingModelIds] 为准。 */
-    val verificationStatus: ConnectionVerification = ConnectionVerification.UNTESTED,
     val capture: CaptureUiState = CaptureUiState(),
     val inspiration: InspirationState = InspirationState(),
     val inspirationTab: InspirationTab = InspirationTab.TODAY,
@@ -90,6 +88,8 @@ data class HomeUiState(
     val usage: UsageSummary = UsageSummary(),
     val usageEntries: List<UsageEntry> = emptyList(),
     val themeId: ThemeId = ThemeId.DEFAULT,
+    /** 聊天风格（仅切换 01_reply Prompt）：设置页全局统一生效 */
+    val chatStyle: ChatStyle = ChatStyle.DEFAULT,
     val activeSheet: HomeSheetMode = HomeSheetMode.None
 ) {
     /** 与知识库、我的页同一口径的模态锁：首页的模态只包含原地底部轻量弹层。 */
@@ -122,6 +122,8 @@ sealed interface HomeIntent {
     /** 切换人物页空态里的「去知识库添加」：没有可选人物，直接把用户送到知识库列表。 */
     data object NavigateToKnowledgeList : HomeIntent
     data class SelectTheme(val themeId: ThemeId) : HomeIntent
+    /** 设置页切换聊天风格（日常/暧昧）：落盘并全局生效于下一次 01_reply 生成 */
+    data class SelectChatStyle(val style: ChatStyle) : HomeIntent
     data object NextInspiration : HomeIntent
     /** 收藏夹点选某条：设为当前条目并回到今日页。 */
     data class SelectInspiration(val id: String) : HomeIntent

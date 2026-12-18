@@ -10,6 +10,7 @@ import com.lovebrain.app.BubbleSizeTier
 import com.lovebrain.app.PanelBackdropOpacity
 import com.lovebrain.app.ReplyCardLayout
 import com.lovebrain.app.domain.port.SettingsStorePort
+import com.lovebrain.app.model.ChatStyle
 import com.lovebrain.app.model.PersistentIntention
 import com.lovebrain.app.model.ProviderTicket
 import com.lovebrain.app.model.ThemeId
@@ -78,6 +79,10 @@ class SecurePrefs(context: Context) : SettingsStorePort {
     override var activeTicketId: String?
         get() = prefs.getString(KEY_ACTIVE_TICKET_ID, null)
         set(value) = prefs.edit().putString(KEY_ACTIVE_TICKET_ID, value).apply()
+
+    override var chatStyle: ChatStyle
+        get() = ChatStyle.fromWire(prefs.getString(KEY_CHAT_STYLE, null))
+        set(value) = prefs.edit().putString(KEY_CHAT_STYLE, value.wireValue).apply()
 
     // ═══════════ 悬浮窗几何与交互偏好 ═══════════
 
@@ -277,6 +282,7 @@ class SecurePrefs(context: Context) : SettingsStorePort {
         private const val KEY_V15_MIGRATION_V2_COMPLETED = "v15_legacy_migration_v2_done"
         private const val KEY_TICKER_LIST_JSON = "worker_tickets_json"
         private const val KEY_ACTIVE_TICKET_ID = "active_ticket_id"
+        private const val KEY_CHAT_STYLE = "v15_chat_style"
     }
 }
 

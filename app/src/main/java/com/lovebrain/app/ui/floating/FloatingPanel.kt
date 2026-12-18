@@ -533,7 +533,8 @@ private fun PanelBody(
                             onReleaseInput = onReleaseInput,
                             onPreviewMediaChange = onPreviewMediaChange,
                             onCaptureScreenshot = onCaptureScreenshot,
-                            onUploadImage = onUploadImage
+                            onUploadImage = onUploadImage,
+                            resizeHandle = resizeHandleSlot
                         )
                     PanelScreen.RESULTS ->
                         FloatingResultsScreen(

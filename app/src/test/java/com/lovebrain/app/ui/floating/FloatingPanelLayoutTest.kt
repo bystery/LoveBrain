@@ -107,6 +107,52 @@ class FloatingPanelLayoutTest {
     }
 
     @Test
+    fun `resize handle is wired into every screen footer including messages`() {
+        // Bug 1 根因：FloatingPanel 只把 resizeHandleSlot 传给 SETTINGS/INITIAL/RESULTS，
+        // MESSAGES 分支漏传，消息页三键（1:2:1 + fillWidth）占满整行把右下角 `//` 挤没。
+        // 修复后四屏必须全部接入同一颗手柄槽；消息页在底栏三键行行尾同行收纳，不与按钮重叠。
+        fun floatingSource(name: String): String = listOf(
+            "app/src/main/java/com/lovebrain/app/ui/floating/",
+            "src/main/java/com/lovebrain/app/ui/floating/"
+        ).first { java.io.File(it + name).isFile }.let { java.io.File(it + name).readText() }
+
+        val panel = floatingSource("FloatingPanel.kt")
+        assertEquals(
+            "FloatingPanel 四个 PanelScreen 分支都必须传入 resizeHandle = resizeHandleSlot",
+            4,
+            Regex("resizeHandle = resizeHandleSlot").findAll(panel).count()
+        )
+
+        listOf(
+            "FloatingInitialScreen.kt",
+            "FloatingMessagesScreen.kt",
+            "FloatingResultsScreen.kt",
+            "FloatingSettingsScreen.kt"
+        ).forEach { name ->
+            val source = floatingSource(name)
+            assertTrue(
+                "$name 必须声明 resizeHandle 参数",
+                source.contains("resizeHandle: (@Composable () -> Unit)?")
+            )
+        }
+
+        val messages = floatingSource("FloatingMessagesScreen.kt")
+        assertTrue(
+            "消息页底栏必须同行收纳缩放手柄（resizeHandle?.invoke()），右下角恒可见可拖",
+            messages.contains("resizeHandle?.invoke()")
+        )
+        assertEquals(
+            "消息页手柄只允许在 MessageActionBar 行尾出现一次，禁止另起浮层与按钮重叠",
+            1,
+            Regex("resizeHandle\\?\\.invoke\\(\\)").findAll(messages).count()
+        )
+        // 三键 1:2:1 权重保持不变：手柄按固有 22dp 占位，按钮按权重瓜分剩余宽度
+        assertEquals(1f, resolveMessageActionBarSpec(hasMessages = true, hasNote = false, editingAdvisorNote = false, generating = false, capturingScreenshot = false, providerReady = true).supplementWeight)
+        assertEquals(2f, resolveMessageActionBarSpec(hasMessages = true, hasNote = false, editingAdvisorNote = false, generating = false, capturingScreenshot = false, providerReady = true).primaryWeight)
+        assertEquals(1f, resolveMessageActionBarSpec(hasMessages = true, hasNote = false, editingAdvisorNote = false, generating = false, capturingScreenshot = false, providerReady = true).rightWeight)
+    }
+
+    @Test
     fun `screen footers yield by capped scroll block instead of a stray weight inside a non-weight column`() {
         // 三屏底段整体是非 weight 固定段：其内部的可让位块若再带 weight(1f, fill = false)，
         // 父 Column 没有剩余高度可分，等于空操作却误导读者；统一靠 heightIn 封顶 + 内部滚动让路。

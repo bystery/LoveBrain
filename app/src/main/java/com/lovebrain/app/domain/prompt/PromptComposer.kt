@@ -5,6 +5,7 @@ import com.lovebrain.app.domain.port.PromptSourcePort
 import com.lovebrain.app.model.BgFactsPromptOutput
 import com.lovebrain.app.model.BgProfilePromptOutput
 import com.lovebrain.app.model.CandidateId
+import com.lovebrain.app.model.ChatStyle
 import com.lovebrain.app.model.GenerationId
 import com.lovebrain.app.model.GuideCache
 import com.lovebrain.app.model.GuidePromptOutput
@@ -63,9 +64,10 @@ class PromptComposer(
         coerceInputValues = true
     }
 
-    fun loadSystemPrompt(task: PromptTask): String {
-        val raw = promptSource.read(task.promptPath).trim()
-        if (raw.isEmpty()) throw PromptAssetMissingException(task.promptPath)
+    fun loadSystemPrompt(task: PromptTask, style: ChatStyle = ChatStyle.DEFAULT): String {
+        val path = task.promptPathFor(style)
+        val raw = promptSource.read(path).trim()
+        if (raw.isEmpty()) throw PromptAssetMissingException(path)
         return raw
     }
 
@@ -84,6 +86,7 @@ class PromptComposer(
 
     fun buildReplyPayload(
         chatMessages: List<String>,
+        style: ChatStyle = ChatStyle.DEFAULT,
         selfProfile: String = "",
         partnerProfile: String = "",
         recentContext: String = "",
@@ -95,6 +98,13 @@ class PromptComposer(
         val sanitizedChat = chatMessages.mapNotNull { raw ->
             val trimmed = raw.trim()
             if (trimmed.isEmpty()) return@mapNotNull null
+            // 图片看图解析记录：以中性标识整体承接（含内部换行与 `对方：/我：` 标注），
+            // 绝不按 `X:` 疑似发言人重排，也不加外层 USER/PARTNER 前缀覆盖内部视角
+            if (trimmed.startsWith(MEDIA_RECORD_PREFIX)) {
+                return@mapNotNull escapeClosingTag(
+                    trimmed.replace("\r\n", "\n").replace('\r', '\n')
+                )
+            }
             val colonIdx = trimmed.indexOf(':')
             val hasSpeaker = colonIdx > 0 && trimmed.substring(0, colonIdx).none { it.isWhitespace() }
             val speaker = if (hasSpeaker) trimmed.substring(0, colonIdx + 1) else ""
@@ -129,7 +139,7 @@ class PromptComposer(
         )
         return ComposedPromptPayload(
             task = PromptTask.REPLY,
-            system = loadSystemPrompt(PromptTask.REPLY),
+            system = loadSystemPrompt(PromptTask.REPLY, style),
             user = userMsg
         )
     }
@@ -508,6 +518,12 @@ class PromptComposer(
     companion object {
         /** 01_reply 目标候选条数（recommended + 14 条 ideas = 15 条，仅供流式进度展示，非硬性崩盘下限）。 */
         const val REPLY_CANDIDATE_COUNT = 15
+
+        /**
+         * 图片看图解析文本在 `<chat>` 中的中性承接标识。带此前缀的消息行跳过发言人重排与
+         * 外层 USER/PARTNER 前缀，发言人视角由 06_vision_parse 输出内部的 `对方：/我：` 标注决定。
+         */
+        const val MEDIA_RECORD_PREFIX = "[图片记录]"
         const val BG_FACTS_INTERVAL_ROUNDS = 10
         const val BG_PROFILE_INTERVAL_ROUNDS = 20
         const val MIN_SHARE_RESULTS = 8

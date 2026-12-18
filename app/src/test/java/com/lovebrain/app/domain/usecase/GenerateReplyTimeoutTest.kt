@@ -58,6 +58,7 @@ import kotlinx.coroutines.test.runCurrent
 import kotlinx.coroutines.test.runTest
 import org.junit.After
 import org.junit.Assert.assertEquals
+import org.junit.Assert.assertFalse
 import org.junit.Assert.assertNull
 import org.junit.Assert.assertTrue
 import org.junit.Before
@@ -486,9 +487,11 @@ class GenerateReplyTimeoutTest {
         assertTrue("带图消息仅传文本摘要应成功完成生成", outcome is GenerationOutcome.Completed)
         val completed = outcome as GenerationOutcome.Completed
         assertEquals(15, completed.result.candidates.size)
-        assertTrue(capturedUserPrompt.contains("PARTNER: 对方：今晚方便语音吗"))
+        // Bug 3：带解析摘要的图片消息用中性 [图片记录] 承接，绝不强加 USER/PARTNER 前缀覆盖内部发言人标注
+        assertTrue(capturedUserPrompt.contains("[图片记录] 对方：今晚方便语音吗"))
         assertTrue(capturedUserPrompt.contains("USER: 我刚到家 十点打给你"))
-        assertTrue(capturedUserPrompt.contains("PARTNER: 对方：刚下班好累"))
+        assertTrue(capturedUserPrompt.contains("[图片记录] 对方：刚下班好累"))
+        assertFalse("带摘要的图片消息严禁外层发言人前缀", capturedUserPrompt.contains("PARTNER: 对方：今晚方便语音吗"))
         assertTrue("纯 [图片] 占位且无摘要的消息不得拼入 <chat>", !capturedUserPrompt.contains("lb_chat_unparsed"))
         assertTrue("不得把冗余 [图片] 占位符喂给 01_reply", !capturedUserPrompt.contains("[图片]"))
         assertTrue("有 mediaSummary 时应优先于 msg.text", !capturedUserPrompt.contains("旧占位文本"))

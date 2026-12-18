@@ -13,6 +13,7 @@ import com.lovebrain.app.data.RoomGenerationAndUsageRepository
 import com.lovebrain.app.data.RoomKnowledgeRepository
 import com.lovebrain.app.data.SecurePrefs
 import com.lovebrain.app.data.SettingsCaptureRepository
+import com.lovebrain.app.data.SettingsChatStyleRepository
 import com.lovebrain.app.data.SettingsPersonContextRepository
 import com.lovebrain.app.data.SettingsProviderRepository
 import com.lovebrain.app.data.SettingsThemeRepository
@@ -24,6 +25,7 @@ import com.lovebrain.app.domain.port.AiGateway
 import com.lovebrain.app.domain.port.AssistantServicePort
 import com.lovebrain.app.domain.port.CaptureRepository
 import com.lovebrain.app.domain.port.CaptureRuntimePort
+import com.lovebrain.app.domain.port.ChatStyleRepository
 import com.lovebrain.app.domain.port.Clock
 import com.lovebrain.app.domain.port.GenerationCommitRepository
 import com.lovebrain.app.domain.port.GuideCacheRepository
@@ -48,6 +50,7 @@ import com.lovebrain.app.domain.usecase.GenerateShareUseCase
 import com.lovebrain.app.domain.usecase.ParseVisionUseCase
 import com.lovebrain.app.domain.usecase.RefreshGuideUseCase
 import com.lovebrain.app.domain.usecase.SavePersonUseCase
+import com.lovebrain.app.domain.usecase.SelectChatStyleUseCase
 import com.lovebrain.app.domain.usecase.SelectThemeUseCase
 import com.lovebrain.app.feature.profile.ProfileCatalog
 import com.lovebrain.app.model.BubbleUiState
@@ -128,6 +131,7 @@ val appModule = module {
 
     // ═══ 偏好类领域仓库 ═══
     single<ThemeRepository> { SettingsThemeRepository(get()) }
+    single<ChatStyleRepository> { SettingsChatStyleRepository(get()) }
     single { SettingsPersonContextRepository(get()) }
     single<PersonContextRepository> { get<SettingsPersonContextRepository>() }
     single<ProviderRepository> { SettingsProviderRepository(get(), get()) }
@@ -143,6 +147,7 @@ val appModule = module {
     single { PromptComposer(get()) }
     single { ForegroundOperationCoordinator(get()) }
     single { SelectThemeUseCase(get()) }
+    single { SelectChatStyleUseCase(get()) }
     single { SavePersonUseCase(get()) }
     single { GenerateReplyUseCase(get(), get(), get(), get(), get()) }
     single { ParseVisionUseCase(get(), get(), get(), get(), get()) }
@@ -152,7 +157,7 @@ val appModule = module {
 
     // ═══ 按业务域拆分的 5 个独立 ViewModel ═══
     viewModel { AppShellViewModel(get(), get(), get()) }
-    viewModel { HomeViewModel(get(), get(), get(), get(), get(), get(), get(), get(), get(), get()) }
+    viewModel { HomeViewModel(get(), get(), get(), get(), get(), get(), get(), get(), get(), get(), get(), get()) }
     viewModel { KnowledgeViewModel(get(), get(), get(), get(), get(), get(), get(), get()) }
     viewModel { ProfileViewModel(get()) }
 

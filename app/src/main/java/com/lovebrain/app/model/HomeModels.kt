@@ -2,8 +2,6 @@ package com.lovebrain.app.model
 
 import kotlinx.serialization.Serializable
 
-enum class ConnectionVerification { UNTESTED, CHECKING, VERIFIED, FAILED }
-
 data class ConnectionTestResult(
     val success: Boolean,
     val resolvedUrl: String? = null,

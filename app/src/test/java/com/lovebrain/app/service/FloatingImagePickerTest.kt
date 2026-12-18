@@ -659,4 +659,34 @@ class FloatingImagePickerTest {
         assertEquals(listOf<ImagePickerResult>(ImagePickerResult.Selected("/tmp/late.jpg")), results)
         assertFalse(registry.markLaunched("launch-guard-token"))
     }
+
+    @Test
+    fun `pickImageFromGallery keeps overlay visible until trampoline launches and falls back to GetContent`() {
+        val serviceSrc = File(mainDir(), "java/com/lovebrain/app/service/FloatingService.kt")
+            .readText(Charsets.UTF_8)
+        val pickerMethodStart = serviceSrc.indexOf("private fun pickImageFromGallery()")
+        assertTrue("找不到 pickImageFromGallery()", pickerMethodStart >= 0)
+        val pickerMethod = serviceSrc.substring(pickerMethodStart, serviceSrc.indexOf("private fun tempHide()", pickerMethodStart))
+
+        val releaseIdx = pickerMethod.indexOf("releasePanelInputsBeforePickerLaunch()")
+        val onLaunchedIdx = pickerMethod.indexOf("onLaunched =")
+        val hideIdx = pickerMethod.indexOf("prepareTransientHide(\"image_picker\")")
+        val startActivityIdx = pickerMethod.indexOf("startActivity(launchIntent)")
+
+        assertTrue("拉起相册前必须先释放输入焦点与工具栏", releaseIdx in 0 until startActivityIdx)
+        assertTrue("瞬隐悬浮窗必须延后到跳板 onLaunched 回调内执行，避免 startActivity 前丢失可见悬浮窗豁免", hideIdx > onLaunchedIdx)
+        assertFalse(
+            "相册选图不得在 startActivity 前等待截屏隐藏帧",
+            pickerMethod.contains("awaitScreenshotHideFrames")
+        )
+        assertTrue(
+            "未进入瞬隐态时退出不得误走 restoreAfterScreenshot 降级为悬浮球",
+            pickerMethod.contains("val needsRestore = panel.isHiddenForScreenshotState || bubble.isHiddenForScreenshotState")
+        )
+
+        val activitySrc = File(mainDir(), "java/com/lovebrain/app/service/FloatingImagePickerActivity.kt")
+            .readText(Charsets.UTF_8)
+        assertTrue("缺少系统 PhotoPicker 时需回退 GetContent", activitySrc.contains("ActivityResultContracts.GetContent()"))
+        assertTrue("需捕获 ActivityNotFoundException 触发回退", activitySrc.contains("catch (e: ActivityNotFoundException)"))
+    }
 }

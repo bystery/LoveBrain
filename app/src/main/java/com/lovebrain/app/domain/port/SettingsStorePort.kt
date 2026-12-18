@@ -1,6 +1,7 @@
 package com.lovebrain.app.domain.port
 
 import com.lovebrain.app.ReplyCardLayout
+import com.lovebrain.app.model.ChatStyle
 import com.lovebrain.app.model.PersistentIntention
 import com.lovebrain.app.model.ProviderTicket
 import com.lovebrain.app.model.ThemeId
@@ -19,6 +20,9 @@ interface SettingsStorePort {
     var themeId: ThemeId
     var selectedPersonId: String?
     var activeTicketId: String?
+
+    // 聊天风格（仅切换 01_reply Prompt，全局统一生效）
+    var chatStyle: ChatStyle
 
     // 悬浮窗几何与交互偏好（全部持久化）
     var panelWidth: Int

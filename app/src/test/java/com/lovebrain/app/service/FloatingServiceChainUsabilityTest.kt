@@ -417,9 +417,14 @@ class FloatingServiceChainUsabilityTest {
             every { service.packageName } returns "com.lovebrain.app"
             every { service.stopSelf() } returns Unit
             every { service.cacheDir } returns File(System.getProperty("java.io.tmpdir"), "lb_test_cache")
+            var panelVisibleDuringStartActivity = false
+            var panelHiddenAfterMarkLaunched = false
             every { service.startActivity(any()) } answers {
+                panelVisibleDuringStartActivity = panelShowing && !panelHiddenForScreenshot
                 val intent = firstArg<Intent>()
                 val token = intent.getStringExtra(FloatingImagePickerActivity.EXTRA_REQUEST_TOKEN)
+                FloatingImagePickerActivity.callbackRegistry.markLaunched(token)
+                panelHiddenAfterMarkLaunched = panelHiddenForScreenshot && !panelShowing
                 FloatingImagePickerActivity.callbackRegistry.deliver(token, ImagePickerResult.Cancelled)
             }
 
@@ -471,7 +476,8 @@ class FloatingServiceChainUsabilityTest {
             FloatingService.setWindowState(FloatingService.WindowState.VISIBLE_BUBBLE)
 
             // 3. 打开面板后发起相册选图并取消（ImagePickerResult.Cancelled）：
-            //    必须等待 2 帧渲染提交、恢复面板并必然回调 onImagePickerStateChanged(false)
+            //    startActivity 瞬间必须保持面板可见（满足 Android 14/15 可见悬浮窗 BAL 豁免），
+            //    跳板进入 onCreate（markLaunched）后再瞬隐，取消后恢复面板并必然回调 onImagePickerStateChanged(false)
             FloatingService::class.java.getDeclaredMethod(
                 "showPanel",
                 Boolean::class.javaPrimitiveType,
@@ -484,9 +490,9 @@ class FloatingServiceChainUsabilityTest {
             drainChoreographerFrames()
             val framesBeforePicker = frameCallbackCount
             invokePrivate("pickImageFromGallery")
-            assertEquals(1, pendingFrameCallbacks.size)
-            drainChoreographerFrames()
-            assertEquals("选图隐藏面板后必须等待 2 帧再拉起跳板", framesBeforePicker + 2, frameCallbackCount)
+            assertEquals("相册选图不得在 startActivity 前等待截屏隐藏帧", framesBeforePicker, frameCallbackCount)
+            assertTrue("startActivity 触发瞬间面板必须仍可见以保留可见悬浮窗豁免", panelVisibleDuringStartActivity)
+            assertTrue("跳板 onCreate 回调 markLaunched 后应立即瞬隐面板", panelHiddenAfterMarkLaunched)
             assertEquals(listOf(true, false), pickerEvents)
             assertTrue("取消选图后必须恢复面板展示", panelShowing)
             assertFalse(panelHiddenForScreenshot)
