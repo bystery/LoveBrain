@@ -330,8 +330,9 @@ class CapturePolicyTest {
         )
 
         // 通过反射直接验证 CopyCaptureService.isPasswordInputType(int) 的真实字节码裁决逻辑
-        val companionClass = Class.forName("com.lovebrain.app.service.CopyCaptureService\$Companion")
-        val companionInstance = companionClass.getField("INSTANCE").get(null)
+        val serviceClass = Class.forName("com.lovebrain.app.service.CopyCaptureService")
+        val companionInstance = serviceClass.getField("Companion").get(null)
+        val companionClass = companionInstance.javaClass
         val isPasswordInputType = companionClass.getDeclaredMethod("isPasswordInputType", Int::class.javaPrimitiveType)
         isPasswordInputType.isAccessible = true
         fun checkPwd(inputType: Int): Boolean = isPasswordInputType.invoke(companionInstance, inputType) as Boolean

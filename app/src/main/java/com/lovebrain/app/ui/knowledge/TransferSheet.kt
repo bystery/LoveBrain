@@ -31,12 +31,8 @@ import java.time.LocalDate
 fun exportFileName(personOnly: Boolean, today: String): String =
     "persona-album-${if (personOnly) "person" else "all"}-$today.zip"
 
-/** 导入导出的进行中文案。这三步都在 IO 线程上跑、可能要好几秒，是全 App 最慢的操作，必须有可见反馈。 */
-enum class TransferStage(val label: String) {
-    EXPORTING("正在导出…"),
-    READING("正在读取备份…"),
-    IMPORTING("正在导入…")
-}
+/** 导入导出的进行中文案（定义位于 ViewModel 层，保持既有 ui.knowledge 引用兼容）。 */
+typealias TransferStage = com.lovebrain.app.viewmodel.TransferStage
 
 /**
  * 一行动作此刻显示的标题：自己进行中换成进行中文案，否则保留原标题。

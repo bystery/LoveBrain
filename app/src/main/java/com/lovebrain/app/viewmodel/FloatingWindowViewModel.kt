@@ -4,6 +4,7 @@ import com.lovebrain.app.AppConfig
 import com.lovebrain.app.domain.ForegroundOperationCoordinator
 import com.lovebrain.app.domain.port.AssistantServicePort
 import com.lovebrain.app.domain.port.CaptureRepository
+import com.lovebrain.app.domain.port.CaptureRuntimePort
 import com.lovebrain.app.domain.port.GuideCacheRepository
 import com.lovebrain.app.domain.port.KnowledgeRepository
 import com.lovebrain.app.domain.port.PersonContextRepository
@@ -28,6 +29,7 @@ import com.lovebrain.app.feature.floating.FloatingWindowSettings
 import com.lovebrain.app.feature.floating.PendingMessageRemoval
 import com.lovebrain.app.feature.floating.readFloatingWindowSettings
 import com.lovebrain.app.feature.floating.roundFingerprint
+import com.lovebrain.app.feature.floating.roundMessages
 import com.lovebrain.app.feature.floating.PanelScreen
 import com.lovebrain.app.feature.floating.ReplyGenerationProgress
 import com.lovebrain.app.feature.floating.RoundState
@@ -325,6 +327,7 @@ class FloatingWindowViewModel(
     fun onCapturedScreenshot(mediaKey: String): Boolean =
         handleIncomingMedia(
             mediaKey = mediaKey,
+            isScreenshot = true,
             sourceLabel = "screenshot",
             personChangedNotice = CAPTURE_PERSON_CHANGED_NOTICE
         )
@@ -336,15 +339,19 @@ class FloatingWindowViewModel(
     fun onUploadedImage(mediaKey: String): Boolean =
         handleIncomingMedia(
             mediaKey = mediaKey,
+            isScreenshot = false,
             sourceLabel = "uploaded image",
             personChangedNotice = UPLOAD_PERSON_CHANGED_NOTICE
         )
 
     private fun handleIncomingMedia(
         mediaKey: String,
+        isScreenshot: Boolean,
         sourceLabel: String,
         personChangedNotice: String
     ): Boolean {
+        fun resetAcquisitionFlag(state: FloatingUiState): FloatingUiState =
+            if (isScreenshot) state.copy(capturingScreenshot = false) else state.copy(pickingImage = false)
         val state = _uiState.value
         val person = state.activePerson
         val initiatedForPersonId = inFlightMediaPersonId
@@ -353,7 +360,7 @@ class FloatingWindowViewModel(
             recycleImages(emptyList(), listOf(capturedImage(mediaKey)))
             clearInFlightMediaOwner(personId = null)
             _uiState.update {
-                it.copy(
+                resetAcquisitionFlag(it).copy(
                     pendingCaptureNotice = NO_ACTIVE_PERSON_NOTICE,
                     lastError = NO_ACTIVE_PERSON_NOTICE,
                     lastErrorKind = null
@@ -367,7 +374,7 @@ class FloatingWindowViewModel(
             recycleImages(emptyList(), listOf(capturedImage(mediaKey)))
             clearInFlightMediaOwner(personId = initiatedForPersonId)
             _uiState.update {
-                it.copy(
+                resetAcquisitionFlag(it).copy(
                     lastError = personChangedNotice,
                     lastErrorKind = null
                 )
@@ -380,7 +387,7 @@ class FloatingWindowViewModel(
             recycleImages(emptyList(), listOf(capturedImage(mediaKey)))
             clearInFlightMediaOwner(personId = initiatedForPersonId)
             _uiState.update {
-                it.copy(
+                resetAcquisitionFlag(it).copy(
                     lastError = CAPTURE_BLOCKED_NOTICE,
                     lastErrorKind = null
                 )
@@ -389,6 +396,7 @@ class FloatingWindowViewModel(
             return false
         }
         clearInFlightMediaOwner(personId = initiatedForPersonId)
+        _uiState.update(::resetAcquisitionFlag)
         return appendMediaMessage(mediaKey)
     }
 

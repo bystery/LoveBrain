@@ -34,6 +34,7 @@ import com.lovebrain.app.domain.port.SettingsStorePort
 import com.lovebrain.app.util.L
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.CoroutineScope
+import kotlinx.coroutines.CoroutineStart
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.Job
 import kotlinx.coroutines.NonCancellable
@@ -49,6 +50,7 @@ import kotlinx.coroutines.launch
 import kotlinx.coroutines.suspendCancellableCoroutine
 import kotlinx.coroutines.withContext
 import kotlinx.coroutines.withTimeoutOrNull
+import kotlin.coroutines.resume
 import org.koin.android.ext.android.inject
 import java.io.File
 import java.util.UUID
@@ -319,12 +321,13 @@ class FloatingService : Service(), LifecycleOwner, ViewModelStoreOwner, SavedSta
         var captureLockNotified = false
         val job = scope.launch(start = CoroutineStart.LAZY) {
             val selfJob = coroutineContext[Job]
-            var panelTransientHidden = false
+            val panelTransientHidden: Boolean
+            var unlockDeferred = false
             try {
                 panelTransientHidden = prepareTransientHide("screenshot")
                 // 挂起等待 Choreographer 提交 2 帧渲染，再等待 180ms 确保 SurfaceFlinger 合成完全落帧无残影
                 awaitScreenshotHideFrames(frameCount = 2)
-                if (windowState == WindowState.STOPPED) return
+                if (windowState == WindowState.STOPPED) return@launch
                 if (panelTransientHidden) {
                     delay(SCREENSHOT_HIDE_SETTLE_MS)
                 }
@@ -349,12 +352,14 @@ class FloatingService : Service(), LifecycleOwner, ViewModelStoreOwner, SavedSta
                         }
                     }
                     try {
-                        restoreAfterScreenshot(unlockCaptureState = unlock)
+                        unlockDeferred = restoreAfterScreenshot(unlockCaptureState = unlock)
                     } finally {
                         if (screenshotJob === selfJob) {
                             screenshotJob = null
                         }
-                        unlock()
+                        if (!unlockDeferred) {
+                            unlock()
+                        }
                     }
                 }
             }
@@ -385,7 +390,7 @@ class FloatingService : Service(), LifecycleOwner, ViewModelStoreOwner, SavedSta
             if (windowState == WindowState.STOPPED) return
             suspendCancellableCoroutine<Unit> { cont ->
                 val callback = Choreographer.FrameCallback {
-                    if (cont.isActive) cont.resumeWith(Unit)
+                    if (cont.isActive) cont.resume(Unit)
                 }
                 choreographer.postFrameCallback(callback)
                 cont.invokeOnCancellation {
@@ -401,11 +406,12 @@ class FloatingService : Service(), LifecycleOwner, ViewModelStoreOwner, SavedSta
      * 若在 `VISIBLE_BUBBLE` 走 `panel.fadeOut` 路径，则在 `fadeOut` 完成回调并亮回悬浮球后再解除状态锁，
      * 避免淡出尚未结束时提前解锁引发二次点击竞态。
      */
-    private suspend fun restoreAfterScreenshot(unlockCaptureState: () -> Unit = {}) {
+    private suspend fun restoreAfterScreenshot(unlockCaptureState: () -> Unit = {}): Boolean {
+        var deferredUnlock = false
         when (windowState) {
             // 截屏瞬隐保留原窗口与布局：无动画原位恢复，失败时安全回落恢复悬浮球，避免两窗同时消失卡死
             WindowState.VISIBLE_PANEL -> {
-                if (!panel.restoreFromScreenshot()) {
+                if (!panel.restoreFromScreenshot(restoreShowing = true)) {
                     fallbackToBubbleAfterPanelRestoreFailure("screenshot_restore")
                 }
                 unlockCaptureState()
@@ -418,13 +424,16 @@ class FloatingService : Service(), LifecycleOwner, ViewModelStoreOwner, SavedSta
                     bubble.restoreAfterScreenshot(restoreVisible = true)
                     unlockCaptureState()
                 } else if (panelNeedsFadeOut) {
-                    panel.fadeOut(revealBubble = {
+                    deferredUnlock = panel.fadeOut(revealBubble = {
                         if (windowState == WindowState.VISIBLE_BUBBLE) {
                             bubble.makeVisible()
                             bubble.announcePanelClosed()
                         }
                         unlockCaptureState()
                     })
+                    if (!deferredUnlock) {
+                        unlockCaptureState()
+                    }
                 } else {
                     if (!bubble.isVisible) {
                         if (bubble.isPresent) {
@@ -446,6 +455,7 @@ class FloatingService : Service(), LifecycleOwner, ViewModelStoreOwner, SavedSta
         if (windowState != WindowState.STOPPED) {
             resetIdleTimer()
         }
+        return deferredUnlock
     }
 
     private fun cancelActiveImagePicker(reason: String) {
@@ -483,7 +493,7 @@ class FloatingService : Service(), LifecycleOwner, ViewModelStoreOwner, SavedSta
             try {
                 prepareTransientHide("image_picker")
                 awaitScreenshotHideFrames(frameCount = 2)
-                if (windowState == WindowState.STOPPED) return
+                if (windowState == WindowState.STOPPED) return@launch
 
                 val token = UUID.randomUUID().toString()
                 requestToken = token
@@ -493,7 +503,7 @@ class FloatingService : Service(), LifecycleOwner, ViewModelStoreOwner, SavedSta
                         val deliver = FloatingImagePickerActivity.callbackRegistry.register(token) { result ->
                             if (cont.isActive) {
                                 try {
-                                    cont.resumeWith(result)
+                                    cont.resume(result)
                                 } catch (_: IllegalStateException) {
                                     if (result is ImagePickerResult.Selected) {
                                         runCatching { File(result.tempFilePath).delete() }
@@ -567,16 +577,17 @@ class FloatingService : Service(), LifecycleOwner, ViewModelStoreOwner, SavedSta
                 withContext(NonCancellable) {
                     val unlock = unlockPickerLock
                     val pending = pickerResult
-                    val hasTempFile = pending is ImagePickerResult.Selected
+                    val tempFilePath = (pending as? ImagePickerResult.Selected)?.tempFilePath
+                    var unlockDeferred = false
                     try {
-                        val deleted = !hasTempFile ||
-                            runCatching { File(pending.tempFilePath).delete() }.getOrDefault(false)
+                        val deleted = tempFilePath == null ||
+                            runCatching { File(tempFilePath).delete() }.getOrDefault(false)
                         withContext(Dispatchers.Main.immediate) {
-                            if (!deleted) {
-                                runCatching { File(pending.tempFilePath).delete() }
+                            if (!deleted && tempFilePath != null) {
+                                runCatching { File(tempFilePath).delete() }
                             }
                             if (windowState != WindowState.STOPPED) {
-                                restoreAfterScreenshot(unlockCaptureState = unlock)
+                                unlockDeferred = restoreAfterScreenshot(unlockCaptureState = unlock)
                             } else {
                                 panel.restoreFromScreenshot(restoreShowing = false)
                                 bubble.restoreAfterScreenshot(restoreVisible = false)
@@ -591,7 +602,9 @@ class FloatingService : Service(), LifecycleOwner, ViewModelStoreOwner, SavedSta
                             if (!trampolineLaunched && windowState == WindowState.STOPPED && tokenToCancel != null) {
                                 FloatingImagePickerActivity.callbackRegistry.cancel(tokenToCancel)
                             }
-                            unlock()
+                            if (!unlockDeferred) {
+                                unlock()
+                            }
                         }
                     }
                 }

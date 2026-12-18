@@ -1613,7 +1613,7 @@ class RoomKnowledgeRepository(
     }
 
     private suspend fun safeCommit(block: suspend () -> Unit): CommitResult =
-        safeRoomCommit("保存失败，请重试", block)
+        safeRoomCommit(fallbackError = "保存失败，请重试", op = "knowledge", block = block)
 
     private fun buildBio(age: String, city: String, job: String): String =
         listOfNotNull(

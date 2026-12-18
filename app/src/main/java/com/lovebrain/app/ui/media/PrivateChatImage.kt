@@ -263,7 +263,7 @@ internal object PrivateChatImageCache {
     suspend fun loadOrDecode(
         mediaKey: String,
         maxEdge: Int,
-        decode: () -> ImageBitmap?
+        decode: suspend () -> ImageBitmap?
     ): ImageBitmap? {
         currentCoroutineContext().ensureActive()
         get(mediaKey, maxEdge)?.let { return it }
@@ -311,7 +311,7 @@ private sealed interface ChatImageLoadState {
 }
 
 /** 仅解码图片头拿原始像素尺寸，不分配位图内存；读不出或非法时返回 null。 */
-private fun probePrivateChatImageSize(
+private suspend fun probePrivateChatImageSize(
     store: PrivateMediaStorePort,
     mediaKey: String
 ): ProbedImageSize? {
@@ -390,7 +390,7 @@ private fun rememberPrivateChatImage(
     }
 }
 
-private fun decodePrivateChatImage(
+private suspend fun decodePrivateChatImage(
     store: PrivateMediaStorePort,
     mediaKey: String,
     maxEdge: Int,

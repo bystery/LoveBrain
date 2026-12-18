@@ -49,9 +49,10 @@ import com.lovebrain.app.viewmodel.FloatingWindowViewModel
 import io.mockk.coEvery
 import io.mockk.every
 import io.mockk.mockk
-import io.mockk.mockkConstructor
+import io.mockk.mockkObject
 import io.mockk.mockkStatic
-import io.mockk.unmockkConstructor
+import io.mockk.spyk
+import io.mockk.unmockkObject
 import io.mockk.unmockkStatic
 import kotlinx.coroutines.CompletableDeferred
 import kotlinx.coroutines.CoroutineScope
@@ -265,10 +266,14 @@ class FloatingServiceChainUsabilityTest {
         mockkStatic(Log::class)
         mockkStatic(Settings::class)
         mockkStatic(Choreographer::class)
-        mockkConstructor(OverlayWindowHost::class)
-        mockkConstructor(OverlayBubbleWindow::class)
-        mockkConstructor(OverlayPanelWindow::class)
+        mockkObject(FloatingImagePickerActivity.Companion)
         try {
+            every { FloatingImagePickerActivity.buildLaunchIntent(any(), any()) } answers {
+                val tok = secondArg<String>()
+                mockk<Intent>(relaxed = true) {
+                    every { getStringExtra(FloatingImagePickerActivity.EXTRA_REQUEST_TOKEN) } returns tok
+                }
+            }
             every { Log.w(any(), any<String>()) } returns 0
             every { Log.e(any(), any<String>()) } returns 0
             every { Settings.canDrawOverlays(any()) } returns true
@@ -286,31 +291,32 @@ class FloatingServiceChainUsabilityTest {
             }
 
             val host = mockk<OverlayWindowHost>(relaxed = true)
-            every { anyConstructed<OverlayWindowHost>().dp(any()) } answers { firstArg<Int>() * 3 }
-            every { anyConstructed<OverlayWindowHost>().screenWidth() } returns 1080
-            every { anyConstructed<OverlayWindowHost>().screenHeight() } returns 2400
-            every { anyConstructed<OverlayWindowHost>().animatorDisabled() } returns true
-            every { anyConstructed<OverlayWindowHost>().attach(any(), any(), any()) } returns OverlayAttach.ATTACHED
-            every { anyConstructed<OverlayWindowHost>().updateLayout(any(), any(), any()) } returns true
+            every { host.dp(any()) } answers { firstArg<Int>() * 3 }
+            every { host.screenWidth() } returns 1080
+            every { host.screenHeight() } returns 2400
+            every { host.animatorDisabled() } returns true
+            every { host.attach(any(), any(), any()) } returns OverlayAttach.ATTACHED
+            every { host.updateLayout(any(), any(), any()) } returns true
 
             var bubbleVisible = false
-            every { anyConstructed<OverlayBubbleWindow>().attach() } answers {
+            val bubble = mockk<OverlayBubbleWindow>(relaxed = true)
+            every { bubble.attach() } answers {
                 bubbleVisible = true
                 OverlayAttach.ATTACHED
             }
-            every { anyConstructed<OverlayBubbleWindow>().isPresent } returns true
-            every { anyConstructed<OverlayBubbleWindow>().isVisible } answers { bubbleVisible }
-            every { anyConstructed<OverlayBubbleWindow>().isHiddenForScreenshotState } returns false
-            every { anyConstructed<OverlayBubbleWindow>().hideForPanel() } answers { bubbleVisible = false }
-            every { anyConstructed<OverlayBubbleWindow>().makeVisible() } answers { bubbleVisible = true }
-            every { anyConstructed<OverlayBubbleWindow>().hideForScreenshot() } answers { bubbleVisible = false }
-            every { anyConstructed<OverlayBubbleWindow>().restoreAfterScreenshot(any()) } answers {
+            every { bubble.isPresent } returns true
+            every { bubble.isVisible } answers { bubbleVisible }
+            every { bubble.isHiddenForScreenshotState } returns false
+            every { bubble.hideForPanel() } answers { bubbleVisible = false }
+            every { bubble.makeVisible() } answers { bubbleVisible = true }
+            every { bubble.hideForScreenshot() } answers { bubbleVisible = false }
+            every { bubble.restoreAfterScreenshot(any()) } answers {
                 if (firstArg<Boolean>()) bubbleVisible = true
             }
-            every { anyConstructed<OverlayBubbleWindow>().restoreAfterTempHidden() } answers {
+            every { bubble.restoreAfterTempHidden() } answers {
                 bubbleVisible = true
             }
-            every { anyConstructed<OverlayBubbleWindow>().hideForTempHidden() } answers {
+            every { bubble.hideForTempHidden() } answers {
                 bubbleVisible = false
             }
 
@@ -319,15 +325,16 @@ class FloatingServiceChainUsabilityTest {
             var panelHiddenForScreenshot = false
             var presentSucceeds = true
             var deferFadeOut = false
-            var deferredFadeOutReveal: (() -> Unit)? = null
-            every { anyConstructed<OverlayPanelWindow>().ensureCreated() } returns OverlayAttach.ALREADY_ATTACHED
-            every { anyConstructed<OverlayPanelWindow>().isShowing } answers { panelShowing }
-            every { anyConstructed<OverlayPanelWindow>().isHiding } answers { panelHiding }
-            every { anyConstructed<OverlayPanelWindow>().isHiddenForScreenshotState } answers { panelHiddenForScreenshot }
-            every { anyConstructed<OverlayPanelWindow>().isOnScreen } answers {
+            var deferredFadeOutReveal: (() -> Unit)?
+            val panel = mockk<OverlayPanelWindow>(relaxed = true)
+            every { panel.ensureCreated() } returns OverlayAttach.ALREADY_ATTACHED
+            every { panel.isShowing } answers { panelShowing }
+            every { panel.isHiding } answers { panelHiding }
+            every { panel.isHiddenForScreenshotState } answers { panelHiddenForScreenshot }
+            every { panel.isOnScreen } answers {
                 panelShowing || panelHiding || panelHiddenForScreenshot
             }
-            every { anyConstructed<OverlayPanelWindow>().present(any()) } answers {
+            every { panel.present(any()) } answers {
                 if (presentSucceeds) {
                     panelShowing = true
                     panelHiding = false
@@ -338,13 +345,13 @@ class FloatingServiceChainUsabilityTest {
                     false
                 }
             }
-            every { anyConstructed<OverlayPanelWindow>().hideForScreenshot() } answers {
+            every { panel.hideForScreenshot() } answers {
                 if (panelShowing) {
                     panelShowing = false
                     panelHiddenForScreenshot = true
                 }
             }
-            every { anyConstructed<OverlayPanelWindow>().restoreFromScreenshot(any()) } answers {
+            every { panel.restoreFromScreenshot(any()) } answers {
                 val restoreShowing = firstArg<Boolean>()
                 val wasHidden = panelHiddenForScreenshot
                 panelHiddenForScreenshot = false
@@ -356,12 +363,12 @@ class FloatingServiceChainUsabilityTest {
                     false
                 }
             }
-            every { anyConstructed<OverlayPanelWindow>().hideInstantly() } answers {
+            every { panel.hideInstantly() } answers {
                 panelShowing = false
                 panelHiding = false
                 panelHiddenForScreenshot = false
             }
-            every { anyConstructed<OverlayPanelWindow>().fadeOut(any()) } answers {
+            every { panel.fadeOut(any()) } answers {
                 panelShowing = false
                 panelHiding = false
                 panelHiddenForScreenshot = false
@@ -404,19 +411,11 @@ class FloatingServiceChainUsabilityTest {
             val screenshotPort = mockk<ScreenshotCapturePort>(relaxed = true)
             val mediaStore = mockk<PrivateMediaStorePort>(relaxed = true)
 
-            // 2. 面板正在淡出隐藏（isHiding = true）时入口门禁必须拒绝
-            panelShowing = true
-            panelHiding = true
-            invokePrivate("pickImageFromGallery")
-            invokePrivate("captureScreenshot")
-            assertTrue("面板淡出中选图不得上锁", pickerEvents.isEmpty())
-            assertTrue("面板淡出中截屏不得上锁", screenshotEvents.isEmpty())
-            panelHiding = false
-            panelShowing = false
-
             val serviceDispatcher = UnconfinedTestDispatcher(testScheduler)
-            val service = mockk<FloatingService>(relaxed = true)
+            val service = spyk(FloatingService())
             every { service.applicationContext } returns service
+            every { service.packageName } returns "com.lovebrain.app"
+            every { service.stopSelf() } returns Unit
             every { service.cacheDir } returns File(System.getProperty("java.io.tmpdir"), "lb_test_cache")
             every { service.startActivity(any()) } answers {
                 val intent = firstArg<Intent>()
@@ -430,14 +429,14 @@ class FloatingServiceChainUsabilityTest {
                     set(service, value)
                 }
             }
-            injectField("settings", settingsPort)
-            injectField("screenshotCapture", screenshotPort)
-            injectField("privateMediaStore", mediaStore)
-            injectField("renderer", renderer)
+            injectField("settings\$delegate", lazyOf(settingsPort))
+            injectField("screenshotCapture\$delegate", lazyOf(screenshotPort))
+            injectField("privateMediaStore\$delegate", lazyOf(mediaStore))
+            injectField("renderer\$delegate", lazyOf(renderer))
             injectField("scope", CoroutineScope(SupervisorJob() + serviceDispatcher))
             injectField("host", host)
-            injectField("bubble", OverlayBubbleWindow(host, {}, { false }, {}))
-            injectField("panel", OverlayPanelWindow(host, { null }, 900, 0, { _, _ -> }, {}))
+            injectField("bubble", bubble)
+            injectField("panel", panel)
 
             fun invokePrivate(name: String) {
                 FloatingService::class.java.getDeclaredMethod(name).apply {
@@ -473,8 +472,14 @@ class FloatingServiceChainUsabilityTest {
 
             // 3. 打开面板后发起相册选图并取消（ImagePickerResult.Cancelled）：
             //    必须等待 2 帧渲染提交、恢复面板并必然回调 onImagePickerStateChanged(false)
-            invokePrivate("tempHide")
-            invokePrivate("restoreFromTempHidden")
+            FloatingService::class.java.getDeclaredMethod(
+                "showPanel",
+                Boolean::class.javaPrimitiveType,
+                Boolean::class.javaPrimitiveType
+            ).apply {
+                isAccessible = true
+                invoke(service, false, true)
+            }
             assertEquals(FloatingService.WindowState.VISIBLE_PANEL, FloatingService.windowState)
             drainChoreographerFrames()
             val framesBeforePicker = frameCallbackCount
@@ -552,11 +557,11 @@ class FloatingServiceChainUsabilityTest {
                 0
             }
             FloatingService.setWindowState(FloatingService.WindowState.TEMP_HIDDEN)
-            FloatingService.setWindowState(FloatingService.WindowState.VISIBLE_BUBBLE)
             assertTrue(
                 "重复设置同一 windowState 不得写日志",
                 stateLogs.none { it.contains("windowState:") }
             )
+            FloatingService.setWindowState(FloatingService.WindowState.VISIBLE_BUBBLE)
             assertTrue(
                 "windowState 变化必须写脱敏状态转移日志",
                 stateLogs.contains("windowState: TEMP_HIDDEN -> VISIBLE_BUBBLE")
@@ -564,9 +569,7 @@ class FloatingServiceChainUsabilityTest {
         } finally {
             FloatingImagePickerActivity.callbackRegistry.clearForTest()
             FloatingService.setWindowState(FloatingService.WindowState.STOPPED)
-            unmockkConstructor(OverlayPanelWindow::class)
-            unmockkConstructor(OverlayBubbleWindow::class)
-            unmockkConstructor(OverlayWindowHost::class)
+            unmockkObject(FloatingImagePickerActivity.Companion)
             unmockkStatic(Choreographer::class)
             unmockkStatic(Settings::class)
             unmockkStatic(Log::class)

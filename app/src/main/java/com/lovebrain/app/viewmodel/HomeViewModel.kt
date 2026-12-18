@@ -394,6 +394,8 @@ class HomeViewModel(
         }
     }
 
+    private var captureSaveJob: Job? = null
+
     private fun confirmCaptureAction() {
         val sheet = _uiState.value.activeSheet as? HomeSheetMode.CaptureConfirm ?: return
         val captureUi = _uiState.value.capture
@@ -426,7 +428,8 @@ class HomeViewModel(
                     )
                 }
                 if (updated != cur) {
-                    viewModelScope.launch {
+                    captureSaveJob?.cancel()
+                    captureSaveJob = viewModelScope.launch {
                         val result = capture.save(updated)
                         if (result is CommitResult.Failure) {
                             _effects.tryEmit(HomeEffect.ShowMessage(result.message))
@@ -450,7 +453,8 @@ class HomeViewModel(
                     )
                 }
                 if (updated != cur) {
-                    viewModelScope.launch {
+                    captureSaveJob?.cancel()
+                    captureSaveJob = viewModelScope.launch {
                         val result = capture.save(updated)
                         if (result is CommitResult.Failure) {
                             _effects.tryEmit(HomeEffect.ShowMessage(result.message))
@@ -469,6 +473,7 @@ class HomeViewModel(
      */
     private fun reconcileCaptureAfterPermissionRefresh() {
         val freshCapture = refreshCaptureUiState()
+        if (captureSaveJob?.isActive == true) return
         if (!freshCapture.permissions.accessibilityGranted) {
             if (freshCapture.diagnostics.isServiceRunning) {
                 assistantService.disableCaptureServiceIfRunning()

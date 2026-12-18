@@ -32,16 +32,28 @@ internal class ProviderConfigResolver(private val securePrefs: SecurePrefs) {
      * 或者串里夹着空白（Key 被粘在地址后面）。合法 URL 内部出现 `sk-` 子串不算——
      * `https://ask-ai.example.com/v1` 这类域名按子串匹配会被误杀。
      */
-    fun normalizeBaseUrl(raw: String): String {
-        val trimmed = raw.trim().trimEnd('/')
-        // 脏数据拦截
-        if (!trimmed.startsWith("http://") && !trimmed.startsWith("https://"))
-            throw IllegalArgumentException("地址必须以 http:// 或 https:// 开头")
-        if (trimmed.any { it.isWhitespace() })
-            throw IllegalArgumentException("检测到 API Key 误填入地址栏，请检查")
-        // http:// 仅放行 loopback 主机，对外强制 https（扼制点：生成/测试连接两出口唯一必经）
-        HttpsTrustGuard.enforce(trimmed)
-        return trimmed
+    fun normalizeBaseUrl(raw: String): String = normalizeBaseUrlForStorage(raw)
+
+    companion object {
+        fun normalizeBaseUrlForStorage(raw: String): String {
+            val trimmed = raw.trim().trimEnd('/')
+            // 脏数据拦截
+            if (!trimmed.startsWith("http://") && !trimmed.startsWith("https://"))
+                throw IllegalArgumentException("地址必须以 http:// 或 https:// 开头")
+            if (trimmed.any { it.isWhitespace() })
+                throw IllegalArgumentException("检测到 API Key 误填入地址栏，请检查")
+            val parsed = try {
+                java.net.URI(trimmed)
+            } catch (_: Exception) {
+                throw IllegalArgumentException("接口地址格式不正确，请检查后重试")
+            }
+            if (parsed.host.isNullOrBlank()) {
+                throw IllegalArgumentException("接口地址缺少有效域名，请检查后重试")
+            }
+            // http:// 仅放行 loopback 主机，对外强制 https（扼制点：生成/测试连接/保存三出口唯一必经）
+            HttpsTrustGuard.enforce(trimmed)
+            return trimmed
+        }
     }
 
     /**

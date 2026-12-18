@@ -183,7 +183,6 @@ class FloatingWindowViewModelPhase2Test {
         override fun getWorkerApiKey(ticketId: String): String? = null
         override fun saveWorkerApiKey(ticketId: String, apiKey: String) = Unit
         override fun deleteWorkerApiKey(ticketId: String) = Unit
-        override fun onAnyPreferenceChanged(listener: () -> Unit): () -> Unit = {}
     }
 
     private class Harness(
@@ -2135,12 +2134,15 @@ class FloatingWindowViewModelPhase2Test {
 
     @Test
     fun `UndoRemoveMessage restarts vision parse when restoring a PARSING image message`() = runBlocking {
-        val parseGate = CompletableDeferred<Unit>()
+        val parseGate1 = CompletableDeferred<Unit>()
+        val parseGate2 = CompletableDeferred<Unit>()
         val attempts = AtomicInteger(0)
         val h = createHarness(visionOutcomeProvider = {
             val attempt = attempts.incrementAndGet()
             if (attempt == 1) {
-                parseGate.await()
+                parseGate1.await()
+            } else {
+                parseGate2.await()
             }
             VisionParseOutcome.Completed(
                 text = "第${attempt}次识别出的聊天内容",
@@ -2161,12 +2163,14 @@ class FloatingWindowViewModelPhase2Test {
             assertEquals(PanelScreen.MESSAGES, h.vm.uiState.value.screen)
             assertEquals(MediaParseStatus.PARSING, h.vm.uiState.value.round.roundMessages.single().mediaParseStatus)
             assertTrue(h.vm.uiState.value.hasParsingMedia)
+            parseGate2.complete(Unit)
             awaitTrue { !h.vm.uiState.value.hasParsingMedia && attempts.get() == 2 }
             val restored = h.vm.uiState.value.round.roundMessages.single()
             assertEquals(MediaParseStatus.READY, restored.mediaParseStatus)
             assertEquals("第2次识别出的聊天内容", restored.mediaSummary)
         } finally {
-            parseGate.complete(Unit)
+            parseGate1.complete(Unit)
+            parseGate2.complete(Unit)
             h.close()
         }
     }

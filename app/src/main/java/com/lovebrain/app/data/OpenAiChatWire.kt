@@ -571,12 +571,10 @@ internal object OpenAiChatWire {
         }
         val mentionsThinkingOrDirect =
             field != null || s.contains("direct mode") || s.contains("思考") || s.contains("直出")
-        val isHardProtocolFailureCode =
-            code == 401 || code == 402 || code == 403 || code == 429 || code in 500..599
         val isBadRequestCode = code == 400 || code == 422
 
-        // 收紧 ParamUnsupported：仅限 400/422 且报错明确提及 thinking 族字段或思考模式开关要求，
-        // 避免 "Unsupported model" / "does not support temperature" 触发 5 轮无效重试并吞掉真实错误
+        // 收紧 thinking 降级重试：仅限 400/422 且报错明确提及 thinking 族字段或思考模式开关要求才标 thinkingParamRejected，
+        // 避免 "Unsupported model" / "Unknown parameter: 'stream_options'" 触发 5 轮无效重试
         if (isBadRequestCode && mentionsThinkingOrDirect) {
             // 明确拒收未定义入参（并非要求开启思考），直出模式切入思考无意义
             val rejectsUnknownField =
@@ -600,6 +598,34 @@ internal object OpenAiChatWire {
                 thinkingParamRejected = true,
                 directModeRejected = directModeRejected,
                 rejectedParameter = field
+            )
+        }
+        val hasUnrelatedParamReject =
+            isBadRequestCode && (
+                s.contains("unknown parameter") ||
+                    s.contains("unrecognized request argument") ||
+                    s.contains("extra inputs are not permitted") ||
+                    s.contains("invalid parameter") ||
+                    s.contains("invalid field") ||
+                    s.contains("not supported") ||
+                    s.contains("unsupported")
+                ) &&
+                !s.contains("insufficient balance") &&
+                !s.contains("insufficient_balance") &&
+                !s.contains("invalid api key") &&
+                !s.contains("authentication") &&
+                !s.contains("rate limit") &&
+                !s.contains("content_filter") &&
+                !s.contains("content filter") &&
+                !s.contains("context_length") &&
+                !s.contains("context length") &&
+                !s.contains("too long")
+        if (hasUnrelatedParamReject) {
+            L.w("provider error classified: code=$code kind=ParamUnsupported field=other retry=false bodyLen=$bodyLen")
+            return ProviderFailure(
+                kind = ReplyFailureKind.ParamUnsupported,
+                thinkingParamRejected = false,
+                directModeRejected = false
             )
         }
         val kind = when {

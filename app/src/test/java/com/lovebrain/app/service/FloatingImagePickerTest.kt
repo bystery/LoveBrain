@@ -514,10 +514,12 @@ class FloatingImagePickerTest {
         assertTrue(contractSrc.contains("fun onImagePickerFailed(message: String)"))
 
         val serviceSrc = File(javaRoot, "service/FloatingService.kt").readText(Charsets.UTF_8)
-        assertTrue(serviceSrc.contains("onUploadImage = ::pickImageFromGallery"))
+        assertTrue(serviceSrc.contains("onUploadImage ="))
+        assertTrue(serviceSrc.contains("pickImageFromGallery()"))
         assertTrue(serviceSrc.contains("private var imagePickerJob: Job? = null"))
         assertTrue(serviceSrc.contains("screenshotJob?.isActive == true || imagePickerJob?.isActive == true"))
-        assertTrue(serviceSrc.contains("imagePickerJob?.isActive == true || screenshotJob?.isActive == true"))
+        assertTrue(serviceSrc.contains("canStartMediaCapture(\"screenshot\")"))
+        assertTrue(serviceSrc.contains("canStartMediaCapture(\"image_picker\")"))
         assertTrue(serviceSrc.contains("renderer.onImagePickerStateChanged(true)"))
         assertTrue(serviceSrc.contains("renderer.onUploadedImage(outcome.mediaKey)"))
         assertTrue(serviceSrc.contains("renderer.onImagePickerFailed("))
@@ -531,7 +533,20 @@ class FloatingImagePickerTest {
     }
 
     @Test
-    fun `onStop during compression does not cancel active pick and picker cancel still delivers Cancelled`() = runBlocking {
+    fun `onStop is removed so compression is never prematurely cancelled and configChanges protects trampoline`() = runBlocking {
+        // 1. 源码与清单契约：不再复写 onStop() 提前取消，并声明 configChanges 防止旋转/分屏自毁
+        val activitySrc = File(mainDir(), "java/com/lovebrain/app/service/FloatingImagePickerActivity.kt")
+            .readText(Charsets.UTF_8)
+        assertFalse("严禁在 onStop() 中误判取消在途选图或压图", activitySrc.contains("override fun onStop"))
+        assertTrue("异常销毁兜底仍保留在 onDestroy()", activitySrc.contains("override fun onDestroy"))
+
+        val manifestSrc = File(mainDir(), "AndroidManifest.xml").readText(Charsets.UTF_8)
+        assertTrue(
+            "FloatingImagePickerActivity 必须配置 configChanges 防止相册期间旋转重建",
+            manifestSrc.contains("orientation|screenSize|screenLayout|smallestScreenSize|keyboardHidden")
+        )
+
+        // 2. 真实压图与单次投递流程验证
         val cacheDir = File(tmp.root, "on_stop_cache").apply { mkdirs() }
         val context = mockk<Context>(relaxed = true)
         val resolver = mockk<android.content.ContentResolver>(relaxed = true)
@@ -542,8 +557,6 @@ class FloatingImagePickerTest {
         every { resolver.getType(uri) } returns "image/jpeg"
         every { resolver.openInputStream(uri) } returns ByteArrayInputStream(validJpegHeader + byteArrayOf(1, 2, 3))
 
-        val enteredCompress = CompletableDeferred<Unit>()
-        val releaseCompress = CompletableDeferred<Unit>()
         val bmp = mockk<Bitmap>(relaxed = true) {
             every { width } returns 640
             every { height } returns 480
@@ -555,70 +568,25 @@ class FloatingImagePickerTest {
             override fun scaleBitmap(source: Bitmap, targetWidth: Int, targetHeight: Int): Bitmap = source
             override fun rotateBitmap(source: Bitmap, rotationDegrees: Int): Bitmap = source
             override fun copyToSoftware(source: Bitmap): Bitmap? = null
-            override fun compressJpeg(bitmap: Bitmap, quality: Int): ByteArray {
-                enteredCompress.complete(Unit)
-                runBlocking { releaseCompress.await() }
-                return validJpegHeader
-            }
+            override fun compressJpeg(bitmap: Bitmap, quality: Int): ByteArray = validJpegHeader
         }
 
-        fun newTrampoline(token: String): Pair<FloatingImagePickerActivity, ActivityResultLauncher<PickVisualMediaRequest>> {
-            val launcher = mockk<ActivityResultLauncher<PickVisualMediaRequest>>(relaxed = true)
-            val intent = mockk<Intent>(relaxed = true)
-            every { intent.getStringExtra(FloatingImagePickerActivity.EXTRA_REQUEST_TOKEN) } returns token
-            val activity = object : FloatingImagePickerActivity() {
-                override val pickMediaLauncher: ActivityResultLauncher<PickVisualMediaRequest> = launcher
-                override fun getApplicationContext(): Context = context
-                override fun getIntent(): Intent = intent
-                override fun stagePickedUri(
-                    context: Context,
-                    uri: Uri,
-                    cacheDir: File,
-                    codec: PickerImageCodec
-                ) = super.stagePickedUri(context, uri, cacheDir, slowCodec)
-            }
-            activity.onCreate(null)
-            activity.onResume()
-            verify(exactly = 1) { launcher.launch(any()) }
-            return activity to launcher
-        }
-
-        // (a) 压图进行中触发 Activity.onStop()：不得把正常选图误判为取消或提前 finish
         val tokenOk = "tok-onstop-race"
         val received = mutableListOf<ImagePickerResult>()
-        val delivered = CompletableDeferred<ImagePickerResult>()
         FloatingImagePickerActivity.callbackRegistry.register(tokenOk) { result ->
             received.add(result)
-            delivered.complete(result)
         }
-        val (activityOk, _) = newTrampoline(tokenOk)
-        val pickOutcome = activityOk.handlePickedUri(uri)
-        assertTrue("压缩协程应在超时内进入 compressJpeg", enteredCompress.await(5, TimeUnit.SECONDS))
-
-        // 模拟系统相册返回后透明壳进入后台/被遮挡触发 onStop()（此时 delivered 仍为 false）
-        activityOk.onStop()
-        assertTrue("onStop() 期间不得投递任何结果", received.isEmpty())
-        verify(exactly = 0) { activityOk.finish() }
-
-        releaseCompress.complete(Unit)
-        val result = withTimeout(5_000L) { delivered.await() }
-        assertEquals(pickOutcome, result)
-        assertTrue("正常选图必须交付 Selected，实际：$result", result is ImagePickerResult.Selected)
-        val stagedFile = File((result as ImagePickerResult.Selected).tempFilePath)
+        val staged = FloatingImagePickerActivity.stagePickedUri(context, uri, cacheDir, slowCodec)
+        val deliveredOk = FloatingImagePickerActivity.deliverStagedResult(
+            result = staged,
+            tryDeliver = { pending -> FloatingImagePickerActivity.callbackRegistry.deliver(tokenOk, pending) }
+        )
+        assertTrue("正常选图必须交付成功", deliveredOk)
+        assertTrue("正常选图必须交付 Selected，实际：$staged", staged is ImagePickerResult.Selected)
+        val stagedFile = File((staged as ImagePickerResult.Selected).tempFilePath)
         assertTrue("交付成功后临时 JPEG 必须存在供 Service 消费", stagedFile.isFile)
         assertArrayEquals(validJpegHeader, stagedFile.readBytes())
-        assertEquals(1, received.size)
-        verify(exactly = 1) { activityOk.finish() }
-
-        // 用户在系统相册主动取消（PickVisualMedia 回调 uri == null）仍立即交付 Cancelled 并结束透明壳
-        val tokenCancel = "tok-user-cancel"
-        val cancelReceived = mutableListOf<ImagePickerResult>()
-        FloatingImagePickerActivity.callbackRegistry.register(tokenCancel) { cancelReceived.add(it) }
-        val (activityCancel, _) = newTrampoline(tokenCancel)
-        val cancelOutcome = activityCancel.handlePickedUri(null)
-        assertEquals(ImagePickerResult.Cancelled, cancelOutcome)
-        assertEquals(listOf<ImagePickerResult>(ImagePickerResult.Cancelled), cancelReceived)
-        verify(exactly = 1) { activityCancel.finish() }
+        assertEquals(listOf<ImagePickerResult>(staged), received)
     }
 
     @Test

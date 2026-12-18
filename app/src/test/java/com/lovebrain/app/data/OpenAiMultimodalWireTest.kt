@@ -38,6 +38,7 @@ import okhttp3.ResponseBody
 import okhttp3.ResponseBody.Companion.toResponseBody
 import okio.Buffer
 import okio.BufferedSource
+import okio.buffer
 import okio.source
 import org.junit.After
 import org.junit.Assert.assertEquals
@@ -785,7 +786,7 @@ class OpenAiMultimodalWireTest {
         try {
             val authRes = repo.testConnection(badKey, "gpt-4o-mini", config.baseUrl)
             assertFalse(authRes.success)
-            assertFalse("测连失败文案严禁泄露明文 Key", authRes.message.contains("SECRET_KEY_XYZ"))
+            assertFalse("测连失败文案严禁泄露明文 Key", authRes.message.orEmpty().contains("SECRET_KEY_XYZ"))
             assertEquals(ReplyFailureKind.Auth.userMessage, authRes.message)
             assertTrue(logged.any { it.contains("testConnection") && it.contains("Auth") })
             assertTrue(logged.none { it.contains("SECRET_KEY_XYZ") })
@@ -794,14 +795,14 @@ class OpenAiMultimodalWireTest {
                 CancellableHttpTransport.HttpCodeException(404, "not found")
             val notFoundRes = repo.testConnection("sk-valid", "gpt-4o-mini", config.baseUrl)
             assertFalse(notFoundRes.success)
-            assertFalse("测连失败文案不得暴露裸 HTTP 状态码：${notFoundRes.message}", notFoundRes.message.contains("404"))
+            assertFalse("测连失败文案不得暴露裸 HTTP 状态码：${notFoundRes.message}", notFoundRes.message.orEmpty().contains("404"))
             assertTrue(logged.any { it.contains("http_code=404") })
 
             coEvery { CancellableHttpTransport.executeWithCode(any(), any()) } throws
                 CancellableHttpTransport.HttpCodeException(502, "bad gateway")
             val serverErrRes = repo.testConnection("sk-valid", "gpt-4o-mini", config.baseUrl)
             assertFalse(serverErrRes.success)
-            assertFalse("测连 5xx 文案不得暴露裸 HTTP 状态码：${serverErrRes.message}", serverErrRes.message.contains("502"))
+            assertFalse("测连 5xx 文案不得暴露裸 HTTP 状态码：${serverErrRes.message}", serverErrRes.message.orEmpty().contains("502"))
             assertTrue(logged.any { it.contains("http_code=502") })
         } finally {
             unmockkObject(L)

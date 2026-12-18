@@ -292,7 +292,8 @@ internal class OverlayPanelWindow(
             cv = cv,
             p = p,
             tag = "panel_flags",
-            restoreHiddenBaselineOnFailure = true
+            restoreHiddenBaselineOnFailure = true,
+            enforceHiddenNotTouchable = false
         ) {
             p.flags = if (isPanelHiding || isHiddenForScreenshot) {
                 flags or WindowManager.LayoutParams.FLAG_NOT_TOUCHABLE
@@ -419,6 +420,7 @@ internal class OverlayPanelWindow(
     fun present(restorePosition: Boolean = false): Boolean {
         val cv = composeView ?: return false
         val p = cv.layoutParams as? WindowManager.LayoutParams ?: return false
+        val wasHiddenForScreenshot = isHiddenForScreenshot
         isHiddenForScreenshot = false
         cancelExitAnimation()
         restoreFadeBaseline(cv)
@@ -429,7 +431,9 @@ internal class OverlayPanelWindow(
             cv = cv,
             p = p,
             tag = "panel_present",
-            restoreHiddenBaselineOnFailure = true
+            restoreHiddenBaselineOnFailure = true,
+            enforceHiddenNotTouchable = false,
+            wasScreenshotTransient = wasHiddenForScreenshot
         ) {
             maxHeightCapPx = targetCap
             p.windowAnimations = resolveWindowAnimations()
@@ -509,7 +513,7 @@ internal class OverlayPanelWindow(
         val touchPassivated = if (lp != null) {
             updateLayoutParamsAtomically(
                 cv = cv,
-                lp = lp,
+                p = lp,
                 tag = "panel_fade_out",
                 restoreHiddenBaselineOnFailure = true
             ) {
@@ -554,12 +558,13 @@ internal class OverlayPanelWindow(
     fun hideInstantly() {
         // 淡出或截屏瞬隐途中认 isPanelHiding / isHiddenForScreenshot；隐藏前必须先释放输入，防孤儿工具栏菜单残留
         if (!isShowing && !isPanelHiding && !isHiddenForScreenshot) return
+        val wasHiddenForScreenshot = isHiddenForScreenshot
         isShowing = false
         isHiddenForScreenshot = false
         focus.releaseInput("hide_instant")
         composeView?.let { cv ->
             cancelExitAnimation()
-            parkHiddenWindow(cv)
+            parkHiddenWindow(cv, wasScreenshotTransient = wasHiddenForScreenshot)
         }
         isPanelHiding = false
     }
@@ -634,7 +639,9 @@ internal class OverlayPanelWindow(
             cv = cv,
             p = p,
             tag = "panel_restore",
-            restoreHiddenBaselineOnFailure = true
+            restoreHiddenBaselineOnFailure = true,
+            enforceHiddenNotTouchable = false,
+            wasScreenshotTransient = wasHiddenForScreenshot
         ) {
             maxHeightCapPx = targetCap
             p.width = pw
@@ -699,7 +706,10 @@ internal class OverlayPanelWindow(
      * 按固定尺寸安全边界钳制并强制保持 `FLAG_NOT_TOUCHABLE`。
      * 全部走 [updateLayoutParamsAtomically]，失败时原子回滚且绝不回滚成截屏瞬隐的 `0f`/`0`。
      */
-    private fun parkHiddenWindow(cv: View) {
+    private fun parkHiddenWindow(
+        cv: View,
+        wasScreenshotTransient: Boolean = isHiddenForScreenshot
+    ) {
         cv.visibility = View.GONE
         restoreFadeBaseline(cv)
         val p = cv.layoutParams as? WindowManager.LayoutParams ?: return
@@ -707,7 +717,8 @@ internal class OverlayPanelWindow(
             cv = cv,
             p = p,
             tag = "panel_park",
-            restoreHiddenBaselineOnFailure = true
+            restoreHiddenBaselineOnFailure = true,
+            wasScreenshotTransient = wasScreenshotTransient
         ) {
             p.windowAnimations = resolveWindowAnimations()
             p.alpha = WINDOW_SHOWN_ALPHA
@@ -733,6 +744,8 @@ internal class OverlayPanelWindow(
         p: WindowManager.LayoutParams,
         tag: String,
         restoreHiddenBaselineOnFailure: Boolean = true,
+        enforceHiddenNotTouchable: Boolean = true,
+        wasScreenshotTransient: Boolean = isHiddenForScreenshot,
         onRollback: (() -> Unit)? = null,
         mutate: () -> Unit
     ): Boolean {
@@ -744,12 +757,10 @@ internal class OverlayPanelWindow(
         val previousAlpha = p.alpha
         val previousAnimations = p.windowAnimations
         val previousCap = maxHeightCapPx
-        val wasScreenshotTransient =
-            previousAlpha == 0f || (isHiddenForScreenshot && previousAnimations == 0)
 
         mutate()
 
-        if (cv.visibility != View.VISIBLE) {
+        if (enforceHiddenNotTouchable && cv.visibility != View.VISIBLE) {
             p.flags = p.flags or WindowManager.LayoutParams.FLAG_NOT_TOUCHABLE
         }
 
@@ -768,7 +779,7 @@ internal class OverlayPanelWindow(
             p.alpha = WINDOW_SHOWN_ALPHA
             p.windowAnimations = resolveWindowAnimations()
             if (cv.visibility != View.VISIBLE) {
-                p.flags = p.flags or WindowManager.LayoutParams.FLAG_NOT_TOUCHABLE
+                p.flags = panelFlagsFor(PanelFocusMode.PASSIVE) or WindowManager.LayoutParams.FLAG_NOT_TOUCHABLE
             }
         } else {
             p.alpha = previousAlpha
@@ -844,8 +855,6 @@ internal class OverlayPanelWindow(
         val screenH = host.screenHeight()
         val effectiveW = p.width.takeIf { it > 0 } ?: cv.width
         val effectiveH = p.height.takeIf { it > 0 } ?: cv.height
-        val oldX = p.x
-        val oldY = p.y
         val (x, y) = panelMovedOrigin(
             p.x, p.y, dxPx, dyPx, effectiveW, effectiveH, screenW, screenH
         )

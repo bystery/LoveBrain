@@ -49,6 +49,8 @@ interface SettingsStorePort {
 
     // 供应商工单与加密分条 API Key
     fun getWorkerTickets(): List<ProviderTicket>
+    /** 区分「未配置」与「存储 JSON 损坏」：损坏时返回 null，写路径据此拒绝破坏性覆盖。 */
+    fun getWorkerTicketsOrNull(): List<ProviderTicket>? = getWorkerTickets()
     fun setWorkerTickets(tickets: List<ProviderTicket>)
     fun getWorkerApiKey(ticketId: String): String?
     fun saveWorkerApiKey(ticketId: String, apiKey: String)

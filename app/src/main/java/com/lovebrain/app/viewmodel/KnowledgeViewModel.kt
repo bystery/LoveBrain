@@ -45,6 +45,13 @@ import kotlinx.coroutines.sync.Mutex
 import kotlinx.coroutines.sync.withLock
 import java.io.IOException
 
+/** 导入导出的进行中文案。这三步都在 IO 线程上跑、可能要好几秒，是全 App 最慢的操作，必须有可见反馈。 */
+enum class TransferStage(val label: String) {
+    EXPORTING("正在导出…"),
+    READING("正在读取备份…"),
+    IMPORTING("正在导入…")
+}
+
 /** 备份导入预览（由 [KnowledgeViewModel] 持有，配置变更/屏幕旋转时不丢失）。 */
 data class BackupPreview(
     val source: String,

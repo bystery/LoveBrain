@@ -177,16 +177,25 @@ class ThinkingWireShapeTest {
         listOf(
             "Unknown parameter: 'stream_options'" to 400,
             "unsupported value: response_format" to 400,
-            "invalid field: messages[0].content" to 400
+            "invalid field: temperature" to 400
         ).forEach { (raw, code) ->
             val failure = OpenAiChatWire.classifyApiError(raw, code)
-            assertTrue("夹具本身必须是会被标成参数拒绝的错误：$raw", failure.thinkingParamRejected)
+            assertEquals("无关参数拒绝应归类为 ParamUnsupported：$raw", ReplyFailureKind.ParamUnsupported, failure.kind)
+            assertFalse("无关字段不得误标为 thinking 参数拒收：$raw", failure.thinkingParamRejected)
             assertFalse("无关字段不得触发切入思考：$raw", failure.directModeRejected)
             assertNull(
                 "直出遇无关 400 不得重试（$raw）",
                 OpenAiChatWire.shouldRetryNextShape(
                     initialThinking = false,
                     current = OpenAiChatWire.initialThinkingAttempt(false),
+                    failure = failure
+                )
+            )
+            assertNull(
+                "思考模式遇无关 400 也不得白打 thinking 降级重试（$raw）",
+                OpenAiChatWire.shouldRetryNextShape(
+                    initialThinking = true,
+                    current = OpenAiChatWire.initialThinkingAttempt(true),
                     failure = failure
                 )
             )

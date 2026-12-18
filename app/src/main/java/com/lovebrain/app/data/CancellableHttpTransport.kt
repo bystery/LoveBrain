@@ -71,21 +71,21 @@ internal object CancellableHttpTransport {
     /** 状态码 + 响应体 */
     data class CodeBody(val code: Int, val body: String)
 
-    private sealed interface ExchangeOutcome {
-        data class HttpError(val code: Int, val body: String) : ExchangeOutcome
-        data class TransportError(val error: IOException) : ExchangeOutcome
+    private sealed interface ExchangeOutcome<out T> {
+        data class Success<T>(val value: T) : ExchangeOutcome<T>
+        data class HttpError(val code: Int, val body: String) : ExchangeOutcome<Nothing>
+        data class TransportError(val error: IOException) : ExchangeOutcome<Nothing>
     }
 
     internal fun readBoundedErrorBody(response: Response): String {
         val body = response.body ?: return ""
         return try {
-            body.source().peek().readUtf8(MAX_ERROR_BODY_BYTES.toLong())
+            val peek = body.source().peek()
+            peek.request(MAX_ERROR_BODY_BYTES.toLong())
+            val available = minOf(peek.buffer.size, MAX_ERROR_BODY_BYTES.toLong())
+            if (available <= 0L) "" else peek.buffer.readUtf8(available)
         } catch (_: Exception) {
-            try {
-                body.source().readUtf8(MAX_ERROR_BODY_BYTES.toLong())
-            } catch (_: Exception) {
-                ""
-            }
+            ""
         }
     }
 
@@ -114,10 +114,10 @@ internal object CancellableHttpTransport {
             }
 
             override fun onResponse(call: Call, response: Response) {
-                val outcome = try {
+                val outcome: ExchangeOutcome<T> = try {
                     response.use { resp ->
                         if (resp.isSuccessful) {
-                            mapSuccess(resp)
+                            ExchangeOutcome.Success(mapSuccess(resp))
                         } else {
                             ExchangeOutcome.HttpError(resp.code, readBoundedErrorBody(resp))
                         }
@@ -130,6 +130,7 @@ internal object CancellableHttpTransport {
                 if (cont.isActive) {
                     val result = runCatching {
                         when (outcome) {
+                            is ExchangeOutcome.Success -> outcome.value
                             is ExchangeOutcome.HttpError -> mapHttpError(outcome.code, outcome.body)
                             is ExchangeOutcome.TransportError -> mapTransportError(outcome.error)
                         }

@@ -1,5 +1,6 @@
 package com.lovebrain.app.service
 
+import android.app.Activity
 import android.content.Context
 import android.content.Intent
 import android.graphics.Bitmap
@@ -21,7 +22,6 @@ import com.lovebrain.app.domain.port.PrivateMediaStorePort
 import com.lovebrain.app.util.L
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.CoroutineScope
-import kotlinx.coroutines.CoroutineStart
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.SupervisorJob
 import kotlinx.coroutines.cancel
@@ -375,7 +375,7 @@ class FloatingImagePickerActivity : ComponentActivity() {
             cacheDir: File,
             codec: PickerImageCodec = AndroidPickerImageCodec
         ): ImagePickerResult {
-            val job = withContext(Dispatchers.IO, start = CoroutineStart.LAZY) {
+            val staged = withContext(Dispatchers.IO) {
                 copyUriToCompressedCacheJpeg(
                     context = context,
                     uri = uri,
@@ -383,7 +383,6 @@ class FloatingImagePickerActivity : ComponentActivity() {
                     codec = codec
                 )
             }
-            val staged = job.await()
             return when (staged) {
                 is PickerStagingResult.Success -> {
                     L.w("image picker staged ok bytes=${staged.byteCount} size=${staged.width}x${staged.height}")

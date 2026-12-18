@@ -60,7 +60,7 @@ internal object PrivateAvatarCache {
     suspend fun loadOrDecode(
         key: String,
         maxEdge: Int,
-        decode: () -> ImageBitmap?
+        decode: suspend () -> ImageBitmap?
     ): ImageBitmap? {
         currentCoroutineContext().ensureActive()
         get(key, maxEdge)?.let { return it }
@@ -127,7 +127,7 @@ fun rememberPrivateAvatar(key: String?, maxEdge: Int = 720): ImageBitmap? {
     }
 }
 
-private fun decodePrivateAvatar(
+private suspend fun decodePrivateAvatar(
     store: PrivateMediaStorePort,
     key: String,
     maxEdge: Int

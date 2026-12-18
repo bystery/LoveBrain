@@ -44,6 +44,9 @@ class OverlayPanelWindowFlagsRollbackTest {
         every { host.dp(any()) } answers { firstArg<Int>() * 3 }
         every { host.animatorDisabled() } returns false
         every { host.newPanelComposeView(any()) } returns composeView
+        var viewVisibility = View.GONE
+        every { composeView.visibility } answers { viewVisibility }
+        every { composeView.visibility = any() } answers { viewVisibility = firstArg() }
         every { composeView.layoutParams } returns params
         every { composeView.measuredHeight } returns 600
         every { host.attach(composeView, any(), "panel") } returns OverlayAttach.ATTACHED
@@ -74,6 +77,9 @@ class OverlayPanelWindowFlagsRollbackTest {
         every { host.screenHeight() } returns 2400
         every { host.dp(any()) } answers { firstArg<Int>() * 3 }
         every { host.newPanelComposeView(any()) } returns composeView
+        var viewVisibility = View.GONE
+        every { composeView.visibility } answers { viewVisibility }
+        every { composeView.visibility = any() } answers { viewVisibility = firstArg() }
         every { composeView.layoutParams } returns params
         every { host.attach(composeView, any(), "panel") } returns OverlayAttach.ATTACHED
         every { host.updateLayout(composeView, params, tag = any()) } returns false
@@ -189,12 +195,12 @@ class OverlayPanelWindowFlagsRollbackTest {
 
         // 3. restoreFromScreenshot() 时 focus 切回 PASSIVE 失败：必须回落隐藏态、保留 FLAG_NOT_TOUCHABLE 且允许后续重开
         assertTrue(window.present())
-        window.applyFlags(panelFlagsFor(PanelFocusMode.EDITING))
-        window.hideForScreenshot()
+        window.onInputIntent("msg_input")
+        window.onInputFocusChanged("msg_input", true)
         every { host.updateLayout(composeView, params, tag = any()) } answers {
-            val clearsNotFocusable = params.flags and WindowManager.LayoutParams.FLAG_NOT_FOCUSABLE == 0
-            !clearsNotFocusable
+            thirdArg<String>() != "panel_flags"
         }
+        window.hideForScreenshot()
         assertFalse(window.restoreFromScreenshot())
         assertFalse(window.isShowing)
         assertFalse(window.isOnScreen)
@@ -452,6 +458,9 @@ class OverlayPanelWindowFlagsRollbackTest {
             params
         }
         every { host.newPanelComposeView(any()) } returns composeView
+        var viewVisibility = View.GONE
+        every { composeView.visibility } answers { viewVisibility }
+        every { composeView.visibility = any() } answers { viewVisibility = firstArg() }
         every { composeView.layoutParams } returns params
         every { host.attach(composeView, params, "panel") } returns OverlayAttach.ATTACHED
         every { host.updateLayout(composeView, params, tag = any()) } returns true
@@ -528,6 +537,9 @@ class OverlayPanelWindowFlagsRollbackTest {
             params
         }
         every { host.newPanelComposeView(any()) } returns composeView
+        var viewVisibility = View.GONE
+        every { composeView.visibility } answers { viewVisibility }
+        every { composeView.visibility = any() } answers { viewVisibility = firstArg() }
         every { composeView.layoutParams } returns params
         every { host.attach(composeView, params, "panel") } returns OverlayAttach.ATTACHED
         every { host.updateLayout(composeView, params, tag = any()) } returns true
