@@ -16,7 +16,9 @@ import com.lovebrain.app.model.RoundContext
 import com.lovebrain.app.model.RoundId
 import com.lovebrain.app.model.ThemeId
 import org.junit.Assert.assertEquals
+import org.junit.Assert.assertFalse
 import org.junit.Assert.assertNull
+import org.junit.Assert.assertTrue
 import org.junit.Test
 
 class FloatingPanelLayoutTest {
@@ -102,5 +104,29 @@ class FloatingPanelLayoutTest {
         assertNull(resolveErrorRetryIntent(streamingResults.copy(generating = true)))
         assertNull(resolveErrorRetryIntent(streamingResults.copy(committingRound = true)))
         assertNull(resolveErrorRetryIntent(streamingResults.copy(providerReady = false)))
+    }
+
+    @Test
+    fun `screen footers yield by capped scroll block instead of a stray weight inside a non-weight column`() {
+        // 三屏底段整体是非 weight 固定段：其内部的可让位块若再带 weight(1f, fill = false)，
+        // 父 Column 没有剩余高度可分，等于空操作却误导读者；统一靠 heightIn 封顶 + 内部滚动让路。
+        // 面板外壳 FloatingPanel.kt 的主内容容器是真正的 weight 子项，不在清理之列。
+        fun floatingSource(name: String): String = listOf(
+            "app/src/main/java/com/lovebrain/app/ui/floating/",
+            "src/main/java/com/lovebrain/app/ui/floating/"
+        ).first { java.io.File(it + name).isFile }.let { java.io.File(it + name).readText() }
+
+        listOf("FloatingInitialScreen.kt", "FloatingMessagesScreen.kt", "FloatingResultsScreen.kt").forEach { name ->
+            assertFalse("$name 底段不应残留 weight(1f, fill = false)", floatingSource(name).contains("weight(1f, fill = false)"))
+        }
+        val messages = floatingSource("FloatingMessagesScreen.kt")
+        assertFalse(
+            "AdvisorNote 的 animateContentSize 会随备注文本逐帧改高，必须保持移除",
+            messages.contains(".animateContentSize(")
+        )
+        assertTrue(
+            "看图解析中必须提供取消入口，派发 CancelVisionParse",
+            messages.contains("FloatingIntent.CancelVisionParse(message.id)")
+        )
     }
 }

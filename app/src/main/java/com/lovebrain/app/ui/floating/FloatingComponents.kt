@@ -29,15 +29,11 @@ import androidx.compose.material3.Icon
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.CompositionLocalProvider
-import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.State
 import androidx.compose.runtime.compositionLocalOf
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.key
-import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.runtime.remember
-import androidx.compose.runtime.rememberUpdatedState
-import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
@@ -46,7 +42,6 @@ import androidx.compose.ui.graphics.Shape
 import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.graphics.vector.ImageVector
 import androidx.compose.ui.platform.LocalHapticFeedback
-import androidx.compose.ui.platform.LocalView
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.semantics.contentDescription
@@ -56,7 +51,6 @@ import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
-import com.lovebrain.app.core.designsystem.FloatingSemantics
 import com.lovebrain.app.core.designsystem.LbFieldInput
 import com.lovebrain.app.core.designsystem.LbIcons
 import com.lovebrain.app.core.designsystem.LocalLoveBrainPalette
@@ -69,7 +63,7 @@ import com.lovebrain.app.core.designsystem.LoveBrainType
 import com.lovebrain.app.core.designsystem.MotionTokens
 import com.lovebrain.app.core.designsystem.loveBrainHover
 import com.lovebrain.app.core.designsystem.loveBrainPress
-import kotlinx.coroutines.delay
+import com.lovebrain.app.model.ReplyFailureKind
 
 internal data class PanelInputEvents(
     val request: (String) -> Unit,
@@ -157,65 +151,134 @@ internal data class PanelErrorPresentation(
     val hint: String?,
     val tone: PanelErrorTone,
     val expandable: Boolean,
-    val offerProviderSettings: Boolean
+    /** 是否展示「去主应用检查配置」按钮；展示它时不再并排重试按钮。 */
+    val offerProviderSettings: Boolean,
+    /** 是否展示「重试」按钮（网络 / 超时类；限流只给等待引导，宿主没给出可用重试意图时仍不画）。 */
+    val offerRetry: Boolean
 )
 
-/** 将错误文本归类为清晰的悬浮窗错误展示规格（仅用于 UI 引导与样式，不改业务/VM 逻辑）。 */
+/**
+ * 把失败归入面板错误展示的色调档：配置类走警告色，其余走错误色。
+ * 只在 [ReplyFailureKind] 上穷举，[PanelErrorTone] 是纯展示档位。
+ */
+internal fun panelErrorToneOf(kind: ReplyFailureKind): PanelErrorTone = when (kind) {
+    ReplyFailureKind.ProviderMissing,
+    ReplyFailureKind.InvalidAddress,
+    ReplyFailureKind.Auth,
+    ReplyFailureKind.InsufficientBalance,
+    ReplyFailureKind.ParamUnsupported,
+    ReplyFailureKind.VisionUnsupported -> PanelErrorTone.CONFIG
+    ReplyFailureKind.RateLimited -> PanelErrorTone.RATE_LIMIT
+    ReplyFailureKind.Network,
+    ReplyFailureKind.Timeout -> PanelErrorTone.NETWORK
+    ReplyFailureKind.ContentFiltered,
+    ReplyFailureKind.ContextTooLong,
+    ReplyFailureKind.Parse -> PanelErrorTone.CONTENT
+    ReplyFailureKind.ServerBusy,
+    ReplyFailureKind.PromptRead,
+    ReplyFailureKind.Storage,
+    ReplyFailureKind.ProviderChanged,
+    is ReplyFailureKind.Unknown -> PanelErrorTone.GENERIC
+}
+
+/**
+ * 悬浮窗错误展示规格（仅用于 UI 引导与样式，不改业务 / VM 逻辑）。
+ *
+ * [kind] 非 null 时它是唯一依据：供应商边界已经分好类，这里只按 [ReplyFailureKind] 穷举映射
+ * 标题、副标题与 CTA，不做文本匹配——否则 `VisionUnsupported` 会被「模型不支持」吞成普通配置错、
+ * `InvalidAddress` / `ParamUnsupported` 的配置跳转按钮会被漏掉、「检查 Key 或地址」会误导余额不足的用户。
+ *
+ * [kind] 为 null 是 VM 本地校验提示（未附带类型，如「请先添加对话消息」）：走精简文本兜底，
+ * 只认各档独有词，不用「解析」这类宽词。
+ */
 internal fun resolvePanelErrorPresentation(
     rawMessage: String,
-    providerReady: Boolean
+    providerReady: Boolean,
+    kind: ReplyFailureKind? = null
 ): PanelErrorPresentation {
     val msg = rawMessage.trim()
+    val expandable = msg.length > 36 || msg.contains('\n')
+    if (kind != null) {
+        val (title, hint, offerSettings) = when (kind) {
+            ReplyFailureKind.ProviderMissing -> Triple("供应商尚未配置", "去主应用配置并启用后即可生成", true)
+            ReplyFailureKind.InvalidAddress -> Triple("接口地址不可用", "去主应用检查供应商的接口地址", true)
+            ReplyFailureKind.Auth -> Triple("API Key 无效", "去主应用检查 API Key 后重试", true)
+            ReplyFailureKind.InsufficientBalance -> Triple("账户余额不足", "去供应商官网充值后即可继续", false)
+            ReplyFailureKind.ParamUnsupported -> Triple("模型不支持当前参数", "去主应用更换模型或检查参数模式", true)
+            ReplyFailureKind.VisionUnsupported -> Triple("当前模型不支持看图", "去主应用切换支持视觉的模型后再试", true)
+            ReplyFailureKind.RateLimited -> Triple("请求有点频繁", "稍等几秒后再试", false)
+            ReplyFailureKind.Network -> Triple("网络不太顺畅", "检查网络后可点击重试", false)
+            ReplyFailureKind.Timeout -> Triple("请求超时", "检查网络后可点击重试", false)
+            ReplyFailureKind.ContentFiltered -> Triple("内容未能完整生成", "换个说法再试", false)
+            ReplyFailureKind.ContextTooLong -> Triple("内容未能完整生成", "删减几条对话后再试", false)
+            ReplyFailureKind.Parse -> Triple("回复未能完整生成", "可点击重试", false)
+            ReplyFailureKind.ServerBusy -> Triple("服务有点繁忙", "稍等片刻再试", false)
+            ReplyFailureKind.PromptRead -> Triple("读取配置时出错", "可点击重试", false)
+            ReplyFailureKind.Storage -> Triple("保存数据时出错", "可点击重试", false)
+            ReplyFailureKind.ProviderChanged -> Triple("模型供应商已切换", "重新生成即可", false)
+            is ReplyFailureKind.Unknown -> Triple("本次操作未完成", null, false)
+        }
+        val tone = panelErrorToneOf(kind)
+        // 「重试」只给等一等 / 查网络就能过的档：限流要等冷却，余额不足在充值前重试必然再失败，
+        // 这两档 [ReplyFailureKind.retryable] 虽为 true（那是给降级链的语义），但都不该摆重试按钮。
+        val waitsInsteadOfRetry = tone == PanelErrorTone.RATE_LIMIT || kind == ReplyFailureKind.InsufficientBalance
+        return PanelErrorPresentation(
+            title = title,
+            hint = hint,
+            tone = tone,
+            expandable = expandable,
+            offerProviderSettings = offerSettings,
+            offerRetry = kind.retryable && !offerSettings && !waitsInsteadOfRetry
+        )
+    }
     val lower = msg.lowercase()
     val likelyProviderConfig =
-        msg.contains("供应商") || msg.contains("API Key") || msg.contains("接口地址") ||
-        msg.contains("余额") || msg.contains("模型不支持") || msg.contains("模型参数") ||
-        lower.contains("401") || lower.contains("403") || lower.contains("invalid_api_key") ||
-        lower.contains("insufficient") || lower.contains("unauthorized")
-    val likelyNetwork = msg.contains("网络") || msg.contains("超时") || msg.contains("连接") ||
-        msg.contains("繁忙") || lower.contains("timeout") || lower.contains("unable to resolve") ||
-        lower.contains("failed to connect") || lower.contains("socket") ||
-        lower.contains("502") || lower.contains("503") || lower.contains("504")
-    val likelyRateLimit = msg.contains("频繁") || msg.contains("限流") ||
-        lower.contains("429") || lower.contains("rate limit")
-    val likelyContent = msg.contains("安全过滤") || msg.contains("超过模型上限") ||
-        msg.contains("内容太长") || msg.contains("解析")
-    val expandable = msg.length > 36 || msg.contains('\n')
+        msg.contains("模型供应商") || msg.contains("API Key") || msg.contains("接口地址") ||
+            msg.contains("模型不支持") || lower.contains("invalid_api_key") || lower.contains("unauthorized")
+    val likelyNetwork = msg.contains("网络") || msg.contains("超时") || msg.contains("连接失败") ||
+        lower.contains("timeout") || lower.contains("failed to connect")
+    val likelyRateLimit = msg.contains("频繁") || msg.contains("限流") || lower.contains("429")
+    val likelyContent = msg.contains("安全过滤") || msg.contains("超过模型上限") || msg.contains("内容太长")
     return when {
         likelyProviderConfig -> PanelErrorPresentation(
             title = "供应商或配置异常",
             hint = "检查 Key、地址或模型设置后重试",
             tone = PanelErrorTone.CONFIG,
             expandable = expandable,
-            offerProviderSettings = true
+            offerProviderSettings = true,
+            offerRetry = false
         )
         likelyNetwork -> PanelErrorPresentation(
             title = "网络不太顺畅",
             hint = "检查网络后可点击重试",
             tone = PanelErrorTone.NETWORK,
             expandable = expandable,
-            offerProviderSettings = false
+            offerProviderSettings = false,
+            offerRetry = true
         )
         likelyRateLimit -> PanelErrorPresentation(
             title = "请求有点频繁",
             hint = "稍等几秒后再试",
             tone = PanelErrorTone.RATE_LIMIT,
             expandable = expandable,
-            offerProviderSettings = false
+            offerProviderSettings = false,
+            offerRetry = false
         )
         likelyContent -> PanelErrorPresentation(
             title = "内容未能完整生成",
             hint = "可删减对话或换个说法再试",
             tone = PanelErrorTone.CONTENT,
             expandable = expandable,
-            offerProviderSettings = false
+            offerProviderSettings = false,
+            offerRetry = false
         )
         else -> PanelErrorPresentation(
             title = "本次操作未完成",
             hint = null,
             tone = PanelErrorTone.GENERIC,
             expandable = expandable,
-            offerProviderSettings = !providerReady
+            offerProviderSettings = !providerReady,
+            offerRetry = providerReady
         )
     }
 }
@@ -298,7 +361,6 @@ internal fun PanelField(
     modifier: Modifier = Modifier,
     enabled: Boolean = true,
     maxLines: Int = 1,
-    @Suppress("UNUSED_PARAMETER") supplement: Boolean = false,
     trailingAction: (@Composable () -> Unit)? = null,
     onImeDone: (() -> Unit)? = null
 ) {
@@ -349,7 +411,6 @@ internal fun PanelComposer(
     modifier: Modifier = Modifier,
     enabled: Boolean = true,
     actionEnabled: Boolean = enabled,
-    supplement: Boolean = false,
     actionIcon: ImageVector = LbIcons.FloatingPlus,
     actionPrimary: Boolean = true,
     actionEmphasized: Boolean = actionEnabled,
@@ -362,7 +423,6 @@ internal fun PanelComposer(
             modifier = Modifier.weight(1f),
             enabled = enabled,
             maxLines = maxLines,
-            supplement = supplement,
             onImeDone = onImeDone
         )
         PanelIconButton(
@@ -615,30 +675,3 @@ internal fun PanelThinkingDots(
     }
 }
 
-@Composable
-internal fun PanelCopy(text: String, onCopy: (String) -> Unit, label: String, size: Dp = 28.dp) {
-    val view = LocalView.current
-    var request by remember(text) { mutableIntStateOf(0) }
-    val copied = request != 0
-    val latestOnCopy by rememberUpdatedState(onCopy)
-    LaunchedEffect(request) {
-        if (copied) {
-            delay(PANEL_COPY_FEEDBACK_MS)
-            request = 0
-        }
-    }
-    PanelIconButton(
-        icon = LbIcons.Copy,
-        label = if (copied) "已复制" else label,
-        onClick = {
-            if (copied) return@PanelIconButton
-            latestOnCopy(text)
-            LoveBrainHaptics.success(view)
-            request = 1
-        },
-        size = size, radius = 7.dp, glyph = 15.dp,
-        background = if (copied) FloatingSemantics.SuccessBg else null,
-        tint = if (copied) FloatingSemantics.SuccessInk else null,
-        copyState = copied
-    )
-}

@@ -29,7 +29,6 @@ import androidx.compose.foundation.pager.PageSize
 import androidx.compose.foundation.pager.rememberPagerState
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.selection.selectable
-import androidx.compose.foundation.selection.selectableGroup
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.verticalScroll
@@ -54,7 +53,6 @@ import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.graphics.lerp
-import androidx.compose.ui.platform.LocalView
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.semantics.clearAndSetSemantics
@@ -68,14 +66,12 @@ import com.lovebrain.app.ReplyCardLayout
 import com.lovebrain.app.core.designsystem.FloatingSemantics
 import com.lovebrain.app.core.designsystem.LbIcons
 import com.lovebrain.app.core.designsystem.LoveBrainCopyMark
-import com.lovebrain.app.core.designsystem.LoveBrainHaptics
 import com.lovebrain.app.core.designsystem.LoveBrainMotion
 import com.lovebrain.app.core.designsystem.LoveBrainPalette
 import com.lovebrain.app.core.designsystem.LoveBrainTheme
 import com.lovebrain.app.core.designsystem.LoveBrainType
 import com.lovebrain.app.core.designsystem.MotionTokens
 import com.lovebrain.app.core.designsystem.loveBrainPress
-import com.lovebrain.app.core.designsystem.loveBrainTabIndicator
 import com.lovebrain.app.feature.floating.FloatingIntent
 import com.lovebrain.app.feature.floating.FloatingUiState
 import com.lovebrain.app.feature.floating.RoundState
@@ -238,7 +234,7 @@ internal fun replyTagColors(
  * （每个拿 `max = 剩余全高`），再把剩余高度分给 weight 子项（可缩到 0）：
  * 所以底段必须是非 weight 且**独占第一遍**——流式卡 / 进度 / 提示若留在底段之外，
  * 会先于操作行吃掉高度把它挤成 0。动态内容全部收进贴底区，贴底区内部再做一次同样的分层：
- * 可让位块（weight，内部滚动）让路，操作行（停止生成 / 换一批 + 下一轮 + resizeHandle）恒完整贴底。
+ * 可让位块（heightIn 封顶 + 内部滚动）让路，操作行（停止生成 / 换一批 + 下一轮 + resizeHandle）恒完整贴底。
  * 无界高度下 weight 退化为贴合内容，所有区块按固有高度排列，不炸单测。
  */
 @Composable
@@ -361,7 +357,6 @@ internal fun FloatingResultsScreen(
                     hasYieldingBlock = hasYieldingBlock,
                     providerMissing = providerMissing,
                     yieldingMaxHeightDp = footerMaxHeightDp,
-                    boundedHeight = boundedHeight,
                     onIntent = onIntent,
                     onOpenAppPage = onOpenAppPage,
                     resizeHandle = resizeHandle
@@ -372,9 +367,11 @@ internal fun FloatingResultsScreen(
 }
 
 /**
- * 贴底区。内部同样是「weight 可让位块 + 非 weight 操作行」：
+ * 贴底区。内部同样是「封顶可滚的可让位块 + 非 weight 操作行」：
  * 流式卡 / 思考卡 / 进度 / 过期提示 / 供应商提示全部落在可让位块里（封顶 [yieldingMaxHeightDp]，超出后内部滚动），
  * 操作行永远完整贴在最底。
+ *
+ * 无界高度的宿主拿到的 [yieldingMaxHeightDp] 为 0：此时不设上限，按内容自然高度排列。
  */
 @Composable
 private fun ResultsFooter(
@@ -386,7 +383,6 @@ private fun ResultsFooter(
     hasYieldingBlock: Boolean,
     providerMissing: Boolean,
     yieldingMaxHeightDp: Float,
-    boundedHeight: Boolean,
     onIntent: (FloatingIntent) -> Unit,
     onOpenAppPage: () -> Unit,
     resizeHandle: (@Composable () -> Unit)?
@@ -398,10 +394,10 @@ private fun ResultsFooter(
         verticalArrangement = Arrangement.spacedBy(ReplyCardDimens.SectionGap)
     ) {
         if (hasYieldingBlock) {
-            val yieldModifier = if (boundedHeight) Modifier.weight(1f, fill = false) else Modifier
+            // 贴底区整体是非 weight 固定段，这里的可让位块只是它的普通子项：
+            // 不带 weight，靠 heightIn 封顶 + 内部滚动让路，操作行恒完整。
             Column(
                 Modifier
-                    .then(yieldModifier)
                     .fillMaxWidth()
                     .then(
                         if (yieldingMaxHeightDp > 0f) Modifier.heightIn(max = yieldingMaxHeightDp.dp) else Modifier
@@ -600,7 +596,7 @@ private fun ThinkingCard() {
     ) {
         PanelThinkingDots(color = palette.accent)
         Text(
-            "军师正在思考回复…",
+            "助手正在思考回复…",
             Modifier.weight(1f),
             style = LoveBrainType.Body13.copy(fontSize = 13.sp, lineHeight = 18.sp, fontWeight = FontWeight.Medium),
             color = palette.accentDeep,
@@ -986,40 +982,6 @@ private fun SchemeTag(
                 style = PanelLabel.copy(fontWeight = FontWeight.SemiBold),
                 maxLines = 1,
                 overflow = TextOverflow.Ellipsis
-            )
-        }
-    }
-}
-
-@Composable
-internal fun ReplyLayoutOptions(
-    layout: ReplyCardLayout,
-    onIntent: (FloatingIntent) -> Unit,
-    compact: Boolean = false
-) {
-    val palette = LoveBrainTheme.colors
-    val view = LocalView.current
-    Row(
-        Modifier
-            .width(if (compact) 76.dp else 100.dp)
-            .selectableGroup()
-            .loveBrainTabIndicator(layout.ordinal, ReplyCardLayout.entries.size, palette.accentDeep)
-            .padding(bottom = 2.dp)
-    ) {
-        ReplyCardLayout.entries.forEach { option ->
-            PanelAction(
-                if (option == ReplyCardLayout.VERTICAL) "上下" else "左右",
-                onClick = {
-                    if (layout != option) {
-                        onIntent(FloatingIntent.UpdateReplyCardLayout(option))
-                        LoveBrainHaptics.threshold(view)
-                    }
-                },
-                modifier = Modifier.weight(1f),
-                selected = layout == option,
-                height = 25.dp,
-                shape = RoundedCornerShape(7.dp),
-                horizontalPadding = if (compact) 3.dp else 7.dp
             )
         }
     }

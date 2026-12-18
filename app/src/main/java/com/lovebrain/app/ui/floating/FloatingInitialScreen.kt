@@ -40,6 +40,7 @@ import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
+import androidx.compose.ui.draw.clipToBounds
 import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.geometry.Size
 import androidx.compose.ui.graphics.Brush
@@ -103,7 +104,7 @@ internal const val SHARE_COPY_FEEDBACK_MS = 1_200L
  * 严格三段式，每层 Column 只含「非 weight 固定段 + weight 可让位段」：
  * Column 先按序测非 weight 子项（max = 剩余全高），再把剩余分给 weight 子项（可缩到 0）。
  *   顶部输入行            非 weight → 第一遍先测，恒完整；
- *   中间建议 / 选条件区    weight(1f, fill = false) → 拿剩余，内部滚动；
+ *   中间建议 / 选条件区    weight(1f)（仅有界高度）→ 拿剩余，内部滚动；
  *   底部 #标签栏 + resizeHandle   非 weight → 第一遍先测，恒完整贴底。
  * 有界高度（真实悬浮窗，`hasBoundedHeight == true`）下根容器铺满；无界高度（部分独立单测）下仅铺宽、
  * weight 退化为贴合内容，所有区块按固有高度排列。
@@ -127,7 +128,8 @@ internal fun FloatingInitialScreen(
                 onCopy = onCopy,
                 onOpenAppPage = onOpenAppPage,
                 resizeHandle = resizeHandle,
-                boundedHeight = boundedHeight
+                boundedHeight = boundedHeight,
+                availableHeightDp = maxHeight.value
             )
         } else {
             InitialTopicsBody(state, inputEvents, onIntent, onOpenAppPage, resizeHandle, boundedHeight)
@@ -282,7 +284,7 @@ private fun InitialTopicsBody(
  * 顶部保留可编辑输入与原地停止按钮，底部并排「← 改条件」与「换一批」形成闭环。
  *
  * 同样是三段式：输入行（非 weight）→ 结果滚动区（weight，拿剩余）→ 底段（非 weight，恒完整）；
- * 底段内部把供应商提示放进可让位块，操作行永远完整贴底。
+ * 底段内部把供应商提示放进封顶可滚的可让位块（heightIn + verticalScroll，不带 weight），操作行永远完整贴底。
  */
 @Composable
 private fun ShareResultsPanel(
@@ -292,7 +294,8 @@ private fun ShareResultsPanel(
     onCopy: (String) -> Unit,
     onOpenAppPage: () -> Unit,
     resizeHandle: (@Composable () -> Unit)?,
-    boundedHeight: Boolean
+    boundedHeight: Boolean,
+    availableHeightDp: Float
 ) {
     val palette = LoveBrainTheme.colors
     val summary = remember(
@@ -388,7 +391,7 @@ private fun ShareResultsPanel(
             }
         }
 
-        // ── 底段（非 weight，第一遍先测，恒完整）：供应商提示进可让位块，操作行永远贴底 ──
+        // ── 底段（非 weight，第一遍先测，恒完整）：供应商提示进封顶可滚的可让位块，操作行永远贴底 ──
         Column(
             Modifier
                 .fillMaxWidth()
@@ -396,10 +399,20 @@ private fun ShareResultsPanel(
             verticalArrangement = Arrangement.spacedBy(5.dp)
         ) {
             if (!state.providerReady && !state.generating) {
+                // 可让位块是底段的普通子项而非 weight：与消息屏 / 结果屏同口径，
+                // 封顶在可用高度的 35% 并内部滚动，空间再紧也不会把操作行挤出视口。
+                val yieldingMaxHeightDp = messagesFooterMaxHeight(availableHeightDp, boundedHeight)
                 Column(
                     Modifier
-                        .then(if (boundedHeight) Modifier.weight(1f, fill = false) else Modifier)
                         .fillMaxWidth()
+                        .then(
+                            if (yieldingMaxHeightDp > 0f) {
+                                Modifier.heightIn(max = yieldingMaxHeightDp.dp)
+                            } else {
+                                Modifier
+                            }
+                        )
+                        .clipToBounds()
                         .verticalScroll(rememberScrollState())
                 ) {
                     ProviderMissing(onOpenAppPage)
