@@ -1,6 +1,7 @@
 package com.lovebrain.app.data
 
 import android.util.Log
+import com.lovebrain.app.AppConfig
 import com.lovebrain.app.model.InlineImageAttachment
 import com.lovebrain.app.model.ProviderFailureException
 import com.lovebrain.app.model.ProviderRequestConfig
@@ -448,6 +449,80 @@ class OpenAiMultimodalWireTest {
         assertEquals("敏感片段", err.partialText)
         assertEquals(0, latestStats()?.get("successCount")?.jsonPrimitive?.int)
         assertEquals(1, latestStats()?.get("failCount")?.jsonPrimitive?.int)
+    }
+
+    // ═══════════ 任务级 temperature 透传契约 ═══════════
+
+    @Test
+    fun `generateStream forwards explicit temperature and defaults to TEMPERATURE_MAIN when omitted`() = runBlocking {
+        val seenBodies = stubStreamWire { _, _ ->
+            httpResponse(
+                200,
+                "data: {\"choices\":[{\"delta\":{\"content\":\"ok\"}}]}\n\ndata: [DONE]\n\n",
+                "text/event-stream"
+            )
+        }
+
+        repo.generateStream(
+            systemPrompt = "sys",
+            userPrompt = "usr",
+            enableThinking = false,
+            config = config,
+            imageAttachments = emptyList(),
+            temperature = AppConfig.TEMPERATURE_VISION
+        ).toList()
+        assertEquals(AppConfig.TEMPERATURE_VISION, seenBodies[0]["temperature"]!!.jsonPrimitive.content.toDouble(), 1e-6)
+
+        repo.generateStream(
+            systemPrompt = "sys",
+            userPrompt = "usr",
+            enableThinking = false,
+            config = config
+        ).toList()
+        assertEquals(AppConfig.TEMPERATURE_MAIN, seenBodies[1]["temperature"]!!.jsonPrimitive.content.toDouble(), 1e-6)
+    }
+
+    @Test
+    fun `generateRawWithMetadata forwards explicit temperature and defaults to TEMPERATURE_RAW when omitted`() = runBlocking {
+        val capturedRequests = mutableListOf<Request>()
+        coEvery { CancellableHttpTransport.execute(any(), any()) } coAnswers {
+            capturedRequests += secondArg<Request>()
+            """{"choices":[{"message":{"content":"【画面还原】\n对方：你好"},"finish_reason":"stop"}]}"""
+        }
+        every { CancellableHttpTransport.streamClient(any()) } returns OkHttpClient()
+
+        repo.generateRawWithMetadata(
+            systemPrompt = "sys",
+            userPrompt = "usr",
+            config = config,
+            enableThinking = false,
+            imageAttachments = emptyList(),
+            temperature = AppConfig.TEMPERATURE_GUIDE
+        )
+        assertEquals(
+            AppConfig.TEMPERATURE_GUIDE,
+            readRequestJson(capturedRequests[0])["temperature"]!!.jsonPrimitive.content.toDouble(),
+            1e-6
+        )
+
+        repo.generateRawWithMetadata(
+            systemPrompt = "sys",
+            userPrompt = "usr",
+            config = config,
+            enableThinking = false,
+            imageAttachments = emptyList()
+        )
+        assertEquals(
+            AppConfig.TEMPERATURE_RAW,
+            readRequestJson(capturedRequests[1])["temperature"]!!.jsonPrimitive.content.toDouble(),
+            1e-6
+        )
+    }
+
+    @Test
+    fun `minimalProbeBody keeps temperature 0_0 strictly for connection probing`() {
+        val probe = Json.parseToJsonElement(OpenAiChatWire.minimalProbeBody("probe-model")).jsonObject
+        assertEquals(0.0, probe["temperature"]!!.jsonPrimitive.content.toDouble(), 1e-6)
     }
 
     @Test

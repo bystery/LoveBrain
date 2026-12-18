@@ -131,6 +131,7 @@ internal object OpenAiChatWire {
         escalatedFromDirect: Boolean = false,
         imageAttachments: List<InlineImageAttachment> = emptyList()
     ): String {
+        require(temperature.isFinite()) { "temperature must be finite: $temperature" }
         val body = buildJsonObject {
             put("model", config.model)
             put("temperature", temperature)
