@@ -3,6 +3,7 @@ package com.lovebrain.app.service
 import android.view.View
 import android.view.WindowManager
 import androidx.compose.ui.platform.ComposeView
+import com.lovebrain.app.AppConfig
 import com.lovebrain.app.R
 import io.mockk.clearMocks
 import io.mockk.every
@@ -11,6 +12,7 @@ import io.mockk.verify
 import io.mockk.verifyOrder
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
+import org.junit.Assert.assertNotEquals
 import org.junit.Assert.assertTrue
 import org.junit.Test
 
@@ -332,5 +334,214 @@ class OverlayPanelWindowFlagsRollbackTest {
         assertEquals(1f, params.alpha, 0.0001f)
         assertEquals(0, params.windowAnimations)
         verify { bubbleView.visibility = View.GONE }
+    }
+
+    @Test
+    fun `ensureCreated, present, and resize use fixed maxHeightCapPx height instead of WRAP_CONTENT`() {
+        var persistedSize: Pair<Int, Int>? = null
+        val host = mockk<OverlayWindowHost>(relaxed = true)
+        val composeView = mockk<PanelComposeView>(relaxed = true)
+        val params = WindowManager.LayoutParams()
+
+        every { host.screenWidth() } returns 1080
+        every { host.screenHeight() } returns 2400
+        every { host.dp(any()) } answers { firstArg<Int>() * 3 }
+        every { host.animatorDisabled() } returns false
+        every { host.overlayParams(any(), any(), any()) } answers {
+            val (w, h, f) = Triple(firstArg<Int>(), secondArg<Int>(), thirdArg<Int>())
+            params.width = w
+            params.height = h
+            params.flags = f
+            params
+        }
+        every { host.newPanelComposeView(any()) } returns composeView
+        every { composeView.layoutParams } returns params
+        // 刻意给一个远小于固定窗口高的旧 measuredHeight，验证定位/钳制绝不再依赖它
+        every { composeView.measuredHeight } returns 600
+        every { host.attach(composeView, params, "panel") } returns OverlayAttach.ATTACHED
+        every { host.updateLayout(composeView, params) } returns true
+
+        val window = OverlayPanelWindow(
+            host = host,
+            bubbleOrigin = { 0 to 200 },
+            initialWidth = 900,
+            initialHeight = 0,
+            persistSize = { w, h -> persistedSize = w to h },
+            content = {}
+        )
+
+        val expectedDefaultCap = panelDefaultMaxHeightCap(2400) { it * 3 }
+        assertEquals(expectedDefaultCap, window.currentMaxHeightCapPx)
+
+        // 1. ensureCreated 必须传入固定像素高度，绝非 WRAP_CONTENT；首帧 GONE 带 FLAG_NOT_TOUCHABLE
+        assertEquals(OverlayAttach.ATTACHED, window.ensureCreated())
+        assertNotEquals(WindowManager.LayoutParams.WRAP_CONTENT, params.height)
+        assertEquals(expectedDefaultCap, params.height)
+        assertEquals(900, params.width)
+        assertTrue(params.flags and WindowManager.LayoutParams.FLAG_NOT_TOUCHABLE != 0)
+
+        // 2. present 必须保持固定高度 = currentMaxHeightCapPx、清掉 FLAG_NOT_TOUCHABLE、只做一次 updateLayout
+        assertTrue(window.present())
+        assertNotEquals(WindowManager.LayoutParams.WRAP_CONTENT, params.height)
+        assertEquals(expectedDefaultCap, params.height)
+        assertEquals(window.currentMaxHeightCapPx, params.height)
+        assertEquals(900, params.width)
+        assertEquals(panelFlagsFor(PanelFocusMode.PASSIVE), params.flags)
+        verify(exactly = 1) { host.updateLayout(composeView, params) }
+
+        // 3. present(restorePosition = true) 必须按固定 (p.width, p.height) 钳制越界位置，不受 measuredHeight=600 影响
+        params.x = 500
+        params.y = 2000
+        assertTrue(window.present(restorePosition = true))
+        assertEquals(2400 - expectedDefaultCap, params.y)
+        assertEquals(1080 - 900, params.x)
+
+        // 4. resize 必须把 p.width、p.height、currentMaxHeightCapPx 同步为固定像素值，且按固定宽高钳制 x/y
+        params.x = 300
+        params.y = 1800
+        val requestedH = 1500
+        val expectedResizedCap = panelClampedMaxHeightCap(requestedH, 2400) { it * 3 }
+        window.resize(960, requestedH)
+        assertEquals(960, params.width)
+        assertNotEquals(WindowManager.LayoutParams.WRAP_CONTENT, params.height)
+        assertEquals(expectedResizedCap, params.height)
+        assertEquals(expectedResizedCap, window.currentMaxHeightCapPx)
+        assertEquals(1080 - 960, params.x)
+        assertEquals(2400 - expectedResizedCap, params.y)
+
+        window.commitSize()
+        assertEquals(960 to expectedResizedCap, persistedSize)
+    }
+
+    @Test
+    fun `present, applyFlags, resize, and move roll back all LayoutParams and maxHeightCapPx atomically when updateLayout fails`() {
+        var persistedSize: Pair<Int, Int>? = null
+        var currentScreenH = 2400
+        val host = mockk<OverlayWindowHost>(relaxed = true)
+        val composeView = mockk<PanelComposeView>(relaxed = true)
+        val params = WindowManager.LayoutParams()
+
+        every { host.screenWidth() } returns 1080
+        every { host.screenHeight() } answers { currentScreenH }
+        every { host.dp(any()) } answers { firstArg<Int>() * 3 }
+        every { host.animatorDisabled() } returns false
+        every { host.overlayParams(any(), any(), any()) } answers {
+            val (w, h, f) = Triple(firstArg<Int>(), secondArg<Int>(), thirdArg<Int>())
+            params.width = w
+            params.height = h
+            params.flags = f
+            params
+        }
+        every { host.newPanelComposeView(any()) } returns composeView
+        every { composeView.layoutParams } returns params
+        every { host.attach(composeView, params, "panel") } returns OverlayAttach.ATTACHED
+        every { host.updateLayout(composeView, params) } returns true
+
+        val window = OverlayPanelWindow(
+            host = host,
+            bubbleOrigin = { 0 to 200 },
+            initialWidth = 900,
+            initialHeight = 1200,
+            persistSize = { w, h -> persistedSize = w to h },
+            content = {}
+        )
+        assertEquals(OverlayAttach.ATTACHED, window.ensureCreated())
+        assertTrue(window.present())
+        window.hideInstantly()
+
+        // 1. present 失败回滚：屏幕变矮导致 targetCap 实际缩小（1200 -> 760），updateLayout 失败必须全量回滚
+        currentScreenH = 1000
+        val snapPresentFlags = params.flags
+        val snapPresentW = params.width
+        val snapPresentH = params.height
+        val snapPresentX = params.x
+        val snapPresentY = params.y
+        val snapPresentAlpha = params.alpha
+        val snapPresentAnim = params.windowAnimations
+        val snapPresentCap = window.currentMaxHeightCapPx
+
+        every { host.updateLayout(composeView, params) } returns false
+        assertFalse(window.present())
+        assertFalse(window.isShowing)
+        assertEquals(snapPresentFlags, params.flags)
+        assertEquals(snapPresentW, params.width)
+        assertEquals(snapPresentH, params.height)
+        assertEquals(snapPresentX, params.x)
+        assertEquals(snapPresentY, params.y)
+        assertEquals(snapPresentAlpha, params.alpha, 0.0001f)
+        assertEquals(snapPresentAnim, params.windowAnimations)
+        assertEquals(snapPresentCap, window.currentMaxHeightCapPx)
+        currentScreenH = 2400
+
+        // 2. applyFlags 失败回滚：校验 flags/width/height/x/y/alpha/windowAnimations/maxHeightCapPx 全量原子回滚
+        params.y = 20 // 低于 fallbackTopPx(72)，进 EDITING 时会触发 panelEditingTopSafeY 上推
+        val snapApplyFlags = params.flags
+        val snapApplyW = params.width
+        val snapApplyH = params.height
+        val snapApplyX = params.x
+        val snapApplyY = params.y
+        val snapApplyAlpha = params.alpha
+        val snapApplyAnim = params.windowAnimations
+        val snapApplyCap = window.currentMaxHeightCapPx
+
+        assertFalse(window.applyFlags(panelFlagsFor(PanelFocusMode.EDITING)))
+        assertEquals(snapApplyFlags, params.flags)
+        assertEquals(snapApplyW, params.width)
+        assertEquals(snapApplyH, params.height)
+        assertEquals(snapApplyX, params.x)
+        assertEquals(snapApplyY, params.y)
+        assertEquals(snapApplyAlpha, params.alpha, 0.0001f)
+        assertEquals(snapApplyAnim, params.windowAnimations)
+        assertEquals(snapApplyCap, window.currentMaxHeightCapPx)
+
+        // 3. resize 失败回滚：校验 width/height/x/y/flags/alpha/windowAnimations/maxHeightCapPx/panelW 全量回滚
+        params.x = 100
+        params.y = 2000
+        val snapResizeFlags = params.flags
+        val snapResizeW = params.width
+        val snapResizeH = params.height
+        val snapResizeX = params.x
+        val snapResizeY = params.y
+        val snapResizeAlpha = params.alpha
+        val snapResizeAnim = params.windowAnimations
+        val snapResizeCap = window.currentMaxHeightCapPx
+
+        window.resize(1020, 1800)
+        assertEquals(snapResizeFlags, params.flags)
+        assertEquals(snapResizeW, params.width)
+        assertEquals(snapResizeH, params.height)
+        assertEquals(snapResizeX, params.x)
+        assertEquals(snapResizeY, params.y)
+        assertEquals(snapResizeAlpha, params.alpha, 0.0001f)
+        assertEquals(snapResizeAnim, params.windowAnimations)
+        assertEquals(snapResizeCap, window.currentMaxHeightCapPx)
+        window.commitSize()
+        assertEquals(900 to snapResizeCap, persistedSize)
+
+        // 4. move 失败回滚：x/y 恢复原值
+        every { host.updateLayout(composeView, params) } returns true
+        assertTrue(window.present())
+        val snapMoveX = params.x
+        val snapMoveY = params.y
+        every { host.updateLayout(composeView, params) } returns false
+        window.move(200f, 300f)
+        assertEquals(snapMoveX, params.x)
+        assertEquals(snapMoveY, params.y)
+    }
+
+    @Test
+    fun `move prefers stable LayoutParams width and height over unsynchronized view dimensions`() {
+        val (host, composeView, params, window) = createPanelHarness()
+        assertTrue(window.present())
+
+        // 模拟刚 present 完毕、View 尚未走完 layout pass（cv.width == 0, cv.height == 0）
+        every { composeView.width } returns 0
+        every { composeView.height } returns 0
+
+        // 往右下猛拖：必须按固定 p.width(900) 与 p.height(1200) 钳制，而非 0
+        window.move(2000f, 2000f)
+        assertEquals(1080 - params.width, params.x)
+        assertEquals(2400 - params.height, params.y)
+        assertEquals(2400 - window.currentMaxHeightCapPx, params.y)
     }
 }
