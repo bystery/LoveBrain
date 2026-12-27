@@ -49,14 +49,16 @@ internal fun TrendHeadingRow(trend: List<TrendPoint>, viewport: TrendViewport, m
         Spacer(modifier = Modifier.width(KnowledgeSpec.TREND_TITLE_GAP))
         Text("互动变化", style = KnowledgeText.TrendTitle, color = palette.dark, modifier = Modifier.weight(1f))
         if (trend.hasTrend()) {
-            StepButton(label = "查看更早互动", back = true, enabled = viewport.scrollPx > 1f) {
+            // 画布尚未 onSizeChanged 时 widthPx 还是占位值，step/maxScroll 不可信：钮全禁、文案留空，避免首帧闪出错误区间
+            val ready = viewport.measured
+            StepButton(label = "查看更早互动", back = true, enabled = ready && viewport.scrollPx > 1f) {
                 val nextScroll = (viewport.scrollPx - step).coerceIn(0f, maxScrollPx)
                 viewport.scrollPx = nextScroll
                 viewport.selected.floatValue = TrendLayout.syncFocusOnScroll(nextScroll, stepPx, trend.size).toFloat()
                 LoveBrainHaptics.threshold(haptics)
             }
             Text(
-                text = TrendLayout.rangeLabel(trend, viewport.scrollPx, stepPx),
+                text = if (ready) TrendLayout.rangeLabel(trend, viewport.scrollPx, stepPx) else " ",
                 style = KnowledgeText.TrendDate.copy(fontFeatureSettings = LoveBrainType.TABULAR_NUMS),
                 color = KnowledgeInk.ink(palette, KnowledgeInk.SUB),
                 maxLines = 1,
@@ -65,7 +67,7 @@ internal fun TrendHeadingRow(trend: List<TrendPoint>, viewport: TrendViewport, m
                     .padding(horizontal = 2.dp)
                     .testTag(KnowledgeTags.TREND_RANGE)
             )
-            StepButton(label = "查看更新互动", back = false, enabled = viewport.scrollPx < maxScrollPx - 1f) {
+            StepButton(label = "查看更新互动", back = false, enabled = ready && viewport.scrollPx < maxScrollPx - 1f) {
                 val nextScroll = (viewport.scrollPx + step).coerceIn(0f, maxScrollPx)
                 viewport.scrollPx = nextScroll
                 viewport.selected.floatValue = TrendLayout.syncFocusOnScroll(nextScroll, stepPx, trend.size).toFloat()

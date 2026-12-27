@@ -479,12 +479,15 @@ class MediaProjectionCaptureService : Service() {
                 userMessage = CapturePolicy.denyReasonToUserMessage(CapturePolicy.REASON_CAPTURE_FAILED)
             )
         }
-
+        // 按真实分辨率建 VirtualDisplay 会让 2K/4K 屏在 ImageReader(maxImages=2) 与 packed ByteArray 上
+        // 瞬时占用约 70MB，OutOfMemoryError 逃逸出 HandlerThread 直接崩进程。让系统投影层按目标长边
+        // 同比降采样，ImageReader / VirtualDisplay / packed 副本从源头一起缩小。
+        val (captureWidth, captureHeight, captureDensityDpi) = fitCaptureSize(width, height, densityDpi)
         val frameBitmap = captureFirstFrameAndRelease(
             projection = projection,
-            width = width,
-            height = height,
-            densityDpi = densityDpi
+            width = captureWidth,
+            height = captureHeight,
+            densityDpi = captureDensityDpi
         ) ?: return if (resultRegistry.isActive(token)) {
             ScreenshotCaptureResult.Failure(
                 reason = CapturePolicy.REASON_CAPTURE_FAILED,
@@ -494,21 +497,15 @@ class MediaProjectionCaptureService : Service() {
             null
         }
 
+        // 取帧尺寸已在 fitCaptureSize 收敛到聊天图长边上限，这里不再二次下采样，直接编码
         val encodedBytes = try {
             withContext(Dispatchers.Default) {
                 val job = currentCoroutineContext()
-                val prepared = ScreenshotBitmapEncoder.downscaleSoftwareBitmapIfNeeded(frameBitmap)
-                try {
-                    if (!job.isActive || !resultRegistry.isActive(token)) {
-                        throw CancellationException("MediaProjection screenshot cancelled before JPEG encode")
-                    }
-                    ScreenshotBitmapEncoder.encodeSoftwareBitmapToJpeg(prepared) {
-                        !job.isActive || !resultRegistry.isActive(token)
-                    }
-                } finally {
-                    if (prepared !== frameBitmap) {
-                        runCatching { prepared.recycle() }
-                    }
+                if (!job.isActive || !resultRegistry.isActive(token)) {
+                    throw CancellationException("MediaProjection screenshot cancelled before JPEG encode")
+                }
+                ScreenshotBitmapEncoder.encodeSoftwareBitmapToJpeg(frameBitmap) {
+                    !job.isActive || !resultRegistry.isActive(token)
                 }
             }
         } finally {
@@ -677,6 +674,11 @@ class MediaProjectionCaptureService : Service() {
                 null,
                 handler
             )
+            if (virtualDisplay == null) {
+                // 不会有任何帧到来，白等 5 秒只会拖慢失败回传
+                L.w("media projection createVirtualDisplay returned null")
+                return null
+            }
 
             val bitmap = withTimeoutOrNull(CAPTURE_FRAME_TIMEOUT_MS) {
                 frameResult.await()
@@ -823,6 +825,24 @@ class MediaProjectionCaptureService : Service() {
             latestStartId: Int,
             fallbackStartId: Int
         ): Int? = if (isActiveJobRunning) null else maxOf(latestStartId, fallbackStartId)
+
+        /**
+         * 把真实屏幕尺寸同比收敛到 [ScreenshotBitmapEncoder.MAX_LONG_EDGE_PX]（与聊天图落盘规格一致）：
+         * `scale = min(1, 目标长边 / 长边)`，宽高与 dpi 一律向上取整，保证长边恰好落在上限而不会因截断少 1px；
+         * 长边本就不超上限时原样返回（scale = 1，不改像素）。
+         */
+        internal fun fitCaptureSize(width: Int, height: Int, densityDpi: Int): Triple<Int, Int, Int> {
+            require(width > 0 && height > 0 && densityDpi > 0) { "display metrics must be positive" }
+            val longEdge = maxOf(width, height)
+            val maxEdge = ScreenshotBitmapEncoder.MAX_LONG_EDGE_PX
+            if (longEdge <= maxEdge) return Triple(width, height, densityDpi)
+            fun scaled(value: Int): Int {
+                val numerator = value.toLong() * maxEdge
+                val scaledValue = ((numerator + longEdge - 1L) / longEdge).toInt()
+                return scaledValue.coerceIn(1, value)
+            }
+            return Triple(scaled(width), scaled(height), scaled(densityDpi))
+        }
 
         internal fun buildStartIntent(
             context: Context,

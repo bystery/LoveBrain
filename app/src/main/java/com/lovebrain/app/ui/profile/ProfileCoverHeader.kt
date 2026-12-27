@@ -168,11 +168,13 @@ internal fun ProfilePortrait(avatarIndex: Int, photoPath: String?, modifier: Mod
 
 @Composable
 internal fun rememberProfilePortrait(avatarIndex: Int, photoPath: String?): ImageBitmap? {
-    if (!photoPath.isNullOrBlank()) return rememberPrivateAvatar(photoPath)
-    val path = AssetRegistry.roleAvatarPath(avatarIndex)
-    return key(path) {
-        (rememberKnowledgeImage(path).value as? KnowledgeImageState.Ready)?.image
+    // 私有照片取不到（文件损坏 / key 非法 / 解码失败）时不能恒返回 null——否则壁纸、预览、上传格三处全空且无法自愈；
+    // 与 PersonPortrait 的 image ?: RoleAvatar 同一口径，回落到第 avatarIndex 套资产立绘。
+    val assetPath = AssetRegistry.roleAvatarPath(avatarIndex)
+    val roleAvatar = key(assetPath) {
+        (rememberKnowledgeImage(assetPath).value as? KnowledgeImageState.Ready)?.image
     }
+    return rememberPrivateAvatar(photoPath) ?: roleAvatar
 }
 
 @Composable

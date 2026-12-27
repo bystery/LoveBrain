@@ -119,7 +119,7 @@ internal class OverlayWindowHost(
                 OverlayAttach.ATTACHED
             },
             onFailure = {
-                L.e("$tag addView failed", it)
+                L.e("$tag addView failed (${it.javaClass.simpleName})")
                 OverlayAttach.FAILED
             }
         )

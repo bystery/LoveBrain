@@ -59,12 +59,17 @@ class CopyCaptureService : AccessibilityService() {
         @Volatile
         var isRunning: Boolean = false
 
-        /** 凭据节点探测最多访问节点数，防止超大页面无限遍历；触顶时正常早退不抛异常 */
+        /**
+         * 凭据节点探测最多访问节点数，防止超大页面无限遍历。
+         * 触顶（队列仍有未访问节点）即视为凭据状态未知，必须 fail-closed 拒绝，绝不放行截屏。
+         */
         private const val CREDENTIAL_SCAN_MAX_NODES = 600
 
         internal data class CredentialNodeFlags(
             val hasPassword: Boolean,
-            val hasVerificationCode: Boolean
+            val hasVerificationCode: Boolean,
+            /** 扫描因触顶未走完（仍有未访问节点）；为 true 时上面两位不可信 */
+            val scanIncomplete: Boolean = false
         )
 
         internal sealed interface RawScreenshotOutcome {
@@ -91,14 +96,6 @@ class CopyCaptureService : AccessibilityService() {
         internal fun recordCaptureReject(reason: String, uptimeMs: Long = SystemClock.uptimeMillis()) {
             lastRejectReason = reason
             lastRejectUptimeMs = uptimeMs
-        }
-
-        internal fun resetForTest() {
-            instance?.lastCaptureAttemptUptimeMs?.set(0L)
-            instance = null
-            isRunning = false
-            lastRejectReason = null
-            lastRejectUptimeMs = 0L
         }
 
         /**
@@ -140,6 +137,8 @@ class CopyCaptureService : AccessibilityService() {
          * 有界 BFS 检查活动窗口子树中是否存在密码或验证码输入节点。
          * 仅读取 `isPassword`、`className`、`hintText`、`contentDescription` 与 `inputType`，绝不读取节点正文；
          * 仅在 API < 33 上回收自身通过 `getChild(i)` 获取的子节点，不触碰系统持有的 [root]。
+         * 访问节点数触顶 [CREDENTIAL_SCAN_MAX_NODES] 时扫描未走完，返回 `scanIncomplete = true` 交由
+         * [CapturePolicy.decide] fail-closed 拒绝；只有队列清空（整棵子树已完整检查）才返回可信的阴性结果。
          */
         internal fun credentialNodeFlagsIn(root: AccessibilityNodeInfo?): CredentialNodeFlags {
             if (root == null) return CredentialNodeFlags(hasPassword = false, hasVerificationCode = false)
@@ -185,7 +184,15 @@ class CopyCaptureService : AccessibilityService() {
                         if (shouldRecycleChildren && node !== root) node.recycle()
                     }
                 }
-                return CredentialNodeFlags(hasPassword = false, hasVerificationCode = false)
+                val scanIncomplete = queue.isNotEmpty()
+                if (scanIncomplete) {
+                    L.w("credential scan hit node cap, denying capture")
+                }
+                return CredentialNodeFlags(
+                    hasPassword = false,
+                    hasVerificationCode = false,
+                    scanIncomplete = scanIncomplete
+                )
             } finally {
                 while (queue.isNotEmpty()) {
                     val node = queue.removeFirst()
@@ -450,7 +457,8 @@ class CopyCaptureService : AccessibilityService() {
                     sourcePackage = pkg,
                     ownPackage = packageName,
                     hasPasswordNode = credentialFlags.hasPassword,
-                    hasVerificationCodeNode = credentialFlags.hasVerificationCode
+                    hasVerificationCodeNode = credentialFlags.hasVerificationCode,
+                    credentialScanIncomplete = credentialFlags.scanIncomplete
                 )
             )
             (finalDecision as? CapturePolicy.Decision.Deny)?.reason

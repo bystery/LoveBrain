@@ -105,10 +105,12 @@ class PromptComposer(
                     trimmed.replace("\r\n", "\n").replace('\r', '\n')
                 )
             }
-            val colonIdx = trimmed.indexOf(':')
-            val hasSpeaker = colonIdx > 0 && trimmed.substring(0, colonIdx).none { it.isWhitespace() }
-            val speaker = if (hasSpeaker) trimmed.substring(0, colonIdx + 1) else ""
-            val body = sanitizeLine(if (hasSpeaker) trimmed.substring(colonIdx + 1) else trimmed)
+            // 其余行只认约定发言人前缀（USER:/PARTNER:，且冒号后为空白或行尾），其余含冒号的
+            // 纯文本（如「注意:https://example.com」）整行走 sanitizeLine，绝不拆成发言人改写
+            val speaker = CHAT_SPEAKER_PREFIXES.firstOrNull { trimmed.startsWith(it) }?.let { prefix ->
+                prefix.takeIf { trimmed.length == prefix.length || trimmed[prefix.length].isWhitespace() }
+            }.orEmpty()
+            val body = sanitizeLine(if (speaker.isNotEmpty()) trimmed.substring(speaker.length) else trimmed)
             when {
                 speaker.isNotEmpty() && body.isNotEmpty() -> "$speaker $body"
                 speaker.isNotEmpty() -> speaker
@@ -524,6 +526,14 @@ class PromptComposer(
          * 外层 USER/PARTNER 前缀，发言人视角由 06_vision_parse 输出内部的 `对方：/我：` 标注决定。
          */
         const val MEDIA_RECORD_PREFIX = "[图片记录]"
+
+        /**
+         * `<chat>` 中唯一认可的发言人前缀，与生产者同源：`USER:/PARTNER:` 由
+         * `formatChatMessageForPrompt` 与知识库历史行产出，且冒号后须为空白或行尾。
+         * `REMARK:/INTENTION:` 由本类在清洗后直接追加，媒体记录行的内部标注是全角冒号
+         * 「对方：/我：」，二者都不经过发言人识别，故不在此列。
+         */
+        private val CHAT_SPEAKER_PREFIXES = listOf("USER:", "PARTNER:")
         const val BG_FACTS_INTERVAL_ROUNDS = 10
         const val BG_PROFILE_INTERVAL_ROUNDS = 20
         const val MIN_SHARE_RESULTS = 8

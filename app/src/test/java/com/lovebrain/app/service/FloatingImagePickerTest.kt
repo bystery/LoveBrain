@@ -77,38 +77,72 @@ class FloatingImagePickerTest {
     private fun mainDir(): File =
         File("src/main").takeIf { it.isDirectory } ?: File("app/src/main")
 
-    @Test
-    fun `manifest registers FloatingImagePickerActivity with strict zero-intrusion attributes`() {
-        val manifestFile = File(mainDir(), "AndroidManifest.xml")
-        assertTrue("找不到 AndroidManifest.xml：$manifestFile", manifestFile.isFile)
-
-        val factory = DocumentBuilderFactory.newInstance().apply { isNamespaceAware = true }
-        val root = factory.newDocumentBuilder().parse(manifestFile).documentElement
+    /** 读取 manifest 里指定 `<activity>` 节点，找不到即测试失败。 */
+    private fun manifestActivity(root: Element, activityName: String): Element {
         val activities = root.getElementsByTagName("activity")
         var found: Element? = null
         for (i in 0 until activities.length) {
             val el = activities.item(i) as Element
-            if (el.getAttribute("android:name") == ".service.FloatingImagePickerActivity") {
+            if (el.getAttribute("android:name") == activityName) {
                 found = el
                 break
             }
         }
-        assertNotNull("AndroidManifest.xml 必须注册 .service.FloatingImagePickerActivity", found)
-        val activity = checkNotNull(found)
-        assertEquals("exported 必须为 false", "false", activity.getAttribute("android:exported"))
-        assertEquals("taskAffinity 必须为空串以避免压入主任务栈", "", activity.getAttribute("android:taskAffinity"))
-        assertEquals("excludeFromRecents 必须为 true", "true", activity.getAttribute("android:excludeFromRecents"))
+        assertNotNull("AndroidManifest.xml 必须注册 $activityName", found)
+        return checkNotNull(found)
+    }
+
+    /**
+     * 悬浮窗透明跳板的共同零侵入约束：`exported=false`、`taskAffinity=""`（独立空任务，不顶掉宿主主任务栈）、
+     * `excludeFromRecents=true`、透明无标题主题、无 intent-filter。
+     * `taskAffinity` 用 [Element.hasAttribute] 显式要求属性存在：`getAttribute` 对缺失属性同样返回空串，
+     * 单靠等于空串无法区分「声明为空串」与「整行漏写」。
+     */
+    private fun assertZeroIntrusionTrampoline(root: Element, activityName: String, expectedConfigChanges: String) {
+        val activity = manifestActivity(root, activityName)
+        assertEquals("$activityName exported 必须为 false", "false", activity.getAttribute("android:exported"))
+        assertTrue("$activityName 必须显式声明 taskAffinity", activity.hasAttribute("android:taskAffinity"))
+        assertEquals("$activityName taskAffinity 必须为空串以避免压入主任务栈", "", activity.getAttribute("android:taskAffinity"))
+        assertEquals("$activityName excludeFromRecents 必须为 true", "true", activity.getAttribute("android:excludeFromRecents"))
         assertEquals(
-            "必须声明 configChanges 防止相册期间旋转/分屏触发重建自毁",
-            "orientation|screenSize|screenLayout|smallestScreenSize|keyboardHidden",
+            "$activityName 必须声明 configChanges 防止跳板期间配置变化触发重建自毁",
+            expectedConfigChanges,
             activity.getAttribute("android:configChanges")
         )
         assertEquals(
-            "必须使用透明无标题主题",
+            "$activityName 必须使用透明无标题主题",
             "@android:style/Theme.Translucent.NoTitleBar",
             activity.getAttribute("android:theme")
         )
-        assertEquals("透明跳板不得声明 intent-filter", 0, activity.getElementsByTagName("intent-filter").length)
+        assertEquals("$activityName 不得声明 intent-filter", 0, activity.getElementsByTagName("intent-filter").length)
+    }
+
+    private fun parsedManifest(): Element {
+        val manifestFile = File(mainDir(), "AndroidManifest.xml")
+        assertTrue("找不到 AndroidManifest.xml：$manifestFile", manifestFile.isFile)
+        val factory = DocumentBuilderFactory.newInstance().apply { isNamespaceAware = true }
+        return factory.newDocumentBuilder().parse(manifestFile).documentElement
+    }
+
+    @Test
+    fun `manifest registers FloatingImagePickerActivity with strict zero-intrusion attributes`() {
+        assertZeroIntrusionTrampoline(
+            parsedManifest(),
+            ".service.FloatingImagePickerActivity",
+            "orientation|screenSize|screenLayout|smallestScreenSize|keyboardHidden"
+        )
+    }
+
+    @Test
+    fun `manifest registers ScreenCaptureConsentActivity with the same zero-intrusion attributes`() {
+        // 两个透明跳板共用同一套零侵入检查；MediaProjection 跳板的 configChanges 额外覆盖深色/语言/字体缩放等，
+        // 防止授权框期间配置变化把一次授权误判为 Cancelled
+        assertZeroIntrusionTrampoline(
+            parsedManifest(),
+            ".service.ScreenCaptureConsentActivity",
+            "orientation|screenSize|screenLayout|smallestScreenSize|keyboardHidden" +
+                "|uiMode|locale|layoutDirection|fontScale|density|colorMode"
+        )
     }
 
     @Test

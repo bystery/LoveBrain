@@ -17,13 +17,6 @@ object KnowledgeText {
     val SectionTitle: TextStyle = KnowledgeSpec.SECTION
     val SectionCount: TextStyle = KnowledgeSpec.SECTION_COUNT
     val CardName: TextStyle = KnowledgeSpec.CARD_NAME
-    val HeroName: TextStyle = KnowledgeSpec.HERO_NAME
-    val CardBio: TextStyle = KnowledgeSpec.CARD_BIO
-    val HeroBio: TextStyle = KnowledgeSpec.HERO_BIO
-    val Phase: TextStyle = KnowledgeSpec.PHASE
-    val Tag: TextStyle = KnowledgeSpec.TAG
-    val HeroTag: TextStyle = KnowledgeSpec.HERO_TAG
-    val Pinned: TextStyle = KnowledgeSpec.PINNED_STYLE
     val Pending: TextStyle = KnowledgeSpec.RADAR_PENDING_STYLE
     val EmptyTitle: TextStyle = KnowledgeSpec.EMPTY_TITLE
     val EmptyBody: TextStyle = KnowledgeSpec.EMPTY_BODY
@@ -32,9 +25,6 @@ object KnowledgeText {
     val TopBarTitle: TextStyle = KnowledgeSpec.TOP_BAR_TITLE
     val CoverName: TextStyle = KnowledgeSpec.COVER_NAME
     val CoverTrait: TextStyle = KnowledgeSpec.COVER_TRAIT
-    val CoverPhase: TextStyle = KnowledgeSpec.COVER_PHASE
-    val RingValue: TextStyle = KnowledgeSpec.RING_VALUE
-    val RingNote: TextStyle = KnowledgeSpec.RING_NOTE
     val TabLabel: TextStyle = KnowledgeSpec.TAB_LABEL
     val CardTitle: TextStyle = KnowledgeSpec.CARD_TITLE
     val CardNote: TextStyle = KnowledgeSpec.CARD_NOTE
@@ -55,7 +45,6 @@ object KnowledgeText {
     val TrendInsightTitle: TextStyle = KnowledgeSpec.TREND_INSIGHT_TITLE
     val TrendDate: TextStyle = KnowledgeSpec.TREND_DATE
     val TrendFocus: TextStyle = KnowledgeSpec.TREND_FOCUS
-    val TrendEmpty: TextStyle = KnowledgeSpec.TREND_EMPTY
     val StateSummary: TextStyle = KnowledgeSpec.STATE_SUMMARY
     val StateChip: TextStyle = KnowledgeSpec.STATE_CHIP
     val ChatField: TextStyle = KnowledgeSpec.CHAT_FIELD_TEXT
@@ -64,14 +53,6 @@ object KnowledgeText {
     val ChatBubble: TextStyle = KnowledgeSpec.CHAT_BUBBLE
     val ChatTime: TextStyle = KnowledgeSpec.CHAT_TIME
     val ChatFoot: TextStyle = KnowledgeSpec.CHAT_FOOT
-    val MeBox: TextStyle = KnowledgeSpec.ME_BOX
-    val SuppTitle: TextStyle = KnowledgeSpec.SUPP_TITLE
-    val SuppNote: TextStyle = KnowledgeSpec.SUPP_NOTE
-    val SuppItemTop: TextStyle = KnowledgeSpec.SUPP_ITEM_TOP
-    val SuppKind: TextStyle = KnowledgeSpec.SUPP_KIND
-    val SuppBody: TextStyle = KnowledgeSpec.SUPP_ITEM_BODY
-    val SuppSource: TextStyle = KnowledgeSpec.SUPP_SOURCE
-    val SuppEdit: TextStyle = KnowledgeSpec.SUPP_EDIT
 
     // —— 抽屉 ——
     val SheetTitle: TextStyle = KnowledgeSpec.SHEET_TITLE
@@ -153,5 +134,4 @@ object KnowledgeTags {
     const val EXPORT_ALL = "kb_export_all"
     const val EXPORT_PERSON = "kb_export_person"
     const val IMPORT_ACTION = "kb_import_action"
-    const val TOAST = "kb_toast"
 }

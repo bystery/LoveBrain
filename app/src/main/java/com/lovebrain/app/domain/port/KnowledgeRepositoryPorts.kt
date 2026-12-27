@@ -73,8 +73,6 @@ interface KnowledgeRepository {
     suspend fun deletePerson(id: PersonId): CommitResult
 
     suspend fun updateObservation(personId: PersonId, trait: String, observation: Observation?): CommitResult
-    suspend fun replaceLifeItems(personId: PersonId, items: List<LifeItem>): CommitResult
-    suspend fun replaceMemories(personId: PersonId, items: List<MemoryItem>): CommitResult
 
     /** 三方合并用户编辑：保留打开编辑器后后台新增的条目，未编辑字段沿用库内最新值。 */
     suspend fun editLifeItems(personId: PersonId, original: List<LifeItem>, items: List<LifeItem>): CommitResult

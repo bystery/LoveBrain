@@ -130,7 +130,14 @@ internal fun ProviderFormContent(state: HomeUiState, editor: ProviderEditorState
                     DeleteProviderConfirm(
                         providerName = draft.name,
                         onCancel = { confirmDelete = false },
-                        onConfirm = { onIntent(HomeIntent.DeleteProvider(draft.id)) }
+                        // 先收起确认再派发：VM 派发即删、没有在途态可依赖，防重入只能落在回调里。
+                        // 状态同步翻转、确认块随下一次重组移除；移除前同一帧内跟上来的连点读到 false，不再派发。
+                        onConfirm = {
+                            if (confirmDelete) {
+                                confirmDelete = false
+                                onIntent(HomeIntent.DeleteProvider(draft.id))
+                            }
+                        }
                     )
                 }
             }

@@ -6,11 +6,16 @@ import com.lovebrain.app.domain.port.ScreenshotCaptureResult
 import org.junit.Assert.assertArrayEquals
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
+import org.junit.Assert.assertNotNull
 import org.junit.Assert.assertNull
 import org.junit.Assert.assertTrue
 import org.junit.Test
+import java.io.File
 import java.nio.ByteBuffer
+import java.util.Random
+import javax.xml.parsers.DocumentBuilderFactory
 import kotlinx.coroutines.ExperimentalCoroutinesApi
+import org.w3c.dom.Element
 
 // getCompleted() 用于断言闸门终值，属 ExperimentalCoroutinesApi
 @OptIn(ExperimentalCoroutinesApi::class)
@@ -491,6 +496,144 @@ class MediaProjectionCaptureTest {
                 latestStartId = 5,
                 fallbackStartId = 4
             )
+        )
+    }
+
+    // ── fitCaptureSize：VirtualDisplay 层同比降采样，长边收敛到聊天图上限，不再按真实分辨率建 ImageReader ───────
+
+    @Test
+    fun `fitCaptureSize downscales 2K and 4K screens proportionally with ceil rounding and keeps long edge at the cap`() {
+        val cap = ScreenshotBitmapEncoder.MAX_LONG_EDGE_PX
+        assertEquals("service 层截图长边上限必须与聊天图落盘规格一致", 1280, cap)
+
+        // 1440x3200 @ 560dpi（2K / QHD+）：长边 3200 -> 1280，短边与 dpi 同比向上取整，长边恰好等于上限
+        val qhd = MediaProjectionCaptureService.fitCaptureSize(width = 1440, height = 3200, densityDpi = 560)
+        assertEquals(576, qhd.first)
+        assertEquals(cap, qhd.second)
+        assertEquals(224, qhd.third)
+
+        // 2160x3840 @ 640dpi（4K）：长边 3840 -> 1280，比例严格 3:1
+        val uhd = MediaProjectionCaptureService.fitCaptureSize(width = 2160, height = 3840, densityDpi = 640)
+        assertEquals(720, uhd.first)
+        assertEquals(cap, uhd.second)
+        assertEquals(214, uhd.third)
+
+        // 横屏：长边是 width，height 与 dpi 同比缩放
+        val landscape = MediaProjectionCaptureService.fitCaptureSize(width = 3200, height = 1440, densityDpi = 560)
+        assertEquals(cap, landscape.first)
+        assertEquals(576, landscape.second)
+        assertEquals(224, landscape.third)
+    }
+
+    @Test
+    fun `fitCaptureSize returns the original metrics untouched when the long edge already fits`() {
+        val cap = ScreenshotBitmapEncoder.MAX_LONG_EDGE_PX
+        // 1080x2400 长边 2400 > 1280 仍需缩放；而 1080x1920、1080x2340 等长边 <= 1280 的机型必须原样返回
+        val fits = MediaProjectionCaptureService.fitCaptureSize(width = 720, height = cap, densityDpi = 320)
+        assertEquals(Triple(720, cap, 320), fits)
+
+        val small = MediaProjectionCaptureService.fitCaptureSize(width = 1080, height = 720, densityDpi = 213)
+        assertEquals(Triple(1080, 720, 213), small)
+
+        val square = MediaProjectionCaptureService.fitCaptureSize(width = 1280, height = 1280, densityDpi = 160)
+        assertEquals(Triple(1280, 1280, 160), square)
+    }
+
+    @Test
+    fun `fitCaptureSize never shrinks a dimension or dpi below 1 and never exceeds the long edge cap`() {
+        val cap = ScreenshotBitmapEncoder.MAX_LONG_EDGE_PX
+        // 极端细长（折叠屏外屏 / 分屏）与极低 dpi：向上取整后仍不得为 0，也不得越过上限
+        val extreme = MediaProjectionCaptureService.fitCaptureSize(width = 1, height = 100_000, densityDpi = 1)
+        assertEquals(1, extreme.first)
+        assertEquals(cap, extreme.second)
+        assertEquals(1, extreme.third)
+
+        // 任意随机尺寸下：长边恰好等于上限（或本就不超上限时原样）、短边 >= 1、dpi 落在 [1, 原 dpi]
+        val rnd = java.util.Random(0x4C42L)
+        repeat(2_000) {
+            val w = 1 + rnd.nextInt(5000)
+            val h = 1 + rnd.nextInt(5000)
+            val dpi = 1 + rnd.nextInt(1000)
+            val (sw, sh, sdpi) = MediaProjectionCaptureService.fitCaptureSize(w, h, dpi)
+            val longEdge = maxOf(w, h)
+            if (longEdge <= cap) {
+                assertEquals(Triple(w, h, dpi), Triple(sw, sh, sdpi))
+            } else {
+                assertEquals("w=$w h=$h dpi=$dpi 长边必须恰好落在上限", cap, maxOf(sw, sh))
+                assertTrue("w=$w h=$h dpi=$dpi 短边不得为 0", minOf(sw, sh) >= 1)
+                assertTrue("w=$w h=$h dpi=$dpi 短边不得超过长边", minOf(sw, sh) <= maxOf(sw, sh))
+                assertTrue("w=$w h=$h dpi=$dpi dpi 必须缩放到 (0, 原 dpi]", sdpi in 1..dpi)
+                // 宽高比不得翻转：原本宽 > 高的缩放后依然宽 > 高（允许取整带来的 1px 误差）
+                if (w > h) assertTrue("w=$w h=$h dpi=$dpi 横屏缩放后不得翻转", sw >= sh)
+                if (w < h) assertTrue("w=$w h=$h dpi=$dpi 竖屏缩放后不得翻转", sw <= sh)
+            }
+        }
+    }
+
+    @Test
+    fun `fitCaptureSize rejects non-positive display metrics`() {
+        for (metrics in listOf(Triple(0, 1080, 320), Triple(1080, 0, 320), Triple(1080, 1920, 0), Triple(-1, 1080, 320))) {
+            var failed = false
+            try {
+                MediaProjectionCaptureService.fitCaptureSize(metrics.first, metrics.second, metrics.third)
+            } catch (_: IllegalArgumentException) {
+                failed = true
+            }
+            assertTrue("metrics=$metrics 必须显式拒绝", failed)
+        }
+    }
+
+    // ── Manifest 契约：授权跳板配置变化不重建；悬浮窗服务不挂无效主题 ─────────────────────────────────
+
+    private fun mainDir(): File =
+        File("src/main").takeIf { it.isDirectory } ?: File("app/src/main")
+
+    private fun manifestElement(tag: String, name: String): Element {
+        val manifestFile = File(mainDir(), "AndroidManifest.xml")
+        assertTrue("找不到 AndroidManifest.xml：$manifestFile", manifestFile.isFile)
+        val factory = DocumentBuilderFactory.newInstance().apply { isNamespaceAware = true }
+        val root = factory.newDocumentBuilder().parse(manifestFile).documentElement
+        val nodes = root.getElementsByTagName(tag)
+        for (i in 0 until nodes.length) {
+            val el = nodes.item(i) as Element
+            if (el.getAttribute("android:name") == name) return el
+        }
+        throw AssertionError("AndroidManifest.xml 必须注册 $name")
+    }
+
+    @Test
+    fun `manifest keeps ScreenCaptureConsentActivity alive across uiMode locale layoutDirection fontScale density and colorMode changes`() {
+        val activity = manifestElement("activity", ".service.ScreenCaptureConsentActivity")
+        assertEquals("exported 必须为 false", "false", activity.getAttribute("android:exported"))
+        assertEquals("taskAffinity 必须为空串", "", activity.getAttribute("android:taskAffinity"))
+        assertEquals("excludeFromRecents 必须为 true", "true", activity.getAttribute("android:excludeFromRecents"))
+
+        // 授权框期间切深色模式 / 改语言 / 改字体大小 / 切显示密度 / 切色彩模式都不得重建跳板：
+        // 重建后 onCreate 会走 savedInstanceState != null 分支，把一次正常授权误判为 Cancelled
+        val configChanges = activity.getAttribute("android:configChanges")
+            .split('|')
+            .filter { it.isNotEmpty() }
+            .toSet()
+        val required = setOf(
+            "orientation", "screenSize", "screenLayout", "smallestScreenSize", "keyboardHidden",
+            "uiMode", "locale", "layoutDirection", "fontScale", "density", "colorMode"
+        )
+        assertEquals("授权跳板 configChanges 必须恰好覆盖以下项：$required", required, configChanges)
+        assertEquals(
+            "必须使用透明无标题主题",
+            "@android:style/Theme.Translucent.NoTitleBar",
+            activity.getAttribute("android:theme")
+        )
+    }
+
+    @Test
+    fun `manifest does not attach a theme to FloatingService because it has no effect on overlay windows`() {
+        val service = manifestElement("service", ".service.FloatingService")
+        assertEquals("exported 必须为 false", "false", service.getAttribute("android:exported"))
+        assertEquals(
+            "Service 的 android:theme 对 WindowManager 挂载的悬浮窗无效，不得残留",
+            "",
+            service.getAttribute("android:theme")
         )
     }
 

@@ -24,7 +24,6 @@ internal object HomeSpec {
     const val COVER_HEADLINE_MAX_WIDTH = 0.54f
     val COVER_ISSUE_END = 15.dp
     val COVER_ISSUE_BOTTOM = 40.dp
-    const val COVER_FEATHER_START = 0.73f
     /** 启动卡上压封面的重叠高度。 */
     val LAYER_OVERLAP = 22.dp
     val LAYER_HORIZONTAL = 11.dp
@@ -215,8 +214,6 @@ internal object HomeSpec {
     val HERO_PADDING_V = 18.dp
     val HERO_MIN_HEIGHT = 115.dp
     val HERO_BOTTOM = 12.dp
-    const val HERO_ART_WIDTH = 0.46f
-    const val HERO_ART_ALPHA = 0.7f
     const val HERO_FLOWER_WIDTH = 0.50f
     const val HERO_FLOWER_ALPHA = 0.48f
     const val HERO_COPY_MAX_WIDTH = 0.74f
@@ -277,7 +274,6 @@ internal object HomeSpec {
     val BUTTON_PADDING_H = 12.dp
     val BUTTON_PADDING_V = 11.dp
     val BUTTON_MIN_HEIGHT = 40.dp
-    const val SECONDARY_BG_ALPHA = 0.63f
     val SMALL_BUTTON_MIN_HEIGHT = 30.dp
     val SMALL_BUTTON_PADDING_H = 9.dp
     val SMALL_BUTTON_PADDING_V = 5.dp

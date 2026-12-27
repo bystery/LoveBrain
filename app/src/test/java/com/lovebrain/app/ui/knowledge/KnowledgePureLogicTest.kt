@@ -182,55 +182,12 @@ class KnowledgePureLogicTest {
         assertEquals(setOf("lb_avatar_b.jpg"), later.settled(before.written).written)
     }
 
-    // ———————————————— 聊天过滤 ————————————————
+    // ———————————————— 融合时间线 ————————————————
 
     private fun message(day: String, id: String, text: String, role: MessageRole = MessageRole.OTHER) = ChatRecord(
         id = id, personId = PersonId("p"), roundId = RoundId("r"), role = role, text = text,
         epochMillis = 0L, dayKey = day
     )
-
-    private val chats = listOf(
-        ChatGroup("2026-11-26", listOf(message("2026-11-26", "1", "今天想吃寿喜烧"), message("2026-11-26", "2", "你上次提那家吗", MessageRole.SELF))),
-        ChatGroup("2026-11-20", listOf(message("2026-11-20", "3", "刚看完一部剧")))
-    )
-
-    @Test
-    fun `chat search is case insensitive and keeps only the matching message of a group`() {
-        val hit = filterChats(chats, query = "寿喜烧", dayKey = null)
-        assertEquals(1, hit.size)
-        assertEquals("2026-11-26", hit[0].dayKey)
-        // 组内只留命中的那条（对齐原型），不是整组保留
-        assertEquals(1, hit[0].messages.size)
-        assertEquals("今天想吃寿喜烧", hit[0].messages[0].text)
-        assertTrue(filterChats(chats, query = "寿喜烧", dayKey = null)[0].messages.none { it.isMine() })
-    }
-
-    @Test
-    fun `chat search drops groups with no matching message`() {
-        val hit = filterChats(chats, query = "不存在的词", dayKey = null)
-        assertTrue(hit.isEmpty())
-    }
-
-    @Test
-    fun `day filter narrows before the keyword filter`() {
-        val hit = filterChats(chats, query = "剧", dayKey = "2026-11-26")
-        assertTrue("当天没有匹配词的组要整组丢弃", hit.isEmpty())
-        assertEquals(1, filterChats(chats, query = "", dayKey = "2026-11-20").size)
-    }
-
-    @Test
-    fun `chat day options are newest first and de-duplicated`() {
-        val groups = chats + ChatGroup("2026-11-26", emptyList())
-        assertEquals(listOf("2026-11-26", "2026-11-20"), chatDayOptions(groups))
-    }
-
-    @Test
-    fun `message count reflects the filtered result`() {
-        assertEquals(3, countMessages(chats))
-        assertEquals(1, countMessages(filterChats(chats, "寿喜烧", null)))
-    }
-
-    // ———————————————— 融合时间线 ————————————————
 
     private fun supplement(id: String, date: String, text: String, kind: SupplementKind = SupplementKind.MEET, createdAtMillis: Long = 0L) =
         SupplementItem(id, PersonId("p"), date, kind, text, createdAtMillis)
@@ -470,14 +427,6 @@ class KnowledgePureLogicTest {
     }
 
     @Test
-    fun `timeline day options union chats and supplements newest first`() {
-        val options = timelineDayOptions(
-            chats = listOf(ChatGroup("2026-11-26", emptyList())),
-            supplements = listOf(supplement("s1", "2026-11-30", "散步"), supplement("s2", "2026-11-26", "喝咖啡"))
-        )
-        assertEquals(listOf("2026-11-30", "2026-11-26"), options)
-    }
-    @Test
     fun `self messages are mine`() {
         assertTrue(message("d", "1", "x", MessageRole.SELF).isMine())
         assertFalse(message("d", "1", "x", MessageRole.OTHER).isMine())
@@ -534,27 +483,6 @@ class KnowledgePureLogicTest {
         assertFalse(isValidSupplementDate("2026-13-40"))
         assertFalse(isValidSupplementDate(""))
         assertFalse(isValidSupplementDate("昨天"))
-    }
-
-    // ———————————————— 补充互动排序 ————————————————
-
-    @Test
-    fun `supplements sort newest date first then by id`() {
-        val items = listOf(
-            SupplementItem("b", PersonId("p"), "2026-01-01", SupplementKind.MEET, ""),
-            SupplementItem("c", PersonId("p"), "2026-03-01", SupplementKind.CALL, ""),
-            SupplementItem("a", PersonId("p"), "2026-01-01", SupplementKind.GIFT, "")
-        )
-        assertEquals(listOf("c", "b", "a"), sortedSupplements(items).map { it.id })
-    }
-
-    @Test
-    fun `same day supplements sort newest createdAtMillis first`() {
-        val items = listOf(
-            SupplementItem("sup_z", PersonId("p"), "2026-03-01", SupplementKind.MEET, "早", createdAtMillis = 100L),
-            SupplementItem("sup_a", PersonId("p"), "2026-03-01", SupplementKind.CALL, "晚", createdAtMillis = 200L)
-        )
-        assertEquals(listOf("sup_a", "sup_z"), sortedSupplements(items).map { it.id })
     }
 
     // ———————————————— 结构化内容编辑校验 ————————————————

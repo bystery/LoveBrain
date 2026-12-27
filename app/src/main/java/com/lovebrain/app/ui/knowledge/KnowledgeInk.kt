@@ -18,18 +18,12 @@ internal object KnowledgeInk {
     const val COUNT = 0.56f
     /** 空库引导 `.empty-state`、确认框正文 `.confirmbox p`、迁移说明 `.transfer-intro`、时间/脚注说明：提升小字可读性。 */
     const val MUTED = 0.70f
-    /** 补充互动副文 `.suppbutton small`、生活切片类别 `.lifekey`。 */
-    const val CAPTION = 0.67f
-    /** 表单提示 `.field small`、动作行附注 `.action small`、补充条目脚注与顶行。 */
-    const val HINT = 0.68f
     /** 顶栏新建图标 `#add`、次按钮文字、色票名称——与 [LoveBrainPalette.action] 同档。 */
     const val ACTION = 0.79f
     /** 表单标签 `.field` / `.sectionlabel`、种类胶囊文字。 */
     const val FIELD_LABEL = 0.80f
     /** 卡内弱正文 `.personaDesc` / `.lifevalue` / `.suppitem p`、补语按钮文字。 */
     const val BODY = 0.87f
-    /** 状态摘要 `.stateSummary`、信息胶囊值、我方气泡字、抽屉动作行 `.action`。 */
-    const val EMPHASIS = 0.93f
 
     /** 卡片内的次要文字（日期/副标题/图例/时间戳）。 */
     const val SUB = 0.74f

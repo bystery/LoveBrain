@@ -39,7 +39,7 @@ object SystemClock : Clock {
 }
 
 /**
- * 测试用的固定时钟。放在 main 里是因为 androidTest 与 unitTest 都要用。
+ * 测试用的固定时钟。放在 main 里是因为它依赖 [TimeFmt]，而测试源集与 main 共用同一套 `util`。
  *
  * [advanceMinutes] 存在的原因：光有"固定"测不到依赖时间的逻辑——
  * 冷却、话题老化、意图到期换天，都需要时间真的往前走一步才能触发被测分支。
@@ -48,8 +48,6 @@ class FixedClock(startMs: Long = DEFAULT_START_MS) : Clock {
     private var ms: Long = startMs
 
     fun advanceMinutes(minutes: Int) { ms += minutes * 60_000L }
-
-    fun advanceHours(hours: Int) = advanceMinutes(hours * 60)
 
     override fun epochMs(): Long = ms
 

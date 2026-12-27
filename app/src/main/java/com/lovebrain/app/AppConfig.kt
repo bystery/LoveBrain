@@ -28,11 +28,8 @@ object AppConfig {
 
     // ═══ 面板尺寸 (dp) ═══
     const val PANEL_DEFAULT_W = 300
-    const val PANEL_DEFAULT_H = 420
     const val PANEL_MIN_W = 260
-    const val PANEL_MIN_H = 300
     const val PANEL_MAX_W = 350
-    const val PANEL_MAX_H = 680
     const val PANEL_MIN_CAP_H = 220
     const val PANEL_DEFAULT_HEIGHT_FRACTION = 0.50f
     const val PANEL_MAX_HEIGHT_FRACTION = 0.78f

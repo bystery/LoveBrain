@@ -162,7 +162,14 @@ class ProfileViewModel(
         val editor = _uiState.value.sheet as? ProfileSheetMode.BaseEditor ?: return
         val draft = editor.draft
         val age = draft.ageText.trim()
-        if (age.isNotEmpty() && age.toIntOrNull()?.let { it in 1..120 } != true) {
+        // toIntOrNull 走 JVM parseInt，会放过全角数字「２５」、正号「+5」与前导零「007」「００７」并原样拼进 prompt；
+        // 这里只认无前导零的 ASCII 数字，再用 toIntOrNull 避免超长串抛出 NumberFormatException。
+        val ageValid = age.isEmpty() || (
+            age.all { it in '0'..'9' } &&
+                !age.startsWith('0') &&
+                age.toIntOrNull()?.let { it in 1..120 } == true
+            )
+        if (!ageValid) {
             _uiState.update { it.copy(error = "请输入 1–120 之间的年龄，或留空。", ageInvalid = true) }
             return
         }

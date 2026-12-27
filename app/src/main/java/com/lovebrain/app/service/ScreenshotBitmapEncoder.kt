@@ -82,7 +82,12 @@ internal object ScreenshotBitmapEncoder {
         return bitmap
     }
 
-    /** 若软件位图长边 > [MAX_LONG_EDGE_PX]，按比例下采样至 <= 1280px 并返回新图（由调用方回收原图）。 */
+    /**
+     * 若软件位图长边 > [MAX_LONG_EDGE_PX]，按比例下采样至 <= 1280px 并返回新图（由调用方回收原图）。
+     * 仅供无障碍快速截屏（[CopyCaptureService] 拿到的就是原分辨率软件位图）使用；
+     * MediaProjection 单次截屏在 [MediaProjectionCaptureService.fitCaptureSize] 已于 VirtualDisplay 层同比降采样，
+     * 不再走这里。
+     */
     fun downscaleSoftwareBitmapIfNeeded(source: Bitmap): Bitmap {
         val longEdge = maxOf(source.width, source.height)
         if (longEdge <= MAX_LONG_EDGE_PX) return source

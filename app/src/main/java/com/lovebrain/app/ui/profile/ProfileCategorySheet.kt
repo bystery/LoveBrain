@@ -127,6 +127,17 @@ internal fun ProfileChoiceGroupEditor(
             }
         }
         if (showCustom) {
+            // 「添加」按钮与输入框 IME「完成」键共用同一段逻辑，否则键盘上的完成键按了没有任何反应。
+            val addCustom = {
+                val clean = input.trim()
+                error = customOptionError(clean, options)
+                if (error == null) {
+                    onIntent(ProfileIntent.AddCustomOption(category, group.id, clean))
+                    focusManager.clearFocus()
+                    input = ""
+                    showCustom = false
+                }
+            }
             Row(
                 Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(6.dp),
                 verticalAlignment = Alignment.CenterVertically
@@ -142,18 +153,10 @@ internal fun ProfileChoiceGroupEditor(
                     hasError = error != null,
                     enabled = enabled,
                     focusRequester = customFocusRequester,
+                    onImeDone = addCustom,
                     useCardSurface = true
                 )
-                ProfileSheetAction("添加", enabled) {
-                    val clean = input.trim()
-                    error = customOptionError(clean, options)
-                    if (error == null) {
-                        onIntent(ProfileIntent.AddCustomOption(category, group.id, clean))
-                        focusManager.clearFocus()
-                        input = ""
-                        showCustom = false
-                    }
-                }
+                ProfileSheetAction("添加", enabled, onClick = addCustom)
             }
             error?.let { Text(it, color = LoveBrainTheme.colors.error, style = LoveBrainType.NavLabel) }
         }

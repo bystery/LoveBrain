@@ -561,6 +561,130 @@ class HomeProviderDraftAndPermissionSheetTest {
         assertEquals(ProviderEditorState.Closed, viewModel.uiState.value.providerEditor)
     }
 
+    /**
+     * How it breaks red：把成功分支改回无条件的 `closeProviderEditor()`
+     * ⇒ 保存期间换开的那张新表单被迟到的成功结果误关。
+     */
+    @Test
+    fun `a late save success after switching to another provider keeps the newly opened form`() {
+        drain()
+        viewModel.dispatch(HomeIntent.EditProvider(null))
+        val savedId = editing().draft.id
+        val gate = CompletableDeferred<Unit>()
+        coEvery { providers.save(any(), any()) } coAnswers { gate.await(); CommitResult.Success }
+        viewModel.dispatch(HomeIntent.SaveProvider)
+        drain()
+
+        // 第一张表单还在落盘，用户已经关掉它、打开了「新建」——拿到的是另一张表
+        viewModel.dispatch(HomeIntent.CancelProviderEdit)
+        viewModel.dispatch(HomeIntent.EditProvider(null))
+        val newForm = editing()
+        assertFalse("新表单不是保存中的那一张", newForm.saving)
+        assertTrue(newForm.draft.id != savedId)
+        gate.complete(Unit)
+        drain()
+
+        val open = editing()
+        assertEquals("迟到的成功不得关掉用户刚打开的表单", newForm, open)
+        coVerify(exactly = 1) { providers.save(any(), any()) }
+    }
+
+    /** 保存期间关掉表单：迟到的成功结果是空操作，不得把表单重新撑开。 */
+    @Test
+    fun `a late save success after the form was closed does not reopen it`() {
+        drain()
+        viewModel.dispatch(HomeIntent.EditProvider(null))
+        val gate = CompletableDeferred<Unit>()
+        coEvery { providers.save(any(), any()) } coAnswers { gate.await(); CommitResult.Success }
+        viewModel.dispatch(HomeIntent.SaveProvider)
+        drain()
+
+        viewModel.dispatch(HomeIntent.CancelProviderEdit)
+        drain()
+        gate.complete(Unit)
+        drain()
+
+        assertEquals(ProviderEditorState.Closed, viewModel.uiState.value.providerEditor)
+    }
+
+    // ═══════════ 删除供应商 ═══════════
+
+    /** 删的正是手上这张表单：删完必须关掉它，否则留一张幽灵表单，再点保存会把已删供应商原样建回来。 */
+    @Test
+    fun `deleting the provider being edited closes its form`() {
+        val draft = ProviderConfig(
+            id = providerId, name = "我的中转", endpoint = "https://api.example.com/v1",
+            credentialRef = CredentialRef("secure:prov_1"),
+            models = listOf(ModelConfig(id = modelId, name = "gpt-4o-mini")),
+            activeModelId = modelId
+        )
+        openEditorWithDraft(draft)
+        coEvery { providers.remove(providerId) } returns CommitResult.Success
+
+        viewModel.dispatch(HomeIntent.DeleteProvider(providerId))
+        drain()
+
+        assertEquals(ProviderEditorState.Closed, viewModel.uiState.value.providerEditor)
+    }
+
+    /** 删除失败：表单留在原地并给出原因，用户没有丢掉任何东西。 */
+    @Test
+    fun `a failed delete keeps the form open and reports the failure`() {
+        val draft = ProviderConfig(
+            id = providerId, name = "我的中转", endpoint = "https://api.example.com/v1",
+            credentialRef = CredentialRef("secure:prov_1"),
+            models = listOf(ModelConfig(id = modelId, name = "gpt-4o-mini")),
+            activeModelId = modelId
+        )
+        openEditorWithDraft(draft)
+        val (effects, stopCollecting) = collectEffects()
+        try {
+            coEvery { providers.remove(providerId) } returns CommitResult.Failure("删除失败")
+
+            viewModel.dispatch(HomeIntent.DeleteProvider(providerId))
+            drain()
+
+            assertEquals("删除失败不得关表单", providerId, editing().draft.id)
+            assertEquals(1, effects.count { it is HomeEffect.ShowMessage && it.message == "删除失败" })
+        } finally {
+            stopCollecting()
+        }
+    }
+
+    // ═══════════ 列表卡「测试连接」在途态 ═══════════
+
+    /**
+     * How it breaks red：把 [HomeViewModel.verifyProviderModel] 的在途登记去掉
+     * ⇒ 列表入口测连期间 `verifyingModelIds` 恒为空，按钮永不禁用。
+     */
+    @Test
+    fun `testing from the provider card marks the active model as verifying until the probe settles`() {
+        val draft = ProviderConfig(
+            id = providerId, name = "我的中转", endpoint = "https://api.example.com/v1",
+            credentialRef = CredentialRef("secure:prov_1"),
+            models = listOf(ModelConfig(id = modelId, name = "gpt-4o-mini")),
+            activeModelId = modelId
+        )
+        openEditorWithDraft(draft)
+        // 列表态才有卡片按钮：先关表单回到列表，再按列表入口派发
+        viewModel.dispatch(HomeIntent.CancelProviderEdit)
+        val gate = CompletableDeferred<Unit>()
+        coEvery { providers.verify(any(), any(), any(), any()) } coAnswers {
+            gate.await()
+            ConnectionTestResult(success = true, resolvedUrl = "https://api.example.com/v1/chat/completions")
+        }
+        viewModel.dispatch(HomeIntent.VerifyProviderModel(providerId, modelId))
+        drain()
+        // 探测挂在闸门上：在途期间按钮必须处于禁用态所依据的集合里
+        assertEquals(setOf(modelId), viewModel.uiState.value.verifyingModelIds)
+
+        gate.complete(Unit)
+        drain()
+        assertTrue(viewModel.uiState.value.verifyingModelIds.isEmpty())
+        // 列表入口测的是已落盘的那份，不经过草稿，也不回写任何东西
+        coVerify(exactly = 1) { providers.verify(any(), apiKey = "", modelName = "gpt-4o-mini", providerId = providerId) }
+    }
+
     // ═══════════ 权限引导抽屉自消 ═══════════
 
     private fun blockOnOverlayPermission() {
@@ -616,6 +740,59 @@ class HomeProviderDraftAndPermissionSheetTest {
         assertEquals(AssistantState.Idle, viewModel.uiState.value.assistant)
         assertEquals(1, starts)
         coVerify(exactly = 2) { assistantService.stop() }
+    }
+
+    /**
+     * How it breaks red：把收集器 revoked 分支里的「STOPPED 即解除」去掉（回到只在 start() 路径复位）
+     * ⇒ 取消落幕后再起来的窗口仍被 stop() 掐掉，状态卡在 Idle。
+     */
+    @Test
+    fun `cancelling checking only revokes that start and a window that comes up later is left alone`() {
+        permissions.value = PermissionSnapshot(overlayGranted = true)
+        drain()
+        viewModel.dispatch(HomeIntent.ToggleAssistant)
+        drain()
+        viewModel.dispatch(HomeIntent.ToggleAssistant)
+        drain()
+        coVerify(exactly = 1) { assistantService.stop() }
+
+        // 被取消的那次启动在途冒出的窗口：照旧掐掉
+        windowState.value = AssistantWindowState.VISIBLE_BUBBLE
+        drain()
+        coVerify(exactly = 2) { assistantService.stop() }
+        assertEquals(AssistantState.Idle, viewModel.uiState.value.assistant)
+
+        // 服务回到 STOPPED：这轮取消落幕，拦截解除
+        windowState.value = AssistantWindowState.STOPPED
+        drain()
+
+        // 之后服务重新起来（悬浮球 / 通知等不经首页开关的入口）：不得再被上一次的取消掐掉
+        windowState.value = AssistantWindowState.VISIBLE_BUBBLE
+        drain()
+        coVerify(exactly = 2) { assistantService.stop() }
+        assertEquals(AssistantState.Running, viewModel.uiState.value.assistant)
+    }
+
+    /** 取消时窗口从未起来（无 STOPPED 转换可观测）：再次从首页开关启动不得被旧的一次取消拦住。 */
+    @Test
+    fun `starting again from home after a cancelled start is not blocked by the earlier revoke`() {
+        permissions.value = PermissionSnapshot(overlayGranted = true)
+        drain()
+        viewModel.dispatch(HomeIntent.ToggleAssistant)
+        drain()
+        viewModel.dispatch(HomeIntent.ToggleAssistant)
+        drain()
+        coVerify(exactly = 1) { assistantService.stop() }
+
+        viewModel.dispatch(HomeIntent.ToggleAssistant)
+        drain()
+        assertEquals(AssistantState.Checking, viewModel.uiState.value.assistant)
+        assertEquals(2, starts)
+
+        windowState.value = AssistantWindowState.VISIBLE_BUBBLE
+        drain()
+        assertEquals(AssistantState.Running, viewModel.uiState.value.assistant)
+        coVerify(exactly = 1) { assistantService.stop() }
     }
 
     @Test

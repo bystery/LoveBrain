@@ -282,7 +282,8 @@ class GenerateReplyUseCase(
     private val promptComposer: PromptComposer,
     private val commits: GenerationCommitRepository,
     private val clock: Clock,
-    private val usageRepository: UsageRepository
+    private val usageRepository: UsageRepository,
+    private val promptDispatcher: CoroutineDispatcher = Dispatchers.IO
 ) {
     suspend operator fun invoke(
         request: GenerationRequest,
@@ -307,6 +308,39 @@ class GenerateReplyUseCase(
         val streamedTexts = mutableSetOf<String>()
         var invalidChunk: SerializationException? = null
 
+        val formattedMessages = request.messages.map(::formatChatMessageForPrompt)
+        // buildReplyPayload 内部同步读取本地 Prompt 资产，放在 IO 线程且不计入网络流超时预算，
+        // 避免在 Main.immediate 上做磁盘 IO，也不让极短网络超时与本地资产读取竞态。
+        val payload = try {
+            withContext(promptDispatcher) {
+                promptComposer.buildReplyPayload(
+                    chatMessages = formattedMessages,
+                    style = request.chatStyle,
+                    selfProfile = request.selfProfileSummary,
+                    partnerProfile = request.partnerProfileSummary,
+                    recentContext = request.recentContextSummary,
+                    historyLines = request.historyLines,
+                    remark = request.advisorNote,
+                    intention = request.persistentIntention,
+                    supplementLines = request.supplementLines
+                )
+            }
+        } catch (e: CancellationException) {
+            throw e
+        } catch (e: PromptAssetMissingException) {
+            return GenerationOutcome.Failure(
+                ReplyFailureKind.PromptRead.userMessage, ReplyFailureKind.PromptRead
+            )
+        } catch (e: IllegalArgumentException) {
+            return GenerationOutcome.Failure(
+                e.message ?: ReplyFailureKind.Parse.userMessage, ReplyFailureKind.Parse
+            )
+        } catch (e: Exception) {
+            val failure = ProviderFailure.fromThrowable(e)
+            logTaskFailure("01_reply", failure.kind, e)
+            return GenerationOutcome.Failure(failure.message, failure.kind)
+        }
+
         // Why withTimeoutOrNull 而不是 withTimeout + catch：外部取消与整轮超时都抛
         // TimeoutCancellationException 的近亲，靠异常类型分不开；返回 null 只对应超时这一种结果，
         // 外部 CancellationException 原样穿透 collect，不会被误报成超时。
@@ -314,34 +348,6 @@ class GenerateReplyUseCase(
         // 整轮必须另有一次总时长封顶，否则前台槽位会被一条慢流永久占住。
         val collected: ReplyPreparation? = try {
             withTimeoutOrNull(config.generateTimeoutMs) {
-                val formattedMessages = request.messages.map(::formatChatMessageForPrompt)
-                if (formattedMessages.isEmpty()) {
-                    return@withTimeoutOrNull ReplyPreparation.Failed(
-                        "请先添加对方消息或完成图片解析后再生成",
-                        ReplyFailureKind.Parse
-                    )
-                }
-                val payload = try {
-                    promptComposer.buildReplyPayload(
-                        chatMessages = formattedMessages,
-                        style = request.chatStyle,
-                        selfProfile = request.selfProfileSummary,
-                        partnerProfile = request.partnerProfileSummary,
-                        recentContext = request.recentContextSummary,
-                        historyLines = request.historyLines,
-                        remark = request.advisorNote,
-                        intention = request.persistentIntention,
-                        supplementLines = request.supplementLines
-                    )
-                } catch (e: PromptAssetMissingException) {
-                    return@withTimeoutOrNull ReplyPreparation.Failed(
-                        ReplyFailureKind.PromptRead.userMessage, ReplyFailureKind.PromptRead
-                    )
-                } catch (e: IllegalArgumentException) {
-                    return@withTimeoutOrNull ReplyPreparation.Failed(
-                        e.message ?: ReplyFailureKind.Parse.userMessage, ReplyFailureKind.Parse
-                    )
-                }
                 var firstTokenMs: Long? = null
                 var fullText = ""
                 var usage: StreamUsage? = null

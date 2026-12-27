@@ -95,25 +95,14 @@ class PortableKnowledgeArchive(
                 onArchive = { zip ->
                     val decoded = archiveManifest(zip)
                     val manifest = decoded.envelope.verifiedAgainst(preview)
-                    val expected = manifest.archiveAttachmentKeys()
-                    val entries = mutableSetOf<String>()
-                    val budget = ArchiveBytes(MAX_ARCHIVE_BYTES - decoded.bytes) { context.ensureActive() }
-                    while (true) {
-                        context.ensureActive()
-                        val entry = zip.nextEntry ?: break
-                        val key = entry.name.removePrefix("media/")
-                        if (entry.isDirectory || entry.name != "media/$key" || !entries.add(key)) {
-                            throw IOException("备份包含未知或重复附件")
-                        }
-                        when {
-                            key in expected -> staged[key] = media.stageAttachment(key) {
-                                budget.copy(zip, it, PrivateMediaFormat.limitFor(key))
-                            }
-                            key in decoded.legacyAudioKeys -> budget.copy(zip, null, LEGACY_AUDIO_LIMIT)
-                            else -> throw IOException("备份包含未知或重复附件")
-                        }
-                        zip.closeEntry()
-                    }
+                    zip.stageArchiveMedia(
+                        expected = manifest.archiveAttachmentKeys(),
+                        legacyAudioKeys = decoded.legacyAudioKeys,
+                        remainingBytes = MAX_ARCHIVE_BYTES - decoded.bytes,
+                        staged = staged,
+                        ensureActive = { context.ensureActive() },
+                        stage = { key, persist -> media.stageAttachment(key, persist) }
+                    )
                     manifest.remapArchiveMedia(staged)
                 }
             )
@@ -228,27 +217,10 @@ class PortableKnowledgeArchive(
         }
     }
 
-    private class ArchiveBytes(private var remaining: Long, private val checkActive: () -> Unit) {
-        fun copy(input: InputStream, output: OutputStream?, limit: Long) {
-            val buffer = ByteArray(DEFAULT_BUFFER_SIZE)
-            var written = 0L
-            while (true) {
-                checkActive()
-                val count = input.read(buffer)
-                if (count < 0) return
-                written += count
-                remaining -= count
-                if (written > limit || remaining < 0) throw IOException("备份或附件大小超出限制")
-                output?.write(buffer, 0, count)
-            }
-        }
-    }
-
     private companion object {
         const val MANIFEST = "manifest.json"
         const val MAX_ARCHIVE_BYTES = IMPORT_MAX_BYTES
         const val MAX_MANIFEST_BYTES = 16 * 1024 * 1024
-        const val LEGACY_AUDIO_LIMIT = 2_900_000L
         val LEGACY_AUDIO_KEY = Regex("lb_audio_[A-Za-z0-9_-]{1,120}\\.[a-z0-9]{1,5}")
         val ZIP_HEADER = byteArrayOf(0x50, 0x4b, 0x03, 0x04)
         val LEGACY_AUDIO_KIND_MAP = mapOf(
@@ -263,5 +235,54 @@ class PortableKnowledgeArchive(
             SupplementKind.GIFT.label to SupplementKind.GIFT.name,
             SupplementKind.OTHER.label to SupplementKind.OTHER.name
         )
+    }
+}
+
+/**
+ * 逐个读取 manifest 之后的附件条目，按类别限流后交给 [stage] 落盘，写入 [staged]（原 key → 落盘后的新 key）。
+ * 目录、非 `media/` 前缀、重复或未声明的条目一律拒收；整包受 [remainingBytes] 字节预算约束。
+ * 调用方负责在任一步失败后用 [staged] 回滚已落盘的附件。
+ */
+internal fun ZipInputStream.stageArchiveMedia(
+    expected: Set<String>,
+    legacyAudioKeys: Set<String>,
+    remainingBytes: Long,
+    staged: MutableMap<String, String>,
+    ensureActive: () -> Unit,
+    stage: (key: String, persist: (OutputStream) -> Unit) -> String
+) {
+    val entries = mutableSetOf<String>()
+    val budget = ArchiveBytes(remainingBytes, ensureActive)
+    while (true) {
+        ensureActive()
+        val entry = nextEntry ?: break
+        val key = entry.name.removePrefix("media/")
+        if (entry.isDirectory || entry.name != "media/$key" || !entries.add(key)) {
+            throw IOException("备份包含未知或重复附件")
+        }
+        when {
+            key in expected -> staged[key] = stage(key) { budget.copy(this, it, PrivateMediaFormat.limitFor(key)) }
+            key in legacyAudioKeys -> budget.copy(this, null, LEGACY_AUDIO_LIMIT)
+            else -> throw IOException("备份包含未知或重复附件")
+        }
+        closeEntry()
+    }
+}
+
+private const val LEGACY_AUDIO_LIMIT = 2_900_000L
+
+private class ArchiveBytes(private var remaining: Long, private val checkActive: () -> Unit) {
+    fun copy(input: InputStream, output: OutputStream?, limit: Long) {
+        val buffer = ByteArray(DEFAULT_BUFFER_SIZE)
+        var written = 0L
+        while (true) {
+            checkActive()
+            val count = input.read(buffer)
+            if (count < 0) return
+            written += count
+            remaining -= count
+            if (written > limit || remaining < 0) throw IOException("备份或附件大小超出限制")
+            output?.write(buffer, 0, count)
+        }
     }
 }

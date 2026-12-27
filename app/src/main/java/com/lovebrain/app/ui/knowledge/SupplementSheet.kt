@@ -99,7 +99,7 @@ fun SupplementSheet(
     val isDirty = if (existing != null) {
         date.trim() != initialDate || kind != initialKind || text.trim() != initialText.trim()
     } else {
-        text.isNotBlank() || date.trim() != initialDate
+        text.isNotBlank() || date.trim() != initialDate || kind != initialKind
     }
 
     val requestClose: () -> Unit = {
@@ -268,6 +268,9 @@ fun SupplementSheet(
         )
     }
 
+    // 与 KnowledgeSheet 的 BackHandler 同源：抽屉退场动画期间确认层也不接返回键
+    val drawerActive = LocalKnowledgeDrawerMotion.current?.active != false
+
     if (confirmDelete && existing != null) {
         ConfirmLayer(
             title = "删除这条互动？",
@@ -276,6 +279,7 @@ fun SupplementSheet(
             confirmText = "确认删除",
             danger = true,
             confirmTag = KnowledgeTags.DELETE_CONFIRM,
+            enabled = drawerActive,
             onCancel = { confirmDelete = false },
             onConfirm = {
                 confirmDelete = false
@@ -292,6 +296,7 @@ fun SupplementSheet(
             confirmText = "放弃",
             danger = true,
             confirmTag = KnowledgeTags.DISCARD_CONFIRM,
+            enabled = drawerActive,
             onCancel = { confirmDiscard = false },
             onConfirm = {
                 confirmDiscard = false

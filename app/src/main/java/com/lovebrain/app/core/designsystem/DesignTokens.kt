@@ -164,7 +164,6 @@ object Spacing {
     val sm = 8.dp
     val md = 12.dp
     val lg = 16.dp
-    val xl = 24.dp
 }
 
 object AppDimens {
@@ -192,8 +191,6 @@ object ShellNavTokens {
     val BUTTON_RADIUS = 21.dp
     val BUTTON_CONTENT_GAP = 3.dp
     val ICON_SIZE = 20.dp
-    const val ICON_STROKE_DP = 1.5f
-    const val LABEL_FONT_SP = 10
     val INDICATOR_AREA_HEIGHT = 13.dp
     val INDICATOR_WIDTH = 84.dp
     val INDICATOR_THICKNESS = 3.dp
@@ -203,7 +200,6 @@ object ShellNavTokens {
 
 object LoveBrainText {
     val Title = TextStyle(fontSize = 18.sp, fontWeight = FontWeight.SemiBold, lineHeight = 24.sp)
-    val Subtitle = TextStyle(fontSize = 15.sp, fontWeight = FontWeight.Medium, lineHeight = 21.sp)
     val Body = TextStyle(fontSize = 14.sp, fontWeight = FontWeight.Normal, lineHeight = 20.sp)
     val Caption = TextStyle(fontSize = 12.sp, fontWeight = FontWeight.Normal, lineHeight = 16.sp)
     val Micro = TextStyle(fontSize = 10.sp, fontWeight = FontWeight.Medium, lineHeight = 14.sp)
@@ -216,49 +212,6 @@ object LoveBrainType {
 
     /** 等宽数字特性，避免金额与计数变化时左右抖动。 */
     const val TABULAR_NUMS = "tnum"
-
-    /** 封面主标题：29sp/Medium，字距 1sp。 */
-    val CoverTitle = TextStyle(
-        fontFamily = DisplaySerif,
-        fontSize = 29.sp,
-        fontWeight = FontWeight.Medium,
-        letterSpacing = 1.sp,
-        lineHeight = 39.sp
-    )
-
-    /** 知识库大标题与我的页大名。 */
-    val PageTitle = TextStyle(
-        fontFamily = DisplaySerif,
-        fontSize = 27.sp,
-        fontWeight = FontWeight.Medium,
-        letterSpacing = 1.8.sp,
-        lineHeight = 35.sp
-    )
-    val ProfileName = TextStyle(
-        fontFamily = DisplaySerif,
-        fontSize = 33.sp,
-        fontWeight = FontWeight.Medium,
-        letterSpacing = 1.9.sp,
-        lineHeight = 38.sp
-    )
-
-    /** 人物姓名（卡片叠印白名）。 */
-    val CardName = TextStyle(
-        fontFamily = DisplaySerif,
-        fontSize = 19.sp,
-        fontWeight = FontWeight.Medium,
-        letterSpacing = 1.sp,
-        lineHeight = 24.sp
-    )
-    val CardNameLarge = CardName.copy(fontSize = 28.sp, letterSpacing = 1.6.sp, lineHeight = 35.sp)
-
-    /** 英文眉标：10sp 衬线、宽字距。 */
-    val Eyebrow = TextStyle(
-        fontFamily = DisplaySerif,
-        fontSize = 10.sp,
-        letterSpacing = 2.4.sp,
-        lineHeight = 14.sp
-    )
 
     /** 统计数字：19sp 衬线 + tabular-nums。 */
     val Stat = TextStyle(
@@ -303,26 +256,12 @@ object LoveBrainShadows {
 /** 容器投影档位（Compose 无独立模糊半径，以 y 偏移作档位）。 */
 object LoveBrainElevation {
     val Nav = 3.dp
-    val Card = 3.dp
-    val FloatingButton = 5.dp
-    val FloatingPanel = 8.dp
-    /** 底部抽屉向上投影（elevation 取绝对值）。 */
-    val SheetUpward = 8.dp
-    val Modal = 10.dp
 }
 
 /** 玻璃拟态：白边与内高光。 */
 object LoveBrainGlass {
-    val BorderNav = Color.White.copy(alpha = 0.60f)
     val BorderGlass = Color.White.copy(alpha = 0.80f)
     val InnerHighlight = Color.White.copy(alpha = 0.87f)
-
-    /** 首页玻璃卡底色（非悬浮窗）。 */
-    fun homeGlass(palette: LoveBrainPalette): Color = palette.card.copy(alpha = 0.58f)
-
-    /** 悬浮窗底色（paper × 面板透明度，默认 0.96）。 */
-    fun floatingSurface(palette: LoveBrainPalette, opacity: Float = 0.96f): Color =
-        palette.paper.copy(alpha = opacity)
 }
 
 /** 悬浮窗语义色（与主题无关的固定字面量）。 */

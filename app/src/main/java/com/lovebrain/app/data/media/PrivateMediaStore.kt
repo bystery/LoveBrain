@@ -75,17 +75,6 @@ class PrivateMediaStore(
         }
     }
 
-    internal fun saveChatImageBytesWithCodec(
-        jpegOrPngBytes: ByteArray,
-        codec: ChatImageCodec = AndroidChatImageCodec
-    ): String {
-        if (jpegOrPngBytes.isEmpty()) throw MediaImportException("图片数据为空，无法保存。")
-        if (jpegOrPngBytes.size > CHAT_IMAGE_LIMIT) {
-            throw MediaImportException("图片超过 4MB 大小限制，无法保存。")
-        }
-        return writeCompressedChatImage(jpegOrPngBytes, codec)
-    }
-
     private fun writeCompressedChatImage(
         jpegOrPngBytes: ByteArray,
         codec: ChatImageCodec

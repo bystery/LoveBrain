@@ -419,24 +419,215 @@ class OverlayPanelWindowFlagsRollbackTest {
             bubbleView.visibility = View.VISIBLE
         }
 
-        // 面板已展开时球原本 GONE：截屏瞬隐后再 restoreAfterScreenshot 不得误亮悬浮球，但必须复位 alpha=1f
+        // 面板已展开时球原本 GONE：hideForScreenshot 不记瞬隐标记，随后 restoreAfterScreenshot 必须直接早退，
+        // 既不误亮悬浮球，也不触碰布局/alpha（面板态本就无瞬隐残留，球的复位由后续 makeVisible 负责）
         bubble.hideForPanel()
         assertFalse(bubble.isVisible)
+        val xBeforeRestore = params.x
+        val yBeforeRestore = params.y
+        clearMocks(host, bubbleView, answers = false, childMocks = false)
         bubble.hideForScreenshot()
         assertFalse(bubble.isHiddenForScreenshotState)
         assertEquals(0f, params.alpha, 0.0001f)
+        verify { bubbleView.visibility = View.GONE }
+        clearMocks(host, bubbleView, answers = false, childMocks = false)
         bubble.restoreAfterScreenshot()
+        assertFalse(bubble.isVisible)
+        verify(exactly = 0) { host.updateLayout(bubbleView, params, tag = any()) }
+        assertEquals("未瞬隐早退不得重算坐标", xBeforeRestore, params.x)
+        assertEquals("未瞬隐早退不得重算坐标", yBeforeRestore, params.y)
+
+        // 球已可见时调用 restoreAfterScreenshot(restoreVisible = false) 同样直接早退，保持可见态，不闪烁隐藏
+        bubble.makeVisible()
+        assertTrue(bubble.isVisible)
+        assertEquals(1f, params.alpha, 0.0001f)
+        assertEquals(0, params.windowAnimations)
+        clearMocks(host, bubbleView, answers = false, childMocks = false)
+        bubble.restoreAfterScreenshot(restoreVisible = false)
+        assertTrue(bubble.isVisible)
+        verify(exactly = 0) { host.updateLayout(bubbleView, params, tag = any()) }
+        assertEquals(View.VISIBLE, bubbleView.visibility)
+    }
+
+    @Test
+    fun `bubble restoreAfterScreenshot never lifts a bubble that was never hidden for screenshot`() {
+        val host = mockk<OverlayWindowHost>(relaxed = true)
+        val bubbleView = mockk<ComposeView>(relaxed = true)
+        val params = WindowManager.LayoutParams().apply {
+            width = 168
+            height = 168
+            flags = bubbleWindowFlags()
+        }
+
+        every { host.screenWidth() } returns 1080
+        every { host.screenHeight() } returns 2400
+        every { host.dp(any()) } answers { firstArg<Int>() * 3 }
+        every { host.overlayParams(any(), any(), any()) } returns params
+        every { host.newComposeView() } returns bubbleView
+        every { bubbleView.layoutParams } returns params
+        every { host.attach(bubbleView, params, "bubble") } returns OverlayAttach.ATTACHED
+        every { host.updateLayout(bubbleView, params, tag = any()) } returns true
+
+        val bubble = OverlayBubbleWindow(
+            host = host,
+            onTogglePanel = {},
+            isPanelShowing = { false },
+            onUserInteraction = {}
+        )
+        assertEquals(OverlayAttach.ATTACHED, bubble.attach())
+
+        // 球停在屏幕顶部 y=10px（高于 48dp=144px 安全区下限），从未被截屏瞬隐
+        params.y = 10
+        assertFalse(bubble.isHiddenForScreenshotState)
+        clearMocks(host, bubbleView, answers = false, childMocks = false)
+
+        // 默认参数与显式 restoreVisible = true 两条入口都必须早退：不重算坐标、不 updateLayout、不改 alpha
+        bubble.restoreAfterScreenshot()
+        bubble.restoreAfterScreenshot(restoreVisible = true)
+        assertEquals("未瞬隐时 y 不得被 bubbleCorrectedOrigin 抬到 48dp", 10, params.y)
+        verify(exactly = 0) { host.updateLayout(bubbleView, params, tag = any()) }
+        assertTrue(bubble.isVisible)
+    }
+
+    @Test
+    fun `bubble restoreAfterScreenshot with restoreVisible false on hidden bubble resets alpha without revealing`() {
+        val host = mockk<OverlayWindowHost>(relaxed = true)
+        val bubbleView = mockk<ComposeView>(relaxed = true)
+        val params = WindowManager.LayoutParams().apply {
+            width = 168
+            height = 168
+            flags = bubbleWindowFlags()
+        }
+
+        every { host.screenWidth() } returns 1080
+        every { host.screenHeight() } returns 2400
+        every { host.dp(any()) } answers { firstArg<Int>() * 3 }
+        every { host.overlayParams(any(), any(), any()) } returns params
+        every { host.newComposeView() } returns bubbleView
+        every { bubbleView.layoutParams } returns params
+        every { host.attach(bubbleView, params, "bubble") } returns OverlayAttach.ATTACHED
+        every { host.updateLayout(bubbleView, params, tag = any()) } returns true
+
+        val bubble = OverlayBubbleWindow(
+            host = host,
+            onTogglePanel = {},
+            isPanelShowing = { false },
+            onUserInteraction = {}
+        )
+        assertEquals(OverlayAttach.ATTACHED, bubble.attach())
+        bubble.hideForScreenshot()
+        assertTrue(bubble.isHiddenForScreenshotState)
+        assertEquals(0f, params.alpha, 0.0001f)
+
+        // 瞬隐态下 restoreVisible = false（服务 STOPPED / TEMP_HIDDEN 路径）：必须复位 alpha=1f 但不亮球
+        clearMocks(host, bubbleView, answers = false, childMocks = false)
+        bubble.restoreAfterScreenshot(restoreVisible = false)
+        assertFalse(bubble.isHiddenForScreenshotState)
         assertFalse(bubble.isVisible)
         assertEquals(1f, params.alpha, 0.0001f)
         assertEquals(0, params.windowAnimations)
-        verify { bubbleView.visibility = View.GONE }
+        verify(exactly = 1) { host.updateLayout(bubbleView, params, tag = any()) }
+        verify(exactly = 0) { bubbleView.visibility = View.VISIBLE }
+    }
 
-        // 球已可见时调用 restoreAfterScreenshot(restoreVisible = false) 保持可见态，不闪烁隐藏
-        bubble.makeVisible()
-        assertTrue(bubble.isVisible)
-        bubble.restoreAfterScreenshot(restoreVisible = false)
-        assertTrue(bubble.isVisible)
-        assertEquals(View.VISIBLE, bubbleView.visibility)
+    @Test
+    fun `bubble refreshDisplaySettings rolls back params and sizeDp when updateLayout fails`() {
+        val host = mockk<OverlayWindowHost>(relaxed = true)
+        val bubbleView = mockk<ComposeView>(relaxed = true)
+        val params = WindowManager.LayoutParams().apply {
+            width = 168
+            height = 168
+            flags = bubbleWindowFlags()
+        }
+        var sizeDp = 56
+
+        every { host.screenWidth() } returns 1080
+        every { host.screenHeight() } returns 2400
+        every { host.dp(any()) } answers { firstArg<Int>() * 3 }
+        every { host.overlayParams(any(), any(), any()) } returns params
+        every { host.newComposeView() } returns bubbleView
+        every { bubbleView.layoutParams } returns params
+        every { host.attach(bubbleView, params, "bubble") } returns OverlayAttach.ATTACHED
+        every { host.updateLayout(bubbleView, params, tag = any()) } returns true
+
+        val bubble = OverlayBubbleWindow(
+            host = host,
+            onTogglePanel = {},
+            isPanelShowing = { false },
+            onUserInteraction = {},
+            bubbleSizeDp = { sizeDp }
+        )
+        assertEquals(OverlayAttach.ATTACHED, bubble.attach())
+        assertEquals(168, params.width)
+        assertEquals(168, params.height)
+
+        // 球停在右下角，换大档后按新球径 clamp 会同时改动 x/y；updateLayout 失败必须全部回滚
+        params.x = 1080 - 168
+        params.y = 2400 - 168
+        sizeDp = 64
+        val snapX = params.x
+        val snapY = params.y
+        every { host.updateLayout(bubbleView, params, tag = any()) } returns false
+
+        assertFalse("updateLayout 失败时 refreshDisplaySettings 必须返回 false", bubble.refreshDisplaySettings())
+        assertEquals("width 必须回滚", 168, params.width)
+        assertEquals("height 必须回滚", 168, params.height)
+        assertEquals("x 必须回滚", snapX, params.x)
+        assertEquals("y 必须回滚", snapY, params.y)
+
+        // bubbleUi.sizeDp 回滚后，下一次按同一档位换档仍会被视为真实变更并重新提交
+        every { host.updateLayout(bubbleView, params, tag = any()) } returns true
+        assertTrue(bubble.refreshDisplaySettings())
+        assertEquals(192, params.width)
+        assertEquals(192, params.height)
+        assertEquals(1080 - 192, params.x)
+        assertEquals(2400 - 192, params.y)
+    }
+
+    @Test
+    fun `bubble refreshDisplaySettings applies new size and clamps position when updateLayout succeeds`() {
+        val host = mockk<OverlayWindowHost>(relaxed = true)
+        val bubbleView = mockk<ComposeView>(relaxed = true)
+        val params = WindowManager.LayoutParams().apply {
+            width = 168
+            height = 168
+            flags = bubbleWindowFlags()
+        }
+        var sizeDp = 56
+
+        every { host.screenWidth() } returns 1080
+        every { host.screenHeight() } returns 2400
+        every { host.dp(any()) } answers { firstArg<Int>() * 3 }
+        every { host.overlayParams(any(), any(), any()) } returns params
+        every { host.newComposeView() } returns bubbleView
+        every { bubbleView.layoutParams } returns params
+        every { host.attach(bubbleView, params, "bubble") } returns OverlayAttach.ATTACHED
+        every { host.updateLayout(bubbleView, params, tag = any()) } returns true
+
+        val bubble = OverlayBubbleWindow(
+            host = host,
+            onTogglePanel = {},
+            isPanelShowing = { false },
+            onUserInteraction = {},
+            bubbleSizeDp = { sizeDp }
+        )
+        assertEquals(OverlayAttach.ATTACHED, bubble.attach())
+
+        // 档位未变：不得触碰布局
+        params.x = 900
+        params.y = 2300
+        clearMocks(host, bubbleView, answers = false, childMocks = false)
+        assertTrue(bubble.refreshDisplaySettings())
+        verify(exactly = 0) { host.updateLayout(bubbleView, params, tag = any()) }
+        assertEquals(168, params.width)
+
+        // 档位变大：窗口宽高同步为新球径，越界位置按新球径 clamp
+        sizeDp = 64
+        assertTrue(bubble.refreshDisplaySettings())
+        assertEquals(192, params.width)
+        assertEquals(192, params.height)
+        assertEquals(1080 - 192, params.x)
+        assertEquals(2400 - 192, params.y)
     }
 
     @Test

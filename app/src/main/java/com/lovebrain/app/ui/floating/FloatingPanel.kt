@@ -258,7 +258,8 @@ fun FloatingPanelRoot(
             }
             if (!shouldDispatch) return@FloatingPanel
             when (intent) {
-                is FloatingIntent.UpdatePersistentIntentionDraft -> Unit
+                is FloatingIntent.UpdatePersistentIntentionDraft,
+                FloatingIntent.AutoSavePersistentIntention -> Unit
                 FloatingIntent.ConfirmAdvisorNote, FloatingIntent.ClearAdvisorNote,
                 FloatingIntent.GenerateReply, FloatingIntent.RegenerateReply,
                 FloatingIntent.GenerateShare, FloatingIntent.StopGeneration,
@@ -681,7 +682,12 @@ internal fun resolveErrorRetryIntent(state: FloatingUiState): FloatingIntent? {
                 else -> null
             }
         }
-        PanelScreen.INITIAL -> if (state.sharePhase == SharePhase.RESULTS) FloatingIntent.GenerateShare else null
+        PanelScreen.INITIAL ->
+            if (state.sharePhase == SharePhase.RESULTS || state.sharePhase == SharePhase.TAGS) {
+                FloatingIntent.GenerateShare
+            } else {
+                null
+            }
         PanelScreen.MESSAGES -> if (state.round.roundMessages.isNotEmpty()) FloatingIntent.GenerateReply else null
         PanelScreen.SETTINGS -> null
     }

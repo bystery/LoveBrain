@@ -577,7 +577,7 @@ class FloatingWindowViewModelPhase2Test {
             h.vm.dispatch(FloatingIntent.UpdateAdvisorNoteDraft("只针对这一句补充"))
             h.vm.dispatch(FloatingIntent.UpdateInputDraft("还没发送的半句话"))
 
-            // 相册上传：图进同一轮（RoundContext 不变、消息追加），草稿与编辑态必须原样保留，输入框照旧清空
+            // 相册上传：图进同一轮（RoundContext 不变、消息追加），草稿与编辑态必须原样保留，编辑态下不可见的半句话也保留
             assertTrue(uploadImage(h, "lb_chat_upload.jpg"))
             assertEquals(
                 "带图消息必须落进原轮次",
@@ -587,19 +587,29 @@ class FloatingWindowViewModelPhase2Test {
             assertEquals(2, h.vm.uiState.value.round.roundMessages.size)
             assertEquals("上传图片不得清空未确认的补充草稿", "只针对这一句补充", h.vm.uiState.value.advisorNoteDraft)
             assertTrue("上传图片不得退出补充编辑态", h.vm.uiState.value.editingAdvisorNote)
-            assertEquals("", h.vm.uiState.value.inputDraft)
+            assertEquals("补充编辑态下带图入列不得丢弃切换前打的半句话", "还没发送的半句话", h.vm.uiState.value.inputDraft)
 
             // 截屏：同轮再进一张图，草稿依旧保留
             assertTrue(screenshot(h, "lb_chat_shot.jpg"))
             assertEquals("只针对这一句补充", h.vm.uiState.value.advisorNoteDraft)
             assertTrue(h.vm.uiState.value.editingAdvisorNote)
             assertEquals(3, h.vm.uiState.value.round.roundMessages.size)
+            assertEquals("还没发送的半句话", h.vm.uiState.value.inputDraft)
+
+            // 对照：不在补充编辑态时带图入列，inputDraft 照旧清空
+            h.vm.dispatch(FloatingIntent.SetEditingAdvisorNote(false))
+            assertTrue(uploadImage(h, "lb_chat_upload2.jpg"))
+            assertFalse(h.vm.uiState.value.editingAdvisorNote)
+            assertEquals("非编辑态带图入列仍清空输入框", "", h.vm.uiState.value.inputDraft)
 
             // 对照：纯手打文字仍照旧清空草稿并退出编辑
+            h.vm.dispatch(FloatingIntent.SetEditingAdvisorNote(true))
+            h.vm.dispatch(FloatingIntent.UpdateAdvisorNoteDraft("再补充一句"))
             h.vm.dispatch(FloatingIntent.UpdateInputDraft("再聊一句"))
             h.vm.dispatch(FloatingIntent.AddManualMessage(MessageRole.OTHER))
             assertEquals("手打文字必须照旧清空草稿", "", h.vm.uiState.value.advisorNoteDraft)
             assertFalse(h.vm.uiState.value.editingAdvisorNote)
+            assertEquals("手打消息追加后输入框照旧清空", "", h.vm.uiState.value.inputDraft)
         } finally {
             h.close()
         }

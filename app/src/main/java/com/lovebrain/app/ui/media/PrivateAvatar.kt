@@ -46,15 +46,6 @@ internal object PrivateAvatarCache {
         lru.put(cacheKey(key, maxEdge), bitmap)
     }
 
-    /** 清除指定头像键的全部尺寸缓存（或传入 null 清除全部），应对同一 key 被覆盖更新的场景。 */
-    fun evict(key: String? = null) {
-        if (key == null) {
-            lru.clear()
-            return
-        }
-        lru.removeMatching { it.endsWith(":$key") }
-    }
-
     internal fun clear() {
         lru.clear()
     }

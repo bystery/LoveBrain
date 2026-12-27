@@ -86,6 +86,10 @@ class HomeViewModel(
      */
     private val verifications = mutableMapOf<ModelId, PendingVerification>()
     private var verificationSeq = 0L
+    /**
+     * 本次 Checking 被用户取消：收集器按掉这次在途启动冒出的窗口。只活到服务回到 STOPPED 为止，
+     * 之后从任何入口（悬浮球、通知等）再起来的窗口照常放行，不是常驻拦截。
+     */
     private var assistantStartRevoked = false
     private var personNavigationRequestId = 0L
 
@@ -164,7 +168,12 @@ class HomeViewModel(
         viewModelScope.launch {
             assistantService.windowState.collect { winState ->
                 if (assistantStartRevoked) {
-                    if (winState != AssistantWindowState.STOPPED) assistantService.stop()
+                    if (winState == AssistantWindowState.STOPPED) {
+                        // 这轮取消的终态：被取消的那次启动已彻底落幕，解除拦截
+                        assistantStartRevoked = false
+                    } else {
+                        assistantService.stop()
+                    }
                     return@collect
                 }
                 _uiState.update { state ->
@@ -556,7 +565,11 @@ class HomeViewModel(
         viewModelScope.launch {
             val result = providers.save(editing.draft, editing.apiKeyDraft.takeIf { it.isNotBlank() })
             when (result) {
-                CommitResult.Success -> closeProviderEditor()
+                CommitResult.Success -> {
+                    // 与失败分支同口径：保存期间用户已关掉或换成了别的表单，这次落盘完成不得动它
+                    val openId = (_uiState.value.providerEditor as? ProviderEditorState.Editing)?.draft?.id
+                    if (openId == editing.draft.id) closeProviderEditor()
+                }
                 is CommitResult.Failure -> _uiState.update { state ->
                     // 保存期间用户已关掉或换掉了这张表单：失败原因不得把一张不存在的表单重新撑开
                     val open = state.providerEditor as? ProviderEditorState.Editing

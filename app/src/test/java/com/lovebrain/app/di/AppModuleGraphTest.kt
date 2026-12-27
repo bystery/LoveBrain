@@ -5,6 +5,7 @@ import android.content.SharedPreferences
 import com.lovebrain.app.LoveBrainApp
 import com.lovebrain.app.data.DeepSeekRepository
 import com.lovebrain.app.data.LegacyV142Migrator
+import com.lovebrain.app.data.RoomKnowledgeRepository
 import com.lovebrain.app.data.SecurePrefs
 import com.lovebrain.app.domain.ForegroundOperationCoordinator
 import com.lovebrain.app.domain.port.AiGateway
@@ -107,7 +108,7 @@ class AppModuleGraphTest {
     fun `every singleton and port alias in v15 production graph resolves cleanly`() {
         assertSame(resolve<SecurePrefs>(), resolve<SettingsStorePort>())
         assertSame(resolve<DeepSeekRepository>(), resolve<AiGateway>())
-        assertSame(resolve<KnowledgeRepository>(), resolve<KnowledgeRepository>())
+        assertSame(resolve<RoomKnowledgeRepository>(), resolve<KnowledgeRepository>())
         resolve<ProfileRepository>()
         resolve<UsageRepository>()
         resolve<ThemeRepository>()

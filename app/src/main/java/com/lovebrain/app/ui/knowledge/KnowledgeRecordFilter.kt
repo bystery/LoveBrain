@@ -9,42 +9,15 @@ import java.time.ZoneId
 import java.time.format.DateTimeFormatter
 
 /**
- * 纪事 Tab 的聊天过滤：先按天筛，再在组内按关键词筛（同步匹配正文与截图摘要），空组丢弃。
- *
- * 纯函数，保证「搜索 + 按天筛选」的准确性可以被直接断言。
- *
- * @param query 关键词，大小写不敏感；空白表示不过滤
- * @param dayKey 选中的日期；null 表示全部日期
+ * 纪事 Tab 聊天记录的纯函数：时间格式化、归属判定，以及与补充互动融合后的时间线过滤。
+ * 这些规则是数据正确性的核心，逐条钉住。
  */
-fun filterChats(groups: List<ChatGroup>, query: String, dayKey: String?): List<ChatGroup> {
-    val needle = query.trim().lowercase()
-    return groups
-        .filter { dayKey == null || it.dayKey == dayKey }
-        .mapNotNull { group ->
-            val kept = group.messages.filter { needle.isEmpty() || it.matchesChatQuery(needle) }
-            if (kept.isEmpty()) null else group.copy(messages = kept)
-        }
-}
-
-/** 过滤后剩余的消息条数（页面底部的「N 条消息」）。 */
-fun countMessages(groups: List<ChatGroup>): Int = groups.sumOf { it.messages.size }
-
-/** 聊天里可选的日期，按天Key降序（最近的在前）。 */
-fun chatDayOptions(groups: List<ChatGroup>): List<String> = groups.map { it.dayKey }.distinct().sortedDescending()
 
 /** 聊天时间 `HH:mm`：从 epoch 毫秒换算，时区跟随设备（与仓库其余处同用 java.time）。 */
 fun formatChatTime(epochMillis: Long): String =
     DateTimeFormatter.ofPattern("HH:mm")
         .withZone(ZoneId.systemDefault())
         .format(Instant.ofEpochMilli(epochMillis))
-
-/** 补充互动按日期倒序（最新在前），同日按创建时间倒序，再按 id 倒序。 */
-fun sortedSupplements(items: List<SupplementItem>): List<SupplementItem> =
-    items.sortedWith(
-        compareByDescending<SupplementItem> { it.date }
-            .thenByDescending { it.createdAtMillis }
-            .thenByDescending { it.id }
-    )
 
 /** 消息是否由「我」发出（右气泡）。 */
 fun ChatRecord.isMine(): Boolean = role == MessageRole.SELF
@@ -179,7 +152,3 @@ fun filterTimeline(
 
 /** 过滤后时间线的总条目数（聊天气泡 + 补充互动小字条）。 */
 fun countTimelineEntries(days: List<TimelineDay>): Int = days.sumOf { it.entries.size }
-
-/** 时间线里可选的日期（聊天与补充互动的并集），按天Key降序（最近的在前）。 */
-fun timelineDayOptions(chats: List<ChatGroup>, supplements: List<SupplementItem>): List<String> =
-    mergeTimelineDays(chats, supplements).map { it.dayKey }

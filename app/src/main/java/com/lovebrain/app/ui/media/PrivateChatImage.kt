@@ -198,9 +198,6 @@ internal class ChatImageLruCache<V : Any>(
         totalKib = 0
     }
 
-    @Synchronized
-    fun sizeKib(): Int = totalKib
-
     private fun evict() {
         val iterator = entries.entries.iterator()
         while (totalKib > maxKib && iterator.hasNext()) {
@@ -244,14 +241,6 @@ internal object PrivateChatImageCache {
     internal fun putProbedSize(mediaKey: String, size: ProbedImageSize) {
         synchronized(probedSizes) {
             probedSizes[mediaKey] = size
-        }
-    }
-
-    fun evict(mediaKey: String) {
-        lru.remove(cacheKey(mediaKey, THUMBNAIL_MAX_EDGE))
-        lru.remove(cacheKey(mediaKey, LIGHTBOX_MAX_EDGE))
-        synchronized(probedSizes) {
-            probedSizes.remove(mediaKey)
         }
     }
 

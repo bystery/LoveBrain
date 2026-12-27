@@ -11,6 +11,7 @@ import com.lovebrain.app.model.CapturedMessage
 import com.lovebrain.app.model.GenerationId
 import com.lovebrain.app.model.MessageRole
 import com.lovebrain.app.model.PersonId
+import com.lovebrain.app.model.ReplyFailureKind
 import com.lovebrain.app.model.ReplyCandidate
 import com.lovebrain.app.model.RoundContext
 import com.lovebrain.app.model.RoundId
@@ -95,6 +96,16 @@ class FloatingPanelLayoutTest {
 
         val initialWithShareResults = streamingResults.copy(screen = PanelScreen.INITIAL)
         assertEquals(FloatingIntent.GenerateShare, resolveErrorRetryIntent(initialWithShareResults))
+
+        // 分享生成失败后 sharePhase 回退到 TAGS 并挂上错误条：INITIAL 屏必须给出「重试」
+        val initialWithShareTags = initialWithShareResults.copy(
+            sharePhase = SharePhase.TAGS,
+            round = RoundState.Empty,
+            lastError = "生成失败",
+            lastErrorKind = ReplyFailureKind.Network
+        )
+        assertEquals(FloatingIntent.GenerateShare, resolveErrorRetryIntent(initialWithShareTags))
+        assertNull("INITIAL 屏分享未开始时没有可重试的动作", resolveErrorRetryIntent(initialWithShareResults.copy(sharePhase = SharePhase.IDLE)))
 
         val messagesWithRound = streamingResults.copy(screen = PanelScreen.MESSAGES, round = editingRound)
         assertEquals(FloatingIntent.GenerateReply, resolveErrorRetryIntent(messagesWithRound))

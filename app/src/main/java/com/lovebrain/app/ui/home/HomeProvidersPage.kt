@@ -135,7 +135,12 @@ private fun ProviderListContent(state: HomeUiState, onIntent: (HomeIntent) -> Un
         } else {
             // 卡片间距由卡自身底边距承担
             visible.forEach { provider ->
-                ProviderCard(provider = provider, isCurrent = provider.id == state.providers.activeId, onIntent = onIntent)
+                ProviderCard(
+                    provider = provider,
+                    isCurrent = provider.id == state.providers.activeId,
+                    checking = provider.activeModelId in state.verifyingModelIds,
+                    onIntent = onIntent
+                )
             }
         }
     }
@@ -167,9 +172,12 @@ private fun ProviderEmptyState() {
     }
 }
 
-/** 供应商卡：图标底座 + 名称/当前模型 + 状态标签，下接操作行。 */
+/**
+ * 供应商卡：图标底座 + 名称/当前模型 + 状态标签，下接操作行。
+ * @param checking 这家当前模型的「测试连接」在途中：按钮禁用并在旁给出状态。
+ */
 @Composable
-private fun ProviderCard(provider: ProviderConfig, isCurrent: Boolean, onIntent: (HomeIntent) -> Unit) {
+private fun ProviderCard(provider: ProviderConfig, isCurrent: Boolean, checking: Boolean, onIntent: (HomeIntent) -> Unit) {
     val palette = LoveBrainTheme.colors
     val haptics = LocalHapticFeedback.current
     val shape = RoundedCornerShape(Spec.CARD_INNER_RADIUS)
@@ -222,9 +230,19 @@ private fun ProviderCard(provider: ProviderConfig, isCurrent: Boolean, onIntent:
                 SecondaryButton(
                     text = stringResource(R.string.home7_provider_test),
                     onClick = { onIntent(HomeIntent.VerifyProviderModel(provider.id, provider.activeModelId)) },
+                    enabled = !checking,
                     icon = LbIcons.Refresh,
                     small = true
                 )
+                // 检测中在按钮旁给出状态，按钮禁用本身不足以说明原因（与表单内测连同一口径）
+                if (checking) {
+                    Text(
+                        stringResource(R.string.home7_status_checking),
+                        style = HomeText.Small,
+                        color = Spec.subText(palette),
+                        modifier = Modifier.testTag(HomeTags.VERIFY_LOADING)
+                    )
+                }
             } else {
                 PrimaryButton(
                     text = stringResource(R.string.home7_provider_set_current),

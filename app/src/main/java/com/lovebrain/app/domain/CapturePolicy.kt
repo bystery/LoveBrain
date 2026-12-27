@@ -7,10 +7,11 @@ package com.lovebrain.app.domain
  * 1. 前台包名为空 → 拒绝（`no_source_package`）。
  * 2. 自己的进程 → 拒绝（`own_process`）。
  * 3. 系统级窗口（通知栏/锁屏/系统弹窗）或系统组件包（systemui / android / settings / keyguard / intentresolver）→ 拒绝（`system_window`）。
- * 4. 密码输入节点 → 拒绝（`password_field`）。
- * 5. 验证码输入节点 → 拒绝（`verification_code_field`）。
- * 6. 敏感 App（银行/支付/密码器/验证器/医疗/企业身份）→ 拒绝（`sensitive_app`）。
- * 7. 其余普通聊天应用 → 放行（`Allow`）。
+ * 4. 凭据节点扫描触顶未走完 → 拒绝（`credential_scan_incomplete`）：未能证明页面无凭据节点，绝不放行。
+ * 5. 密码输入节点 → 拒绝（`password_field`）。
+ * 6. 验证码输入节点 → 拒绝（`verification_code_field`）。
+ * 7. 敏感 App（银行/支付/密码器/验证器/医疗/企业身份）→ 拒绝（`sensitive_app`）。
+ * 8. 其余普通聊天应用 → 放行（`Allow`）。
  *
  * 纯 Kotlin 实现，零 Android 依赖，便于完整矩阵单元测试。
  */
@@ -30,6 +31,8 @@ object CapturePolicy {
     const val REASON_SYSTEM_WINDOW = "system_window"
     const val REASON_PASSWORD_FIELD = "password_field"
     const val REASON_VERIFICATION_CODE_FIELD = "verification_code_field"
+    /** 凭据节点扫描触顶未走完：无法证明页面不含凭据节点，fail-closed 拒绝 */
+    const val REASON_CREDENTIAL_SCAN_INCOMPLETE = "credential_scan_incomplete"
     const val REASON_SENSITIVE_APP = "sensitive_app"
     const val REASON_SERVICE_NOT_RUNNING = "service_not_running"
     const val REASON_SWITCH_OFF = "switch_off"
@@ -55,7 +58,9 @@ object CapturePolicy {
         val ownPackage: String,
         val windowIsSystemLevel: Boolean = false,
         val hasPasswordNode: Boolean = false,
-        val hasVerificationCodeNode: Boolean = false
+        val hasVerificationCodeNode: Boolean = false,
+        /** 凭据节点扫描触顶未走完（仍有未访问节点）：页面凭据状态未知，等价于「无法证明安全」 */
+        val credentialScanIncomplete: Boolean = false
     )
 
     /**
@@ -101,6 +106,7 @@ object CapturePolicy {
         if (pkg.isEmpty()) return Decision.Deny(REASON_NO_SOURCE_PACKAGE)
         if (pkg == obs.ownPackage) return Decision.Deny(REASON_OWN_PROCESS)
         if (obs.windowIsSystemLevel || isSystemPackage(pkg)) return Decision.Deny(REASON_SYSTEM_WINDOW)
+        if (obs.credentialScanIncomplete) return Decision.Deny(REASON_CREDENTIAL_SCAN_INCOMPLETE)
         if (obs.hasPasswordNode) return Decision.Deny(REASON_PASSWORD_FIELD)
         if (obs.hasVerificationCodeNode) return Decision.Deny(REASON_VERIFICATION_CODE_FIELD)
         if (isSecondRejectApp(pkg)) return Decision.Deny(REASON_SENSITIVE_APP)
@@ -108,16 +114,11 @@ object CapturePolicy {
         return Decision.Allow
     }
 
-    /** 系统级包名判定（含裸 `android` 与系统设置/锁屏/状态栏/分享选择器）。 */
+    /** 系统级包名判定（含裸 `android` 与系统设置/锁屏/状态栏/分享选择器，含其子包）。 */
     fun isSystemPackage(pkg: String): Boolean {
         val lower = pkg.trim().lowercase()
         if (lower.isEmpty()) return false
-        return lower == "android" ||
-            lower == "com.android.systemui" ||
-            lower == "com.android.keyguard" ||
-            lower == "com.android.intentresolver" ||
-            lower == "com.android.settings" ||
-            lower.startsWith("com.android.settings.")
+        return lower == "android" || SYSTEM_EXACT_PREFIXES.any { lower == it || lower.startsWith("$it.") }
     }
 
     /** 敏感 App / 系统组件判定：仅按包名分段前缀匹配（及微信/支付宝明确多段支付包名），绝不误杀普通聊天包名。 */
@@ -194,6 +195,7 @@ object CapturePolicy {
         REASON_NO_SOURCE_PACKAGE -> "未识别到当前前台应用，请切回聊天页面后重试"
         REASON_SYSTEM_WINDOW -> "当前为系统界面，暂不支持截屏采集"
         REASON_PASSWORD_FIELD, REASON_VERIFICATION_CODE_FIELD -> "当前页面包含密码或验证码输入，已跳过截屏"
+        REASON_CREDENTIAL_SCAN_INCOMPLETE -> "当前页面内容过多，无法确认是否包含密码输入，已跳过截屏"
         REASON_SENSITIVE_APP -> "当前为敏感应用，暂不支持截屏采集"
         else -> "截屏失败，请稍后重试"
     }

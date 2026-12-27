@@ -1,5 +1,6 @@
 package com.lovebrain.app.domain.backup
 
+import com.lovebrain.app.data.media.stageArchiveMedia
 import com.lovebrain.app.domain.port.PrivateMediaFormat
 import com.lovebrain.app.domain.port.PrivateMediaKey
 import com.lovebrain.app.model.ChatRecord
@@ -330,7 +331,7 @@ class PortableBackupMediaTest {
                 "media/lb_chat_screen.png" to byteArrayOf(0x89.toByte(), 0x50, 0x4E, 0x47)
             )
         )
-        val extracted = extractZipMedia(validZip, expected)
+        val extracted = stageZipMedia(validZip, expected)
         assertEquals(setOf("lb_chat_shared.jpg", "lb_chat_screen.png"), extracted.keys)
         assertTrue(extracted.getValue("lb_chat_shared.jpg").contentEquals(byteArrayOf(0xFF.toByte(), 0xD8.toByte(), 0x01)))
 
@@ -343,7 +344,7 @@ class PortableBackupMediaTest {
             )
         )
         assertThrows(IOException::class.java) {
-            extractZipMedia(oversizeZip, expected)
+            stageZipMedia(oversizeZip, expected)
         }
 
         // 未在 manifest 中声明的多余 media 条目必须被拒绝
@@ -356,7 +357,7 @@ class PortableBackupMediaTest {
             )
         )
         assertThrows(IOException::class.java) {
-            extractZipMedia(unknownEntryZip, expected)
+            stageZipMedia(unknownEntryZip, expected)
         }
 
         // 重复条目 ZIP（用名称不同的辅助条目改写 local header 名称制造真实畸形包）必须被拒绝
@@ -370,10 +371,51 @@ class PortableBackupMediaTest {
             renamedEntryName = "media/lb_chat_shared.jpg"
         )
         val duplicateErr = assertThrows(IOException::class.java) {
-            extractZipMedia(duplicateEntryZip, expected)
+            stageZipMedia(duplicateEntryZip, expected)
         }
         assertTrue(duplicateErr.message!!.contains("重复"))
     }
+
+    @Test
+    fun `ZIP media extraction skips declared legacy audio without staging it and rejects undeclared audio`() {
+        val original = sampleV3Envelope(personAvatar = null, selfAvatar = null, chats = emptyList())
+        val zipBytes = buildZipBytes(
+            manifestJson = archiveJson.encodeToString(original),
+            extraEntries = listOf("media/lb_audio_1.m4a" to ByteArray(100) { it.toByte() })
+        )
+        // 旧版 v2 备份里的语音附件：清单已剥离，导入时只消费字节、不落盘
+        val extracted = stageZipMedia(zipBytes, expected = emptySet(), legacyAudioKeys = setOf("lb_audio_1.m4a"))
+        assertTrue(extracted.isEmpty())
+
+        // 不在 legacyAudioKeys 也不在 expected 里的音频条目同样是未知附件
+        val err = assertThrows(IOException::class.java) {
+            stageZipMedia(zipBytes, expected = emptySet(), legacyAudioKeys = emptySet())
+        }
+        assertTrue(err.message!!.contains("未知或重复"))
+    }
+
+    @Test
+    fun `ZIP media extraction enforces the whole-archive byte budget across entries`() {
+        val original = sampleV3Envelope(personAvatar = null, selfAvatar = null)
+        val expected = original.archiveAttachmentKeys()
+        // 两个条目各自都远低于 CHAT_IMAGE_LIMIT，但总和超出整包预算：必须被拒绝
+        val zipBytes = buildZipBytes(
+            manifestJson = archiveJson.encodeToString(original),
+            extraEntries = listOf(
+                "media/lb_chat_shared.jpg" to ByteArray(3000),
+                "media/lb_chat_screen.png" to ByteArray(3000)
+            )
+        )
+        assertThrows(IOException::class.java) {
+            stageZipMedia(zipBytes, expected, remainingBytes = 5000L)
+        }
+        // 预算刚好够时放行，证明上一条拒绝确实来自整包预算而不是别的检查
+        val ok = stageZipMedia(zipBytes, expected, remainingBytes = 6000L + manifestBytes(zipBytes))
+        assertEquals(setOf("lb_chat_shared.jpg", "lb_chat_screen.png"), ok.keys)
+    }
+
+    private fun manifestBytes(zipBytes: ByteArray): Int =
+        readZipManifest(zipBytes).toByteArray(Charsets.UTF_8).size
 
     @Test
     fun `post-preview mutation on ChatRecord mediaKey or mediaSummary breaks verifiedAgainst equality`() {
@@ -588,34 +630,35 @@ class PortableBackupMediaTest {
         }
     }
 
-    private fun extractZipMedia(zipBytes: ByteArray, expectedKeys: Set<String>): Map<String, ByteArray> {
-        val result = linkedMapOf<String, ByteArray>()
+    /** 跳过 manifest.json 后调真实的 [stageArchiveMedia]；落盘动作替换为内存收集。返回 原key → 落盘字节。 */
+    private fun stageZipMedia(
+        zipBytes: ByteArray,
+        expected: Set<String>,
+        legacyAudioKeys: Set<String> = emptySet(),
+        remainingBytes: Long = IMPORT_MAX_BYTES
+    ): Map<String, ByteArray> {
+        val persisted = linkedMapOf<String, ByteArray>()
+        val staged = linkedMapOf<String, String>()
         ZipInputStream(ByteArrayInputStream(zipBytes)).use { zip ->
             val first = zip.nextEntry ?: throw IOException("备份缺少人物清单")
-            if (first.isDirectory || first.name != "manifest.json") throw IOException("备份的第一项必须是人物清单")
+            assertEquals("manifest.json", first.name)
+            val manifestBytes = zip.readBytes().size
             zip.closeEntry()
-            val seen = mutableSetOf<String>()
-            while (true) {
-                val entry = zip.nextEntry ?: break
-                val key = entry.name.removePrefix("media/")
-                if (entry.isDirectory || entry.name != "media/$key" || key !in expectedKeys || !seen.add(key)) {
-                    throw IOException("备份包含未知或重复附件")
+            zip.stageArchiveMedia(
+                expected = expected,
+                legacyAudioKeys = legacyAudioKeys,
+                remainingBytes = remainingBytes - manifestBytes,
+                staged = staged,
+                ensureActive = {},
+                stage = { key, persist ->
+                    val out = ByteArrayOutputStream()
+                    persist(out)
+                    persisted[key] = out.toByteArray()
+                    key
                 }
-                val limit = PrivateMediaFormat.limitFor(key)
-                val out = ByteArrayOutputStream()
-                val buffer = ByteArray(DEFAULT_BUFFER_SIZE)
-                var total = 0L
-                while (true) {
-                    val read = zip.read(buffer)
-                    if (read < 0) break
-                    total += read
-                    if (total > limit) throw IOException("备份或附件大小超出限制")
-                    out.write(buffer, 0, read)
-                }
-                result[key] = out.toByteArray()
-                zip.closeEntry()
-            }
+            )
         }
-        return result
+        assertEquals(persisted.keys, staged.keys)
+        return persisted
     }
 }

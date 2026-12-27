@@ -10,6 +10,7 @@ import androidx.compose.runtime.MutableFloatState
 import androidx.compose.runtime.Stable
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableFloatStateOf
+import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.setValue
@@ -47,10 +48,12 @@ import kotlin.math.roundToInt
  */
 @Composable
 internal fun rememberTrendViewport(initialSelected: Int, personKey: String? = null): TrendViewport {
-    val safeInitial = initialSelected.coerceAtLeast(0)
-    val selected = rememberSaveable(personKey, safeInitial) { mutableFloatStateOf(safeInitial.toFloat()) }
+    // 初值只在首次组合（或换人）时取一次：详情流因聊天/补充写入重发、趋势多一天时，
+    // 不许把选中点与滚动位置重置回最新。所以 safeInitial 绝不能进 rememberSaveable 的 key。
+    val safeInitial = remember(personKey) { initialSelected.coerceAtLeast(0) }
+    val selected = rememberSaveable(personKey) { mutableFloatStateOf(safeInitial.toFloat()) }
     // 按相对比例 [0, 1] 保存滚动位置（默认 1f 贴最右/最新），避免切 Tab 或旋转/变宽后选中点移出视口
-    val scrollFraction = rememberSaveable(personKey, safeInitial) { mutableFloatStateOf(1f) }
+    val scrollFraction = rememberSaveable(personKey) { mutableFloatStateOf(1f) }
     return remember(personKey, selected, scrollFraction) {
         TrendViewport(selected = selected, scrollFraction = scrollFraction)
     }
@@ -61,7 +64,11 @@ internal class TrendViewport(
     val selected: MutableFloatState,
     private val scrollFraction: MutableFloatState
 ) {
+    // 初值 1f 只是占位：画布 onSizeChanged 之前 widthPx 不是真实视口宽，
+    // 此时 step/maxScroll 都不可信，标题行的翻页钮与区间文案必须按 [measured] 藏起错误状态。
     var widthPx by mutableFloatStateOf(1f)
+    var measured by mutableStateOf(false)
+        private set
     private var maxScrollPx by mutableFloatStateOf(0f)
     var scrollPx: Float
         get() = if (maxScrollPx <= 0f) 0f else (scrollFraction.floatValue * maxScrollPx).coerceIn(0f, maxScrollPx)
@@ -72,6 +79,7 @@ internal class TrendViewport(
     fun onMeasured(measuredWidthPx: Float, measuredMaxScrollPx: Float) {
         widthPx = measuredWidthPx
         maxScrollPx = measuredMaxScrollPx.coerceAtLeast(0f)
+        measured = true
     }
 }
 

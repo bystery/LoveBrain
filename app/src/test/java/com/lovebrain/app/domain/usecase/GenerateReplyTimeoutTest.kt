@@ -10,6 +10,7 @@ import com.lovebrain.app.domain.port.GuideCacheRepository
 import com.lovebrain.app.domain.port.KnowledgeRepository
 import com.lovebrain.app.domain.port.ProfileInput
 import com.lovebrain.app.domain.port.ProfileRepository
+import com.lovebrain.app.domain.port.PromptAssetMissingException
 import com.lovebrain.app.domain.port.PromptSourcePort
 import com.lovebrain.app.domain.port.UsageRepository
 import com.lovebrain.app.domain.prompt.PromptComposer
@@ -48,6 +49,7 @@ import io.mockk.mockkStatic
 import io.mockk.unmockkStatic
 import io.mockk.verify
 import kotlinx.coroutines.CompletableDeferred
+import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.ExperimentalCoroutinesApi
 import kotlinx.coroutines.async
 import kotlinx.coroutines.delay
@@ -111,7 +113,9 @@ class GenerateReplyTimeoutTest {
         credentialRef = CredentialRef("secure:prov_1"),
         endpoint = config.baseUrl
     )
-    private val useCase = GenerateReplyUseCase(gateway, composer, commits, FixedClock(), usage)
+    private val useCase = GenerateReplyUseCase(
+        gateway, composer, commits, FixedClock(), usage, promptDispatcher = Dispatchers.Unconfined
+    )
 
     @Before
     fun setUp() {
@@ -195,10 +199,10 @@ class GenerateReplyTimeoutTest {
         assertEquals("推荐", emitted.first().tone)
         assertEquals("idea_14", emitted.last().key)
         assertEquals("转场", emitted.last().tone)
-        // firstTokenMillis 只认真实首个 content chunk（Chunk 事件在真实链路只在非空 content 时发射）
+        // firstTokenMillis 只认真实首个 content chunk（Chunk 事件在真实链路只在非空 content 时发射）；
+        // FixedClock 不推进，首个 chunk 与 startedMs 同刻，故首字耗时确定为 0
         val completed = outcome as GenerationOutcome.Completed
-        val firstToken = completed.result.usage.firstTokenMillis
-        assertTrue("firstTokenMillis 必须为非负值", firstToken!! >= 0L)
+        assertEquals(0L, completed.result.usage.firstTokenMillis)
         verify(exactly = 1) {
             gateway.generateStream(any(), any(), false, config, emptyList(), AppConfig.TEMPERATURE_MAIN)
         }
@@ -519,5 +523,37 @@ class GenerateReplyTimeoutTest {
         assertTrue(outcome is GenerationOutcome.Failure)
         assertEquals(ReplyFailureKind.Parse, (outcome as GenerationOutcome.Failure).kind)
         verify(exactly = 0) { gateway.generateStream(any(), any(), any(), any(), any(), any()) }
+    }
+
+    @Test
+    fun `prompt assets are read off the caller thread and failures still map to PromptRead`() = runTest {
+        // 记录 PromptSourcePort.read 实际执行所在的线程，与 runTest 的调用方线程比对
+        val callerThread = Thread.currentThread()
+        val readThreads = mutableListOf<Thread>()
+        val trackingComposer = PromptComposer(PromptSourcePort { path ->
+            readThreads += Thread.currentThread()
+            "prompt"
+        })
+        val trackingUseCase = GenerateReplyUseCase(gateway, trackingComposer, commits, FixedClock(), usage)
+        every { gateway.generateStream(any(), any(), any(), any(), any(), any()) } returns flow {
+            emit(StreamEvent.Chunk(REPLY_JSON))
+            emit(StreamEvent.Complete(REPLY_JSON))
+        }
+
+        val outcome = trackingUseCase(request())
+
+        assertTrue(outcome is GenerationOutcome.Completed)
+        assertEquals("01_reply 恰好读取一份 Prompt 资产", 1, readThreads.size)
+        assertTrue(
+            "资产读取必须切到 IO 线程，不能在调用方线程（${callerThread.name}）上同步读盘，实际：${readThreads.single().name}",
+            readThreads.single() !== callerThread
+        )
+
+        // 资产缺失仍须映射为 PromptRead，不被线程切换改变语义
+        val missingComposer = PromptComposer(PromptSourcePort { path -> throw PromptAssetMissingException(path) })
+        val missingUseCase = GenerateReplyUseCase(gateway, missingComposer, commits, FixedClock(), usage)
+        val missingOutcome = missingUseCase(request())
+        assertTrue(missingOutcome is GenerationOutcome.Failure)
+        assertEquals(ReplyFailureKind.PromptRead, (missingOutcome as GenerationOutcome.Failure).kind)
     }
 }

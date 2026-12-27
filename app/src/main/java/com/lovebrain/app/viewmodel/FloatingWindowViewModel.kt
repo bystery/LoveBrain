@@ -893,7 +893,8 @@ class FloatingWindowViewModel(
      * [mediaKey] 非空即带图消息，[mediaParseStatus] 标明其初始看图解析态。
      *
      * 带图消息落进**同一轮**时不打断「补充」编辑：上传按钮在编辑态常驻，用户可能边写备注边补图，
-     * 图进来了草稿却没了是丢用户输入。另立新轮（跨人物 / 空轮次）或纯手打文字仍照旧清空草稿并退出编辑。
+     * 图进来了草稿却没了是丢用户输入；编辑态下输入框被补充框顶替，切换前打的半句话同样不可见，
+     * 一并原样保留。另立新轮（跨人物 / 空轮次）或纯手打文字仍照旧清空草稿并退出编辑。
      */
     private fun appendMessage(
         text: String,
@@ -929,7 +930,7 @@ class FloatingWindowViewModel(
             state.copy(
                 round = nextRound,
                 screen = PanelScreen.MESSAGES,
-                inputDraft = "",
+                inputDraft = if (keepAdvisorNoteDraft && state.editingAdvisorNote) state.inputDraft else "",
                 advisorNoteDraft = if (keepAdvisorNoteDraft) state.advisorNoteDraft else "",
                 editingAdvisorNote = if (keepAdvisorNoteDraft) state.editingAdvisorNote else false,
                 lastError = null,

@@ -2,6 +2,7 @@ package com.lovebrain.app.data
 
 import android.util.Log
 import androidx.room.withTransaction
+import com.lovebrain.app.data.db.ActivityDao
 import com.lovebrain.app.data.db.ChatDao
 import com.lovebrain.app.data.db.ChatMessageEntity
 import com.lovebrain.app.data.db.LoveBrainDatabase
@@ -10,10 +11,12 @@ import com.lovebrain.app.data.db.PersonEntity
 import com.lovebrain.app.data.db.ReplyCandidateDao
 import com.lovebrain.app.data.db.ReplyCandidateEntity
 import com.lovebrain.app.data.db.SupplementDao
-import com.lovebrain.app.domain.backup.CHAT_MEDIA_SUMMARY_LIMIT as BACKUP_CHAT_MEDIA_SUMMARY_LIMIT
+import com.lovebrain.app.data.db.SupplementEntity
+import com.lovebrain.app.data.db.UsageEventDao
 import com.lovebrain.app.domain.port.FixedClock
 import com.lovebrain.app.domain.port.PromptSourcePort
 import com.lovebrain.app.domain.prompt.PromptComposer
+import com.lovebrain.app.model.BgFactsPromptOutput
 import com.lovebrain.app.model.CandidateId
 import com.lovebrain.app.model.CapturedMessage
 import com.lovebrain.app.model.CommitResult
@@ -21,10 +24,16 @@ import com.lovebrain.app.model.MessageRole
 import com.lovebrain.app.model.PersonId
 import com.lovebrain.app.model.RoundContext
 import com.lovebrain.app.model.RoundId
+import com.lovebrain.app.model.SupplementKind
+import com.lovebrain.app.model.UsageEntry
+import com.lovebrain.app.model.UsageKind
+import com.lovebrain.app.model.UsageSource
 import io.mockk.coEvery
+import io.mockk.coVerify
 import io.mockk.every
 import io.mockk.mockk
 import io.mockk.mockkStatic
+import io.mockk.slot
 import io.mockk.unmockkStatic
 import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.test.runTest
@@ -197,7 +206,6 @@ class RoomMultilineSummaryTest {
     @Test
     fun `summary limits align at 2000 across RoomKnowledgeRepository and backup parser`() {
         assertEquals(2000, RoomKnowledgeRepository.CHAT_MEDIA_SUMMARY_LIMIT)
-        assertEquals(2000, BACKUP_CHAT_MEDIA_SUMMARY_LIMIT)
         assertEquals(280, RoomKnowledgeRepository.ARCHIVE_MEDIA_SUMMARY_LIMIT)
     }
 
@@ -578,5 +586,92 @@ class RoomMultilineSummaryTest {
 
         val exported = repo.exportPreparedArchive(listOf(personId))
         assertEquals("近况", exported.records.single().recent?.title)
+    }
+
+    // ═══════════ 04_bg_facts 归档游标：只处理补充互动时不得清空现有游标 ═══════════
+
+    private fun pendingSupplement(id: String, token: String = "tok_1") = SupplementEntity(
+        id = id,
+        personId = personId.value,
+        date = dayKey,
+        kind = SupplementKind.MEET.wireValue,
+        text = "周六一起去了海边",
+        audioPath = null,
+        audioMime = null,
+        createdAtMillis = clock.epochMs(),
+        factsPendingToken = token
+    )
+
+    private suspend fun applyFactsAndReadCursor(
+        factsCursor: String?,
+        supplements: List<SupplementEntity>
+    ): Pair<String?, String?> {
+        coEvery { personDao.getById(personId.value) } returns samplePerson().copy(factsCursorRoundId = factsCursor)
+        coEvery { supplementDao.getPendingFacts(personId.value) } returns supplements
+        supplements.forEach { coEvery { supplementDao.getById(it.id) } returns it }
+        val usageDao = mockk<UsageEventDao>(relaxed = true)
+        val activityDao = mockk<ActivityDao>(relaxed = true)
+        every { db.usageEventDao() } returns usageDao
+        every { db.activityDao() } returns activityDao
+
+        val input = repo.getUnprocessedEventsForFacts(personId)
+        val res = repo.applyBgFactsResult(
+            personId,
+            BgFactsPromptOutput(),
+            input,
+            UsageEntry(
+                id = "bg_facts_1", personId = personId, providerId = null, modelName = null,
+                kind = UsageKind.MEMORY, source = UsageSource.MODEL_RESPONSE,
+                epochMillis = clock.epochMs(), amountMicros = null, currency = null, firstTokenMillis = null
+            )
+        )
+        assertTrue("仅处理补充互动的 facts 落库必须成功", res is CommitResult.Success)
+        val upserted = slot<PersonEntity>()
+        coVerify { personDao.upsert(capture(upserted)) }
+        return input.latestRoundId to upserted.captured.factsCursorRoundId
+    }
+
+    /**
+     * How it breaks red：`factsCursorRoundId = input.latestRoundId ?: entity.factsCursorRoundId?.takeUnless { sup_ }`
+     * ⇒ 旧版 sup_ 游标在仅处理补充互动时被清成 null，下次归档聊天轮次触发全量重提取。
+     */
+    @Test
+    fun `applying facts for supplements only keeps a legacy sup_ cursor instead of clearing it`() = runTest {
+        val (latestRoundId, cursorAfter) = applyFactsAndReadCursor("sup_legacy", listOf(pendingSupplement("sup_new")))
+
+        assertNull("没有纳入任何轮次，不得给出推进目标", latestRoundId)
+        assertEquals("旧版 sup_ 游标必须原样保留", "sup_legacy", cursorAfter)
+    }
+
+    @Test
+    fun `applying facts for supplements only keeps a round cursor that no longer exists in the archive`() = runTest {
+        // 游标指向的轮次已被删除（不在 rounds 里）：过去 takeIf { it in rounds } 会把它清掉
+        val (latestRoundId, cursorAfter) = applyFactsAndReadCursor("r_deleted", listOf(pendingSupplement("sup_new")))
+
+        assertNull(latestRoundId)
+        assertEquals("r_deleted", cursorAfter)
+    }
+
+    @Test
+    fun `applying facts keeps the cursor when there is nothing pending at all`() = runTest {
+        val (_, cursorAfter) = applyFactsAndReadCursor("sup_legacy", emptyList())
+
+        assertEquals("sup_legacy", cursorAfter)
+    }
+
+    @Test
+    fun `applying facts still advances the cursor to the last included round`() = runTest {
+        seedRound(
+            messages = listOf(
+                ChatMessageEntity(
+                    id = "r_new_m_0", personId = personId.value, roundId = "r_new",
+                    role = MessageRole.OTHER.name, text = "对方消息", epochMillis = clock.epochMs(), dayKey = dayKey
+                )
+            )
+        )
+        val (latestRoundId, cursorAfter) = applyFactsAndReadCursor("sup_legacy", emptyList())
+
+        assertEquals("r_new", latestRoundId)
+        assertEquals("真正纳入了轮次才前进", "r_new", cursorAfter)
     }
 }

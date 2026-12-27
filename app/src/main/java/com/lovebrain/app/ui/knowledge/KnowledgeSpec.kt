@@ -344,14 +344,6 @@ internal object KnowledgeSpec {
     val COVER_BOTTOM_SHADE: Color = Color(0xFF241923).copy(alpha = 0x55 / 255f)
     /** `linear-gradient(0deg,#24192355,transparent 75%)`：自底起 25% 内由墨色渐透明。 */
     const val COVER_BOTTOM_SHADE_START: Float = 0.25f
-    /** 花枝装饰 `.decor g{stroke:#fff6ef;stroke-width:.7;opacity:.5}`。 */
-    val DECOR_INK: Color = Color(0xFFFFF6EF).copy(alpha = 0.50f)
-    /** `.decor g{stroke-width:.7}`。 */
-    const val DECOR_STROKE: Float = 0.7f
-    /** `.decor{viewBox 0 0 340 170;preserveAspectRatio:none}`。 */
-    const val DECOR_VIEW_W: Float = 340f
-    /** `.decor` 的 viewBox 高。 */
-    const val DECOR_VIEW_H: Float = 170f
     /** `.cover-art .phase{top:10px;right:10px}`。 */
     val COVER_PHASE_OFFSET: Dp = 10.dp
     /** `.cover-art .phase{padding:5px 8px}`。 */
@@ -433,34 +425,6 @@ internal object KnowledgeSpec {
     val RING_TEXT_GAP: Dp = 2.dp
     /** `07`：`.kb-ring-text b,small{color:#fffaf6}`。 */
     val RING_INK: Color = Color(0xFFFFFAF6)
-    /** `.kb-in-cover{left:13px;bottom:13px}`（封面左下角图鉴）。 */
-    val EXHIBIT_START: Dp = 13.dp
-    /** `.kb-in-cover{bottom:13px}`。 */
-    val EXHIBIT_BOTTOM: Dp = 13.dp
-    /** `06`：`--a-size:clamp(50px,18vw,68px)` 的下限。 */
-    val EXHIBIT_SIZE_MIN: Dp = 50.dp
-    /** `06`：`--a-size:clamp(50px,18vw,68px)` 的上限；实际取屏宽 18%。 */
-    val EXHIBIT_SIZE_MAX: Dp = 68.dp
-    /** `06`：`18vw`（App 内 `.phone` 占满屏宽，vw 即屏宽）。 */
-    const val EXHIBIT_SIZE_WIDTH_FRACTION: Float = 0.18f
-    /** `06`：`.kb-in-cover{gap:5px}`。 */
-    val EXHIBIT_GAP: Dp = 5.dp
-    /** `06`：`.lb-art{border-radius:22%!important}`。 */
-    const val EXHIBIT_CORNER_FRACTION: Float = 0.22f
-    /** `06`：`.lb-art{border:1px solid #d8b98be6!important}`（细金边）。 */
-    val EXHIBIT_BORDER: Color = Color(0xFFD8B98B).copy(alpha = 0xE6 / 255f)
-    /** `06`：`.lb-art{border:1px solid …}`。 */
-    val EXHIBIT_BORDER_WIDTH: Dp = 1.dp
-    /** 未选图鉴占位圆底色（#bba0b5 @ 2a）。 */
-    val EXHIBIT_UNKNOWN_PLATE: Color = Color(0xFFBBA0B5).copy(alpha = 0x2A / 255f)
-    /** 未选图鉴占位虚线圆与问号描边色 `#bda6b6`。 */
-    val EXHIBIT_UNKNOWN_INK: Color = Color(0xFFBDA6B6)
-    /** 未选图鉴占位虚线实段长度（80×66 规范画布单位）。 */
-    const val EXHIBIT_UNKNOWN_DASH_ON: Float = 3f
-    /** 同上虚段。 */
-    const val EXHIBIT_UNKNOWN_DASH_OFF: Float = 4f
-    /** 未选图鉴占位问号路径线宽。 */
-    const val EXHIBIT_UNKNOWN_STROKE: Float = 3f
 
     // ───────────── Tab 轨道 `.tabrail` ─────────────
     /** `.tabrail{margin-top:4px!important}`（`05`）。 */
@@ -645,28 +609,12 @@ internal object KnowledgeSpec {
     val SUPP_SECTION_TOP: Dp = 12.dp
 
     // ───────────── 相处 Tab：趋势卡 `.trendCombined` ─────────────
-    /** 折线与数据点 `stroke=#9678bf`（JS 内联字面色，全主题相同）。 */
-    val TREND_LINE: Color = Color(0xFF9678BF)
-    /** 折线下方的面积渐变 `#b5a0ce`，不透明度自上 0.32 渐到 0.04。 */
-    val TREND_AREA: Color = Color(0xFFB5A0CE)
-    /** `<stop offset=0 stop-opacity=.32>`。 */
-    const val TREND_AREA_TOP_ALPHA: Float = 0.32f
-    /** `<stop offset=1 stop-opacity=.04>`。 */
-    const val TREND_AREA_BOTTOM_ALPHA: Float = 0.04f
-    /** 四条水平虚线 `stroke=#ece3ee; dasharray 3 4`。 */
-    val TREND_GRID: Color = Color(0xFFECE3EE)
-    /** 网格虚线实段（viewBox 单位）。 */
+    /** 四条水平虚线 `dasharray 3 4`（viewBox 单位）。 */
     const val TREND_GRID_DASH_ON: Float = 3f
     /** 网格虚线虚段。 */
     const val TREND_GRID_DASH_OFF: Float = 4f
-    /** x 轴日期标签 `fill=#9a859f`，9.5px。 */
-    val TREND_AXIS_LABEL: Color = Color(0xFF9A859F)
     /** `font-size:9.5`。 */
     const val TREND_AXIS_LABEL_SIZE: Float = 9.5f
-    /** 选中点光晕 `fill:#bda4d4; fill-opacity:.28`。 */
-    val TREND_HALO: Color = Color(0xFFBDA4D4)
-    /** 选中点光晕的不透明度。 */
-    const val TREND_HALO_ALPHA: Float = 0.28f
     /** 每个数据点的命中圆半径；选中时才显形。 */
     const val TREND_HALO_RADIUS: Float = 10f
     /** 普通数据点半径。 */
@@ -677,14 +625,6 @@ internal object KnowledgeSpec {
     const val TREND_DOT_RING: Float = 1.3f
     /** 折线线宽。 */
     const val TREND_STROKE_WIDTH: Float = 2.7f
-    /** 焦点行数值 `color:#795d9b`，14px Georgia。 */
-    val TREND_FOCUS_INK: Color = Color(0xFF795D9B)
-    /** 焦点行日期 `color:#89758e`。 */
-    val TREND_FOCUS_LABEL: Color = Color(0xFF89758E)
-    /** 焦点行日期前的小圆点 `#a288be`。 */
-    val TREND_FOCUS_DOT: Color = Color(0xFFA288BE)
-    /** 焦点行右侧「聊天活跃度」`color:#917e97`，10px。 */
-    val TREND_FOCUS_RIGHT: Color = Color(0xFF917E97)
     /** `font:600 14px Georgia,serif` + 等宽数字防焦点切换抖动。 */
     val TREND_FOCUS_VALUE: TextStyle = TextStyle(
         fontFamily = LoveBrainType.DisplaySerif,
@@ -695,16 +635,6 @@ internal object KnowledgeSpec {
     )
     /** `.trendFocus .quietdate{font-size:10px}`。 */
     val TREND_FOCUS_RIGHT_STYLE: TextStyle = TextStyle(fontSize = 10.sp, lineHeight = 13.sp)
-    /** 翻页钮箭头 `color:#8e74ac`。 */
-    val TREND_STEP_INK: Color = Color(0xFF8E74AC)
-    /** 翻页钮描边 `#e6dce9`。 */
-    val TREND_STEP_EDGE: Color = Color(0xFFE6DCE9)
-    /** 翻页钮底 `#f7f1f8`。 */
-    val TREND_STEP_PLATE: Color = Color(0xFFF7F1F8)
-    /** 日期范围文案 `color:#8f7a94`。 */
-    val TREND_RANGE_INK: Color = Color(0xFF8F7A94)
-    /** `.trendEmpty{color:#967f99}`。 */
-    val TREND_EMPTY_INK: Color = Color(0xFF967F99)
     /** 画布左右留白 `pad=19`（viewBox 单位）。 */
     val TREND_PAD: Dp = 19.dp
     /** y 轴基线与网格最低线 `y=112`。 */
@@ -713,10 +643,6 @@ internal object KnowledgeSpec {
     const val TREND_VALUE_SCALE: Float = 0.91f
     /** x 轴标签基线 `y=130`。 */
     const val TREND_AXIS_Y: Float = 130f
-    /** 标题行趋势图标 `color:#9477b8`。 */
-    val TREND_TITLE_INK: Color = Color(0xFF9477B8)
-    /** `.trendControls{gap:5px}`：翻页钮与日期范围之间。 */
-    val TREND_STEP_GAP: Dp = 5.dp
     /** 翻页钮内的箭头：25px 钮减去内边距后的可视区（落地适配值）。 */
     val TREND_STEP_ICON: Dp = 14.dp
     /** `.trendFocus span{gap:5px}`：圆点、日期、数值之间。 */
@@ -739,12 +665,8 @@ internal object KnowledgeSpec {
     val TREND_INSIGHT_TITLE_TOP: Dp = 12.dp
     /** `.r2-trend-title{margin-bottom:8px}`。 */
     val TREND_INSIGHT_TITLE_BOTTOM: Dp = 8.dp
-    /** `.trendControls button{width:25px;height:25px;border-radius:7px;border:1px solid #e6dce9;background:#f7f1f8}`。 */
-    val TREND_STEP: Dp = 25.dp
     /** `.trendControls button{border-radius:7px}`。 */
     val TREND_STEP_RADIUS: Dp = 7.dp
-    /** `.trendControls button:disabled{opacity:.35}`。 */
-    const val TREND_STEP_DISABLED_ALPHA: Float = 0.35f
     /** `.trendDate{font:10px var(--sans);white-space:nowrap}`。 */
     val TREND_DATE: TextStyle = TextStyle(fontSize = 10.sp, lineHeight = 13.sp, fontFeatureSettings = LoveBrainType.TABULAR_NUMS)
     /** `.trendViewport svg{height:138px}`。 */
@@ -755,10 +677,6 @@ internal object KnowledgeSpec {
     val TREND_FOCUS_MIN_HEIGHT: Dp = 23.dp
     /** `.trendFocus{font-size:11px}`。 */
     val TREND_FOCUS: TextStyle = TextStyle(fontSize = 11.sp, lineHeight = 15.sp, fontFeatureSettings = LoveBrainType.TABULAR_NUMS)
-    /** `.trendEmpty{padding:22px 4px;text-align:center}`。 */
-    val TREND_EMPTY_VERTICAL: Dp = 22.dp
-    /** `.trendEmpty{padding:22px 4px}`。 */
-    val TREND_EMPTY_HORIZONTAL: Dp = 4.dp
     /** `.trendEmpty{font-size:12px}`。 */
     val TREND_EMPTY: TextStyle = TextStyle(fontSize = 12.sp, lineHeight = 17.sp)
     /** `.trendIntro{margin:6px 0 0!important;padding:2px 0 0!important;background:transparent}`（`04`）。 */
@@ -1027,8 +945,6 @@ internal object KnowledgeSpec {
     val ACTION_ROW_NOTE_TOP: Dp = 2.dp
     /** `.action.delete small{color:#b38a90}` 相对危险主色 `#a64e58` 的弱化：按相对亮度反解，压在纸面上约 0.68 不透明度。 */
     const val DANGER_MUTED_ALPHA: Float = 0.68f
-    /** `.action:disabled{opacity:.45}`。 */
-    const val ACTION_ROW_DISABLED_ALPHA: Float = 0.45f
     /** `.cancel{margin-top:12px}`。 */
     val ACTION_CANCEL_TOP: Dp = 12.dp
 
@@ -1181,8 +1097,6 @@ internal object KnowledgeSpec {
     val INTRO_LINE: TextStyle = TextStyle(fontSize = 11.sp, lineHeight = 18.sp)
     /** `.suppsheet .introline{margin:0 0 10px}`。 */
     val INTRO_LINE_BOTTOM: Dp = 10.dp
-    /** `.kindgrid{grid-template-columns:repeat(3,minmax(0,1fr));gap:6px}`。 */
-    const val KIND_COLUMNS: Int = 3
     /** `.kindgrid{gap:6px}`。 */
     val KIND_GAP: Dp = 6.dp
     /** `.kindgrid button{padding:9px 3px}`。 */

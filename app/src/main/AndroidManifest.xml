@@ -19,8 +19,7 @@
         <!-- 悬浮窗服务：START_NOT_STICKY / onTaskRemoved stopSelf / 无保活 -->
         <service
             android:name=".service.FloatingService"
-            android:exported="false"
-            android:theme="@android:style/Theme.Translucent.NoTitleBar" />
+            android:exported="false" />
 
         <!-- 无障碍服务（默认 fail-closed，按需单次截屏，平时零事件监听） -->
         <service
@@ -57,13 +56,15 @@
             android:configChanges="orientation|screenSize|screenLayout|smallestScreenSize|keyboardHidden"
             android:theme="@android:style/Theme.Translucent.NoTitleBar" />
 
-        <!-- 悬浮窗按需 MediaProjection 单次授权透明跳板（独立微任务，不顶掉宿主主任务栈） -->
+        <!-- 悬浮窗按需 MediaProjection 单次授权透明跳板（独立微任务，不顶掉宿主主任务栈）；
+             configChanges 覆盖深色模式/语言/布局方向/字体缩放/显示密度/色彩模式，授权框期间配置变化不重建跳板，
+             否则 onCreate 的 savedInstanceState != null 分支会把一次授权误判为 Cancelled -->
         <activity
             android:name=".service.ScreenCaptureConsentActivity"
             android:exported="false"
             android:taskAffinity=""
             android:excludeFromRecents="true"
-            android:configChanges="orientation|screenSize|screenLayout|smallestScreenSize|keyboardHidden"
+            android:configChanges="orientation|screenSize|screenLayout|smallestScreenSize|keyboardHidden|uiMode|locale|layoutDirection|fontScale|density|colorMode"
             android:theme="@android:style/Theme.Translucent.NoTitleBar" />
 
         <!-- 短生命周期 MediaProjection 单次截屏前台服务：截完 1 帧立即停止释放，不常驻 -->

@@ -25,6 +25,7 @@ import com.lovebrain.app.model.ProviderSnapshot
 import com.lovebrain.app.model.ProviderTicket
 import com.lovebrain.app.model.ThemeId
 import com.lovebrain.app.util.OpenAiChatEndpointResolver
+import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.flow.Flow
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
@@ -88,7 +89,7 @@ class SettingsProviderRepository(
 ) : ProviderRepository {
 
     private val lock = Any()
-    private val _configurations = MutableStateFlow(readSnapshot())
+    private val _configurations = MutableStateFlow(readSnapshot(previous = null))
     override val configurations: Flow<ProviderSnapshot> = _configurations.asStateFlow()
 
     override suspend fun save(config: ProviderConfig, apiKeyUpdate: String?): CommitResult {
@@ -136,7 +137,7 @@ class SettingsProviderRepository(
             if (settings.activeTicketId.isNullOrBlank()) {
                 settings.activeTicketId = updatedTicket.id
             }
-            _configurations.value = readSnapshot()
+            publishSnapshot()
             CommitResult.Success
         }
     }
@@ -149,7 +150,7 @@ class SettingsProviderRepository(
         }
         if (tickets.none { it.id == id.value }) return@synchronized CommitResult.Failure("供应商不存在")
         settings.activeTicketId = id.value
-        _configurations.value = readSnapshot()
+        publishSnapshot()
         CommitResult.Success
     }
 
@@ -165,7 +166,7 @@ class SettingsProviderRepository(
         if (settings.activeTicketId == id.value) {
             settings.activeTicketId = next.firstOrNull()?.id
         }
-        _configurations.value = readSnapshot()
+        publishSnapshot()
         CommitResult.Success
     }
 
@@ -191,6 +192,8 @@ class SettingsProviderRepository(
 
     private fun readTicketsOrNull(): List<ProviderTicket>? = try {
         settings.getWorkerTicketsOrNull()
+    } catch (e: CancellationException) {
+        throw e
     } catch (_: Exception) {
         null
     }
@@ -200,8 +203,14 @@ class SettingsProviderRepository(
         return Result.failure(CorruptedListException("本地供应商配置数据损坏，已阻止覆盖保存"))
     }
 
-    private fun readSnapshot(): ProviderSnapshot {
-        val tickets = readTicketsOrNull() ?: emptyList()
+    /** 写路径回读发布：损坏时保留上一次成功快照并打上损坏标志，绝不把空列表当成真实配置发给 UI。 */
+    private fun publishSnapshot() {
+        _configurations.value = readSnapshot(previous = _configurations.value)
+    }
+
+    private fun readSnapshot(previous: ProviderSnapshot?): ProviderSnapshot {
+        val tickets = readTicketsOrNull()
+            ?: return (previous ?: ProviderSnapshot()).copy(configCorrupted = true)
         val configs = tickets.map { t ->
             val hasKey = !settings.getWorkerApiKey(t.id).isNullOrBlank()
             val modelList = (if (t.models.isNotEmpty()) t.models else listOfNotNull(t.model.takeIf { it.isNotBlank() }))

@@ -37,6 +37,7 @@ import com.lovebrain.app.core.designsystem.LoveBrainTheme
 
 /**
  * 居中确认层：自绘 Compose 确认弹窗（禁 AlertDialog），支持大屏宽度约束与轻快进场动效。
+ * [enabled] 跟随宿主抽屉的 active 态：抽屉退场动画期间必须传 false，否则返回键会写进正在退场的状态。
  */
 @Composable
 internal fun ConfirmLayer(
@@ -46,10 +47,11 @@ internal fun ConfirmLayer(
     confirmText: String,
     danger: Boolean,
     confirmTag: String,
+    enabled: Boolean = true,
     onCancel: () -> Unit,
     onConfirm: () -> Unit
 ) {
-    BackHandler(enabled = true, onBack = onCancel)
+    BackHandler(enabled = enabled, onBack = onCancel)
     val palette = LoveBrainTheme.colors
     val haptics = LocalHapticFeedback.current
     val shape = RoundedCornerShape(KnowledgeSpec.CONFIRM_RADIUS)

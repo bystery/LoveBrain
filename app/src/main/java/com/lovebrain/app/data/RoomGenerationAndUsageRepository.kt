@@ -77,7 +77,7 @@ class RoomGenerationAndUsageRepository(
         result: GenerationResult
     ): CommitResult = safeCommit {
         db.withTransaction {
-            val person = db.personDao().getById(request.round.personId.value)
+            db.personDao().getById(request.round.personId.value)
                 ?: throw IllegalStateException("人物已删除，无法落库本轮候选")
             val candidateRows = result.candidates.map { c ->
                 ReplyCandidateEntity(
@@ -93,7 +93,7 @@ class RoomGenerationAndUsageRepository(
                 )
             }
             db.replyCandidateDao().upsertAll(candidateRows)
-            db.usageEventDao().insert(result.usage.toEntity(person.name))
+            db.usageEventDao().insert(result.usage.toAnonymizedEntity())
         }
     }
 
@@ -102,8 +102,7 @@ class RoomGenerationAndUsageRepository(
         result: ShareGenerationResult
     ): CommitResult = safeCommit {
         db.withTransaction {
-            val personName = request.personId?.let { db.personDao().getById(it.value)?.name }.orEmpty()
-            db.usageEventDao().insert(result.usage.toEntity(personName))
+            db.usageEventDao().insert(result.usage.toAnonymizedEntity())
         }
     }
 
@@ -255,12 +254,7 @@ class RoomGenerationAndUsageRepository(
 
     override suspend fun record(entry: UsageEntry): CommitResult = safeCommit {
         db.withTransaction {
-            val personId = entry.personId
-            val person = personId?.let { db.personDao().getById(it.value) }
-            val event = if (personId != null && person == null) {
-                entry.copy(personId = null, personDisplayLabel = "已删除人物")
-            } else entry
-            db.usageEventDao().insert(event.toEntity(person?.name.orEmpty()))
+            db.usageEventDao().insert(entry.toAnonymizedEntity())
         }
     }
 
@@ -341,6 +335,21 @@ class RoomGenerationAndUsageRepository(
         customOptions = decodeRoomJsonOrDefault("customOptionsJson", customOptionsJson, emptyMap()),
         choices = decodeRoomJsonOrDefault("choicesJson", choicesJson, emptyMap())
     )
+
+    /**
+     * 账本落库的唯一口径，record / completeReply / completeShare 三处共用：
+     * 人物在生成期间被删除时 personId 置空并标「已删除人物」（与 deletePerson 的匿名化保留同口径），
+     * 人物仍在时以其名字补默认显示标签；绝不留下指向已删人物的悬空 personId。
+     * 必须在事务内调用，保证「查人物」与「写账本」之间人物不会被并发删除。
+     */
+    private suspend fun UsageEntry.toAnonymizedEntity(): UsageEventEntity {
+        val person = personId?.let { db.personDao().getById(it.value) }
+        return if (personId != null && person == null) {
+            copy(personId = null, personDisplayLabel = "已删除人物")
+        } else {
+            this
+        }.toEntity(person?.name.orEmpty())
+    }
 
     private fun UsageEntry.toEntity(defaultPersonLabel: String): UsageEventEntity =
         toRoomEntity(defaultPersonLabel)

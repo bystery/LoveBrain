@@ -47,7 +47,6 @@ import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.rememberUpdatedState
-import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.setValue
 import androidx.compose.runtime.staticCompositionLocalOf
 import androidx.compose.ui.Alignment
@@ -104,8 +103,9 @@ fun ProfileRoute(
     val maxSlidePx = with(density) { PROFILE_SHEET_MAX_SLIDE.roundToPx() }
 
     // 仅在编辑器保存成功并收起抽屉时给 1 次成功触感；失败留页不误震，选择器由选中事件单独给 1 次轻触感。
+    // 用 remember 而非 rememberSaveable：切页签回来时组合重建，持久化的 true 会对着 saving=false 误触发成功震动。
     val isEditorSheet = state.sheet is ProfileSheetMode.BaseEditor || state.sheet is ProfileSheetMode.CategoryEditor
-    var wasSavingEditor by rememberSaveable { mutableStateOf(false) }
+    var wasSavingEditor by remember { mutableStateOf(false) }
     LaunchedEffect(state.saving, isEditorSheet, state.sheet) {
         if (state.saving && isEditorSheet) {
             wasSavingEditor = true
@@ -277,14 +277,13 @@ internal fun ProfileScreen(
     val palette = LoveBrainTheme.colors
     val topInset = profileTopInset()
     val portrait = rememberProfilePortrait(state.profile.avatarIndex, state.profile.photoPath)
-    val canReveal = true
     val reportStatusIcons by rememberUpdatedState(onStatusBarDarkIconsChange)
     val screenSemantics = if (state.hasOpenModal) Modifier.clearAndSetSemantics { } else Modifier
 
     BoxWithConstraints(Modifier.fillMaxSize().background(palette.paper).then(screenSemantics)) {
         val scroll = rememberScrollState()
         val cover = key(state.profile.avatarIndex, state.profile.photoPath) {
-            rememberProfileCoverReveal(canReveal && state.coverExpanded) {
+            rememberProfileCoverReveal(state.coverExpanded) {
                 onIntent(ProfileIntent.SetCoverExpanded(it))
             }
         }
@@ -294,8 +293,8 @@ internal fun ProfileScreen(
         val compact = minOf(topInset + 66.dp, maxHeight.coerceAtLeast(topInset))
         val rest = minOf(contentWidth * 0.86f, full - 65.dp)
             .coerceAtLeast(minOf(compact, full))
-        val coverHeight = if (canReveal) rest + (full - rest) * cover.fraction else compact
-        val coverAction = if (canReveal && full > rest && !state.hasOpenModal) {
+        val coverHeight = rest + (full - rest) * cover.fraction
+        val coverAction = if (full > rest && !state.hasOpenModal) {
             Modifier.profileClickable(
                 enabled = true,
                 role = Role.Button,
@@ -319,7 +318,7 @@ internal fun ProfileScreen(
             ProfileWallpaper(portrait, seam = coverHeight - scrollDistance, coverHeight = coverHeight, topInset = topInset)
             Column(
                 Modifier.fillMaxSize().padding(top = topInset)
-                    .then(if (canReveal && full > rest && !state.hasOpenModal) {
+                    .then(if (full > rest && !state.hasOpenModal) {
                         Modifier.nestedScroll(cover.connection)
                     } else Modifier)
                     .verticalScroll(scroll, enabled = !state.hasOpenModal)

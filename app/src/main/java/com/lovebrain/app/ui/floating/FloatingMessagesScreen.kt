@@ -108,7 +108,6 @@ internal const val MESSAGE_LIST_CONTAINER_TAG = "floating_message_list_container
 internal const val MESSAGE_BUBBLE_TAG_PREFIX = "floating_message_bubble_"
 internal const val MESSAGE_MEDIA_TAG_PREFIX = "floating_message_media_"
 internal const val MESSAGE_AVATAR_TAG_PREFIX = "floating_message_avatar_"
-internal const val MESSAGE_DELETE_TAG_PREFIX = "floating_message_delete_"
 internal const val MESSAGE_SUPPLEMENT_TAG = "floating_supplement"
 internal const val MESSAGE_GENERATE_TAG = "floating_generate_reply"
 internal const val MESSAGE_STOP_TAG = "floating_stop_generation"

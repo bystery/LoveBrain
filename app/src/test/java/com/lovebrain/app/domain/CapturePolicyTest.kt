@@ -14,7 +14,7 @@ import javax.xml.parsers.DocumentBuilderFactory
 /**
  * 按需「一键截屏」安全裁决矩阵（无 App 白名单）：
  * - 普通聊天 App 直接放行；
- * - 空包名 / 自身进程 / 系统窗与系统组件 / 敏感 App（银行支付密码医疗等）/ 密码与验证码节点全部 fail-closed 拒绝；
+ * - 空包名 / 自身进程 / 系统窗与系统组件 / 敏感 App（银行支付密码医疗等）/ 密码与验证码节点 / 凭据扫描触顶全部 fail-closed 拒绝；
  * - 频控冷却与拒绝提示映射完整覆盖。
  */
 class CapturePolicyTest {
@@ -88,6 +88,27 @@ class CapturePolicyTest {
     }
 
     @Test
+    fun `system component subpackages are classified as system window instead of sensitive app`() {
+        val subPackages = listOf(
+            "com.android.systemui.shared",
+            "com.android.keyguard.wallpaper",
+            "com.android.intentresolver.picker",
+            "com.android.settings.development"
+        )
+        for (pkg in subPackages) {
+            assertTrue("expected system package check for $pkg", CapturePolicy.isSystemPackage(pkg))
+            assertEquals(
+                "子包必须归入 system_window，而不是 sensitive_app：$pkg",
+                Decision.Deny(CapturePolicy.REASON_SYSTEM_WINDOW),
+                CapturePolicy.decide(observe(pkg))
+            )
+        }
+        // 仅点分边界算子包，`com.android.systemuiplugin` 这类同前缀的第三方包不得被误判
+        assertFalse(CapturePolicy.isSystemPackage("com.android.systemuiplugin"))
+        assertEquals(Decision.Allow, CapturePolicy.decide(observe("com.android.systemuiplugin")))
+    }
+
+    @Test
     fun `sensitive banking payment password medical and enterprise auth apps are denied`() {
         val sensitiveApps = listOf(
             "com.eg.android.AlipayGphone",
@@ -120,6 +141,69 @@ class CapturePolicyTest {
 
         val otpDecision = CapturePolicy.decide(observe("com.tencent.mm", otpNode = true))
         assertEquals(Decision.Deny(CapturePolicy.REASON_VERIFICATION_CODE_FIELD), otpDecision)
+    }
+
+    @Test
+    fun `credential scan hitting node cap is denied fail-closed for normal chat apps`() {
+        // 凭据节点 BFS 触顶未走完 → 页面凭据状态未知，普通聊天应用也必须拒绝，绝不放行截屏
+        val incomplete = CapturePolicy.decide(
+            Observation(
+                sourcePackage = "com.tencent.mm",
+                ownPackage = "com.lovebrain.app",
+                credentialScanIncomplete = true
+            )
+        )
+        assertEquals(Decision.Deny(CapturePolicy.REASON_CREDENTIAL_SCAN_INCOMPLETE), incomplete)
+
+        // 面向用户的提示必须明确且不泄露任何页面内容
+        val message = CapturePolicy.denyReasonToUserMessage(CapturePolicy.REASON_CREDENTIAL_SCAN_INCOMPLETE)
+        assertTrue(message.isNotBlank())
+        assertTrue("未知原因不得回落到通用兜底文案", message != CapturePolicy.denyReasonToUserMessage("unknown_reason"))
+        assertTrue(message.contains("无法确认"))
+    }
+
+    @Test
+    fun `credential scan incomplete ranks below system window but above password, otp and sensitive app`() {
+        val base = Observation(
+            sourcePackage = "com.eg.android.AlipayGphone",
+            ownPackage = "com.lovebrain.app",
+            hasPasswordNode = true,
+            hasVerificationCodeNode = true,
+            credentialScanIncomplete = true
+        )
+        // 系统窗优先级最高
+        assertEquals(
+            Decision.Deny(CapturePolicy.REASON_SYSTEM_WINDOW),
+            CapturePolicy.decide(base.copy(windowIsSystemLevel = true))
+        )
+        // 自身进程更早
+        assertEquals(
+            Decision.Deny(CapturePolicy.REASON_OWN_PROCESS),
+            CapturePolicy.decide(base.copy(ownPackage = "com.eg.android.AlipayGphone"))
+        )
+        // 触顶优先于密码/验证码/敏感 App：扫描未走完时无法断言「找到了凭据节点」，必须报真实原因
+        assertEquals(Decision.Deny(CapturePolicy.REASON_CREDENTIAL_SCAN_INCOMPLETE), CapturePolicy.decide(base))
+    }
+
+    @Test
+    fun `credential scan incomplete defaults to false and leaves existing allow decisions untouched`() {
+        // 默认值 false：原有 Observation 调用点无需改动，普通聊天应用照旧放行
+        assertEquals(Decision.Allow, CapturePolicy.decide(observe("com.tencent.mm")))
+        assertEquals(
+            Decision.Allow,
+            CapturePolicy.decide(
+                Observation(
+                    sourcePackage = "com.whatsapp",
+                    ownPackage = "com.lovebrain.app",
+                    credentialScanIncomplete = false
+                )
+            )
+        )
+        // 队列清空（未触顶）时即便节点数再多也放行：只有 scanIncomplete 才触发拒绝
+        assertEquals(
+            Decision.Deny(CapturePolicy.REASON_SENSITIVE_APP),
+            CapturePolicy.decide(observe("com.example.wallet", otpNode = false, passwordNode = false))
+        )
     }
 
     @Test
@@ -222,6 +306,7 @@ class CapturePolicyTest {
             CapturePolicy.REASON_SYSTEM_WINDOW,
             CapturePolicy.REASON_PASSWORD_FIELD,
             CapturePolicy.REASON_VERIFICATION_CODE_FIELD,
+            CapturePolicy.REASON_CREDENTIAL_SCAN_INCOMPLETE,
             CapturePolicy.REASON_SENSITIVE_APP,
             CapturePolicy.REASON_SERVICE_NOT_RUNNING,
             CapturePolicy.REASON_SWITCH_OFF,

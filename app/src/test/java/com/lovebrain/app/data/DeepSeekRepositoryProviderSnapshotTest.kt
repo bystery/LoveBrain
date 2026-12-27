@@ -225,7 +225,6 @@ class DeepSeekRepositoryProviderSnapshotTest {
 
     @Test
     fun costScope_enum_distinguishes_foreground_and_background() {
-        assertFalse(CostScope.FOREGROUND == CostScope.BACKGROUND)
         assertEquals(2, CostScope.entries.size)
     }
 

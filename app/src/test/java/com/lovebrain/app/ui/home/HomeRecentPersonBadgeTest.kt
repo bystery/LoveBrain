@@ -15,7 +15,7 @@ import kotlin.math.pow
  * 首页「最近人物」卡片 MBTI / 星座纯文字胶囊的纯 JVM 守卫：
  * 1. 校验归一化、空值不占位、非法值过滤与 [KnowledgeCatalog] 全量覆盖；
  * 2. 校验五套主题下胶囊文字对比度均满足 WCAG AA（>= 4.5:1）；
- * 3. 校验几何规格与 [HomeSpec.PERSON_TAG_*] 对齐，且最近人物卡不再渲染 MiniArts。
+ * 3. 校验最近人物卡不再渲染 MiniArts（胶囊几何由 [HomeSpec.PERSON_BADGE_*] 直接取自 PERSON_TAG_* 别名，无需重复断言）。
  */
 class HomeRecentPersonBadgeTest {
 
@@ -110,12 +110,7 @@ class HomeRecentPersonBadgeTest {
     }
 
     @Test
-    fun `badge geometry aligns with PersonTag and recent person card no longer renders MiniArts`() {
-        assertEquals(HomeSpec.PERSON_TAG_RADIUS, HomeSpec.PERSON_BADGE_RADIUS)
-        assertEquals(HomeSpec.PERSON_TAG_HORIZONTAL, HomeSpec.PERSON_BADGE_HORIZONTAL)
-        assertEquals(HomeSpec.PERSON_TAG_VERTICAL, HomeSpec.PERSON_BADGE_VERTICAL)
-        assertEquals(HomeSpec.PERSON_TAG_GAP, HomeSpec.PERSON_BADGE_GAP)
-
+    fun `recent person card no longer renders MiniArts`() {
         val root = File("src/main/java/com/lovebrain/app")
             .takeIf { it.isDirectory }
             ?: File("app/src/main/java/com/lovebrain/app")

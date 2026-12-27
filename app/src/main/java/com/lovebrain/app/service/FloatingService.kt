@@ -151,8 +151,6 @@ class FloatingService : Service(), LifecycleOwner, ViewModelStoreOwner, SavedSta
         var stopActionCount: Int = 0
             private set
 
-        fun isAssistantOn(state: WindowState): Boolean = state != WindowState.STOPPED
-
         fun resetStopActionCount() {
             stopActionCount = 0
         }

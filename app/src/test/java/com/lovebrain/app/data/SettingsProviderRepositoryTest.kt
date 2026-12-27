@@ -17,6 +17,7 @@ import io.mockk.every
 import io.mockk.mockk
 import io.mockk.slot
 import io.mockk.verify
+import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.async
 import kotlinx.coroutines.awaitAll
@@ -351,7 +352,9 @@ class SettingsProviderRepositoryTest {
         assertEquals(emptyList<ProviderTicket>(), corruptedPrefs.getWorkerTickets())
 
         val repo = SettingsProviderRepository(corruptedPrefs, gateway)
+        // 首读即损坏：没有「上一次」可保留，列表为空但必须带明确的损坏标志，而不是伪装成「从未配置」
         assertEquals(emptyList<ProviderConfig>(), repo.configurations.first().providers)
+        assertTrue(repo.configurations.first().configCorrupted)
 
         // 写路径拒绝覆盖清空已有损坏数据
         val saveRes = repo.save(config(), apiKeyUpdate = "sk-valid-key")
@@ -364,53 +367,196 @@ class SettingsProviderRepositoryTest {
         verify(exactly = 0) { corruptedPrefs.setWorkerTickets(any()) }
     }
 
-    // ═══════════ Keystore 降级恢复后 fallback 工单与 activeTicketId 迁移 ═══════════
+    @Test
+    fun `a healthy snapshot is never flagged as corrupted`() = runTest {
+        every { settings.getWorkerTicketsOrNull() } returns emptyList()
+
+        assertFalse(repo.configurations.first().configCorrupted)
+    }
+
+    /**
+     * How it breaks red：`readSnapshot()` 损坏时 `?: emptyList()`
+     * ⇒ 写路径成功落盘后的回读若恰好读不出工单，供应商列表被吞成空发给 UI，
+     * 用户看到「配置全没了」，而真实情况是「配置还在但读不出来」。
+     *
+     * 唯一能到达发布读的场景：同一把锁内，写路径的校验读成功、随后的回读损坏。
+     */
+    @Test
+    fun `snapshot published after a save reads corrupted tickets keeps the last good providers and flags corruption`() = runTest {
+        val healthy = listOf(
+            ProviderTicket(
+                id = "prov_kept", name = "保留的供应商",
+                baseUrl = "https://kept.example.com/v1/chat/completions", model = "m1"
+            )
+        )
+        val store = mockk<SettingsStorePort>(relaxed = true)
+        every { store.isEncryptedStorageReady } returns true
+        every { store.activeTicketId } returns "prov_kept"
+        every { store.getWorkerApiKey("prov_kept") } returns "sk-kept"
+        every { store.getWorkerTicketsOrNull() } returns healthy
+        val repo = SettingsProviderRepository(store, gateway)
+        val before = repo.configurations.first()
+        assertEquals(listOf("prov_kept"), before.providers.map { it.id.value })
+        assertFalse(before.configCorrupted)
+
+        // 校验读成功（第 1 次），回读损坏（第 2 次）
+        every { store.getWorkerTicketsOrNull() } returnsMany listOf(healthy, null)
+        val res = repo.activate(ProviderId("prov_kept"))
+
+        assertEquals(CommitResult.Success, res)
+        val after = repo.configurations.first()
+        assertEquals("损坏时保留上一次成功快照的供应商列表", before.providers, after.providers)
+        assertEquals(before.activeId, after.activeId)
+        assertTrue("必须带明确的损坏标志而非静默保留", after.configCorrupted)
+    }
+
+    @Test
+    fun `constructor rethrows CancellationException instead of disguising cancellation as corruption`() {
+        every { settings.getWorkerTicketsOrNull() } throws CancellationException("cancelled")
+
+        // 构造期回读即取消：必须原样抛出，不得吞成「损坏」让上层误判存储状态
+        assertThrows(CancellationException::class.java) {
+            SettingsProviderRepository(settings, gateway)
+        }
+    }
+
+    // ═══════════ Keystore 降级恢复后 fallback 偏好全量迁移 ═══════════
+
+    private class FallbackMigrationHarness(
+        encrypted: Map<String, Any> = emptyMap(),
+        fallback: Map<String, Any> = emptyMap()
+    ) {
+        val encrypted = encrypted.toMutableMap()
+        val fallbackRemaining = fallback.toMutableMap()
+        var cleared = 0
+
+        fun run() {
+            migrateFallbackToEncrypted(
+                fallbackEntries = fallbackRemaining.toMap(),
+                encryptedContains = { it in encrypted },
+                copyToEncrypted = { k, v -> encrypted[k] = v },
+                clearFallback = { fallbackRemaining.clear(); cleared++ }
+            )
+        }
+    }
 
     @Test
     fun `migrateFallbackToEncrypted restores tickets, activeTicketId and keys when main prefs are empty`() {
-        val copied = mutableMapOf<String, Any>()
-        val removed = mutableListOf<String>()
-        val fallback = mapOf<String, Any>(
-            "provider_key_t1" to "sk-fallback-1",
-            "worker_tickets_json" to """[{"id":"t1","name":"Recovered","baseUrl":"https://a.example.com/v1/chat/completions","model":"m1"}]""",
-            "active_ticket_id" to "t1",
-            "unrelated_key" to "keep_me"
+        val ticketsJson = """[{"id":"t1","name":"Recovered","baseUrl":"https://a.example.com/v1/chat/completions","model":"m1"}]"""
+        val h = FallbackMigrationHarness(
+            fallback = mapOf(
+                "provider_key_t1" to "sk-fallback-1",
+                "worker_tickets_json" to ticketsJson,
+                "active_ticket_id" to "t1",
+                "unrelated_key" to "keep_me"
+            )
         )
 
-        migrateFallbackToEncrypted(
-            fallbackEntries = fallback,
-            mainHasTickets = false,
-            mainHasActiveTicket = false,
-            copyToEncrypted = { k, v -> copied[k] = v },
-            removeFromFallback = { removed.addAll(it) }
-        )
+        h.run()
 
-        assertEquals("sk-fallback-1", copied["provider_key_t1"])
-        assertEquals(fallback["worker_tickets_json"], copied["worker_tickets_json"])
-        assertEquals("t1", copied["active_ticket_id"])
-        assertEquals(setOf("provider_key_t1", "worker_tickets_json", "active_ticket_id"), removed.toSet())
+        assertEquals("sk-fallback-1", h.encrypted["provider_key_t1"])
+        assertEquals(ticketsJson, h.encrypted["worker_tickets_json"])
+        assertEquals("t1", h.encrypted["active_ticket_id"])
+        // 过去这个键不在白名单里，被永久丢弃在 fallback 里
+        assertEquals("keep_me", h.encrypted["unrelated_key"])
+        assertEquals("搬过任何键就必须清空 fallback", emptyMap<String, Any>(), h.fallbackRemaining)
+        assertEquals(1, h.cleared)
     }
 
     @Test
     fun `migrateFallbackToEncrypted does not overwrite existing main tickets or activeTicketId`() {
-        val copied = mutableMapOf<String, Any>()
-        val removed = mutableListOf<String>()
-        val fallback = mapOf<String, Any>(
-            "provider_key_t1" to "sk-fallback-1",
-            "worker_tickets_json" to """[{"id":"t1"}]""",
+        val h = FallbackMigrationHarness(
+            encrypted = mapOf(
+                "worker_tickets_json" to """[{"id":"t_main"}]""",
+                "active_ticket_id" to "t_main"
+            ),
+            fallback = mapOf(
+                "provider_key_t1" to "sk-fallback-1",
+                "worker_tickets_json" to """[{"id":"t1"}]""",
+                "active_ticket_id" to "t1"
+            )
+        )
+
+        h.run()
+
+        // 降级期间重填的 Key 始终以 fallback 为准；两份整覆盖的敏感键加密侧有则不覆盖
+        assertEquals(
+            mapOf(
+                "provider_key_t1" to "sk-fallback-1",
+                "worker_tickets_json" to """[{"id":"t_main"}]""",
+                "active_ticket_id" to "t_main"
+            ),
+            h.encrypted
+        )
+        assertEquals(emptyMap<String, Any>(), h.fallbackRemaining)
+    }
+
+    @Test
+    fun `migrateFallbackToEncrypted carries every preference kind the degraded session wrote`() {
+        val h = FallbackMigrationHarness(
+            fallback = mapOf<String, Any>(
+                "v15_theme_id" to "GREEN",
+                "v15_legacy_migration_done" to true,
+                "capture_enabled" to true,
+                "accessibility_disclosure_version" to 3,
+                "panel_width" to 720,
+                "v15_inspiration_saved_ids" to setOf("insp_1", "insp_2"),
+                "provider_key_t9" to "sk-9",
+                "worker_tickets_json" to "[]"
+            )
+        )
+
+        h.run()
+
+        // 迁移完成标记与全部用户偏好过去会被永久丢弃
+        assertEquals(
+            setOf(
+                "v15_theme_id",
+                "v15_legacy_migration_done",
+                "capture_enabled",
+                "accessibility_disclosure_version",
+                "panel_width",
+                "v15_inspiration_saved_ids",
+                "provider_key_t9",
+                "worker_tickets_json"
+            ),
+            h.encrypted.keys
+        )
+        assertEquals(true, h.encrypted["capture_enabled"])
+        assertEquals(setOf("insp_1", "insp_2"), h.encrypted["v15_inspiration_saved_ids"])
+        assertEquals(emptyMap<String, Any>(), h.fallbackRemaining)
+    }
+
+    @Test
+    fun `migrateFallbackToEncrypted leaves encrypted side and fallback untouched when nothing is missing`() {
+        val same = mapOf<String, Any>(
+            "v15_theme_id" to "GREEN",
+            "worker_tickets_json" to "[]",
             "active_ticket_id" to "t1"
         )
+        val h = FallbackMigrationHarness(encrypted = same, fallback = same)
 
-        migrateFallbackToEncrypted(
-            fallbackEntries = fallback,
-            mainHasTickets = true,
-            mainHasActiveTicket = true,
-            copyToEncrypted = { k, v -> copied[k] = v },
-            removeFromFallback = { removed.addAll(it) }
+        h.run()
+
+        assertEquals(same, h.encrypted)
+        assertEquals("没有任何搬运就不得清空 fallback", same, h.fallbackRemaining)
+        assertEquals(0, h.cleared)
+    }
+
+    @Test
+    fun `migrateFallbackToEncrypted never copies an empty api key placeholder`() {
+        val h = FallbackMigrationHarness(
+            fallback = mapOf<String, Any>(
+                "provider_key_blank" to "",
+                "v15_theme_id" to "GREEN"
+            )
         )
 
-        assertEquals(mapOf<String, Any>("provider_key_t1" to "sk-fallback-1"), copied)
-        assertEquals(listOf("provider_key_t1"), removed)
+        h.run()
+
+        assertFalse("空串 Key 不是有效凭据，不得搬入加密侧", "provider_key_blank" in h.encrypted)
+        assertEquals("GREEN", h.encrypted["v15_theme_id"])
+        assertEquals(emptyMap<String, Any>(), h.fallbackRemaining)
     }
 
     // ═══════════ SettingsCaptureRepository 并发写串行化 ═══════════

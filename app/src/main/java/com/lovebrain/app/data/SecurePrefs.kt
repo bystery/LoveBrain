@@ -243,25 +243,29 @@ class SecurePrefs(context: Context) : SettingsStorePort {
         val fallbackPrefs = context.getSharedPreferences("lovebrain_prefs_fallback", Context.MODE_PRIVATE)
         migrateFallbackToEncrypted(
             fallbackEntries = fallbackPrefs.all,
-            mainHasTickets = !getWorkerTicketsJson().isNullOrBlank(),
-            mainHasActiveTicket = !activeTicketId.isNullOrBlank(),
-            copyToEncrypted = { key, value ->
-                when (value) {
-                    is String -> prefs.edit().putString(key, value).apply()
-                    is Boolean -> prefs.edit().putBoolean(key, value).apply()
-                    is Int -> prefs.edit().putInt(key, value).apply()
-                    is Long -> prefs.edit().putLong(key, value).apply()
-                    is Float -> prefs.edit().putFloat(key, value).apply()
-                }
-            },
-            removeFromFallback = { keys ->
-                val editor = fallbackPrefs.edit()
-                keys.forEach { editor.remove(it) }
-                editor.apply()
-                L.w("migrated and deleted ${keys.size} fallback preference entries")
+            encryptedContains = { key -> prefs.contains(key) },
+            copyToEncrypted = { key, value -> copyPreference(prefs.edit(), key, value).apply() },
+            clearFallback = {
+                fallbackPrefs.edit().clear().apply()
             }
         )
     }
+
+    /** 按原类型把一条偏好写进加密侧；[value] 只可能是 SharedPreferences 能存的六种类型，其余显式失败。 */
+    private fun copyPreference(editor: SharedPreferences.Editor, key: String, value: Any): SharedPreferences.Editor =
+        when (value) {
+            is String -> editor.putString(key, value)
+            is Boolean -> editor.putBoolean(key, value)
+            is Int -> editor.putInt(key, value)
+            is Long -> editor.putLong(key, value)
+            is Float -> editor.putFloat(key, value)
+            // 灵感收藏（v15_inspiration_saved_ids）是 putStringSet 写入的，降级期间同样会落到 fallback
+            is Set<*> -> editor.putStringSet(key, asStringSet(value))
+            else -> error("unexpected fallback preference type ${value.javaClass.name} key=$key")
+        }
+
+    @Suppress("UNCHECKED_CAST")
+    private fun asStringSet(value: Set<*>): Set<String> = value as Set<String>
 
     companion object {
         const val CURRENT_ACCESSIBILITY_DISCLOSURE_VERSION = AppConfig.CAPTURE_DISCLOSURE_VERSION
@@ -332,35 +336,32 @@ internal object WorkerTicketsCodec {
 }
 
 /**
- * 从 `lovebrain_prefs_fallback` 恢复 Keystore 临时降级期间写入的密钥与供应商工单，
- * 防止重启回到加密存储后丢失新建供应商（纯 JVM 可测）。
+ * 从 `lovebrain_prefs_fallback` 恢复 Keystore 临时降级期间写入的全部偏好（纯 JVM 可测）。
+ *
+ * - 加密侧不存在的键一律搬过来，包括迁移完成标记与全部用户偏好；
+ * - 工单列表、当前工单等整份覆盖的键：加密侧已有则保留，不被降级期间的状态盖掉；
+ * - 降级期间重填的 API Key（`provider_key_*`）始终以 fallback 为准，它是比加密侧旧值更新的凭据；
+ * - 只要搬了任意键就清空 fallback：留着会被后续启动的 reconcile 回写（如 `capture_enabled=false`）
+ *   再次当成「降级期间的新状态」搬回来，把刚恢复的值覆盖掉。
  */
 internal fun migrateFallbackToEncrypted(
     fallbackEntries: Map<String, *>,
-    mainHasTickets: Boolean,
-    mainHasActiveTicket: Boolean,
+    encryptedContains: (String) -> Boolean,
     copyToEncrypted: (String, Any) -> Unit,
-    removeFromFallback: (Collection<String>) -> Unit
+    clearFallback: () -> Unit
 ) {
-    val keysToDelete = mutableListOf<String>()
+    var migrated = 0
     for ((key, value) in fallbackEntries) {
-        if (value == null) continue
-        when {
-            key.startsWith("provider_key_") && value is String && value.isNotEmpty() -> {
-                copyToEncrypted(key, value)
-                keysToDelete.add(key)
-            }
-            key == "worker_tickets_json" && value is String && !mainHasTickets -> {
-                copyToEncrypted(key, value)
-                keysToDelete.add(key)
-            }
-            key == "active_ticket_id" && value is String && !mainHasActiveTicket -> {
-                copyToEncrypted(key, value)
-                keysToDelete.add(key)
-            }
-        }
+        // null 不是 SharedPreferences 会返回的类型（Map<String, *> 仅为可测签名），空串 Key 不是有效凭据
+        if (value == null || (key.startsWith("provider_key_") && value == "")) continue
+        // provider_key_* 是降级期间重填的新凭据，始终以 fallback 为准；其余键加密侧已有则不动
+        val isRefreshedKey = key.startsWith("provider_key_")
+        if (!isRefreshedKey && encryptedContains(key)) continue
+        copyToEncrypted(key, value)
+        migrated++
     }
-    if (keysToDelete.isNotEmpty()) {
-        removeFromFallback(keysToDelete)
+    if (migrated > 0) {
+        clearFallback()
+        L.w("migrated $migrated fallback preference entries and cleared fallback")
     }
 }

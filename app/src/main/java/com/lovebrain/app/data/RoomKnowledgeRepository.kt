@@ -383,31 +383,6 @@ class RoomKnowledgeRepository(
         if (removed.isNotEmpty()) media?.discardUnreferenced(removed)
     }
 
-    /**
-     * 删除单个已归档轮次并回收其聊天图片引用；轮次不存在时视为空操作成功。
-     * 删后按剩余行重算互动趋势/比例，并把 archivedRoundCount 校准为实际剩余轮数（而非盲目 -1）。
-     * 媒体回收与 [deletePerson] 同理：事务内先取键、提交后按库内引用确认再删文件。
-     */
-    suspend fun deleteChatRound(personId: PersonId, roundId: RoundId): CommitResult = safeCommit {
-        val mediaKeys = db.withTransaction {
-            val person = db.personDao().getById(personId.value)
-                ?: throw IllegalStateException("人物不存在")
-            val keys = db.chatDao().roundMediaKeys(person.id, roundId.value)
-            if (db.chatDao().deleteRound(person.id, roundId.value) == 0) return@withTransaction emptyList<String>()
-            val remainingRows = db.chatDao().getForPerson(person.id)
-            db.personDao().upsert(
-                person.copy(
-                    archivedRoundCount = remainingRows.map { it.roundId }.distinct().size,
-                    trendJson = json.encodeToString(computeLocalTrend(remainingRows)),
-                    ratio = computeLocalRatio(remainingRows),
-                    updatedAtMillis = clock.epochMs()
-                )
-            )
-            keys
-        }
-        if (mediaKeys.isNotEmpty()) media?.discardUnreferenced(mediaKeys)
-    }
-
     override suspend fun updateObservation(
         personId: PersonId,
         trait: String,
@@ -420,24 +395,6 @@ class RoomKnowledgeRepository(
             updatedAtMillis = clock.epochMs()
         )
     }
-
-    override suspend fun replaceLifeItems(personId: PersonId, items: List<LifeItem>): CommitResult =
-        updatePersonEntity(personId) { entity ->
-            entity.copy(
-                lifeJson = json.encodeToString(items.takeLast(200)),
-                manuallyEditedFieldsJson = entity.markManual("life"),
-                updatedAtMillis = clock.epochMs()
-            )
-        }
-
-    override suspend fun replaceMemories(personId: PersonId, items: List<MemoryItem>): CommitResult =
-        updatePersonEntity(personId) { entity ->
-            entity.copy(
-                memoriesJson = json.encodeToString(items.take(200)),
-                manuallyEditedFieldsJson = entity.markManual("memories"),
-                updatedAtMillis = clock.epochMs()
-            )
-        }
 
     override suspend fun editLifeItems(
         personId: PersonId,
@@ -851,7 +808,8 @@ class RoomKnowledgeRepository(
         }
         FactsInput(
             pendingRoundCount = pending.size,
-            latestRoundId = lastRound ?: person.factsCursorRoundId?.takeIf { it in rounds },
+            // 只有真正纳入了轮次才给出推进目标；仅处理补充互动时为 null，由落库侧沿用现有游标
+            latestRoundId = lastRound,
             events = events,
             supplements = includedSupplements,
             hasMore = includedRounds < pending.size || includedSupplements.size < supplements.size,
@@ -1168,7 +1126,9 @@ class RoomKnowledgeRepository(
                     lifeJson = if ("life" in manual) entity.lifeJson else json.encodeToString(lifeList.takeLast(200)),
                     memoriesJson = if ("memories" in manual) entity.memoriesJson else json.encodeToString(memList.takeLast(200)),
                     recentJson = nextRecentJson,
-                    factsCursorRoundId = input.latestRoundId ?: entity.factsCursorRoundId?.takeUnless { it.startsWith("sup_") },
+                    // 游标只在本次真正纳入了轮次时前进；否则原样保留现有游标（含旧版 sup_ 形态），
+                    // 过去这里的 takeUnless 会把 sup_ 游标清成 null，导致下次全量重提取
+                    factsCursorRoundId = input.latestRoundId ?: entity.factsCursorRoundId,
                     updatedAtMillis = now
                 )
             )

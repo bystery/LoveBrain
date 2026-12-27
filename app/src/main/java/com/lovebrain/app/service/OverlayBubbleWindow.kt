@@ -374,13 +374,27 @@ internal class OverlayBubbleWindow(
         cancelAnimation()
         bubbleUi.value = bubbleUi.value.copy(sizeDp = newSizeDp)
         val (w, h) = bubbleWindowSizePx(newSizeDp, host::dp)
+        // 原子回滚快照：updateLayout 失败时必须把窗口宽高/位置与 Compose 档位一并还原，
+        // 否则系统窗口仍是旧尺寸而 bubbleUi 已是新档位，下一帧拖拽 clamp 会按错误的球径计算。
+        val previousWidth = p.width
+        val previousHeight = p.height
+        val previousX = p.x
+        val previousY = p.y
         p.width = w
         p.height = h
         val mainSize = bubbleSizePx()
         val (x, y) = bubbleInsideScreen(p.x, p.y, host.screenWidth(), host.screenHeight(), mainSize)
         p.x = x
         p.y = y
-        return host.updateLayout(cv, p, tag = "bubble")
+        val applied = host.updateLayout(cv, p, tag = "bubble")
+        if (!applied) {
+            p.width = previousWidth
+            p.height = previousHeight
+            p.x = previousX
+            p.y = previousY
+            bubbleUi.value = bubbleUi.value.copy(sizeDp = oldSizeDp)
+        }
+        return applied
     }
 
     // ═══════════ 状态对外：角标与可见性（Service 的窗口状态机要用） ═══════════
@@ -479,13 +493,16 @@ internal class OverlayBubbleWindow(
     }
 
     /**
-     * 截屏专用恢复：复位零窗口动画与 alpha = 1f，校正位置并先提交 updateLayout；
-     * 仅当 `shouldRestore` 为真时恢复可见，否则保持当前可见态（如面板瞬隐恢复后正在淡出时避免闪烁亮球，
+     * 截屏专用恢复：仅当球确实因截屏被瞬隐（[isHiddenForScreenshot]）时才执行；
+     * 从未被瞬隐（面板打开态球本就 GONE、或球仍可见）时直接返回，绝不重算坐标——
+     * 否则 [bubbleCorrectedOrigin] 会把 y 钳到 ≥48dp，导致本就可见/已定位的球被抬高。
+     *
+     * 恢复时复位零窗口动画与 alpha = 1f，校正位置并先提交 updateLayout；
+     * 仅当 `restoreVisible` 为真时恢复可见，否则保持当前可见态（如面板瞬隐恢复后正在淡出时避免闪烁亮球，
      * 球真正亮回由 `fadeOut` 完成回调触发 `makeVisible()` 负责）。
      */
     fun restoreAfterScreenshot(restoreVisible: Boolean = isHiddenForScreenshot) {
-        val shouldRestore = restoreVisible && isHiddenForScreenshot
-        val wasVisible = isBubbleVisible
+        if (!isHiddenForScreenshot) return
         isHiddenForScreenshot = false
         val bv = bubbleView
         val p = (bv?.layoutParams as? WindowManager.LayoutParams) ?: bubbleParams
@@ -502,10 +519,7 @@ internal class OverlayBubbleWindow(
                 isBubbleVisible = false
                 return
             }
-            if (shouldRestore) {
-                bv.visibility = View.VISIBLE
-                isBubbleVisible = true
-            } else if (wasVisible) {
+            if (restoreVisible) {
                 bv.visibility = View.VISIBLE
                 isBubbleVisible = true
             }

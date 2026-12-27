@@ -1,5 +1,6 @@
 package com.lovebrain.app.feature.knowledge
 
+import com.lovebrain.app.domain.dailyChatWeight
 import com.lovebrain.app.model.ChatGroup
 import com.lovebrain.app.model.TrendPoint
 
@@ -9,9 +10,7 @@ internal fun calibrateTrend(trend: List<TrendPoint>, chats: List<ChatGroup>): Li
     val weights = chats.asSequence()
         .filter { it.dayKey.isNotBlank() && it.dayKey != "日期未记录" && it.messages.isNotEmpty() }
         .groupingBy { it.dayKey }
-        .fold(0L) { total, group ->
-            total + group.messages.sumOf { 10L + it.text.length.coerceAtMost(80) }
-        }
+        .fold(0L) { total, group -> total + group.messages.sumOf { dailyChatWeight(it.text) } }
     val maximum = weights.values.maxOrNull() ?: return trend
     val denominator = maxOf(maximum, DAILY_WEIGHT_REFERENCE)
 

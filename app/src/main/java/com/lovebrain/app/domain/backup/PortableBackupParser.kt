@@ -2,6 +2,7 @@ package com.lovebrain.app.domain.backup
 
 import com.lovebrain.app.domain.port.PrivateMediaFormat
 import com.lovebrain.app.domain.port.PrivateMediaKey
+import com.lovebrain.app.model.ExportedPersonRecord
 import com.lovebrain.app.model.KnowledgeExportEnvelope
 import java.io.IOException
 import kotlinx.serialization.SerializationException
@@ -9,7 +10,6 @@ import kotlinx.serialization.json.Json
 
 /** 导入校验失败的原因，文案直接面向用户。 */
 sealed class ImportRejection(val message: String) {
-    data object TooLarge : ImportRejection("文件过大，请选择 64 MB 以内的备份。")
     data object NotJson : ImportRejection("文件不是有效的 JSON 备份。")
     data object UnsupportedFormat : ImportRejection("不支持此备份格式，或文件没有可导入的人物。")
 }
@@ -36,7 +36,8 @@ const val CHAT_MEDIA_SUMMARY_LIMIT: Int = 2000
  *
  * - [parse]：校验单文件便携备份（version = 1），只回答「这份文件能不能交给
  *   [com.lovebrain.app.domain.port.KnowledgeRepository.importPortable]」：
- *   格式标识、版本、至少一条昵称非空的人物且不含本地媒体或扩展归档字段。
+ *   格式标识、版本、至少一条昵称非空的人物，且每个人物都不含附件与新版归档字段
+ *   （见 [isPortableRecordWithoutNewFields]）。
  * - [parseArchiveManifest]：解析 ZIP 归档首项 `manifest.json`（version = 2/3），
  *   校验格式、版本、人物列表非空及全部头像/聊天图片附件键合法性。
  * - [archiveAttachmentKeys]：收集完整归档清单引用的全部媒体附件键（人物头像、个人头像、聊天图片）。
@@ -56,10 +57,9 @@ object PortableBackupParser {
         if (envelope.format != PORTABLE_FORMAT || envelope.version != PORTABLE_VERSION) {
             return ImportParseResult.Rejected(ImportRejection.UnsupportedFormat)
         }
-        val importable = envelope.records.isNotEmpty() && envelope.records.all { it.name.isNotBlank() } &&
-            envelope.records.none {
-                it.photoPath != null || it.supplements.isNotEmpty() || it.chatMessages.isNotEmpty()
-            }
+        val importable = envelope.records.isNotEmpty() && envelope.records.all {
+            it.name.isNotBlank() && it.isPortableRecordWithoutNewFields()
+        }
         if (!importable) {
             return ImportParseResult.Rejected(ImportRejection.UnsupportedFormat)
         }
@@ -90,6 +90,18 @@ object PortableBackupParser {
 }
 
 /**
+ * 便携备份（version = 1）人物是否不含本地附件与新版归档字段。
+ *
+ * [parse] 在解析阶段就用它拒收，避免放行一个到 `importPortable` 才因
+ * 「旧版备份不支持附件 / 包含新版字段」抛错的文件——两处的判定条件必须保持一致。
+ */
+fun ExportedPersonRecord.isPortableRecordWithoutNewFields(): Boolean =
+    photoPath == null && supplements.isEmpty() && chatMessages.isEmpty() &&
+        archivedRoundCount == 0 && manuallyEditedFields.isEmpty() &&
+        memoryItems == null && lifeItems == null && observationPatch == null &&
+        factsCursorRoundId == null && profileCursorRoundId == null && updatedAtMillis == null
+
+/**
  * 收集并校验归档清单引用的全部本地媒体附件键（人物头像、个人头像与聊天图片 `lb_chat_*`）
  * 及聊天图片摘要长度上限（[CHAT_MEDIA_SUMMARY_LIMIT]）。
  * 任意附件键或摘要不合法时立即抛出 [IOException]。
@@ -101,18 +113,6 @@ fun KnowledgeExportEnvelope.archiveAttachmentKeys(): Set<String> {
     if (hasOversizeSummary) {
         throw IOException("备份聊天图片摘要过长")
     }
-    val avatarKeys = buildSet {
-        records.forEach { record ->
-            record.photoPath?.let(::add)
-            if (version == LEGACY_ARCHIVE_VERSION) {
-                record.chatMessages.forEach { it.mediaKey?.let(::add) }
-            }
-        }
-        userProfile?.profile?.photoPath?.let(::add)
-    }
-    if (avatarKeys.any { !PrivateMediaKey.isAvatar(it) }) {
-        throw IOException("备份头像标识无效")
-    }
     val chatKeys = if (version == ARCHIVE_VERSION) {
         buildSet {
             records.forEach { record ->
@@ -120,7 +120,18 @@ fun KnowledgeExportEnvelope.archiveAttachmentKeys(): Set<String> {
             }
         }
     } else {
+        // v2 归档不支持聊天图片；出现 mediaKey 时明确报「不支持」，不得混进头像键误报「头像标识无效」
+        if (records.any { record -> record.chatMessages.any { it.mediaKey != null } }) {
+            throw IOException("备份不支持聊天图片")
+        }
         emptySet()
+    }
+    val avatarKeys = buildSet {
+        records.forEach { record -> record.photoPath?.let(::add) }
+        userProfile?.profile?.photoPath?.let(::add)
+    }
+    if (avatarKeys.any { !PrivateMediaKey.isAvatar(it) }) {
+        throw IOException("备份头像标识无效")
     }
     if (chatKeys.any { !PrivateMediaKey.isChatMedia(it) }) {
         throw IOException("备份聊天图片标识无效")

@@ -35,7 +35,14 @@ data class ProviderSnapshot(
      * Why 进快照：工单、主题等非 Key 偏好仍会落盘，只有 Key 不落——不提示的话，
      * 用户看到的是「明明填过 Key，重启后卡片显示未配置完整」。
      */
-    val storageDegraded: Boolean = false
+    val storageDegraded: Boolean = false,
+    /**
+     * 本地供应商工单 JSON 已损坏、无法解析。
+     * Why 进快照而不是把列表吞成空：空列表对用户是「你还没配置过」，而真实情况是「配置还在但读不出来」；
+     * 前者会诱导重新配置并在保存时被写路径拒绝，用户完全不知道为什么。损坏时 [providers] 保留上一次
+     * 成功读出的快照（进程首读即损坏则为空），写路径一律拒绝覆盖。
+     */
+    val configCorrupted: Boolean = false
 )
 
 data class CaptureSettings(

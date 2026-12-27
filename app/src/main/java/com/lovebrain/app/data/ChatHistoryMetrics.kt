@@ -1,6 +1,7 @@
 package com.lovebrain.app.data
 
 import com.lovebrain.app.data.db.ChatMessageEntity
+import com.lovebrain.app.domain.dailyChatWeight
 import com.lovebrain.app.model.MessageRole
 import com.lovebrain.app.model.TrendPoint
 
@@ -16,7 +17,7 @@ internal fun computeLocalRatio(chats: List<ChatMessageEntity>): Int? {
 
 internal fun computeLocalTrend(chats: List<ChatMessageEntity>): List<TrendPoint> {
     val weights = chats.groupingBy { it.dayKey }
-        .fold(0L) { total, chat -> total + 10 + chat.text.length.coerceAtMost(80) }
+        .fold(0L) { total, chat -> total + dailyChatWeight(chat.text) }
         .toSortedMap()
     val maxWeight = weights.values.maxOrNull() ?: return emptyList()
     return weights.map { (day, weight) ->

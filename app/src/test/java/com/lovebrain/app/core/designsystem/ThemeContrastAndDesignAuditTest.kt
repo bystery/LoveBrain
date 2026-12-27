@@ -3,6 +3,8 @@ package com.lovebrain.app.core.designsystem
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.compositeOver
 import com.lovebrain.app.model.ThemeId
+import com.lovebrain.app.ui.home.HomeSpec
+import com.lovebrain.app.ui.knowledge.KnowledgeSpec
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertTrue
 import org.junit.Test
@@ -18,7 +20,7 @@ import kotlin.math.pow
  *   欠账修好后应把对应行升到 A 档，而不是下调下限。
  *
  * 半透明前景按 WCAG 的 alpha compositing 落到不透明背景后再算。Compose `Color` 的通道与
- * alpha 均以 8bit 量化存储（如 `dark.copy(alpha = 0.72f)` 实为 184/255），所以这里一律用
+ * alpha 均以 8bit 量化存储（如 `dark.copy(alpha = 0.83f)` 实为 212/255），所以这里一律用
  * 真实 `Color` 对象计算，而不是拿源码字面量复算。
  */
 class ThemeContrastAndDesignAuditTest {
@@ -64,8 +66,8 @@ class ThemeContrastAndDesignAuditTest {
         )
     }
 
-    /** 主按钮文字色：`HomeSpec.ON_ACTION`。 */
-    private val onActionInk = Color(0xFFFFF9F2)
+    /** 主按钮文字色：[HomeSpec.ON_ACTION]。 */
+    private val onActionInk = HomeSpec.ON_ACTION
 
     // ═══════════════════════ A 档：已达 AA，锁定 >= 4.5 ═══════════════════════
 
@@ -129,14 +131,23 @@ class ThemeContrastAndDesignAuditTest {
     // ═══════════════════ B 档：已知欠账，只防继续恶化 ═══════════════════
 
     @Test
-    fun `textSecondary keeps its measured floor on every surface`() {
-        // alpha .72 → 实为 184/255；paper 3.77–4.18 / card 3.89–4.29 / soft 3.55–3.91 / bg 3.44–3.82
+    fun `textSecondary meets AA on paper card and soft`() {
+        // dark@.83 → 实为 212/255；paper 4.90–5.54 / card 5.06–5.71 / soft 4.55–5.11（GREEN on soft 余量仅 0.05）
         for (theme in ThemeId.entries) {
             val p = LoveBrainDesignTokens.palette(theme)
-            assertRatchet("$theme textSecondary on paper", p.textSecondary, p.paper, 3.77)
-            assertRatchet("$theme textSecondary on card", p.textSecondary, p.card, 3.89)
-            assertRatchet("$theme textSecondary on soft", p.textSecondary, p.soft, 3.54)
-            assertRatchet("$theme textSecondary on bg", p.textSecondary, p.bg, 3.44)
+            assertAa("$theme textSecondary on paper", p.textSecondary, p.paper)
+            assertAa("$theme textSecondary on card", p.textSecondary, p.card)
+            assertAa("$theme textSecondary on soft", p.textSecondary, p.soft)
+        }
+    }
+
+    @Test
+    fun `textSecondary keeps its measured floor on bg`() {
+        // bg 仍是欠账：BLUE 4.64 / CHAMPAGNE 4.86 / LILAC 4.90 / ROSE 4.94 过 AA，仅 GREEN 4.37 未达；
+        // 下限钉在五主题最小实测值，GREEN on bg 修好后把本行并入上面的 A 档
+        for (theme in ThemeId.entries) {
+            val p = LoveBrainDesignTokens.palette(theme)
+            assertRatchet("$theme textSecondary on bg", p.textSecondary, p.bg, 4.37)
         }
     }
 
@@ -219,8 +230,8 @@ class ThemeContrastAndDesignAuditTest {
 
     @Test
     fun `person phase badge ink keeps its measured floor on its plate`() {
-        // 阶段徽章：tone.ink 压在 KnowledgeSpec.PHASE_BACKGROUND(#FFF9F3 @ .93) 叠 tone.bg 上：1.62–4.73
-        val plate = Color(0xFFFFF9F3).copy(alpha = 0xED / 255f)
+        // 阶段徽章：tone.ink 压在 [KnowledgeSpec.PHASE_BACKGROUND]（#FFF9F3 @ .93）叠 tone.bg 上：1.62–4.73
+        val plate = KnowledgeSpec.PHASE_BACKGROUND
         val floors = listOf(4.05, 2.34, 3.44, 1.62, 1.66, 4.73)
         LoveBrainDesignTokens.personPalettes.forEachIndexed { index, pp ->
             assertRatchet("person ${pp.index} ${pp.name} ink on phase plate", pp.ink, plate.compositeOver(pp.bg), floors[index])
