@@ -4,10 +4,12 @@ import android.content.Intent
 import android.provider.Settings
 import android.util.Log
 import android.view.Choreographer
+import com.lovebrain.app.AppConfig
 import com.lovebrain.app.domain.ForegroundOperationCoordinator
 import com.lovebrain.app.domain.port.AiGateway
 import com.lovebrain.app.domain.port.AssistantServicePort
 import com.lovebrain.app.domain.port.CaptureRepository
+import com.lovebrain.app.domain.port.CaptureRuntimePort
 import com.lovebrain.app.domain.port.Clock
 import com.lovebrain.app.domain.port.GenerationCommitRepository
 import com.lovebrain.app.domain.port.GuideCacheRepository
@@ -30,6 +32,7 @@ import com.lovebrain.app.domain.usecase.GenerateShareUseCase
 import com.lovebrain.app.domain.usecase.ParseVisionUseCase
 import com.lovebrain.app.feature.floating.FloatingIntent
 import com.lovebrain.app.feature.floating.RoundState
+import com.lovebrain.app.model.CaptureRuntimeDiagnostics
 import com.lovebrain.app.model.CommitResult
 import com.lovebrain.app.model.CredentialRef
 import com.lovebrain.app.model.KnowledgeSnapshot
@@ -72,6 +75,7 @@ import kotlinx.coroutines.test.setMain
 import org.junit.After
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
+import org.junit.Assert.assertNull
 import org.junit.Assert.assertTrue
 import org.junit.Before
 import org.junit.Test
@@ -407,6 +411,16 @@ class FloatingServiceChainUsabilityTest {
                 every { bubbleSizeDp } returns 56
                 every { panelBackdropOpacityPercent } returns 90
                 every { autoCollapseOutside } returns false
+                every { captureEnabled } returns true
+                every { accessibilityDisclosureVersion } returns AppConfig.CAPTURE_DISCLOSURE_VERSION
+            }
+            val captureRuntimePort = mockk<CaptureRuntimePort>(relaxed = true) {
+                every { supportsScreenshotCapture() } returns true
+                every { diagnostics() } returns CaptureRuntimeDiagnostics(
+                    isServiceRunning = true,
+                    lastRejectReason = null,
+                    lastRejectUptimeMs = 0L
+                )
             }
             val screenshotPort = mockk<ScreenshotCapturePort>(relaxed = true)
             val mediaStore = mockk<PrivateMediaStorePort>(relaxed = true)
@@ -435,6 +449,7 @@ class FloatingServiceChainUsabilityTest {
                 }
             }
             injectField("settings\$delegate", lazyOf(settingsPort))
+            injectField("captureRuntime\$delegate", lazyOf(captureRuntimePort))
             injectField("screenshotCapture\$delegate", lazyOf(screenshotPort))
             injectField("privateMediaStore\$delegate", lazyOf(mediaStore))
             injectField("renderer\$delegate", lazyOf(renderer))
@@ -576,6 +591,282 @@ class FloatingServiceChainUsabilityTest {
             FloatingImagePickerActivity.callbackRegistry.clearForTest()
             FloatingService.setWindowState(FloatingService.WindowState.STOPPED)
             unmockkObject(FloatingImagePickerActivity.Companion)
+            unmockkStatic(Choreographer::class)
+            unmockkStatic(Settings::class)
+            unmockkStatic(Log::class)
+        }
+    }
+
+    @Test
+    fun `media projection path handles consent cancel, trampoline launch timeout, and revoke after grant without deadlocking`() = runTest {
+        mockkStatic(Log::class)
+        mockkStatic(Settings::class)
+        mockkStatic(Choreographer::class)
+        mockkObject(ScreenCaptureConsentActivity.Companion)
+        try {
+            every { Log.w(any(), any<String>()) } returns 0
+            every { Log.e(any(), any<String>()) } returns 0
+            every { Settings.canDrawOverlays(any()) } returns true
+            // JVM 单测无真实 Context：getString 映射为稳定占位，仅用于断言「提示了一次」而不锁定文案
+            every { ScreenCaptureConsentActivity.buildLaunchIntent(any(), any()) } answers {
+                val tok = secondArg<String>()
+                mockk<Intent>(relaxed = true) {
+                    every { getStringExtra(ScreenCaptureConsentActivity.EXTRA_REQUEST_TOKEN) } returns tok
+                }
+            }
+
+            val choreographer = mockk<Choreographer>()
+            val pendingFrameCallbacks = mutableListOf<Choreographer.FrameCallback>()
+            every { Choreographer.getInstance() } returns choreographer
+            every { choreographer.postFrameCallback(any()) } answers { pendingFrameCallbacks.add(firstArg()) }
+            every { choreographer.removeFrameCallback(any()) } answers {
+                pendingFrameCallbacks.remove(firstArg<Choreographer.FrameCallback>())
+            }
+
+            val host = mockk<OverlayWindowHost>(relaxed = true)
+            every { host.dp(any()) } answers { firstArg<Int>() * 3 }
+            every { host.screenWidth() } returns 1080
+            every { host.screenHeight() } returns 2400
+            every { host.animatorDisabled() } returns true
+            every { host.attach(any(), any(), any()) } returns OverlayAttach.ATTACHED
+            every { host.updateLayout(any(), any(), any()) } returns true
+
+            var bubbleVisible = false
+            val bubble = mockk<OverlayBubbleWindow>(relaxed = true)
+            every { bubble.attach() } answers {
+                bubbleVisible = true
+                OverlayAttach.ATTACHED
+            }
+            every { bubble.isPresent } returns true
+            every { bubble.isVisible } answers { bubbleVisible }
+            every { bubble.isHiddenForScreenshotState } returns false
+            every { bubble.hideForPanel() } answers { bubbleVisible = false }
+            every { bubble.makeVisible() } answers { bubbleVisible = true }
+            every { bubble.hideForScreenshot() } answers { bubbleVisible = false }
+            every { bubble.restoreAfterScreenshot(any()) } answers {
+                if (firstArg<Boolean>()) bubbleVisible = true
+            }
+            every { bubble.restoreAfterTempHidden() } answers { bubbleVisible = true }
+            every { bubble.hideForTempHidden() } answers { bubbleVisible = false }
+
+            var panelShowing = false
+            var panelHiding = false
+            var panelHiddenForScreenshot = false
+            val panel = mockk<OverlayPanelWindow>(relaxed = true)
+            every { panel.ensureCreated() } returns OverlayAttach.ALREADY_ATTACHED
+            every { panel.isShowing } answers { panelShowing }
+            every { panel.isHiding } answers { panelHiding }
+            every { panel.isHiddenForScreenshotState } answers { panelHiddenForScreenshot }
+            every { panel.isOnScreen } answers { panelShowing || panelHiddenForScreenshot }
+            every { panel.present(any()) } answers {
+                panelShowing = true
+                panelHiddenForScreenshot = false
+                true
+            }
+            every { panel.hideForScreenshot() } answers {
+                if (panelShowing) {
+                    panelShowing = false
+                    panelHiddenForScreenshot = true
+                }
+            }
+            every { panel.restoreFromScreenshot(any()) } answers {
+                val restoreShowing = firstArg<Boolean>()
+                val wasHidden = panelHiddenForScreenshot
+                panelHiddenForScreenshot = false
+                if (restoreShowing && wasHidden) {
+                    panelShowing = true
+                    true
+                } else {
+                    panelShowing = false
+                    false
+                }
+            }
+            every { panel.hideInstantly() } answers {
+                panelShowing = false
+                panelHiding = false
+                panelHiddenForScreenshot = false
+            }
+            every { panel.fadeOut(any()) } answers {
+                panelShowing = false
+                panelHiding = false
+                panelHiddenForScreenshot = false
+                firstArg<() -> Unit>().invoke()
+                true
+            }
+
+            FloatingService.resetStopActionCount()
+            FloatingService.setWindowState(FloatingService.WindowState.STOPPED)
+
+            val screenshotEvents = mutableListOf<Boolean>()
+            val screenshotFailureMessages = mutableListOf<String>()
+            val renderer = mockk<OverlayContentRenderer>(relaxed = true) {
+                every { onScreenshotCaptureStateChanged(any()) } answers {
+                    screenshotEvents.add(firstArg())
+                }
+                every { onScreenshotCaptureFailed(any()) } answers {
+                    screenshotFailureMessages.add(firstArg())
+                }
+            }
+
+            // captureEnabled=false：shouldUseAccessibilityFastScreenshot 恒为 false，强制走 MediaProjection 分流路径
+            val settingsPort = mockk<SettingsStorePort>(relaxed = true) {
+                every { panelWidth } returns 0
+                every { panelHeight } returns 0
+                every { bubbleSizeDp } returns 56
+                every { panelBackdropOpacityPercent } returns 90
+                every { autoCollapseOutside } returns false
+                every { captureEnabled } returns false
+                every { accessibilityDisclosureVersion } returns AppConfig.CAPTURE_DISCLOSURE_VERSION
+            }
+            val captureRuntimePort = mockk<CaptureRuntimePort>(relaxed = true)
+
+            val serviceDispatcher = UnconfinedTestDispatcher(testScheduler)
+            val service = spyk(FloatingService())
+            every { service.applicationContext } returns service
+            every { service.packageName } returns "com.lovebrain.app"
+            every { service.stopSelf() } returns Unit
+            every { service.getString(any()) } returns "str"
+
+            fun injectField(name: String, value: Any) {
+                FloatingService::class.java.getDeclaredField(name).apply {
+                    isAccessible = true
+                    set(service, value)
+                }
+            }
+            injectField("settings\$delegate", lazyOf(settingsPort))
+            injectField("captureRuntime\$delegate", lazyOf(captureRuntimePort))
+            injectField("screenshotCapture\$delegate", lazyOf(mockk<ScreenshotCapturePort>(relaxed = true)))
+            injectField("privateMediaStore\$delegate", lazyOf(mockk<PrivateMediaStorePort>(relaxed = true)))
+            injectField("renderer\$delegate", lazyOf(renderer))
+            injectField("scope", CoroutineScope(SupervisorJob() + serviceDispatcher))
+            injectField("host", host)
+            injectField("bubble", bubble)
+            injectField("panel", panel)
+
+            fun invokePrivate(name: String) {
+                FloatingService::class.java.getDeclaredMethod(name).apply {
+                    isAccessible = true
+                    invoke(service)
+                }
+            }
+
+            fun readField(name: String): Any? =
+                FloatingService::class.java.getDeclaredField(name).apply { isAccessible = true }.get(service)
+
+            fun drainChoreographerFrames() {
+                while (pendingFrameCallbacks.isNotEmpty()) {
+                    pendingFrameCallbacks.removeAt(0).doFrame(0L)
+                }
+            }
+
+            fun showPanel() {
+                FloatingService::class.java.getDeclaredMethod(
+                    "showPanel",
+                    Boolean::class.javaPrimitiveType,
+                    Boolean::class.javaPrimitiveType
+                ).apply {
+                    isAccessible = true
+                    invoke(service, false, true)
+                }
+            }
+
+            // 打开面板（未瞬隐）作为三条用例的共同起点
+            invokePrivate("showBubble")
+            showPanel()
+            drainChoreographerFrames()
+            assertEquals(FloatingService.WindowState.VISIBLE_PANEL, FloatingService.windowState)
+
+            // ── 用例 A：用户取消授权（返回键 / 拒绝）→ 不报失败、不瞬隐、解锁、面板原样 ──
+            every { service.startActivity(any()) } answers {
+                val token = firstArg<Intent>().getStringExtra(ScreenCaptureConsentActivity.EXTRA_REQUEST_TOKEN)
+                ScreenCaptureConsentActivity.consentRegistry.markLaunched(token)
+                ScreenCaptureConsentActivity.consentRegistry.deliver(token, ScreenCaptureConsentResult.Cancelled)
+            }
+            invokePrivate("captureScreenshot")
+            assertEquals("取消授权必须成对上锁/解锁", listOf(true, false), screenshotEvents)
+            assertTrue("取消授权不得提示失败", screenshotFailureMessages.isEmpty())
+            assertTrue("取消授权后面板必须原样可见", panelShowing)
+            assertFalse("取消授权不得瞬隐面板", panelHiddenForScreenshot)
+            assertNull("取消授权后 screenshotJob 必须清空", readField("screenshotJob"))
+            assertEquals(0, ScreenCaptureConsentActivity.consentRegistry.pendingCount())
+            assertEquals(0, MediaProjectionCaptureService.resultRegistry.pendingCount())
+
+            // ── 用例 B：跳板拉起超时（ROM 静默丢弃 startActivity）→ 解锁、仅提示一次、面板仍可见 ──
+            every { service.startActivity(any()) } returns Unit
+            invokePrivate("captureScreenshot")
+            advanceTimeBy(10_500L)
+            assertEquals(listOf(true, false, true, false), screenshotEvents)
+            assertEquals("拉起超时必须恰好提示一次", listOf("str"), screenshotFailureMessages)
+            assertTrue("拉起超时后必须恢复面板展示", panelShowing)
+            assertFalse(panelHiddenForScreenshot)
+            assertNull(readField("screenshotJob"))
+            assertEquals(0, ScreenCaptureConsentActivity.consentRegistry.pendingCount())
+
+            // ── 用例 C1：Granted 后等待隐藏帧期间 tempHide() → 撤销 capture 槽位、保持 TEMP_HIDDEN、不永锁 ──
+            var grantedCaptureToken: String? = null
+            every { service.startActivity(any()) } answers {
+                val token = firstArg<Intent>().getStringExtra(ScreenCaptureConsentActivity.EXTRA_REQUEST_TOKEN)
+                val cap = "cap-temp-hide"
+                grantedCaptureToken = cap
+                MediaProjectionCaptureService.resultRegistry.prepareSlot(cap)
+                ScreenCaptureConsentActivity.consentRegistry.markLaunched(token)
+                ScreenCaptureConsentActivity.consentRegistry.deliver(
+                    token,
+                    ScreenCaptureConsentResult.Granted(cap)
+                )
+            }
+            invokePrivate("captureScreenshot")
+            assertEquals("瞬隐期间必须保持上锁", listOf(true, false, true, false, true), screenshotEvents)
+            assertTrue("授权通过后必须先瞬隐面板", panelHiddenForScreenshot)
+            assertTrue(MediaProjectionCaptureService.resultRegistry.isActive(grantedCaptureToken!!))
+
+            invokePrivate("tempHide")
+            assertEquals(FloatingService.WindowState.TEMP_HIDDEN, FloatingService.windowState)
+            assertEquals(FloatingService.WindowState.VISIBLE_PANEL, FloatingService.preHiddenState)
+            drainChoreographerFrames()
+            advanceTimeBy(400L)
+            assertEquals(listOf(true, false, true, false, true, false), screenshotEvents)
+            assertFalse("tempHide 必须撤销 capture 槽位", MediaProjectionCaptureService.resultRegistry.isActive(grantedCaptureToken!!))
+            assertEquals("撤销后不得残留 pending 槽位", 0, MediaProjectionCaptureService.resultRegistry.pendingCount())
+            assertEquals("tempHide 后状态必须保持 TEMP_HIDDEN，不得被恢复逻辑顶回", FloatingService.WindowState.TEMP_HIDDEN, FloatingService.windowState)
+            assertFalse("TEMP_HIDDEN 下不得把面板亮回来", panelShowing)
+            assertFalse(panelHiddenForScreenshot)
+            assertNull("撤销后 screenshotJob 必须清空，不得永锁", readField("screenshotJob"))
+
+            // ── 用例 C2：Granted 后等待隐藏帧期间 hidePanel() → cancelCapture、状态保持 VISIBLE_BUBBLE、不永锁 ──
+            FloatingService.setWindowState(FloatingService.WindowState.VISIBLE_BUBBLE)
+            showPanel()
+            drainChoreographerFrames()
+            every { service.startActivity(any()) } answers {
+                val token = firstArg<Intent>().getStringExtra(ScreenCaptureConsentActivity.EXTRA_REQUEST_TOKEN)
+                val cap = "cap-hide-panel"
+                grantedCaptureToken = cap
+                MediaProjectionCaptureService.resultRegistry.prepareSlot(cap)
+                ScreenCaptureConsentActivity.consentRegistry.markLaunched(token)
+                ScreenCaptureConsentActivity.consentRegistry.deliver(
+                    token,
+                    ScreenCaptureConsentResult.Granted(cap)
+                )
+            }
+            val eventsBeforeHidePanel = screenshotEvents.size
+            invokePrivate("captureScreenshot")
+            assertTrue(panelHiddenForScreenshot)
+            assertTrue(MediaProjectionCaptureService.resultRegistry.isActive(grantedCaptureToken!!))
+
+            invokePrivate("hidePanel")
+            drainChoreographerFrames()
+            advanceTimeBy(400L)
+            assertEquals("hidePanel 后必须成对解锁", eventsBeforeHidePanel + 2, screenshotEvents.size)
+            assertEquals(false, screenshotEvents.last())
+            assertFalse("hidePanel 必须撤销 capture 槽位", MediaProjectionCaptureService.resultRegistry.isActive(grantedCaptureToken!!))
+            assertEquals(FloatingService.WindowState.VISIBLE_BUBBLE, FloatingService.windowState)
+            assertTrue("hidePanel 后悬浮球应亮回", bubbleVisible)
+            assertNull(readField("screenshotJob"))
+            assertEquals(0, MediaProjectionCaptureService.resultRegistry.pendingCount())
+            assertEquals(0, ScreenCaptureConsentActivity.consentRegistry.pendingCount())
+        } finally {
+            FloatingService.setWindowState(FloatingService.WindowState.STOPPED)
+            unmockkObject(ScreenCaptureConsentActivity.Companion)
             unmockkStatic(Choreographer::class)
             unmockkStatic(Settings::class)
             unmockkStatic(Log::class)

@@ -336,11 +336,11 @@ class FloatingPolishLogicTest {
         assertTrue(tracker.update(panelResizeEdge(260, 400, verticalResize = false, bounds = bounds)))
     }
 
-    // ── 消息屏底部三键 1:2:1 契约（上传态 vs 截屏态）、解析中禁用与防连点 ──
+    // ── 消息屏底部三键 1:2:1 契约（恒为截屏 + 顶部常驻上传）、解析中禁用与防连点 ──
 
     @Test
-    fun `message action bar defaults to 1-2-1 upload mode and disables all actions while picking or capturing`() {
-        val defaultUpload = resolveMessageActionBarSpec(
+    fun `message action bar always keeps 1-2-1 layout with enabled screenshot and top upload, and locks all actions while picking or capturing`() {
+        val defaultMode = resolveMessageActionBarSpec(
             hasMessages = true,
             hasNote = false,
             editingAdvisorNote = false,
@@ -348,44 +348,20 @@ class FloatingPolishLogicTest {
             capturingScreenshot = false,
             pickingImage = false,
             hasParsingMedia = false,
-            screenshotCaptureEnabled = false,
             providerReady = true
         )
-        assertEquals(1f, defaultUpload.supplementWeight, 0.0001f)
-        assertEquals(2f, defaultUpload.primaryWeight, 0.0001f)
-        assertEquals(1f, defaultUpload.rightWeight, 0.0001f)
-        assertEquals("补充", defaultUpload.supplementLabel)
-        assertEquals("生成回复", defaultUpload.primaryLabel)
-        assertEquals(MessageCenterActionRole.GENERATE, defaultUpload.primaryRole)
-        assertEquals("上传", defaultUpload.rightLabel)
-        assertEquals(MessageRightActionRole.UPLOAD, defaultUpload.rightRole)
-        assertFalse("默认上传态右下角直达上传，顶部不再重复显示相册小图标", defaultUpload.showTopUploadButton)
-        assertTrue(defaultUpload.primaryEmphasized)
-        assertFalse(defaultUpload.actionsLocked)
-        assertTrue(defaultUpload.supplementEnabled)
-        assertTrue(defaultUpload.primaryEnabled)
-        assertTrue(defaultUpload.rightEnabled)
-        assertTrue(defaultUpload.topUploadEnabled)
-
-        val screenshotMode = resolveMessageActionBarSpec(
-            hasMessages = true,
-            hasNote = false,
-            editingAdvisorNote = false,
-            generating = false,
-            capturingScreenshot = false,
-            pickingImage = false,
-            hasParsingMedia = false,
-            screenshotCaptureEnabled = true,
-            providerReady = true
-        )
-        assertEquals(1f, screenshotMode.supplementWeight, 0.0001f)
-        assertEquals(2f, screenshotMode.primaryWeight, 0.0001f)
-        assertEquals(1f, screenshotMode.rightWeight, 0.0001f)
-        assertEquals("截屏", screenshotMode.rightLabel)
-        assertEquals(MessageRightActionRole.SCREENSHOT, screenshotMode.rightRole)
-        assertTrue("截屏态需在顶部 + 旁提供轻量相册上传入口", screenshotMode.showTopUploadButton)
-        assertTrue(screenshotMode.rightEnabled)
-        assertTrue(screenshotMode.topUploadEnabled)
+        assertEquals(1f, defaultMode.supplementWeight, 0.0001f)
+        assertEquals(2f, defaultMode.primaryWeight, 0.0001f)
+        assertEquals(1f, defaultMode.rightWeight, 0.0001f)
+        assertEquals("补充", defaultMode.supplementLabel)
+        assertEquals("生成回复", defaultMode.primaryLabel)
+        assertEquals(MessageCenterActionRole.GENERATE, defaultMode.primaryRole)
+        assertTrue(defaultMode.primaryEmphasized)
+        assertFalse(defaultMode.actionsLocked)
+        assertTrue("未开启无障碍时右下角截屏键仍可点（走系统单次授权）", defaultMode.rightEnabled)
+        assertTrue("顶部 + 旁相册上传入口默认可用", defaultMode.topUploadEnabled)
+        assertTrue(defaultMode.supplementEnabled)
+        assertTrue(defaultMode.primaryEnabled)
 
         val picking = resolveMessageActionBarSpec(
             hasMessages = true,
@@ -395,7 +371,6 @@ class FloatingPolishLogicTest {
             capturingScreenshot = false,
             pickingImage = true,
             hasParsingMedia = false,
-            screenshotCaptureEnabled = false,
             providerReady = true
         )
         assertTrue(picking.actionsLocked)
@@ -413,7 +388,6 @@ class FloatingPolishLogicTest {
             capturingScreenshot = true,
             pickingImage = false,
             hasParsingMedia = false,
-            screenshotCaptureEnabled = true,
             providerReady = true
         )
         assertTrue(capturing.actionsLocked)
@@ -431,11 +405,113 @@ class FloatingPolishLogicTest {
             providerReady = true
         )
         assertEquals("补充", emptyIdle.supplementLabel)
-        assertEquals("截屏", emptyIdle.rightLabel)
         assertTrue(emptyIdle.supplementEnabled)
         assertFalse(emptyIdle.primaryEnabled)
         assertFalse(emptyIdle.primaryEmphasized)
         assertTrue(emptyIdle.rightEnabled)
+    }
+
+    @Test
+    fun `message action bar editing supplement while capturing stays fully locked without escaping the editing state`() {
+        // 根因回归守卫：编辑「补充」期间发起截屏（MediaProjection 授权会切走再切回），
+        // 三键与顶部上传必须全部锁死防连点，但不得借锁定之机把用户踢出编辑态。
+        val editingCapturing = resolveMessageActionBarSpec(
+            hasMessages = true,
+            hasNote = true,
+            editingAdvisorNote = true,
+            generating = false,
+            capturingScreenshot = true,
+            pickingImage = false,
+            hasParsingMedia = false,
+            providerReady = true
+        )
+        assertTrue("截屏进行中必须整行锁死", editingCapturing.actionsLocked)
+        assertFalse(editingCapturing.supplementEnabled)
+        assertFalse(editingCapturing.primaryEnabled)
+        assertFalse(editingCapturing.rightEnabled)
+        assertFalse("编辑补充态下顶部上传入口同样要锁", editingCapturing.topUploadEnabled)
+        assertEquals("锁态不得改变编辑态标签", "退出补充", editingCapturing.supplementLabel)
+        assertEquals("锁态不得改变编辑态主按钮角色", MessageCenterActionRole.CONFIRM_NOTE, editingCapturing.primaryRole)
+        assertEquals("确认补充", editingCapturing.primaryLabel)
+        assertTrue("锁态下主按钮仍保持强调（仅禁用，不降级视觉）", editingCapturing.primaryEmphasized)
+
+        // 锁定解除后编辑态应完整恢复可用
+        val editingReleased = resolveMessageActionBarSpec(
+            hasMessages = true,
+            hasNote = true,
+            editingAdvisorNote = true,
+            generating = false,
+            capturingScreenshot = false,
+            pickingImage = false,
+            hasParsingMedia = false,
+            providerReady = true
+        )
+        assertFalse(editingReleased.actionsLocked)
+        assertTrue(editingReleased.primaryEnabled)
+        assertTrue(editingReleased.rightEnabled)
+        assertTrue(editingReleased.topUploadEnabled)
+    }
+
+    @Test
+    fun `messages screen source keeps top upload outside the editing AnimatedContent and gated by actionBarSpec`() {
+        // 源码文本守卫：相册上传入口必须位于 AnimatedContent(targetState = state.editingAdvisorNote) 之外，
+        // 否则切到「补充」编辑态时按钮会随内容切换一起消失；且其可用性必须由 actionBarSpec 守卫控制。
+        val sourceFile = listOf(
+            java.io.File("src/main/java/com/lovebrain/app/ui/floating/FloatingMessagesScreen.kt"),
+            java.io.File("app/src/main/java/com/lovebrain/app/ui/floating/FloatingMessagesScreen.kt")
+        ).firstOrNull { it.isFile }
+        assertTrue("未找到 FloatingMessagesScreen.kt 源码文件", sourceFile != null)
+        // 归一化行尾，避免 Windows CRLF 检出下按 "\n" 定位失效
+        val source = sourceFile!!.readText().replace("\r\n", "\n")
+
+        val headerStart = source.indexOf("// ── 头部：固定段")
+        assertTrue("找不到消息屏头部段落", headerStart >= 0)
+        val headerEnd = source.indexOf("// 撤销条放在列表外", headerStart)
+        assertTrue("找不到消息屏头部段落结束锚点", headerEnd > headerStart)
+        val header = source.substring(headerStart, headerEnd)
+
+        val animatedContentStart = header.indexOf("AnimatedContent(")
+        assertTrue("头部必须包含 AnimatedContent", animatedContentStart >= 0)
+        val animatedContentTarget = header.indexOf("targetState = state.editingAdvisorNote", animatedContentStart)
+        assertTrue(
+            "头部必须以 state.editingAdvisorNote 为 AnimatedContent 的切换目标",
+            animatedContentTarget > animatedContentStart
+        )
+        // AnimatedContent 的 lambda 闭合后紧跟同一级的顶部上传入口：以 label 行为锚定位其结束
+        val animatedContentLabel = header.indexOf("label = \"message_header_mode\"", animatedContentTarget)
+        assertTrue("找不到 AnimatedContent 的 label 锚点", animatedContentLabel > animatedContentTarget)
+
+        val topUploadTag = header.indexOf("MESSAGE_TOP_UPLOAD_TAG")
+        assertTrue("头部必须包含顶部上传入口", topUploadTag >= 0)
+        assertTrue(
+            "MESSAGE_TOP_UPLOAD_TAG 必须位于 AnimatedContent(targetState = state.editingAdvisorNote) 的 lambda 之后，确保编辑「补充」态顶部上传按钮不会消失",
+            topUploadTag > animatedContentLabel
+        )
+        // 结构守卫：顶部上传入口的 PanelIconButton( 与 AnimatedContent( 必须同缩进，即同为头部 Row 的直接子项而非嵌套在 lambda 内
+        val topUploadCall = header.indexOf("PanelIconButton(", animatedContentLabel)
+        assertTrue("顶部上传入口必须通过 PanelIconButton 渲染", topUploadCall > animatedContentLabel)
+        val animatedContentIndent = header.substring(0, animatedContentStart).substringAfterLast('\n')
+        val topUploadCallIndent = header.substring(0, topUploadCall).substringAfterLast('\n')
+        assertTrue(
+            "PanelIconButton 必须与 AnimatedContent 同为头部 Row 的直接子项（缩进须一致）：AnimatedContent='$animatedContentIndent' PanelIconButton='$topUploadCallIndent'",
+            topUploadCallIndent == animatedContentIndent
+        )
+
+        val topUploadBlock = header.substring(topUploadCall)
+        assertTrue(
+            "顶部上传入口可用性必须受 actionBarSpec 守卫（enabled = actionBarSpec.topUploadEnabled）",
+            topUploadBlock.contains("enabled = actionBarSpec.topUploadEnabled")
+        )
+        assertTrue(
+            "顶部上传入口点击必须二次校验 actionBarSpec.topUploadEnabled",
+            topUploadBlock.contains("if (actionBarSpec.topUploadEnabled)")
+        )
+        assertFalse(
+            "顶部上传入口不得再依赖已删除的 showTopUploadButton 字段",
+            source.contains("showTopUploadButton")
+        )
+        assertFalse("严禁残留已删除的 MessageRightActionRole", source.contains("MessageRightActionRole"))
+        assertFalse("严禁残留已删除的 MESSAGE_UPLOAD_TAG", source.contains("MESSAGE_UPLOAD_TAG"))
     }
 
     @Test
@@ -448,7 +524,6 @@ class FloatingPolishLogicTest {
             capturingScreenshot = false,
             pickingImage = false,
             hasParsingMedia = true,
-            screenshotCaptureEnabled = false,
             providerReady = true
         )
         assertEquals("解析中…", parsingMedia.primaryLabel)
@@ -466,7 +541,6 @@ class FloatingPolishLogicTest {
             capturingScreenshot = false,
             pickingImage = false,
             hasParsingMedia = false,
-            screenshotCaptureEnabled = false,
             providerReady = true
         )
         assertEquals("停止生成", generating.primaryLabel)
@@ -485,7 +559,6 @@ class FloatingPolishLogicTest {
             capturingScreenshot = false,
             pickingImage = false,
             hasParsingMedia = false,
-            screenshotCaptureEnabled = true,
             providerReady = true
         )
         assertEquals("退出补充", editingNote.supplementLabel)
@@ -493,6 +566,7 @@ class FloatingPolishLogicTest {
         assertEquals(MessageCenterActionRole.CONFIRM_NOTE, editingNote.primaryRole)
         assertTrue(editingNote.primaryEnabled)
         assertTrue(editingNote.rightEnabled)
+        assertTrue("编辑补充时顶部上传入口也必须保持可用", editingNote.topUploadEnabled)
 
         val missingProvider = resolveMessageActionBarSpec(
             hasMessages = true,
@@ -502,7 +576,6 @@ class FloatingPolishLogicTest {
             capturingScreenshot = false,
             pickingImage = false,
             hasParsingMedia = false,
-            screenshotCaptureEnabled = false,
             providerReady = false
         )
         assertEquals("生成回复", missingProvider.primaryLabel)

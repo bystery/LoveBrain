@@ -38,7 +38,7 @@ class LoveBrainApp : Application() {
             modules(appModule)
         }
 
-        // Debug 资产存在性自检：校验 6 套 Prompt + 5 份 Schema + 65 张图片全部就位
+        // Debug 资产存在性自检：校验 7 套 Prompt + 5 份 Schema + 65 张图片全部就位
         if (BuildConfig.DEBUG) {
             AssetRegistry.ALL_REQUIRED.forEach { path ->
                 runCatching { assets.open(path).use { /* 只验存在 */ } }

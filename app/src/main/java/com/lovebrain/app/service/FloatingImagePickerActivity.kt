@@ -908,7 +908,7 @@ internal suspend fun importStagedPickerFile(
         } catch (e: CancellationException) {
             throw e
         } catch (e: MediaImportException) {
-            L.w("image picker private store rejected: ${e.message}")
+            L.w("image picker private store rejected: cause=${e.javaClass.simpleName}")
             return PickerImportOutcome.Failed(
                 reason = "store_rejected",
                 userMessage = e.message ?: "图片保存失败，请重试。"

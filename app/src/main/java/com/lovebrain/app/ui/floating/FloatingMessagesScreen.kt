@@ -68,6 +68,7 @@ import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.platform.LocalHapticFeedback
 import androidx.compose.ui.platform.LocalView
 import androidx.compose.ui.platform.testTag
+import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.semantics.contentDescription
 import androidx.compose.ui.semantics.semantics
@@ -81,6 +82,7 @@ import androidx.compose.ui.unit.IntOffset
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import androidx.compose.ui.zIndex
+import com.lovebrain.app.R
 import com.lovebrain.app.core.designsystem.FloatingSemantics
 import com.lovebrain.app.core.designsystem.LbIcons
 import com.lovebrain.app.core.designsystem.LoveBrainHaptics
@@ -112,7 +114,6 @@ internal const val MESSAGE_GENERATE_TAG = "floating_generate_reply"
 internal const val MESSAGE_STOP_TAG = "floating_stop_generation"
 internal const val MESSAGE_CONFIRM_NOTE_TAG = "floating_confirm_note"
 internal const val MESSAGE_SCREENSHOT_TAG = "floating_capture_screenshot"
-internal const val MESSAGE_UPLOAD_TAG = "floating_upload_image"
 internal const val MESSAGE_TOP_UPLOAD_TAG = "floating_top_upload_image"
 internal const val MESSAGE_CLEAR_NOTE_TAG = "floating_clear_note"
 internal const val MESSAGE_MEDIA_RETRY_TAG_PREFIX = "floating_message_media_retry_"
@@ -125,18 +126,13 @@ internal const val MESSAGE_MEDIA_SUMMARY_DONE_TAG_PREFIX = "floating_message_sum
 internal const val MESSAGE_SCREEN_ROOT_TAG = "floating_messages_root"
 /** 消息屏底段：补充小字 / 供应商提示（可让位块）+ 三键操作行 */
 internal const val MESSAGE_FOOTER_TAG = "floating_messages_footer"
-/** 消息屏三键操作行《补充》《生成回复/解析中…》《上传/截屏》，恒完整贴底 */
+/** 消息屏三键操作行《补充》《生成回复/解析中…》《截屏》，恒完整贴底 */
 internal const val MESSAGE_ACTIONS_TAG = "floating_messages_actions"
 
 internal enum class MessageCenterActionRole {
     GENERATE,
     STOP,
     CONFIRM_NOTE
-}
-
-internal enum class MessageRightActionRole {
-    UPLOAD,
-    SCREENSHOT
 }
 
 internal data class MessageActionBarSpec(
@@ -147,9 +143,6 @@ internal data class MessageActionBarSpec(
     val primaryLabel: String,
     val primaryRole: MessageCenterActionRole,
     val primaryEmphasized: Boolean,
-    val rightLabel: String,
-    val rightRole: MessageRightActionRole,
-    val showTopUploadButton: Boolean,
     val actionsLocked: Boolean,
     val supplementEnabled: Boolean,
     val primaryEnabled: Boolean,
@@ -159,9 +152,9 @@ internal data class MessageActionBarSpec(
 
 /**
  * 消息屏底部三键操作栏纯状态规格：
- * - 三键顺序恒为《补充》《生成回复/停止生成/确认补充/解析中…》《上传/截屏》，宽度比例严格 `1 : 2 : 1`；
- * - 未开启截屏采集（`!screenshotCaptureEnabled`，默认）：右下角直达「上传」；
- * - 已开启截屏采集（`screenshotCaptureEnabled`）：右下角为「截屏」，同时顶部输入行「+」旁提供轻量「上传图片」小按钮；
+ * - 三键顺序恒为《补充》《生成回复/停止生成/确认补充/解析中…》《截屏》，宽度比例严格 `1 : 2 : 1`；
+ * - 右下角始终为「截屏」（未开启无障碍时走官方单次授权截屏，已开启无障碍时走免弹窗快速截屏）；
+ * - 顶部输入行「+」旁始终提供轻量「上传图片」小按钮，可用性由 [MessageActionBarSpec.topUploadEnabled] 控制；
  * - `pickingImage` 或 `capturingScreenshot` 期间整行锁死防连点；
  * - `hasParsingMedia` 期间暂禁「生成回复」并显示「解析中…」，防止发空文本。
  */
@@ -173,7 +166,6 @@ internal fun resolveMessageActionBarSpec(
     capturingScreenshot: Boolean,
     pickingImage: Boolean = false,
     hasParsingMedia: Boolean = false,
-    screenshotCaptureEnabled: Boolean = true,
     providerReady: Boolean
 ): MessageActionBarSpec {
     val actionsLocked = capturingScreenshot || pickingImage
@@ -192,15 +184,6 @@ internal fun resolveMessageActionBarSpec(
         editingAdvisorNote -> "退出补充"
         hasNote -> "改补充"
         else -> "补充"
-    }
-    val rightRole = if (screenshotCaptureEnabled) {
-        MessageRightActionRole.SCREENSHOT
-    } else {
-        MessageRightActionRole.UPLOAD
-    }
-    val rightLabel = when (rightRole) {
-        MessageRightActionRole.SCREENSHOT -> "截屏"
-        MessageRightActionRole.UPLOAD -> "上传"
     }
     val supplementEnabled = !actionsLocked && !generating
     val primaryEnabled = when (primaryRole) {
@@ -221,9 +204,6 @@ internal fun resolveMessageActionBarSpec(
         primaryLabel = primaryLabel,
         primaryRole = primaryRole,
         primaryEmphasized = primaryEmphasized,
-        rightLabel = rightLabel,
-        rightRole = rightRole,
-        showTopUploadButton = screenshotCaptureEnabled,
         actionsLocked = actionsLocked,
         supplementEnabled = supplementEnabled,
         primaryEnabled = primaryEnabled,
@@ -504,13 +484,8 @@ internal fun FloatingMessagesScreen(
     // 宿主契约：真实悬浮窗下本屏被挂载在精确固定高度的容器内（hasBoundedHeight == true）；
     // 部分独立单测里处于无界高度（hasBoundedHeight == false）。
     //
-    // 严格三段式，每层 Column 只含「非 weight 固定段 + weight 可让位段」：
-    // Column 先按序测非 weight 子项（max = 剩余全高），再把剩余分给 weight 子项（可缩到 0）。
-    //   头部（输入行 / 补充编辑器 + 撤销条）  非 weight → 第一遍先测，恒完整；
-    //   消息列表                            weight(1f) → 拿剩余，内部滚动，可缩到 0；
-    //   底段（补充小字 + 供应商提示 + 三键）   非 weight → 第一遍先测，恒完整；内部再做一次同样分层：
-    //       可让位块（补充小字 / 供应商提示，heightIn 封顶 + 内部滚动）让路，三键操作行永远完整贴底。
-    // 无界高度下 weight 退化为贴合内容，所有区块按固有高度排列，不炸单测。
+    // 严格三段式：头部（输入行 / 补充编辑器 + 撤销条）与底段（heightIn 封顶让位块 + 三键）为非 weight 固定段；
+    // 中段消息列表使用 weight(1f) 撑满剩余高度并内部滚动。无界高度（部分单测）下各段按固有高度排列。
     BoxWithConstraints(
         Modifier
             .fillMaxWidth()
@@ -522,6 +497,16 @@ internal fun FloatingMessagesScreen(
         val previewImageMaxWidth = MessageBubbleScreenshotMaxSize
         val previewImageMaxHeight = MessageBubbleScreenshotMaxSize
 
+        val actionBarSpec = resolveMessageActionBarSpec(
+            hasMessages = messages.isNotEmpty(),
+            hasNote = note.isNotBlank(),
+            editingAdvisorNote = state.editingAdvisorNote,
+            generating = state.generating,
+            capturingScreenshot = state.capturingScreenshot,
+            pickingImage = state.pickingImage,
+            hasParsingMedia = hasParsingMedia,
+            providerReady = state.providerReady
+        )
         Column(
             Modifier
                 .fillMaxWidth()
@@ -529,28 +514,51 @@ internal fun FloatingMessagesScreen(
                 .padding(bottom = 2.dp),
             verticalArrangement = Arrangement.spacedBy(5.dp)
         ) {
-            // ── 头部：固定段（非 weight，第一遍先测） ──
-            AnimatedContent(
-                targetState = state.editingAdvisorNote,
+            // ── 头部：固定段（非 weight，第一遍先测）；相册上传入口独立常驻于右侧，编辑「补充」时也不消失 ──
+            Row(
                 modifier = Modifier.fillMaxWidth(),
-                transitionSpec = {
-                    val enter = fadeIn(tween(LoveBrainMotion.SELECTION_MS, easing = LoveBrainMotion.StandardEasing))
-                    val exit = fadeOut(tween(LoveBrainMotion.SELECTION_MS, easing = LoveBrainMotion.StandardEasing))
-                    val sizeTransform = SizeTransform { _, _ ->
-                        tween(
-                            durationMillis = LoveBrainMotion.SELECTION_MS,
-                            easing = LoveBrainMotion.StandardEasing
-                        )
+                horizontalArrangement = Arrangement.spacedBy(7.dp),
+                verticalAlignment = Alignment.Bottom
+            ) {
+                AnimatedContent(
+                    targetState = state.editingAdvisorNote,
+                    modifier = Modifier.weight(1f),
+                    transitionSpec = {
+                        val enter = fadeIn(tween(LoveBrainMotion.SELECTION_MS, easing = LoveBrainMotion.StandardEasing))
+                        val exit = fadeOut(tween(LoveBrainMotion.SELECTION_MS, easing = LoveBrainMotion.StandardEasing))
+                        val sizeTransform = SizeTransform { _, _ ->
+                            tween(
+                                durationMillis = LoveBrainMotion.SELECTION_MS,
+                                easing = LoveBrainMotion.StandardEasing
+                            )
+                        }
+                        (enter togetherWith exit).using(sizeTransform)
+                    },
+                    label = "message_header_mode"
+                ) { editingNote ->
+                    if (editingNote) {
+                        AdvisorNoteComposer(state, inputEvents, onIntent)
+                    } else {
+                        MessageInputRow(state, inputEvents, onIntent)
                     }
-                    (enter togetherWith exit).using(sizeTransform)
-                },
-                label = "message_header_mode"
-            ) { editingNote ->
-                if (editingNote) {
-                    AdvisorNoteComposer(state, inputEvents, onIntent)
-                } else {
-                    MessageInputRow(state, inputEvents, onIntent, onUploadImage)
                 }
+                // 相册上传入口独立常驻于头部右侧（不随 AnimatedContent 切换），仅由 topUploadEnabled 控制可点
+                PanelIconButton(
+                    icon = LbIcons.Image,
+                    label = stringResource(R.string.floating_message_upload_image),
+                    onClick = {
+                        if (actionBarSpec.topUploadEnabled) {
+                            onUploadImage()
+                        }
+                    },
+                    modifier = Modifier.testTag(MESSAGE_TOP_UPLOAD_TAG),
+                    size = PANEL_FIELD_HEIGHT,
+                    radius = 10.dp,
+                    glyph = 17.dp,
+                    enabled = actionBarSpec.topUploadEnabled,
+                    filled = false,
+                    tint = LoveBrainTheme.colors.accentDeep
+                )
             }
 
             // 撤销条放在列表外：长按重排按 visibleItemsInfo 的下标直接对消息下标，列表里不能多出一个头部 item
@@ -610,11 +618,7 @@ internal fun FloatingMessagesScreen(
                     if (messages.isEmpty()) {
                         item {
                             Text(
-                                if (state.screenshotCaptureEnabled) {
-                                    "暂无消息，在上方输入、上传图片或点击截屏添加"
-                                } else {
-                                    "暂无消息，在上方输入或点击「上传」添加聊天截图"
-                                },
+                                "暂无消息，在上方输入或添加图片",
                                 Modifier
                                     .fillMaxWidth()
                                     .padding(horizontal = 6.dp, vertical = 4.dp),
@@ -704,12 +708,9 @@ internal fun FloatingMessagesScreen(
                 }
                 MessageActionBar(
                     state = state,
-                    hasMessages = messages.isNotEmpty(),
-                    hasNote = note.isNotBlank(),
-                    hasParsingMedia = hasParsingMedia,
+                    spec = actionBarSpec,
                     onIntent = onIntent,
                     onCaptureScreenshot = onCaptureScreenshot,
-                    onUploadImage = onUploadImage,
                     resizeHandle = resizeHandle
                 )
             }
@@ -731,10 +732,10 @@ internal fun messagesFooterHasYieldingBlock(
 ): Boolean = noteVisible || providerMissingVisible
 
 /**
- * 底部严格 `1 : 2 : 1` 三键紧凑贴底操作栏《补充》《生成回复/解析中…》《上传/截屏》。
+ * 底部严格 `1 : 2 : 1` 三键紧凑贴底操作栏《补充》《生成回复/解析中…》《截屏》。
  *
  * 左侧次级按钮为「补充 / 退出补充 / 改补充」，中间主按钮互斥复用「生成回复 / 解析中… / 停止生成 / 确认补充」，
- * 右侧按钮在默认未开启截屏采集时直达「上传」，已开启截屏采集时为「截屏」（顶部输入行旁提供轻量相册上传按钮）；
+ * 右侧按钮始终为「截屏」（未开启无障碍时先请示系统单次授权，已开启无障碍时直接快速截屏；顶部输入行旁常驻相册上传按钮）；
  * 选图进行中（`state.pickingImage`）或截屏中（`state.capturingScreenshot`）三键全部禁用防连点，不抢宿主焦点。
  * 供应商未就绪提示已上提到消息屏底段的可让位块，这里只保留恒完整的三键行。
  * 最右侧同行收纳 [resizeHandle]，与「建议」「回复」两屏一致：手柄恒贴右下角可见可拖、不与按钮重叠。
@@ -742,26 +743,13 @@ internal fun messagesFooterHasYieldingBlock(
 @Composable
 private fun MessageActionBar(
     state: FloatingUiState,
-    hasMessages: Boolean,
-    hasNote: Boolean,
-    hasParsingMedia: Boolean,
+    spec: MessageActionBarSpec,
     onIntent: (FloatingIntent) -> Unit,
     onCaptureScreenshot: () -> Unit,
-    onUploadImage: () -> Unit,
     resizeHandle: (@Composable () -> Unit)? = null
 ) {
     val hapticView = LocalView.current
-    val spec = resolveMessageActionBarSpec(
-        hasMessages = hasMessages,
-        hasNote = hasNote,
-        editingAdvisorNote = state.editingAdvisorNote,
-        generating = state.generating,
-        capturingScreenshot = state.capturingScreenshot,
-        pickingImage = state.pickingImage,
-        hasParsingMedia = hasParsingMedia,
-        screenshotCaptureEnabled = state.screenshotCaptureEnabled,
-        providerReady = state.providerReady
-    )
+    val captureScreenshotLabel = stringResource(R.string.floating_message_capture_screenshot)
     val primaryTag = when (spec.primaryRole) {
         MessageCenterActionRole.STOP -> MESSAGE_STOP_TAG
         MessageCenterActionRole.CONFIRM_NOTE -> MESSAGE_CONFIRM_NOTE_TAG
@@ -843,28 +831,17 @@ private fun MessageActionBar(
                 )
             }
         }
-        val rightTag = when (spec.rightRole) {
-            MessageRightActionRole.SCREENSHOT -> MESSAGE_SCREENSHOT_TAG
-            MessageRightActionRole.UPLOAD -> MESSAGE_UPLOAD_TAG
-        }
-        val rightIcon = when (spec.rightRole) {
-            MessageRightActionRole.SCREENSHOT -> LbIcons.Screenshot
-            MessageRightActionRole.UPLOAD -> LbIcons.Image
-        }
         PanelAction(
-            spec.rightLabel,
+            captureScreenshotLabel,
             onClick = {
                 if (spec.rightEnabled) {
                     LoveBrainHaptics.threshold(hapticView)
-                    when (spec.rightRole) {
-                        MessageRightActionRole.SCREENSHOT -> onCaptureScreenshot()
-                        MessageRightActionRole.UPLOAD -> onUploadImage()
-                    }
+                    onCaptureScreenshot()
                 }
             },
             modifier = Modifier
                 .weight(spec.rightWeight)
-                .testTag(rightTag),
+                .testTag(MESSAGE_SCREENSHOT_TAG),
             primary = false,
             outlined = true,
             fillWidth = true,
@@ -877,13 +854,13 @@ private fun MessageActionBar(
                 verticalAlignment = Alignment.CenterVertically
             ) {
                 Icon(
-                    imageVector = rightIcon,
+                    imageVector = LbIcons.Screenshot,
                     contentDescription = null,
                     modifier = Modifier.size(13.dp),
                     tint = textColor
                 )
                 Text(
-                    spec.rightLabel,
+                    captureScreenshotLabel,
                     style = PanelLabel,
                     color = textColor,
                     maxLines = 1,
@@ -996,58 +973,33 @@ private fun RemovalUndoRow(onIntent: (FloatingIntent) -> Unit) {
 }
 
 /**
- * 顶部消息输入行：直接复用 [PanelComposer]（左侧自适应多行输入框 + 右侧外部 34dp 主色 `+` 按钮）；
- * 已开启截屏采集时在「+」按钮旁额外展示极轻量相册小图标按钮，点击直达相册上传图片。
+ * 顶部消息输入行：直接复用 [PanelComposer]（左侧自适应多行输入框 + 右侧外部 34dp 主色 `+` 按钮）。
+ * 轻量相册上传图标已提升至外层共用头部，保证切换「补充」编辑态时入口位置稳定且始终可达。
  */
 @Composable
 private fun MessageInputRow(
     state: FloatingUiState,
     inputEvents: PanelInputEvents,
-    onIntent: (FloatingIntent) -> Unit,
-    onUploadImage: () -> Unit
+    onIntent: (FloatingIntent) -> Unit
 ) {
     val inputEnabled = !state.generating && !state.capturingScreenshot && !state.pickingImage
-    Row(
+    PanelComposer(
+        inputId = "panel_input",
+        value = state.inputDraft,
+        placeholder = "粘贴或输入聊天消息…",
+        inputEvents = inputEvents,
+        onChange = { onIntent(FloatingIntent.UpdateInputDraft(it)) },
+        actionLabel = "添加消息",
+        onAction = { onIntent(FloatingIntent.AddManualMessage()) },
         modifier = Modifier.fillMaxWidth(),
-        horizontalArrangement = Arrangement.spacedBy(7.dp),
-        verticalAlignment = Alignment.Bottom
-    ) {
-        PanelComposer(
-            inputId = "panel_input",
-            value = state.inputDraft,
-            placeholder = "粘贴或输入聊天消息…",
-            inputEvents = inputEvents,
-            onChange = { onIntent(FloatingIntent.UpdateInputDraft(it)) },
-            actionLabel = "添加消息",
-            onAction = { onIntent(FloatingIntent.AddManualMessage()) },
-            modifier = Modifier.weight(1f),
-            enabled = inputEnabled,
-            actionEnabled = inputEnabled,
-            actionIcon = LbIcons.FloatingPlus,
-            actionPrimary = true,
-            actionEmphasized = inputEnabled && state.inputDraft.isNotBlank(),
-            onImeDone = null,
-            maxLines = 3
-        )
-        if (state.screenshotCaptureEnabled) {
-            PanelIconButton(
-                icon = LbIcons.Image,
-                label = "上传图片",
-                onClick = {
-                    if (inputEnabled) {
-                        onUploadImage()
-                    }
-                },
-                modifier = Modifier.testTag(MESSAGE_TOP_UPLOAD_TAG),
-                size = PANEL_FIELD_HEIGHT,
-                radius = 10.dp,
-                glyph = 17.dp,
-                enabled = inputEnabled,
-                filled = false,
-                tint = LoveBrainTheme.colors.accentDeep
-            )
-        }
-    }
+        enabled = inputEnabled,
+        actionEnabled = inputEnabled,
+        actionIcon = LbIcons.FloatingPlus,
+        actionPrimary = true,
+        actionEmphasized = inputEnabled && state.inputDraft.isNotBlank(),
+        onImeDone = null,
+        maxLines = 3
+    )
 }
 
 /**

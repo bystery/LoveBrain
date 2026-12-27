@@ -72,7 +72,7 @@ class ProfileViewModel(
             ProfileIntent.CloseSheet -> requestClose()
             ProfileIntent.DiscardEdits -> {
                 // 用户明确放弃：未保存的草稿随抽屉一起丢，确认层一并收起
-                _uiState.update { it.copy(sheet = ProfileSheetMode.Closed, confirmDiscard = false, error = null) }
+                _uiState.update { it.copy(sheet = ProfileSheetMode.Closed, confirmDiscard = false, error = null, ageInvalid = false) }
             }
             ProfileIntent.KeepEditing -> _uiState.update { it.copy(confirmDiscard = false) }
             is ProfileIntent.UpdateBaseDraft -> updateEditor { it.copy(draft = intent.draft) }
@@ -113,7 +113,7 @@ class ProfileViewModel(
     )
 
     private fun openSheet(sheet: ProfileSheetMode) {
-        _uiState.update { it.copy(sheet = sheet, error = null, confirmDiscard = false) }
+        _uiState.update { it.copy(sheet = sheet, error = null, ageInvalid = false, confirmDiscard = false) }
     }
 
     /**
@@ -126,7 +126,7 @@ class ProfileViewModel(
         if (sheet.hasUnsavedEdits) {
             _uiState.update { it.copy(confirmDiscard = true) }
         } else {
-            _uiState.update { it.copy(sheet = ProfileSheetMode.Closed, error = null) }
+            _uiState.update { it.copy(sheet = ProfileSheetMode.Closed, error = null, ageInvalid = false) }
         }
     }
 
@@ -154,7 +154,7 @@ class ProfileViewModel(
     private fun updateEditor(transform: (ProfileSheetMode.BaseEditor) -> ProfileSheetMode.BaseEditor) {
         _uiState.update { state ->
             val editor = state.sheet as? ProfileSheetMode.BaseEditor ?: return@update state
-            state.copy(sheet = transform(editor).copy(touched = true), error = null)
+            state.copy(sheet = transform(editor).copy(touched = true), error = null, ageInvalid = false)
         }
     }
 
@@ -163,7 +163,7 @@ class ProfileViewModel(
         val draft = editor.draft
         val age = draft.ageText.trim()
         if (age.isNotEmpty() && age.toIntOrNull()?.let { it in 1..120 } != true) {
-            _uiState.update { it.copy(error = "请输入 1–120 之间的年龄，或留空。") }
+            _uiState.update { it.copy(error = "请输入 1–120 之间的年龄，或留空。", ageInvalid = true) }
             return
         }
         saveSheet { profile ->
@@ -182,7 +182,7 @@ class ProfileViewModel(
     }
 
     private fun saveSheet(transform: (UserProfile) -> UserProfile) {
-        _uiState.update { it.copy(saving = true, error = null) }
+        _uiState.update { it.copy(saving = true, error = null, ageInvalid = false) }
         viewModelScope.launch {
             try {
                 writes.withLock {
@@ -243,7 +243,8 @@ class ProfileViewModel(
             is ProfileSheetMode.CategoryEditor -> _uiState.update {
                 it.copy(
                     sheet = editor.copy(choices = revisedChoices, customOptions = revisedCustoms, touched = true),
-                    error = null
+                    error = null,
+                    ageInvalid = false
                 )
             }
             else -> error("当前抽屉不支持选择标签")

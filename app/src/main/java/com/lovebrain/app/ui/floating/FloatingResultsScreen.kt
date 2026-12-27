@@ -230,12 +230,9 @@ internal fun replyTagColors(
  * 宿主契约：真实悬浮窗下本屏被挂载在精确固定高度的容器内（`hasBoundedHeight == true`）；
  * 部分独立单测里处于无界高度（`hasBoundedHeight == false`）。
  *
- * 每一层 Column 只含「一个 weight 中段 + 非 weight 底段」。Column 先按序测非 weight 子项
- * （每个拿 `max = 剩余全高`），再把剩余高度分给 weight 子项（可缩到 0）：
- * 所以底段必须是非 weight 且**独占第一遍**——流式卡 / 进度 / 提示若留在底段之外，
- * 会先于操作行吃掉高度把它挤成 0。动态内容全部收进贴底区，贴底区内部再做一次同样的分层：
- * 可让位块（heightIn 封顶 + 内部滚动）让路，操作行（停止生成 / 换一批 + 下一轮 + resizeHandle）恒完整贴底。
- * 无界高度下 weight 退化为贴合内容，所有区块按固有高度排列，不炸单测。
+ * 每一层 Column 只含「一个 weight(1f) 撑满剩余空间的中段 + 非 weight 底段」：
+ * 动态内容收进贴底区，由可让位块（heightIn 封顶 + 内部滚动）让路，确保操作行恒完整贴底。
+ * 无界高度（部分单测）下各段按固有高度排列。
  */
 @Composable
 internal fun FloatingResultsScreen(

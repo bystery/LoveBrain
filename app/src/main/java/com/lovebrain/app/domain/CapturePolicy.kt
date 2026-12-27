@@ -158,11 +158,7 @@ object CapturePolicy {
      * 仅当 `hintText` 明确命中验证码关键词或独立词 `otp` 时返回 true，绝不读取用户已输入正文，
      * 也不凭普通数字输入类型（如发红包、转账、搜索数字框）误杀。
      */
-    fun looksLikeVerificationCodeHint(
-        className: String?,
-        hintText: String?,
-        isNumberInput: Boolean = false
-    ): Boolean {
+    fun looksLikeVerificationCodeHint(hintText: String?): Boolean {
         val hint = hintText?.trim()?.lowercase().orEmpty()
         if (hint.isEmpty()) return false
         return VERIFICATION_CODE_HINTS.any { hint.contains(it) } ||

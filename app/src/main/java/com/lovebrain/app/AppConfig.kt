@@ -43,7 +43,6 @@ object AppConfig {
     // 球的**直径**不在这一段：那是用户可设的三档，住在文件尾部的 [BubbleSizeTier]，
     // 窗口宽高、图标比例、角标偏移、clamp 与吸边全从那一颗推。
     const val BUBBLE_EDGE_MARGIN = 2         // 吸附后距屏幕边缘留白（2dp，近乎贴边又不被系统手势区遮挡）
-    const val BUBBLE_SNAP_MS = 250           // 边缘吸附动画时长——去掉吸附震动，保留平滑滑向动画
 
     // ═══ 悬浮球：闲置降遮挡 ═══
     const val BUBBLE_IDLE_DIM_MS = 4000L     // 闲置 4s 无交互 → 半透明（AssistiveTouch 降遮挡思路）

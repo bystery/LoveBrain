@@ -668,7 +668,7 @@ class FloatingImagePickerTest {
         assertTrue("找不到 pickImageFromGallery()", pickerMethodStart >= 0)
         val pickerMethod = serviceSrc.substring(pickerMethodStart, serviceSrc.indexOf("private fun tempHide()", pickerMethodStart))
 
-        val releaseIdx = pickerMethod.indexOf("releasePanelInputsBeforePickerLaunch()")
+        val releaseIdx = pickerMethod.indexOf("releasePanelInputs(reason = \"image_picker\")")
         val onLaunchedIdx = pickerMethod.indexOf("onLaunched =")
         val hideIdx = pickerMethod.indexOf("prepareTransientHide(\"image_picker\")")
         val startActivityIdx = pickerMethod.indexOf("startActivity(launchIntent)")

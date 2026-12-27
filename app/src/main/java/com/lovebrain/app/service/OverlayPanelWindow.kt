@@ -913,6 +913,9 @@ internal class OverlayPanelWindow(
         const val PANEL_EXIT_DURATION_MS = 180L
     }
 
+    private fun resolveWindowAnimations(): Int =
+        if (host.animatorDisabled()) 0 else R.style.PanelWindowAnimation
+
     /**
      * 把**动画**通道（alpha 与 scale）复位回完全显示基准。
      *
@@ -920,9 +923,6 @@ internal class OverlayPanelWindow(
      * 上一次淡出残留 alpha=0 或 scale=0.92 会让下回"打开"出现透明或缩放跳变；
      * 而这条通道与用户设的背景透明度无关，复位它只把窗口拉回"完全显示"，抹不到用户设的那一位上。
      */
-    private fun resolveWindowAnimations(): Int =
-        if (host.animatorDisabled()) 0 else R.style.PanelWindowAnimation
-
     private fun restoreFadeBaseline(cv: View) {
         cv.alpha = WINDOW_SHOWN_ALPHA
         cv.scaleX = WINDOW_SHOWN_ALPHA

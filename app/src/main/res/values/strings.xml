@@ -6,7 +6,7 @@
     <string name="shell_profile">我的</string>
     <string name="shell_settings_unavailable">找不到系统设置页面</string>
 
-    <string name="accessibility_capture_desc">LoveBrain 按需截屏服务：平时完全不监控屏幕（零事件监听，不读屏、不后台扫描窗口），仅在你主动点击「截屏」的那一刻检查当前窗口并截取一帧加入本轮对话，同时自动拒绝系统、锁屏、支付/银行及密码/验证码等敏感页面。当你请求 AI 回复时，相关聊天内容与截屏图片会发送给你配置的模型供应商；当你完成一轮并保存时，图片与 AI 摘要可能写入本地知识库。服务不会自动点击或发送消息，你可以随时关闭截屏采集或在系统设置中撤销无障碍权限。</string>
+    <string name="accessibility_capture_desc">LoveBrain 按需截屏服务：平时不监控屏幕，仅在你主动点击「截屏」时截取当前这一屏加入本轮对话，并自动拒绝系统、锁屏、支付/银行及密码/验证码等敏感页面。配置模型后，截屏加入对话会自动发送给你配置的模型供应商解析画面；完成一轮并保存后，图片与 AI 摘要会存入本地知识库。</string>
     <string name="provider_add">＋ 添加供应商</string>
 
     <string name="cost_unknown">—</string>
@@ -126,11 +126,11 @@
     <string name="home7_form_add_model">添加模型</string>
 
     <string name="home7_capture_sheet_enable_title">开启截屏采集</string>
-    <string name="home7_capture_sheet_enable_body">平时零监控，不读屏也不在后台扫描窗口，仅在你主动点击悬浮窗「截屏」时截取当前一帧。系统界面与密码/验证码等敏感页面会自动拒绝，不会自动点击或发送消息。</string>
+    <string name="home7_capture_sheet_enable_body">开启无障碍快速截屏后，点击悬浮窗「截屏」无需每次弹窗授权；平时不监控屏幕，仅在你主动点击时截取当前这一屏，并自动拒绝系统界面与密码/验证码等敏感页面。配置模型后，截屏加入对话会自动发送给模型供应商解析画面。</string>
     <string name="home7_capture_sheet_enable_cancel">暂不开启</string>
     <string name="home7_capture_sheet_enable_confirm">同意并开启</string>
     <string name="home7_capture_sheet_disable_title">关闭截屏采集？</string>
-    <string name="home7_capture_sheet_disable_body">关闭后将停用无障碍截屏服务，悬浮窗切回图片上传模式，可随时再重新开启。</string>
+    <string name="home7_capture_sheet_disable_body">关闭后将停用免弹窗快速截屏服务，悬浮窗点「截屏」时会先请示系统授权（也可点输入框旁图标从相册上传），可随时再重新开启。</string>
     <string name="home7_capture_sheet_disable_cancel">保持开启</string>
     <string name="home7_capture_sheet_disable_confirm">确认关闭</string>
     <string name="home7_capture_diagnostics">开发者诊断</string>
@@ -201,9 +201,23 @@
     <string name="home7_chat_style_title">聊天风格</string>
     <string name="home7_chat_style_desc">切换灵感回复的语气与策略 · 全局生效</string>
     <string name="home7_chat_style_daily">自然日常 · 松弛口语，像普通朋友随手聊天</string>
-    <string name="home7_chat_style_flirt">暧昧张力 · 推拉调情，14 个分支策略全开</string>
+    <string name="home7_chat_style_flirt">暧昧张力 · 推拉调情，15 个方向</string>
 
     <string name="home7_people_current">当前</string>
     <string name="home7_people_empty">还没有人物档案</string>
     <string name="home7_people_empty_action">去知识库添加第一位人物</string>
+
+    <!-- floating_: 悬浮窗 MediaProjection 单次授权截屏通道（未开启无障碍快速截屏时） -->
+    <string name="floating_screenshot_failed">截屏失败，请重试</string>
+    <!-- 消息屏顶部相册上传入口与底部三键右侧截屏键 -->
+    <string name="floating_message_upload_image">上传图片</string>
+    <string name="floating_message_capture_screenshot">截屏</string>
+    <string name="screen_capture_consent_unavailable">无法打开系统截屏授权，请重试</string>
+    <string name="screen_capture_consent_unsupported">当前系统不支持截屏授权，请稍后重试</string>
+    <string name="screen_capture_consent_denied">系统拒绝了截屏授权请求，请重试</string>
+    <string name="media_projection_capture_start_failed">无法启动单次截屏服务，请重试</string>
+    <string name="media_projection_permission_denied">系统未授予截屏权限，请重试</string>
+    <string name="media_projection_notification_text">正在截取当前屏幕</string>
+    <string name="media_projection_channel_name">单次截屏</string>
+    <string name="media_projection_channel_desc">仅在单次截屏期间短暂显示，完成后立即关闭</string>
 </resources>

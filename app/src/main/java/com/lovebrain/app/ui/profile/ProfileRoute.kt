@@ -177,6 +177,7 @@ fun ProfileRoute(
                         editor = sheet,
                         saving = disabled,
                         error = state.error,
+                        ageInvalid = state.ageInvalid,
                         photos = photos,
                         onChangeDraft = { transform -> viewModel.updateDraft(transform) },
                         onIntent = viewModel::dispatch
@@ -278,7 +279,6 @@ internal fun ProfileScreen(
     val portrait = rememberProfilePortrait(state.profile.avatarIndex, state.profile.photoPath)
     val canReveal = true
     val reportStatusIcons by rememberUpdatedState(onStatusBarDarkIconsChange)
-    DisposableEffect(Unit) { onDispose { reportStatusIcons(false) } }
     val screenSemantics = if (state.hasOpenModal) Modifier.clearAndSetSemantics { } else Modifier
 
     BoxWithConstraints(Modifier.fillMaxSize().background(palette.paper).then(screenSemantics)) {

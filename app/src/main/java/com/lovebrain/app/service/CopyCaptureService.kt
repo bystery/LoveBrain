@@ -21,6 +21,7 @@ import com.lovebrain.app.domain.port.SettingsStorePort
 import com.lovebrain.app.util.L
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.NonCancellable
 import kotlinx.coroutines.currentCoroutineContext
 import kotlinx.coroutines.ensureActive
 import kotlinx.coroutines.isActive
@@ -28,9 +29,9 @@ import kotlinx.coroutines.suspendCancellableCoroutine
 import kotlinx.coroutines.withContext
 import kotlinx.coroutines.withTimeoutOrNull
 import org.koin.android.ext.android.inject
-import java.io.ByteArrayOutputStream
 import java.util.concurrent.atomic.AtomicBoolean
 import java.util.concurrent.atomic.AtomicLong
+import java.util.concurrent.atomic.AtomicReference
 
 /**
  * 按需「一键截屏」无障碍服务（零后台监控）。
@@ -61,14 +62,6 @@ class CopyCaptureService : AccessibilityService() {
         /** 凭据节点探测最多访问节点数，防止超大页面无限遍历；触顶时正常早退不抛异常 */
         private const val CREDENTIAL_SCAN_MAX_NODES = 600
 
-        /** 下采样后截图长边上限（匹配 PrivateMediaStore 聊天图规格，消除 2K/4K 屏双解码峰值与超 4MB 失败） */
-        private const val SCREENSHOT_MAX_LONG_EDGE_PX = 1280
-
-        /** JPEG 主压缩质量；若极端高分画面仍超过 3.5MB 则逐档压缩以稳定落在 4MB 聊天图上限内 */
-        private const val SCREENSHOT_JPEG_QUALITY_PRIMARY = 82
-        private val SCREENSHOT_JPEG_QUALITY_FALLBACKS = intArrayOf(72, 62, 52)
-        private const val SCREENSHOT_SAFE_MAX_BYTES = 3_500_000
-
         internal data class CredentialNodeFlags(
             val hasPassword: Boolean,
             val hasVerificationCode: Boolean
@@ -77,11 +70,6 @@ class CopyCaptureService : AccessibilityService() {
         internal sealed interface RawScreenshotOutcome {
             data class EncodedJpeg(val jpegBytes: ByteArray, val byteCount: Int) : RawScreenshotOutcome
             data class Error(val reason: String, val userMessage: String) : RawScreenshotOutcome
-        }
-
-        private sealed interface RawJpegResult {
-            data class Encoded(val bytes: ByteArray) : RawJpegResult
-            data class Failed(val reason: String, val userMessage: String) : RawJpegResult
         }
 
         private sealed interface OsScreenshotCallbackResult {
@@ -185,10 +173,7 @@ class CopyCaptureService : AccessibilityService() {
                             node.contentDescription?.toString()
                         )
                         if (hintCandidates.any { hint ->
-                                CapturePolicy.looksLikeVerificationCodeHint(
-                                    className = className,
-                                    hintText = hint
-                                )
+                                CapturePolicy.looksLikeVerificationCodeHint(hintText = hint)
                             }
                         ) {
                             return CredentialNodeFlags(hasPassword = false, hasVerificationCode = true)
@@ -363,17 +348,31 @@ class CopyCaptureService : AccessibilityService() {
                 }
                 is RawScreenshotOutcome.EncodedJpeg -> {
                     currentCoroutineContext().ensureActive()
-                    val mediaKey = try {
-                        withContext(Dispatchers.IO) {
-                            mediaStore.saveChatImageBytes(rawOutcome.jpegBytes)
+                    val savedMediaKey = AtomicReference<String?>(null)
+                    var handedOff = false
+                    try {
+                        val mediaKey = try {
+                            withContext(Dispatchers.IO) {
+                                mediaStore.saveChatImageBytes(rawOutcome.jpegBytes)
+                                    .also { savedMediaKey.set(it) }
+                            }
+                        } catch (e: CancellationException) {
+                            throw e
+                        } catch (e: Exception) {
+                            L.e("screenshot save failed bytes=${rawOutcome.byteCount} (${e.javaClass.simpleName})")
+                            return deny(CapturePolicy.REASON_STORAGE_FAILED, clock)
                         }
-                    } catch (e: CancellationException) {
-                        throw e
-                    } catch (e: Exception) {
-                        L.e("screenshot save failed bytes=${rawOutcome.byteCount} (${e.javaClass.simpleName})")
-                        return deny(CapturePolicy.REASON_STORAGE_FAILED, clock)
+                        currentCoroutineContext().ensureActive()
+                        handedOff = true
+                        ScreenshotCaptureResult.Success(mediaKey = mediaKey)
+                    } finally {
+                        val orphanKey = savedMediaKey.get()
+                        if (orphanKey != null && !handedOff) {
+                            withContext(NonCancellable) {
+                                runCatching { mediaStore.discardUnreferenced(listOf(orphanKey)) }
+                            }
+                        }
                     }
-                    ScreenshotCaptureResult.Success(mediaKey = mediaKey)
                 }
             }
         } finally {
@@ -612,8 +611,8 @@ class CopyCaptureService : AccessibilityService() {
     }
 
     /**
-     * 在后台线程安全拷贝 [HardwareBuffer] 至软件位图，若长边超过 [SCREENSHOT_MAX_LONG_EDGE_PX]（1280px）
-     * 直接就地按比例单次下采样并立刻回收原大图，再以 JPEG quality=82 编码，消除 2K/4K 屏高内存峰值与超 4MB 失败；
+     * 在后台线程安全拷贝 [HardwareBuffer] 至软件位图，经 [ScreenshotBitmapEncoder] 单次下采样至长边 <= 1280px
+     * 并立即回收原大图，再以 JPEG quality=82 编码，消除 2K/4K 屏高内存峰值与超 4MB 失败；
      * 绝不阻塞主线程悬浮窗恢复；编码前校验协程取消态防写孤儿字节；无论成败、取消或线程中断，
      * 均在 `finally` 中回收全部位图并关闭缓冲。
      */
@@ -646,7 +645,7 @@ class CopyCaptureService : AccessibilityService() {
                 )
             }
 
-            val prepared = downscaleSoftwareBitmapIfNeeded(copied)
+            val prepared = ScreenshotBitmapEncoder.downscaleSoftwareBitmapIfNeeded(copied)
             ownedBitmap = prepared
             if (prepared !== copied) {
                 runCatching { copied.recycle() }
@@ -656,12 +655,12 @@ class CopyCaptureService : AccessibilityService() {
                 throw CancellationException("Screenshot cancelled before JPEG encode")
             }
 
-            when (val encoded = encodeSoftwareBitmapToJpeg(prepared, isCancelled)) {
-                is RawJpegResult.Encoded -> RawScreenshotOutcome.EncodedJpeg(
+            when (val encoded = ScreenshotBitmapEncoder.encodeSoftwareBitmapToJpeg(prepared, isCancelled)) {
+                is ScreenshotBitmapEncoder.JpegResult.Encoded -> RawScreenshotOutcome.EncodedJpeg(
                     jpegBytes = encoded.bytes,
                     byteCount = encoded.bytes.size
                 )
-                is RawJpegResult.Failed -> RawScreenshotOutcome.Error(
+                is ScreenshotBitmapEncoder.JpegResult.Failed -> RawScreenshotOutcome.Error(
                     reason = encoded.reason,
                     userMessage = encoded.userMessage
                 )
@@ -682,53 +681,6 @@ class CopyCaptureService : AccessibilityService() {
             }
         }
     }
-
-    /** 若软件位图长边 > [SCREENSHOT_MAX_LONG_EDGE_PX]，按比例下采样至 <= 1280px 并返回新图（由调用方回收原图）。 */
-    private fun downscaleSoftwareBitmapIfNeeded(source: Bitmap): Bitmap {
-        val longEdge = maxOf(source.width, source.height)
-        if (longEdge <= SCREENSHOT_MAX_LONG_EDGE_PX) return source
-        val scale = SCREENSHOT_MAX_LONG_EDGE_PX.toDouble() / longEdge.toDouble()
-        val targetWidth = (source.width * scale).toInt().coerceAtLeast(1)
-        val targetHeight = (source.height * scale).toInt().coerceAtLeast(1)
-        return Bitmap.createScaledBitmap(source, targetWidth, targetHeight, true)
-    }
-
-    private fun encodeSoftwareBitmapToJpeg(
-        bitmap: Bitmap,
-        isCancelled: () -> Boolean
-    ): RawJpegResult {
-        if (isCancelled()) {
-            throw CancellationException("Screenshot cancelled before primary JPEG encode")
-        }
-        val primary = compressJpeg(bitmap, SCREENSHOT_JPEG_QUALITY_PRIMARY)
-        if (primary.isNotEmpty() && primary.size <= SCREENSHOT_SAFE_MAX_BYTES) {
-            return RawJpegResult.Encoded(primary)
-        }
-        var encoded = primary
-        for (quality in SCREENSHOT_JPEG_QUALITY_FALLBACKS) {
-            if (isCancelled()) {
-                throw CancellationException("Screenshot cancelled during JPEG fallback encode")
-            }
-            val candidate = compressJpeg(bitmap, quality)
-            if (candidate.isEmpty()) {
-                return RawJpegResult.Failed(
-                    reason = CapturePolicy.REASON_CAPTURE_FAILED,
-                    userMessage = CapturePolicy.denyReasonToUserMessage(CapturePolicy.REASON_CAPTURE_FAILED)
-                )
-            }
-            encoded = candidate
-            if (candidate.size <= SCREENSHOT_SAFE_MAX_BYTES) {
-                return RawJpegResult.Encoded(candidate)
-            }
-        }
-        return RawJpegResult.Encoded(encoded)
-    }
-
-    private fun compressJpeg(bitmap: Bitmap, quality: Int): ByteArray =
-        ByteArrayOutputStream().use { out ->
-            val ok = bitmap.compress(Bitmap.CompressFormat.JPEG, quality, out)
-            if (ok) out.toByteArray() else ByteArray(0)
-        }
 
     private fun mapScreenshotErrorCodeToReason(errorCode: Int): String = when (errorCode) {
         ERROR_TAKE_SCREENSHOT_SECURE_WINDOW -> CapturePolicy.REASON_SECURE_WINDOW

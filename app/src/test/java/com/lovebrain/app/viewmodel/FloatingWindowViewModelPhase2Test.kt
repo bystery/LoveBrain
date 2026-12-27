@@ -567,6 +567,64 @@ class FloatingWindowViewModelPhase2Test {
         h.close()
     }
 
+    @Test
+    fun `uploading or capturing an image into the same round keeps the unconfirmed advisor note draft and editing state`() {
+        val h = createHarness()
+        try {
+            say(h, "刚加完班")
+            val round = h.vm.uiState.value.round
+            h.vm.dispatch(FloatingIntent.SetEditingAdvisorNote(true))
+            h.vm.dispatch(FloatingIntent.UpdateAdvisorNoteDraft("只针对这一句补充"))
+            h.vm.dispatch(FloatingIntent.UpdateInputDraft("还没发送的半句话"))
+
+            // 相册上传：图进同一轮（RoundContext 不变、消息追加），草稿与编辑态必须原样保留，输入框照旧清空
+            assertTrue(uploadImage(h, "lb_chat_upload.jpg"))
+            assertEquals(
+                "带图消息必须落进原轮次",
+                (round as RoundState.Editing).context,
+                (h.vm.uiState.value.round as RoundState.Editing).context
+            )
+            assertEquals(2, h.vm.uiState.value.round.roundMessages.size)
+            assertEquals("上传图片不得清空未确认的补充草稿", "只针对这一句补充", h.vm.uiState.value.advisorNoteDraft)
+            assertTrue("上传图片不得退出补充编辑态", h.vm.uiState.value.editingAdvisorNote)
+            assertEquals("", h.vm.uiState.value.inputDraft)
+
+            // 截屏：同轮再进一张图，草稿依旧保留
+            assertTrue(screenshot(h, "lb_chat_shot.jpg"))
+            assertEquals("只针对这一句补充", h.vm.uiState.value.advisorNoteDraft)
+            assertTrue(h.vm.uiState.value.editingAdvisorNote)
+            assertEquals(3, h.vm.uiState.value.round.roundMessages.size)
+
+            // 对照：纯手打文字仍照旧清空草稿并退出编辑
+            h.vm.dispatch(FloatingIntent.UpdateInputDraft("再聊一句"))
+            h.vm.dispatch(FloatingIntent.AddManualMessage(MessageRole.OTHER))
+            assertEquals("手打文字必须照旧清空草稿", "", h.vm.uiState.value.advisorNoteDraft)
+            assertFalse(h.vm.uiState.value.editingAdvisorNote)
+        } finally {
+            h.close()
+        }
+    }
+
+    @Test
+    fun `an image that opens a new round clears the unconfirmed advisor note draft instead of carrying it over`() {
+        val h = createHarness()
+        try {
+            say(h, "安安的消息")
+            h.vm.dispatch(FloatingIntent.SetEditingAdvisorNote(true))
+            h.vm.dispatch(FloatingIntent.UpdateAdvisorNoteDraft("属于安安的草稿"))
+
+            // 切人物后带图消息另立新轮：草稿跟人走，不得带到别人的轮次上
+            h.selectedPersonFlow.value = personB
+            assertTrue(screenshot(h, "lb_chat_other.jpg"))
+            val roundB = h.vm.uiState.value.round as RoundState.Editing
+            assertEquals(personB, roundB.context.personId)
+            assertEquals("另立新轮必须清空草稿", "", h.vm.uiState.value.advisorNoteDraft)
+            assertFalse("另立新轮必须退出编辑态", h.vm.uiState.value.editingAdvisorNote)
+        } finally {
+            h.close()
+        }
+    }
+
     // ═══════════ 真流式 15 卡进度 / 停止 / 换一批重调 / 单选复制 / 下一轮 / 恢复 / 静默捕获 ═══════════
 
     @Test

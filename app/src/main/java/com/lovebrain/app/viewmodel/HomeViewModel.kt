@@ -415,13 +415,13 @@ class HomeViewModel(
 
     private fun confirmCaptureAction() {
         val sheet = _uiState.value.activeSheet as? HomeSheetMode.CaptureConfirm ?: return
-        val captureUi = _uiState.value.capture
+        val captureUi = refreshCaptureUiState()
         when (sheet.mode) {
             CaptureConfirmSheetMode.ENABLE -> {
-                if (!captureRuntime.supportsScreenshotCapture()) {
+                if (!captureUi.supportsScreenshotCapture) {
                     _uiState.update {
                         it.copy(
-                            capture = captureUi.copy(supportsScreenshotCapture = false),
+                            capture = captureUi,
                             activeSheet = HomeSheetMode.None
                         )
                     }
@@ -437,10 +437,7 @@ class HomeViewModel(
                 // 同步收起弹层并更新本地快照，防止连点重复落盘或重复拉起系统无障碍设置
                 _uiState.update {
                     it.copy(
-                        capture = it.capture.copy(
-                            settings = updated,
-                            diagnostics = captureRuntime.diagnostics()
-                        ),
+                        capture = captureUi.copy(settings = updated),
                         activeSheet = HomeSheetMode.None
                     )
                 }
@@ -462,10 +459,7 @@ class HomeViewModel(
                 val updated = cur.copy(requestedEnabled = false)
                 _uiState.update {
                     it.copy(
-                        capture = it.capture.copy(
-                            settings = updated,
-                            diagnostics = captureRuntime.diagnostics()
-                        ),
+                        capture = captureUi.copy(settings = updated),
                         activeSheet = HomeSheetMode.None
                     )
                 }
@@ -499,10 +493,7 @@ class HomeViewModel(
                 val cleaned = freshCapture.settings.copy(requestedEnabled = false)
                 _uiState.update { state ->
                     state.copy(
-                        capture = freshCapture.copy(
-                            settings = cleaned,
-                            diagnostics = captureRuntime.diagnostics()
-                        )
+                        capture = freshCapture.copy(settings = cleaned)
                     )
                 }
                 viewModelScope.launch {

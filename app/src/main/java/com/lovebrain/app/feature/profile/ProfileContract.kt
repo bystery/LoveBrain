@@ -47,6 +47,7 @@ data class ProfileUiState(
     val coverExpanded: Boolean = false,
     val saving: Boolean = false,
     val error: String? = null,
+    val ageInvalid: Boolean = false,
     /** 有未保存修改却要关抽屉：先叠一层「放弃修改？」确认，用户点了放弃才真关。 */
     val confirmDiscard: Boolean = false,
     /** 底部开发者诊断折叠区只读快照（默认收起，不影响主体视觉）。 */

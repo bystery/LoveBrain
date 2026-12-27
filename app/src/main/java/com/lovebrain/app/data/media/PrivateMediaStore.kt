@@ -185,12 +185,8 @@ class PrivateMediaStore(
 
     override suspend fun sweepOrphanAvatars(gracePeriodMs: Long): Int = withContext(Dispatchers.IO) {
         val dir = child(child(root, "media"), AVATAR_DIR)
-        if (!dir.isDirectory) return@withContext 0
         val cutoff = System.currentTimeMillis() - gracePeriodMs.coerceAtLeast(0L)
-        val candidates = dir.listFiles()
-            ?.filter { it.isFile && PrivateMediaKey.isAvatar(it.name) && it.lastModified() <= cutoff }
-            ?.map { it.name }
-            .orEmpty()
+        val candidates = orphanCandidates(dir, cutoff, PrivateMediaKey::isAvatar)
         if (candidates.isEmpty()) return@withContext 0
         val deleted = deleteUnreferenced(candidates)
         if (deleted > 0) L.w("swept $deleted orphan avatar(s)")
@@ -199,17 +195,27 @@ class PrivateMediaStore(
 
     override suspend fun sweepOrphanChatMedia(gracePeriodMs: Long): Int = withContext(Dispatchers.IO) {
         val dir = child(child(root, "media"), CHAT_DIR)
-        if (!dir.isDirectory) return@withContext 0
         val cutoff = System.currentTimeMillis() - gracePeriodMs.coerceAtLeast(0L)
-        val candidates = dir.listFiles()
-            ?.filter { it.isFile && PrivateMediaKey.isChatMedia(it.name) && it.lastModified() <= cutoff }
-            ?.map { it.name }
-            .orEmpty()
+        val candidates = orphanCandidates(dir, cutoff, PrivateMediaKey::isChatMedia)
         if (candidates.isEmpty()) return@withContext 0
         val deleted = deleteUnreferenced(candidates)
         if (deleted > 0) L.w("swept $deleted orphan chat media file(s)")
         deleted
     }
+
+    private fun orphanCandidates(
+        canonicalDir: File,
+        cutoffMs: Long,
+        matchesKey: (String) -> Boolean
+    ): List<String> = buildSet {
+        // 同时扫描新目录 media/<subDir> 与旧根目录 filesDir，保证旧路径删除失败后重启仍可重试回收
+        listOf(canonicalDir, root).forEach { dir ->
+            if (!dir.isDirectory) return@forEach
+            dir.listFiles()
+                ?.filter { it.isFile && matchesKey(it.name) && it.lastModified() <= cutoffMs }
+                ?.forEach { add(it.name) }
+        }
+    }.toList()
 
     private suspend fun deleteUnreferenced(keys: List<String>): Int = db.withTransaction {
         val avatars = keys.filter(PrivateMediaKey::isAvatar)
@@ -224,11 +230,22 @@ class PrivateMediaStore(
             }
         }
         val orphans = keys.filterNot { it in keep }
+        var removedCount = 0
+        var failedCount = 0
         orphans.forEach { key ->
-            delete(canonical(key))
-            delete(child(root, key))
+            val okCanonical = deleteBestEffort(canonical(key))
+            val okLegacy = deleteBestEffort(child(root, key))
+            if (okCanonical && okLegacy) {
+                removedCount++
+            } else {
+                failedCount++
+            }
         }
-        orphans.size
+        if (failedCount > 0) {
+            // 事务提交后的文件回收属于尽力而为：失败文件由启动 sweep 兜底，不掩盖已成功的 DB 提交
+            L.w("media orphan delete incomplete failed=$failedCount total=${orphans.size}")
+        }
+        removedCount
     }
 
     private suspend fun importFile(import: suspend () -> String): String {
@@ -300,6 +317,9 @@ class PrivateMediaStore(
     private fun delete(file: File) {
         if (file.exists() && !file.delete()) throw IOException("无法移除未引用的私密媒体")
     }
+
+    private fun deleteBestEffort(file: File): Boolean =
+        !file.exists() || file.delete()
 
     companion object {
         const val AVATAR_MAX_EDGE = 1080

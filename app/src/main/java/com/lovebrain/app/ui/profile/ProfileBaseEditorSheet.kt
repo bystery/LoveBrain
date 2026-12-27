@@ -74,6 +74,7 @@ internal fun ProfileBaseEditorSheet(
     editor: ProfileSheetMode.BaseEditor,
     saving: Boolean,
     error: String?,
+    ageInvalid: Boolean,
     photos: ProfilePhotoPicker,
     onChangeDraft: ((ProfileDraft) -> ProfileDraft) -> Unit,
     onIntent: (ProfileIntent) -> Unit
@@ -123,7 +124,6 @@ internal fun ProfileBaseEditorSheet(
             // 只发关闭意图：有未保存修改时 VM 会先弹「放弃修改？」确认层，此刻不能提前作废在途的选图请求；
             // 暂存头像的清理由 ProfilePhotoPicker 按草稿引用关系结算，不靠这里。
             val dismiss = { onIntent(ProfileIntent.CloseSheet) }
-            val ageInvalid = error != null && editor.draft.ageText.isNotBlank()
             ProfileSheet(
                 title = "编辑资料",
                 tag = "profile_base_sheet",

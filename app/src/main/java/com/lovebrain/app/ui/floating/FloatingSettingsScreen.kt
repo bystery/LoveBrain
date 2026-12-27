@@ -169,8 +169,7 @@ internal fun FloatingSettingsScreen(
                 .verticalScroll(rememberScrollState())
                 // 避让量作为滚动内容底部的留白，而不是压缩视口：视口高度恒定，
                 // 输入框可滚到键盘上方，最小高度档下页面也不会被键盘压没。
-                .padding(bottom = imePaddingDp.dp)
-                .padding(top = Gap.sm, bottom = bottomPadding)
+                .padding(top = Gap.sm, bottom = imePaddingDp.dp + bottomPadding)
                 .testTag(SettingsTags.VIEWPORT)
         ) {
             SettingsGroupTitle("显示", Modifier.testTag(SettingsTags.GROUP_DISPLAY))
@@ -935,7 +934,7 @@ private fun SettingsIntentionEntry(
     val currentSaving by rememberUpdatedState(saving)
     val currentOnAutoSave by rememberUpdatedState(onAutoSave)
 
-    var lastFlushedDraft by remember(draft) { mutableStateOf<String?>(null) }
+    var lastFlushedDraft by remember(enabled, savedText) { mutableStateOf<String?>(null) }
     val flushIfDirty: () -> Unit = {
         val draftToFlush = currentDraft
         if (currentEnabled && draftToFlush != currentSavedText && !currentSaving && lastFlushedDraft != draftToFlush) {

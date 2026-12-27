@@ -16,6 +16,7 @@ import androidx.compose.runtime.Composable
 import androidx.compose.runtime.DisposableEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.rememberUpdatedState
+import androidx.core.content.ContextCompat
 import androidx.lifecycle.Lifecycle
 import androidx.lifecycle.LifecycleOwner
 import androidx.lifecycle.LifecycleRegistry
@@ -25,8 +26,11 @@ import androidx.savedstate.SavedStateRegistry
 import androidx.savedstate.SavedStateRegistryController
 import androidx.savedstate.SavedStateRegistryOwner
 import com.lovebrain.app.AppConfig
+import com.lovebrain.app.R
 import com.lovebrain.app.core.designsystem.OverlayTextToolbarHost
 import com.lovebrain.app.core.designsystem.rememberOverlayTextToolbar
+import com.lovebrain.app.domain.CapturePolicy
+import com.lovebrain.app.domain.port.CaptureRuntimePort
 import com.lovebrain.app.domain.port.PrivateMediaStorePort
 import com.lovebrain.app.domain.port.ScreenshotCapturePort
 import com.lovebrain.app.domain.port.ScreenshotCaptureResult
@@ -54,6 +58,7 @@ import kotlin.coroutines.resume
 import org.koin.android.ext.android.inject
 import java.io.File
 import java.util.UUID
+import java.util.concurrent.atomic.AtomicReference
 
 /**
  * 把一条助手回复写进剪贴板，并标成敏感内容（抑制系统自己的剪贴板预览提示）。
@@ -75,11 +80,26 @@ internal fun copyReplyToClipboard(context: Context, text: String) {
 }
 
 /**
+ * 判定当前点击「截屏」是否走无障碍快速截屏通道；否则走官方 `MediaProjection` 单次请示截屏通道。
+ */
+internal fun shouldUseAccessibilityFastScreenshot(
+    captureEnabled: Boolean,
+    captureConsentVersion: Int,
+    supportsAccessibilityScreenshot: Boolean,
+    accessibilityServiceRunning: Boolean
+): Boolean =
+    captureEnabled &&
+        captureConsentVersion >= AppConfig.CAPTURE_DISCLOSURE_VERSION &&
+        supportsAccessibilityScreenshot &&
+        accessibilityServiceRunning
+
+/**
  * 悬浮窗宿主服务。
  *
  * 通过端口与外围协作，避免与 ui/viewmodel/data 循环依赖：
  * - 偏好读写走 [SettingsStorePort]
- * - 一键截屏走 [ScreenshotCapturePort]（隐藏→取屏→恢复由本服务编排，见 [captureScreenshot]）
+ * - 无障碍快速截屏走 [ScreenshotCapturePort]（仅在开启无障碍且服务存活时使用）
+ * - 未开启无障碍时走官方 `MediaProjection` 按需单次请示截屏（[ScreenCaptureConsentActivity] + [MediaProjectionCaptureService]）
  * - Compose 渲染与事件分发走 [OverlayContentRenderer]（由 DI 装配注入）
  */
 class FloatingService : Service(), LifecycleOwner, ViewModelStoreOwner, SavedStateRegistryOwner {
@@ -99,8 +119,18 @@ class FloatingService : Service(), LifecycleOwner, ViewModelStoreOwner, SavedSta
         /** 截屏前悬浮窗瞬隐并等待 Choreographer 提交 2 帧后，留给 SurfaceFlinger 合成落帧的缓冲时长 */
         private const val SCREENSHOT_HIDE_SETTLE_MS = 180L
 
-        /** 透明选图跳板拉起守护窗口（ms）：防止国产 ROM 静默丢弃 startActivity 导致永久挂死 */
+        /** 官方 MediaProjection 弹窗授权后，等待系统授权框淡出与悬浮窗瞬隐完全落帧的缓冲时长 */
+        private const val MEDIA_PROJECTION_DIALOG_SETTLE_MS = 280L
+
+        /** 短生命周期 MediaProjection 前台服务回传结果的超时上限（ms） */
+        private const val MEDIA_PROJECTION_RESULT_TIMEOUT_MS = 8_000L
+
+        /** 系统授权弹窗总等待上限（ms）：严格小于 ScreenCaptureConsentRegistry.ENTRY_TTL_MS（10 分钟），防止过期后永锁 */
+        private const val SCREEN_CONSENT_MAX_WAIT_MS = 5L * 60_000L
+
+        /** 透明跳板拉起守护窗口（ms）：防止国产 ROM 静默丢弃 startActivity 导致永久挂死 */
         private const val IMAGE_PICKER_LAUNCH_GUARD_MS = 10_000L
+        private const val SCREEN_CONSENT_LAUNCH_GUARD_MS = 10_000L
 
         @Volatile
         var instance: FloatingService? = null
@@ -140,6 +170,7 @@ class FloatingService : Service(), LifecycleOwner, ViewModelStoreOwner, SavedSta
     }
 
     private val settings: SettingsStorePort by inject()
+    private val captureRuntime: CaptureRuntimePort by inject()
     private val screenshotCapture: ScreenshotCapturePort by inject()
     private val privateMediaStore: PrivateMediaStorePort by inject()
     private val renderer: OverlayContentRenderer by inject()
@@ -292,10 +323,18 @@ class FloatingService : Service(), LifecycleOwner, ViewModelStoreOwner, SavedSta
         return true
     }
 
-    private fun releasePanelInputsBeforePickerLaunch() {
+    /** 拉起系统跳板（相册选图 / 截屏授权）前先释放面板侧输入：隐藏选区工具栏、撤销灯箱探针、交还焦点，避免宿主输入法悬空。 */
+    private fun releasePanelInputs(reason: String) {
         hideOverlayTextToolbar?.invoke()
         panel.registerLightboxShowingProbe(null)
-        panel.releaseInput("image_picker")
+        panel.releaseInput(reason)
+    }
+
+    private fun cancelActiveScreenshot(reason: String) {
+        val job = screenshotJob ?: return
+        screenshotJob = null
+        L.w("screenshot cancelled by service: reason=$reason")
+        job.cancel()
     }
 
     private fun prepareTransientHide(reason: String): Boolean {
@@ -313,21 +352,30 @@ class FloatingService : Service(), LifecycleOwner, ViewModelStoreOwner, SavedSta
     }
 
     /**
-     * 一键截屏编排：瞬隐面板+球+OverlayTextToolbar → Choreographer 挂起等待 2 帧渲染提交 →
-     * delay(180L) → 取屏落盘 → **无论成败都经 NonCancellable 恢复并解除截屏状态锁** → 回传。
+     * 一键截屏编排（双通道自动分流）：
+     * - 无障碍服务已开启且满足隐私披露/API 30+/存活条件 → 走无障碍快速截屏（瞬隐 → 等 2 帧 → 180ms → `takeScreenshot`）；
+     * - 否则 → 走官方 `MediaProjection` 按需单次请示截屏（先保可见悬浮窗满足 BAL 豁免拉起透明授权跳板 →
+     *   同意后瞬隐 → 等 2 帧 → 280ms 避开系统弹窗淡出残影 → 启动短命前台服务取 1 帧后立即释放）。
      *
-     * 防重入靠 [screenshotJob]：上一次还没走完时再次点击直接忽略，不会叠出两次取屏、
-     * 也不会让两次恢复互相把对方刚立起来的窗口状态盖掉。
-     *
-     * 瞬隐**不复用**用户主动的「临时隐藏」（[WindowState.TEMP_HIDDEN]）：那是个会停留的稳态，
-     * 而这里只是取屏期间的一瞬。窗口状态在瞬隐期间保持不动（对 [windowStateFlow] 的订阅者来说
-     * 悬浮窗没有「消失」过），只把窗口设为不可见；恢复时以**当下**的窗口状态为准，
-     * 取屏期间若用户经外部 Intent 临时隐藏了悬浮窗，不会被这里强行亮回。
-     *
-     * CancellationException 必须原样抛出，但恢复动作放在 `finally` 里，取消路径同样会把面板还回去。
+     * 无论成败、取消、超时或异常，均在 `NonCancellable` `finally` 中恢复窗口并解除状态锁；
+     * `CancellationException` 必须原样重抛。
      */
     private fun captureScreenshot() {
         if (!canStartMediaCapture("screenshot")) return
+        val useFastAccessibility = shouldUseAccessibilityFastScreenshot(
+            captureEnabled = settings.captureEnabled,
+            captureConsentVersion = settings.accessibilityDisclosureVersion,
+            supportsAccessibilityScreenshot = captureRuntime.supportsScreenshotCapture(),
+            accessibilityServiceRunning = captureRuntime.diagnostics().isServiceRunning
+        )
+        if (useFastAccessibility) {
+            captureScreenshotViaAccessibility()
+        } else {
+            captureScreenshotViaMediaProjection()
+        }
+    }
+
+    private fun captureScreenshotViaAccessibility() {
         var captureLockNotified = false
         val job = scope.launch(start = CoroutineStart.LAZY) {
             val selfJob = coroutineContext[Job]
@@ -352,7 +400,7 @@ class FloatingService : Service(), LifecycleOwner, ViewModelStoreOwner, SavedSta
                 throw e
             } catch (e: Exception) {
                 L.w("screenshot capture threw: ${e::class.simpleName}")
-                renderer.onScreenshotCaptureFailed("截屏失败，请重试")
+                renderer.onScreenshotCaptureFailed(getString(R.string.floating_screenshot_failed))
             } finally {
                 withContext(NonCancellable) {
                     val unlock: () -> Unit = {
@@ -362,7 +410,233 @@ class FloatingService : Service(), LifecycleOwner, ViewModelStoreOwner, SavedSta
                         }
                     }
                     try {
-                        unlockDeferred = restoreAfterScreenshot(unlockCaptureState = unlock)
+                        val needsRestore = panel.isHiddenForScreenshotState || bubble.isHiddenForScreenshotState
+                        if (windowState == WindowState.STOPPED) {
+                            // 服务已销毁：仅复位两窗参数，不替用户把窗亮回来
+                            panel.restoreFromScreenshot(restoreShowing = false)
+                            bubble.restoreAfterScreenshot(restoreVisible = false)
+                        } else if (needsRestore) {
+                            unlockDeferred = restoreAfterScreenshot(unlockCaptureState = unlock)
+                        } else {
+                            unlock()
+                        }
+                    } finally {
+                        if (screenshotJob === selfJob) {
+                            screenshotJob = null
+                        }
+                        if (!unlockDeferred) {
+                            unlock()
+                        }
+                    }
+                }
+            }
+        }
+        screenshotJob = job
+        captureLockNotified = true
+        try {
+            renderer.onScreenshotCaptureStateChanged(true)
+            job.start()
+        } catch (e: Throwable) {
+            screenshotJob = null
+            job.cancel()
+            if (captureLockNotified) {
+                captureLockNotified = false
+                renderer.onScreenshotCaptureStateChanged(false)
+            }
+            throw e
+        }
+    }
+
+    private fun captureScreenshotViaMediaProjection() {
+        var captureLockNotified = false
+        val job = scope.launch(start = CoroutineStart.LAZY) {
+            val selfJob = coroutineContext[Job]
+            var consentToken: String? = null
+            val captureTokenRef = AtomicReference<String?>(null)
+            // 已被本协程认领、尚未交给渲染层的私密图：resume 后若协程在进入 Success 分支前被取消，finally 凭它回收
+            var receivedMediaKey: String? = null
+            var forwardedMediaKeyToRenderer = false
+            var unlockDeferred = false
+            try {
+                releasePanelInputs(reason = "screenshot")
+                if (windowState != WindowState.VISIBLE_PANEL || !panel.isShowing || panel.isHiding) return@launch
+
+                val token = UUID.randomUUID().toString()
+                consentToken = token
+                var launchGuardJob: Job? = null
+                val consentResult = withTimeoutOrNull(SCREEN_CONSENT_MAX_WAIT_MS) {
+                    suspendCancellableCoroutine<ScreenCaptureConsentResult> { cont ->
+                        val deliver = ScreenCaptureConsentActivity.consentRegistry.register(
+                            requestToken = token,
+                            onLaunched = { launchGuardJob?.cancel() }
+                        ) { result ->
+                            launchGuardJob?.cancel()
+                            // tempHide / hidePanel / onDestroy 可能抢在协程恢复前把 cont 取消：此时 FGS 已经被跳板拉起，
+                            // 必须在回调内当场撤销；即便 cont.isActive 为真，也要在 resume 前先登记 captureToken，
+                            // 防止 resume 后尚未切回协程就被取消导致 finally 拿不到 token 而白等 5 秒闸门超时
+                            if (cont.isActive) {
+                                if (result is ScreenCaptureConsentResult.Granted) {
+                                    captureTokenRef.set(result.captureToken)
+                                }
+                                cont.resume(result)
+                                true
+                            } else {
+                                if (result is ScreenCaptureConsentResult.Granted) {
+                                    MediaProjectionCaptureService.cancelCapture(result.captureToken)
+                                }
+                                false
+                            }
+                        }
+                        cont.invokeOnCancellation {
+                            launchGuardJob?.cancel()
+                            ScreenCaptureConsentActivity.consentRegistry.cancel(token)
+                        }
+                        launchGuardJob = scope.launch {
+                            delay(SCREEN_CONSENT_LAUNCH_GUARD_MS)
+                            L.w("screen capture consent trampoline launch timed out")
+                            deliver(
+                                ScreenCaptureConsentResult.Failed(
+                                    reason = CapturePolicy.REASON_CAPTURE_FAILED,
+                                    userMessage = getString(R.string.screen_capture_consent_unavailable)
+                                )
+                            )
+                        }
+                        try {
+                            startActivity(ScreenCaptureConsentActivity.buildLaunchIntent(this@FloatingService, token))
+                        } catch (e: Exception) {
+                            launchGuardJob?.cancel()
+                            L.e("screen capture consent start failed: ${e.javaClass.simpleName}")
+                            deliver(
+                                ScreenCaptureConsentResult.Failed(
+                                    reason = CapturePolicy.REASON_CAPTURE_FAILED,
+                                    userMessage = getString(R.string.screen_capture_consent_unavailable)
+                                )
+                            )
+                        }
+                    }
+                } ?: ScreenCaptureConsentResult.Cancelled
+
+                when (consentResult) {
+                    ScreenCaptureConsentResult.Cancelled -> Unit
+                    is ScreenCaptureConsentResult.Failed -> {
+                        L.w("screen capture consent failed: reason=${consentResult.reason}")
+                        renderer.onScreenshotCaptureFailed(consentResult.userMessage)
+                    }
+                    is ScreenCaptureConsentResult.Granted -> {
+                        val mpToken = consentResult.captureToken
+                        captureTokenRef.set(mpToken)
+                        // 授权期间若用户已收起成球/临时隐藏/停止服务，立即撤销 FGS 槽位，绝不误拍
+                        if (windowState != WindowState.VISIBLE_PANEL || !panel.isShowing || panel.isHiding) {
+                            L.w("media projection aborted: panel no longer visible after consent")
+                            MediaProjectionCaptureService.cancelCapture(mpToken)
+                            return@launch
+                        }
+                        val panelTransientHidden = prepareTransientHide("screenshot")
+                        if (!panelTransientHidden) {
+                            L.w("media projection aborted: transient hide failed")
+                            MediaProjectionCaptureService.cancelCapture(mpToken)
+                            return@launch
+                        }
+                        awaitScreenshotHideFrames(frameCount = 2)
+                        if (windowState != WindowState.VISIBLE_PANEL || !panel.isHiddenForScreenshotState) {
+                            L.w("media projection aborted: state changed during hide frames")
+                            MediaProjectionCaptureService.cancelCapture(mpToken)
+                            return@launch
+                        }
+                        delay(MEDIA_PROJECTION_DIALOG_SETTLE_MS)
+                        if (windowState != WindowState.VISIBLE_PANEL || !panel.isHiddenForScreenshotState) {
+                            L.w("media projection aborted: state changed during settle delay")
+                            MediaProjectionCaptureService.cancelCapture(mpToken)
+                            return@launch
+                        }
+                        val captureResult = withTimeoutOrNull(MEDIA_PROJECTION_RESULT_TIMEOUT_MS) {
+                            suspendCancellableCoroutine<ScreenshotCaptureResult> { cont ->
+                                MediaProjectionCaptureService.resultRegistry.register(mpToken) { res ->
+                                    // 认领契约：只有 cont 仍活跃才接管（返回 true）；已超时/销毁/取消则返回 false，
+                                    // 由 FGS 立刻回收刚落盘的图，不让它在「resume 无人接」的缝隙里变成孤儿
+                                    if (!cont.isActive) {
+                                        false
+                                    } else {
+                                        if (res is ScreenshotCaptureResult.Success) {
+                                            receivedMediaKey = res.mediaKey
+                                        }
+                                        cont.resume(res)
+                                        true
+                                    }
+                                }
+                                cont.invokeOnCancellation {
+                                    MediaProjectionCaptureService.cancelCapture(mpToken)
+                                }
+                                if (!MediaProjectionCaptureService.resultRegistry.releaseStartGate(mpToken)) {
+                                    // 槽位在挂载回调前已失效（撤销 / 过期 / 服务早退）：上面 register 未回放早到终态，
+                                    // 这里显式以失败收口，保证挂起的 cont 一定被结束
+                                    if (cont.isActive) {
+                                        cont.resume(
+                                            ScreenshotCaptureResult.Failure(
+                                                reason = CapturePolicy.REASON_CAPTURE_FAILED,
+                                                userMessage = CapturePolicy.denyReasonToUserMessage(CapturePolicy.REASON_CAPTURE_FAILED)
+                                            )
+                                        )
+                                    }
+                                }
+                            }
+                        } ?: run {
+                            MediaProjectionCaptureService.cancelCapture(mpToken)
+                            ScreenshotCaptureResult.Failure(
+                                reason = CapturePolicy.REASON_CAPTURE_FAILED,
+                                userMessage = CapturePolicy.denyReasonToUserMessage(CapturePolicy.REASON_CAPTURE_FAILED)
+                            )
+                        }
+                        when (captureResult) {
+                            is ScreenshotCaptureResult.Success -> {
+                                // 图的所有权从这一刻起交给 ViewModel：它被拒绝时会自行回收，这里不再管
+                                forwardedMediaKeyToRenderer = true
+                                renderer.onCapturedScreenshot(captureResult.mediaKey)
+                            }
+                            is ScreenshotCaptureResult.Failure -> {
+                                L.w("media projection screenshot failed: reason=${captureResult.reason}")
+                                renderer.onScreenshotCaptureFailed(captureResult.userMessage)
+                            }
+                        }
+                    }
+                }
+            } catch (e: CancellationException) {
+                throw e
+            } catch (e: Exception) {
+                L.w("media projection capture flow threw: ${e::class.simpleName}")
+                renderer.onScreenshotCaptureFailed(getString(R.string.floating_screenshot_failed))
+            } finally {
+                consentToken?.let { ScreenCaptureConsentActivity.consentRegistry.cancel(it) }
+                captureTokenRef.get()?.let { MediaProjectionCaptureService.cancelCapture(it) }
+                // 双重保险：已认领却没走到渲染层（resume 后协程在 Success 分支前被取消）的图必须回收。
+                // FGS 端凭认领返回值已回收过「未被认领」的图，这里只兜「认领成功但没收下」的另一半窗口
+                receivedMediaKey
+                    ?.takeIf { !forwardedMediaKeyToRenderer }
+                    ?.let { orphanKey ->
+                        withContext(NonCancellable) {
+                            runCatching { privateMediaStore.discardUnreferenced(listOf(orphanKey)) }
+                        }
+                    }
+                withContext(NonCancellable) {
+                    val unlock: () -> Unit = {
+                        if (captureLockNotified) {
+                            captureLockNotified = false
+                            renderer.onScreenshotCaptureStateChanged(false)
+                        }
+                    }
+                    try {
+                        val needsRestore = panel.isHiddenForScreenshotState || bubble.isHiddenForScreenshotState
+                        if (windowState != WindowState.STOPPED) {
+                            if (needsRestore) {
+                                unlockDeferred = restoreAfterScreenshot(unlockCaptureState = unlock)
+                            } else {
+                                unlock()
+                            }
+                        } else {
+                            panel.restoreFromScreenshot(restoreShowing = false)
+                            bubble.restoreAfterScreenshot(restoreVisible = false)
+                            unlock()
+                        }
                     } finally {
                         if (screenshotJob === selfJob) {
                             screenshotJob = null
@@ -503,7 +777,7 @@ class FloatingService : Service(), LifecycleOwner, ViewModelStoreOwner, SavedSta
                 }
             }
             try {
-                releasePanelInputsBeforePickerLaunch()
+                releasePanelInputs(reason = "image_picker")
                 if (windowState == WindowState.STOPPED) return@launch
 
                 val token = UUID.randomUUID().toString()
@@ -660,6 +934,7 @@ class FloatingService : Service(), LifecycleOwner, ViewModelStoreOwner, SavedSta
 
     private fun tempHide() {
         if (windowState == WindowState.TEMP_HIDDEN) return
+        cancelActiveScreenshot("temp_hide")
         cancelActiveImagePicker("temp_hide")
         // 截屏/选图瞬隐期间 panel.isShowing 已置 false 但 isHiddenForScreenshotState 仍为 true，
         // 判定两者避免把原本打开的面板误降级成悬浮球。
@@ -742,6 +1017,7 @@ class FloatingService : Service(), LifecycleOwner, ViewModelStoreOwner, SavedSta
     }
 
     private fun hidePanel() {
+        cancelActiveScreenshot("hide_panel")
         cancelActiveImagePicker("hide_panel")
         panel.fadeOut(revealBubble = {
             if (windowState != WindowState.TEMP_HIDDEN) {

@@ -99,7 +99,7 @@ fun SupplementSheet(
     val isDirty = if (existing != null) {
         date.trim() != initialDate || kind != initialKind || text.trim() != initialText.trim()
     } else {
-        text.isNotBlank() || date.trim() != initialDate || kind != initialKind
+        text.isNotBlank() || date.trim() != initialDate
     }
 
     val requestClose: () -> Unit = {

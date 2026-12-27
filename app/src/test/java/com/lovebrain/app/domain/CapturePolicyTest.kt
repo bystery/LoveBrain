@@ -129,18 +129,18 @@ class CapturePolicyTest {
         assertTrue(CapturePolicy.looksLikeCredentialNode("android.widget.EditText", true, false))
 
         // 普通数字输入框（如微信发红包/转账/搜索数字 EditText）即使无 hint 或为普通提示，也必须放行
-        assertFalse(CapturePolicy.looksLikeVerificationCodeHint("android.widget.EditText", null, isNumberInput = true))
-        assertFalse(CapturePolicy.looksLikeVerificationCodeHint("android.widget.EditText", "", isNumberInput = true))
-        assertFalse(CapturePolicy.looksLikeVerificationCodeHint("android.widget.EditText", "输入金额", isNumberInput = true))
-        assertFalse(CapturePolicy.looksLikeVerificationCodeHint("android.widget.EditText", "输入消息", false))
+        assertFalse(CapturePolicy.looksLikeVerificationCodeHint(null))
+        assertFalse(CapturePolicy.looksLikeVerificationCodeHint(""))
+        assertFalse(CapturePolicy.looksLikeVerificationCodeHint("输入金额"))
+        assertFalse(CapturePolicy.looksLikeVerificationCodeHint("输入消息"))
         // 独立词 otp 边界匹配：避免误伤 photo / proto 等普通词
-        assertFalse(CapturePolicy.looksLikeVerificationCodeHint("android.widget.EditText", "photo caption", false))
+        assertFalse(CapturePolicy.looksLikeVerificationCodeHint("photo caption"))
         // 明确命中验证码 hint 或独立词 otp 时准确拦截
-        assertTrue(CapturePolicy.looksLikeVerificationCodeHint("android.widget.EditText", "请输入验证码", false))
-        assertTrue(CapturePolicy.looksLikeVerificationCodeHint("android.widget.EditText", "请输入6位验证码", isNumberInput = true))
-        assertTrue(CapturePolicy.looksLikeVerificationCodeHint("android.widget.EditText", "Enter OTP", false))
-        assertTrue(CapturePolicy.looksLikeVerificationCodeHint("android.widget.EditText", "Verification code", false))
-        assertFalse(CapturePolicy.looksLikeVerificationCodeHint("android.widget.TextView", null, isNumberInput = true))
+        assertTrue(CapturePolicy.looksLikeVerificationCodeHint("请输入验证码"))
+        assertTrue(CapturePolicy.looksLikeVerificationCodeHint("请输入6位验证码"))
+        assertTrue(CapturePolicy.looksLikeVerificationCodeHint("Enter OTP"))
+        assertTrue(CapturePolicy.looksLikeVerificationCodeHint("Verification code"))
+        assertFalse(CapturePolicy.looksLikeVerificationCodeHint(null))
     }
 
     @Test
@@ -383,26 +383,8 @@ class CapturePolicyTest {
         )
 
         // 验证码输入框仅在 hint 明确命中时拦截
-        assertFalse(
-            CapturePolicy.looksLikeVerificationCodeHint(
-                className = "android.widget.EditText",
-                hintText = "输入金额",
-                isNumberInput = true
-            )
-        )
-        assertTrue(
-            CapturePolicy.looksLikeVerificationCodeHint(
-                className = "android.widget.EditText",
-                hintText = "请输入短信验证码",
-                isNumberInput = true
-            )
-        )
-        assertTrue(
-            CapturePolicy.looksLikeVerificationCodeHint(
-                className = "android.widget.EditText",
-                hintText = "Enter OTP",
-                isNumberInput = true
-            )
-        )
+        assertFalse(CapturePolicy.looksLikeVerificationCodeHint(hintText = "输入金额"))
+        assertTrue(CapturePolicy.looksLikeVerificationCodeHint(hintText = "请输入短信验证码"))
+        assertTrue(CapturePolicy.looksLikeVerificationCodeHint(hintText = "Enter OTP"))
     }
 }

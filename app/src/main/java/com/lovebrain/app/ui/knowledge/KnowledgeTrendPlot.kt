@@ -49,23 +49,29 @@ import kotlin.math.roundToInt
 internal fun rememberTrendViewport(initialSelected: Int, personKey: String? = null): TrendViewport {
     val safeInitial = initialSelected.coerceAtLeast(0)
     val selected = rememberSaveable(personKey, safeInitial) { mutableFloatStateOf(safeInitial.toFloat()) }
-    return remember(personKey, selected) { TrendViewport(selected = selected) }
+    // 按相对比例 [0, 1] 保存滚动位置（默认 1f 贴最右/最新），避免切 Tab 或旋转/变宽后选中点移出视口
+    val scrollFraction = rememberSaveable(personKey, safeInitial) { mutableFloatStateOf(1f) }
+    return remember(personKey, selected, scrollFraction) {
+        TrendViewport(selected = selected, scrollFraction = scrollFraction)
+    }
 }
 
 @Stable
-internal class TrendViewport(val selected: MutableFloatState) {
+internal class TrendViewport(
+    val selected: MutableFloatState,
+    private val scrollFraction: MutableFloatState
+) {
     var widthPx by mutableFloatStateOf(1f)
-    var scrollPx by mutableFloatStateOf(0f)
-    private var positioned = false
-
-    fun onMeasured(measuredWidthPx: Float, maxScrollPx: Float) {
-        widthPx = measuredWidthPx
-        if (!positioned) {
-            scrollPx = maxScrollPx
-            positioned = true
-        } else if (scrollPx > maxScrollPx) {
-            scrollPx = maxScrollPx
+    private var maxScrollPx by mutableFloatStateOf(0f)
+    var scrollPx: Float
+        get() = if (maxScrollPx <= 0f) 0f else (scrollFraction.floatValue * maxScrollPx).coerceIn(0f, maxScrollPx)
+        set(value) {
+            scrollFraction.floatValue = if (maxScrollPx <= 0f) 1f else (value / maxScrollPx).coerceIn(0f, 1f)
         }
+
+    fun onMeasured(measuredWidthPx: Float, measuredMaxScrollPx: Float) {
+        widthPx = measuredWidthPx
+        maxScrollPx = measuredMaxScrollPx.coerceAtLeast(0f)
     }
 }
 
